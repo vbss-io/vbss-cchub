@@ -143,14 +143,14 @@ describe("sources", () => {
     for (const [patch, pattern] of [
       [{ env: { API_TOKEN: "abc" } }, /API_TOKEN looks like a secret/],
       [{ env: { GITHUB_PAT: "ghp_x" } }, /GITHUB_PAT looks like a secret/],
-      [{ env: { AUTH_URL: "ghp_abcdef" } }, /AUTH_URL holds a credential-looking value/],
+      [{ env: { AUTH_URL: "ghp_abcdefABCDEF1234567890" } }, /AUTH_URL looks like a GitHub token/],
       [{ args: ["--token=abc123"] }, /config\.args\[0\]/],
       [{ args: ["--password", "hunter2"] }, /config\.args\[1\]/],
     ] as [Record<string, unknown>, RegExp][]) {
       const res = await hub.http("PUT", `${BASE}/sources/${created.id}`, mcpBody(patch));
       assert.equal(res.status, 400, JSON.stringify(patch));
       assert.match(errorOf(res.json), pattern);
-      assert.doesNotMatch(res.text, /ghp_abcdef|abc123|hunter2/);
+      assert.doesNotMatch(res.text, /ghp_abcdefABCDEF1234567890|abc123|hunter2/);
       const post = await hub.http("POST", `${BASE}/sources`, mcpBody(patch));
       assert.equal(post.status, 400, JSON.stringify(patch));
     }
@@ -158,6 +158,43 @@ describe("sources", () => {
     assert.deepEqual((stored?.config as { env: Record<string, string> }).env, { REGION: "north" });
     assert.equal(store.listSources().length, 1);
     assert.equal(operationsEvents(), 0);
+  });
+
+  const legacyConfig = {
+    kind: "mcp",
+    serverName: "legacy-source",
+    command: "node",
+    args: ["--token=abc123"],
+    env: { API_TOKEN: "leaked-value", REGION: "north" },
+    envFile: null,
+  };
+
+  const legacySource = (): string => {
+    const created = store.createSource({ name: "Legacy", kind: "path", projects: [], config: { kind: "path", path: "/x" }, mode: "investigation" }, "legacy-source");
+    db.prepare(`UPDATE ops_sources SET kind = 'mcp', config = ? WHERE id = ?`).run(JSON.stringify(legacyConfig), created.id);
+    return created.id;
+  };
+
+  it("updates a source with legacy stored secrets when the config is not touched", async () => {
+    const id = legacySource();
+    const renamed = await hub.http("PUT", `${BASE}/sources/${id}`, { name: "Legacy renamed", mode: "collect" });
+    assert.equal(renamed.status, 200, renamed.text);
+    assert.equal((renamed.json as { name: string }).name, "Legacy renamed");
+    assert.deepEqual((store.getSource(id)?.config as { env: Record<string, string> }).env, legacyConfig.env);
+    const sameConfig = await hub.http("PUT", `${BASE}/sources/${id}`, { config: legacyConfig });
+    assert.equal(sameConfig.status, 200, sameConfig.text);
+  });
+
+  it("checks only the config fields that change on a legacy source", async () => {
+    const id = legacySource();
+    const addedSecret = await hub.http("PUT", `${BASE}/sources/${id}`, { config: { ...legacyConfig, env: { ...legacyConfig.env, EXTRA: "https://u:pw9@h.test" } } });
+    assert.equal(addedSecret.status, 400);
+    assert.match(errorOf(addedSecret.json), /config\.env\.EXTRA carries a URL that contains a password/);
+    assert.doesNotMatch(addedSecret.text, /pw9/);
+    const newArg = await hub.http("PUT", `${BASE}/sources/${id}`, { config: { ...legacyConfig, args: ["--password=other"] } });
+    assert.equal(newArg.status, 400);
+    const cleaned = await hub.http("PUT", `${BASE}/sources/${id}`, { config: { ...legacyConfig, args: [], env: { REGION: "north" } } });
+    assert.equal(cleaned.status, 200, cleaned.text);
   });
 
   it("validates names, kinds and modes", async () => {
@@ -384,6 +421,20 @@ describe("pack routes", () => {
     assert.equal(exported.status, 200);
     assert.equal((exported.json as { format: string }).format, "cchub-operations-pack");
     assert.deepEqual((exported.json as { agents: { id: string }[] }).agents.map((agent) => agent.id), ["weekly-review"]);
+    assert.deepEqual((exported.json as { warnings: unknown[] }).warnings, []);
+  });
+
+  it("exports with warnings instead of failing when stored data holds a secret", async () => {
+    await hub.http("POST", `${BASE}/pack/import`, { pack: loadPack(), dryRun: false });
+    db.prepare(`UPDATE ops_sources SET config = ? WHERE id = 'demo-source'`).run(
+      JSON.stringify({ kind: "mcp", serverName: "demo-source", command: "node", args: ["--token=abc999"], env: { API_TOKEN: "leaked-value" }, envFile: null }),
+    );
+    const exported = await hub.http("GET", `${BASE}/pack/export`);
+    assert.equal(exported.status, 200, exported.text);
+    const body = exported.json as { warnings: { source: string; location: string }[]; sources: { id: string; config: { env: Record<string, string>; args: string[] } }[] };
+    assert.deepEqual(body.warnings.map((warning) => `${warning.source} ${warning.location}`).sort(), ["demo-source config.args[0]", "demo-source config.env.API_TOKEN"]);
+    assert.doesNotMatch(exported.text, /leaked-value|abc999/);
+    assert.deepEqual(body.sources.find((source) => source.id === "demo-source")?.config.env, { API_TOKEN: "" });
   });
 
   it("rejects invalid packs with 400", async () => {

@@ -16,7 +16,7 @@ import {
   upsertProject,
 } from "./store.js";
 import type { AgentConfig, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
-import { bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, requiredText } from "./validation.js";
+import { bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, requiredText, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
 export const PACK_VERSION = 1;
@@ -57,6 +57,16 @@ export interface PlanBucket {
   unchanged: string[];
 }
 
+export interface ExportWarning {
+  source: string;
+  location: string;
+  reason: string;
+}
+
+export interface ExportResult extends OperationsPack {
+  warnings: ExportWarning[];
+}
+
 export interface ImportPlan {
   projects: PlanBucket;
   sources: PlanBucket;
@@ -69,24 +79,36 @@ export interface ImportResult {
   plan: ImportPlan;
 }
 
-const withoutEnvFile = (config: SourceConfig): SourceConfig => (config.kind === "mcp" ? { ...config, envFile: null } : config);
+function exportableConfig(sourceId: string, config: SourceConfig, warnings: ExportWarning[]): SourceConfig {
+  if (config.kind !== "mcp") return config;
+  const scrubbed = scrubMcpConfig(config);
+  for (const finding of scrubbed.findings) warnings.push({ source: sourceId, location: finding.location, reason: finding.reason });
+  return { ...scrubbed.config, envFile: null };
+}
 
-export function exportPack(): OperationsPack {
+export function exportPack(): ExportResult {
   const agents = listAgents();
   const referenced = new Set(agents.flatMap((agent) => agent.config.sources));
+  const warnings: ExportWarning[] = [];
+  const sources = listSources({ includeArchived: true })
+    .filter((source) => source.archivedAt === null || referenced.has(source.id))
+    .map((source) => ({
+      id: source.id,
+      name: source.name,
+      kind: source.kind,
+      projects: source.projects,
+      config: exportableConfig(source.id, source.config, warnings),
+      mode: source.mode,
+    }));
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     projects: listProjects().map((project) => ({ id: project.id, name: project.name })),
-    sources: listSources({ includeArchived: true })
-      .filter((source) => source.archivedAt === null || referenced.has(source.id))
-      .map((source) => {
-        const parsed = parseSourceInput({ name: source.name, kind: source.kind, projects: source.projects, config: source.config, mode: source.mode }, `sources.${source.id}`);
-        return { id: source.id, name: parsed.name, kind: parsed.kind, projects: parsed.projects, config: withoutEnvFile(parsed.config), mode: parsed.mode };
-      }),
+    sources,
     agents: agents.map((agent) => ({ id: agent.id, name: agent.name, config: agent.config })),
     audiences: getAudiences(),
+    warnings,
   };
 }
 
@@ -194,14 +216,13 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
       plan.sources.create.push(entry.id);
       steps.push(() => void createSource(input, entry.id));
     } else if (
-      existing.archivedAt !== null ||
       existing.name !== input.name ||
       existing.mode !== input.mode ||
       !same(existing.projects, input.projects) ||
       !same(existing.config, input.config)
     ) {
       plan.sources.update.push(entry.id);
-      steps.push(() => void updateSource(entry.id, input, true));
+      steps.push(() => void updateSource(entry.id, input));
     } else plan.sources.unchanged.push(entry.id);
   }
 
