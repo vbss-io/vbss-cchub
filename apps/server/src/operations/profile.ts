@@ -4,6 +4,7 @@ import { config } from "../config.js";
 import { getSettings } from "../delegation-store.js";
 import { ASK_DISALLOWED_TOOLS, READ_TOOLS, type GuardPolicy, type GuardRoot, type RunProfile } from "../share-types.js";
 import { findWorkspace, isDirectory } from "../workspaces.js";
+import { parseEnvText } from "./mcp-client.js";
 import { ACTIVE_RUN_STATUSES, getAgentRun, getRevision, getSource, updateAgentRun } from "./store.js";
 import type { AgentConfig, AgentRunRecord, SourceRecord } from "./types.js";
 import { credentialArgValues, ID_RE, isSecretVariable, valueReason } from "./validation.js";
@@ -14,6 +15,7 @@ export const NOT_OPS_RUN = "not an operations run";
 export const OPS_RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REVISION_RE = /^[1-9][0-9]{0,8}$/;
 const MCP_CONFIG_SUFFIX = ".mcp.json";
+const LAUNCHER_SCRIPT = "ops-mcp-launch.mjs";
 const MINUTE_MS = 60_000;
 
 export interface OpsTaskRef {
@@ -107,6 +109,7 @@ export const OPS_SECRET_READ_RULES = [
   "Read(**/.config/gcloud/**)",
   "Read(**/*.env)",
   "Read(**/.mcp.json*)",
+  "Read(**/*.mcp.json)",
   "Read(**/*.p12)",
   "Read(**/*kubeconfig*)",
   "Read(**/.credentials*)",
@@ -167,19 +170,9 @@ export function planSources(agentConfig: AgentConfig): SourcePlan {
   return plan;
 }
 
-export function parseEnvFile(text: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line.length === 0 || line.startsWith("#")) continue;
-    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(line);
-    if (!match) continue;
-    const value = (match[2] as string).trim();
-    const quoted = value.length >= 2 && (value[0] === '"' || value[0] === "'") && value[value.length - 1] === value[0];
-    env[match[1] as string] = quoted ? value.slice(1, -1) : value;
-  }
-  return env;
-}
+export const parseEnvFile = parseEnvText;
+
+export const opsLauncherScript = (): string => (config.resourceDir ? join(config.resourceDir, "hooks", LAUNCHER_SCRIPT) : join(config.serverDir, "hooks", LAUNCHER_SCRIPT));
 
 type McpServerEntry = Record<string, unknown>;
 
@@ -213,14 +206,16 @@ export function serverSecrets(entry: Record<string, unknown>): string[] {
 
 function readEnvFile(path: string, sourceName: string): Record<string, string> {
   try {
-    return parseEnvFile(readFileSync(path, "utf8"));
+    return parseEnvText(readFileSync(path, "utf8"));
   } catch {
     throw new Error(`source "${sourceName}" envFile could not be read`);
   }
 }
 
+const workspaceMcpFile = (root: string): string => join(root, ".mcp.json");
+
 function workspaceServers(root: string, workspace: string): Record<string, unknown> {
-  const file = join(root, ".mcp.json");
+  const file = workspaceMcpFile(root);
   if (!existsSync(file)) throw new Error(`workspace "${workspace}" has no .mcp.json`);
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -240,20 +235,25 @@ export interface OpsMcpConfig {
 
 function sourceServers(source: SourceRecord, secrets: string[]): Record<string, McpServerEntry> {
   const sourceConfig = source.config;
+  const launcher = opsLauncherScript();
   if (sourceConfig.kind === "mcp") {
     const fromFile = sourceConfig.envFile ? readEnvFile(sourceConfig.envFile, source.name) : {};
-    const entry = { command: sourceConfig.command, args: sourceConfig.args, env: { ...sourceConfig.env, ...fromFile } };
-    secrets.push(...Object.values(fromFile), ...serverSecrets({ args: entry.args, env: sourceConfig.env }));
+    const inSettings = serverSecrets({ args: sourceConfig.args, env: sourceConfig.env });
+    secrets.push(...Object.values(fromFile), ...inSettings);
+    if (inSettings.length > 0) throw new Error(`source "${source.name}" keeps a credential in its settings; move it to the env file`);
+    const envFile = sourceConfig.envFile ? ["--source-env-file", sourceConfig.envFile] : [];
+    const entry = { command: config.nodeBin, args: [launcher, ...envFile, "--", sourceConfig.command, ...sourceConfig.args], env: { ...sourceConfig.env } };
     return { [toolServerName(sourceConfig.serverName)]: entry };
   }
   if (sourceConfig.kind !== "workspace" || sourceConfig.mcpServers.length === 0) return {};
-  const servers = workspaceServers(workspaceRoot(sourceConfig.workspace), sourceConfig.workspace);
+  const root = workspaceRoot(sourceConfig.workspace);
+  const servers = workspaceServers(root, sourceConfig.workspace);
   const picked: Record<string, McpServerEntry> = {};
   for (const name of sourceConfig.mcpServers) {
-    const entry = servers[name];
+    const entry = Object.hasOwn(servers, name) ? servers[name] : undefined;
     if (!isRecord(entry)) throw new Error(`workspace "${sourceConfig.workspace}" has no MCP server "${name}"`);
     secrets.push(...serverSecrets(entry));
-    picked[toolServerName(name)] = entry;
+    picked[toolServerName(name)] = { command: config.nodeBin, args: [launcher, "--workspace-mcp", workspaceMcpFile(root), "--server", name] };
   }
   return picked;
 }

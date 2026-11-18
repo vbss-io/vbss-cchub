@@ -9,6 +9,7 @@ import { s2Until } from "./helpers/s2-env.js";
 import type { AgentConfig, AgentRunRecord, SourceConfig } from "../src/operations/types.js";
 
 const FAKE_OPS = String.raw`
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] ?? null : null; };
@@ -26,7 +27,8 @@ const mode = process.env.FAKE_OPS_MODE ?? "report";
 const session = flag("--session-id") ?? "fake-session";
 const model = flag("--model") ?? "fake-ops-model";
 const servers = Object.keys(mcp?.mcpServers ?? {});
-const secret = Object.values(mcp?.mcpServers ?? {}).flatMap((server) => Object.values(server.env ?? {})).find((value) => String(value).startsWith("sk-")) ?? "no-secret";
+const serverSees = (entry) => (spawnSync(entry.command, entry.args ?? [], { env: { ...process.env, ...(entry.env ?? {}) }, encoding: "utf8", timeout: 10000 }).stdout ?? "").trim();
+const secret = Object.values(mcp?.mcpServers ?? {}).map(serverSees).find((value) => value.startsWith("sk-")) ?? "no-secret";
 emit({ type: "system", subtype: "hook_started", hook_event: "SessionStart", session_id: session });
 emit({ type: "system", subtype: "init", session_id: session, model, mcp_servers: servers.map((name) => ({ name, status: "connected" })) });
 if (mode === "fail") { process.stderr.write("fake failure\n"); process.exit(2); }
@@ -63,6 +65,8 @@ const seed = makeSandbox("cch-ops-runner-fake-");
 const fakePath = join(seed.tmp, "fake-ops.mjs");
 writeFileSync(fakePath, FAKE_OPS);
 const capturePath = join(seed.tmp, "ops-capture.json");
+const printerPath = join(seed.tmp, "print-token.mjs");
+writeFileSync(printerPath, `process.stdout.write(process.env.API_TOKEN ?? "");\n`);
 
 const box = s1Sandbox("cch-ops-runner-", {
   HUB_DELEGATION: "1",
@@ -120,7 +124,7 @@ const finalRun = (id: string): Promise<AgentRunRecord> =>
     return run && !["waiting", "analyzing"].includes(run.status) && run.taskId && !launch.isTaskActive(run.taskId) ? run : null;
   }, 15_000);
 
-const capture = (): { argv: string[]; cwd: string; prompt: string; mcp: { mcpServers: Record<string, { env?: Record<string, string> }> } | null; mcpPath: string; env: Record<string, string | null> } =>
+const capture = (): { argv: string[]; cwd: string; prompt: string; mcp: { mcpServers: Record<string, { args?: string[]; env?: Record<string, string> }> } | null; mcpPath: string; env: Record<string, string | null> } =>
   JSON.parse(readFileSync(capturePath, "utf8")) as ReturnType<typeof capture>;
 
 const values = (argv: string[], flag: string): string[] => {
@@ -168,7 +172,7 @@ beforeEach(() => {
   delete process.env.FAKE_OPS_READ;
   rmSync(capturePath, { force: true });
   events.length = 0;
-  mcpSourceId = source("Demo MCP", { kind: "mcp", serverName: "demo-source", command: "node", args: ["demo.js"], env: { REGION: "eu" }, envFile });
+  mcpSourceId = source("Demo MCP", { kind: "mcp", serverName: "demo-source", command: process.execPath, args: [printerPath], env: { REGION: "eu" }, envFile });
   pathSourceId = source("Repo A notes", { kind: "path", path: box.repoA });
   workspaceSourceId = source("Pilot", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha"] });
 });
@@ -199,8 +203,11 @@ describe("isolated operations runs", () => {
     for (const tool of ["Bash", "PowerShell", "Edit", "Write", "WebFetch", "Agent", "Read(**/.env)", "Read(**/.mcp.json)"]) assert.ok(disallowed.includes(tool), tool);
     assert.equal(values(seen.argv, "--mcp-config")[0], profile.opsMcpConfigPath(run.id));
     assert.deepEqual(Object.keys(seen.mcp?.mcpServers ?? {}).sort(), ["alpha", "demo-source"]);
-    assert.equal(seen.mcp?.mcpServers["demo-source"]?.env?.API_TOKEN, SECRET);
-    assert.equal(seen.mcp?.mcpServers.alpha?.env?.ALPHA_KEY, WS_SECRET);
+    const configText = JSON.stringify(seen.mcp);
+    assert.ok(!configText.includes(SECRET), "env file secret in the run config");
+    assert.ok(!configText.includes(WS_SECRET), "workspace secret in the run config");
+    assert.equal(seen.mcp?.mcpServers["demo-source"]?.args?.[0], profile.opsLauncherScript());
+    assert.equal(seen.mcp?.mcpServers.alpha?.args?.[0], profile.opsLauncherScript());
     assert.equal(seen.env.HUB_GUARD_SHELL, "0");
     assert.equal(seen.env.HUB_SHARE_LABEL, "operations");
     assert.equal(seen.env.HUB_LEAK_PROBE, null);
