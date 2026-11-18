@@ -2,9 +2,9 @@ import type { ReactElement } from "react";
 import type { CommandActions } from "../palette-items";
 import type { HubFeatures } from "../delegation";
 
-export type PluginId = "sessions" | "today" | "tasks" | "flow" | "delegated" | "usage" | "limits" | "workspaces" | "reports" | "share" | "trail" | "widget";
+export type PluginId = "sessions" | "today" | "tasks" | "flow" | "delegated" | "usage" | "limits" | "workspaces" | "reports" | "share" | "trail" | "widget" | "operations";
 
-export type PluginViewKey = "sessions" | "daily" | "board" | "flow" | "tasks" | "usage" | "workspaces" | "reports" | "share";
+export type PluginViewKey = "sessions" | "daily" | "board" | "flow" | "tasks" | "usage" | "workspaces" | "reports" | "share" | "operations";
 
 export type View = PluginViewKey | "settings";
 
