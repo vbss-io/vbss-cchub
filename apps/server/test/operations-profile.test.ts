@@ -128,8 +128,10 @@ describe("MCP config", () => {
     const ids = [source("Demo MCP", mcpConfig("demo-source", { envFile })), source("Pilot", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha"] })];
     const built = profile.buildMcpConfig(profile.planSources(config({ sources: ids })));
     assert.deepEqual(Object.keys(built.mcpServers).sort(), ["alpha", "demo-source"]);
-    assert.deepEqual(built.mcpServers["demo-source"], { command: "node", args: ["server.js"], env: { REGION: "eu", API_TOKEN: SECRET, SHORT: "abc", PLAIN: "value-1" } });
-    assert.deepEqual(built.mcpServers.alpha, { command: "node", args: ["a.js"], env: { ALPHA_KEY: WS_SECRET } });
+    const launcher = profile.opsLauncherScript();
+    assert.equal(existsSync(launcher), true);
+    assert.deepEqual(built.mcpServers["demo-source"], { command: process.execPath, args: [launcher, "--source-env-file", envFile, "--", "node", "server.js"], env: { REGION: "eu" } });
+    assert.deepEqual(built.mcpServers.alpha, { command: process.execPath, args: [launcher, "--workspace-mcp", join(box.contextDir, ".mcp.json"), "--server", "alpha"] });
     assert.deepEqual(built.secrets.sort(), [SECRET, "abc", "value-1", WS_SECRET].sort());
     assert.deepEqual(built.unavailable, []);
   });
@@ -154,6 +156,55 @@ describe("MCP config", () => {
     } finally {
       writeFileSync(join(box.contextDir, ".mcp.json"), original);
     }
+  });
+});
+
+describe("secret-free run config", () => {
+  it("writes no env file value and no workspace env value to the run config file", () => {
+    const longFile = join(box.tmp, "long.env");
+    const fileSecrets = ["file-secret-one-0123456789", "file-plain-value-abcdef"];
+    writeFileSync(longFile, `ONE_TOKEN=${fileSecrets[0]}
+PLAIN_SETTING='${fileSecrets[1]}'
+`);
+    const ids = [
+      source("Demo MCP", mcpConfig("demo-source", { envFile: longFile, env: { REGION: "eu-north" } })),
+      source("Pilot", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha", "beta.srv"] }),
+      source("Plain", mcpConfig("plain-source")),
+    ];
+    const agent = store.createAgent("Secret free", config({ sources: ids }));
+    const run = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "waiting" });
+    const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: run.id }, "task-secret-free");
+    try {
+      const text = readFileSync(built.mcpConfigPath ?? "", "utf8");
+      for (const value of [...fileSecrets, WS_SECRET, "Bearer header-secret-xyz", "header-secret-xyz"]) assert.ok(built.secrets.includes(value) || value === "header-secret-xyz", value);
+      for (const value of [...built.secrets, "header-secret-xyz"]) {
+        assert.equal(text.includes(value), false, `config file leaks ${value}`);
+        assert.equal(text.includes(JSON.stringify(value).slice(1, -1)), false, `config file leaks ${value}`);
+      }
+      const written = JSON.parse(text) as { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> };
+      assert.deepEqual(Object.keys(written.mcpServers).sort(), ["alpha", "beta_srv", "demo-source", "plain-source"]);
+      for (const entry of Object.values(written.mcpServers)) {
+        assert.equal(entry.command, process.execPath);
+        assert.equal(entry.args[0], profile.opsLauncherScript());
+      }
+      assert.deepEqual(written.mcpServers["plain-source"]?.args.slice(1), ["--", "node", "server.js"]);
+      assert.deepEqual(written.mcpServers["demo-source"]?.env, { REGION: "eu-north" });
+    } finally {
+      built.cleanup();
+    }
+  });
+
+  it("marks an MCP source unavailable when its own settings still hold a credential", () => {
+    const legacy = source("Legacy", mcpConfig("legacy-source"));
+    db.prepare(`UPDATE ops_sources SET config = ? WHERE id = ?`).run(
+      JSON.stringify({ kind: "mcp", serverName: "legacy-source", command: "node", args: ["--conn", "Server=x;Password=legacy-pass-0123"], env: { API_TOKEN: "legacy-token-0123456789" }, envFile: null }),
+      legacy,
+    );
+    const built = profile.buildMcpConfig(profile.planSources(config({ sources: [legacy] })));
+    assert.deepEqual(built.mcpServers, {});
+    assert.match(built.unavailable[0]?.reason ?? "", /keeps a credential in its settings/);
+    assert.ok(built.secrets.includes("legacy-pass-0123"));
+    assert.ok(built.secrets.includes("legacy-token-0123456789"));
   });
 });
 
