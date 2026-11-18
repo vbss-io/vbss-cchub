@@ -54,6 +54,7 @@ const allOn: DelegationFeatures = {
   reports: true,
   share: true,
   widget: true,
+  operations: true,
 };
 
 before(async () => {
@@ -86,7 +87,7 @@ describe("server plugin registry", () => {
     assert.deepEqual(toolsOf("workspaces"), ["hub_open_workspace", "hub_create_workspace", "hub_delete_workspace"]);
     assert.deepEqual(toolsOf("today"), ["hub_brain_today"]);
     const counts = Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.tools.length]));
-    assert.deepEqual(counts, { core: 6, today: 1, tasks: 0, delegated: 8, usage: 0, limits: 0, workspaces: 3, reports: 2, share: 5, trail: 0 });
+    assert.deepEqual(counts, { core: 6, today: 1, tasks: 0, delegated: 8, usage: 0, limits: 0, workspaces: 3, reports: 2, share: 5, trail: 0, operations: 0 });
   });
 
   it("mirrors the UI plugin ids, names and feature keys", () => {
@@ -103,6 +104,7 @@ describe("server plugin registry", () => {
         ["reports", "Reports", "reports"],
         ["share", "Share", "share"],
         ["trail", "Session trail", "trail"],
+        ["operations", "Operations", "operations"],
       ],
     );
   });
@@ -120,6 +122,7 @@ describe("server plugin registry", () => {
         "/delegation/usage",
         "/delegation/limits",
         "/delegation/backups",
+        "/delegation/operations",
         "/delegation/memory",
         "/delegation/today",
       ],

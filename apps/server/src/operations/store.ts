@@ -1,0 +1,453 @@
+import { randomUUID } from "node:crypto";
+import { db } from "../db.js";
+import { NotFoundError } from "../delegation-launch.js";
+import type { SourceInput } from "./validation.js";
+import {
+  DEFAULT_GLOBAL_LIMITS,
+  type AgentConfig,
+  type AgentRecord,
+  type AgentRevisionRecord,
+  type AgentState,
+  type Audience,
+  type GlobalLimits,
+  type OperationsOverview,
+  type OpsReportPayload,
+  type ProjectRecord,
+  type ReportRecord,
+  type SourceCheck,
+  type SourceConfig,
+  type SourceKind,
+  type SourceMode,
+  type SourceRecord,
+  type SourceState,
+} from "./types.js";
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ops_projects (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ops_sources (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    projects      TEXT NOT NULL,
+    config        TEXT NOT NULL,
+    mode          TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    last_check_at INTEGER,
+    last_check    TEXT,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    archived_at   INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS ops_agents (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,
+    state            TEXT NOT NULL,
+    current_revision INTEGER NOT NULL,
+    routine_id       TEXT,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ops_agent_revisions (
+    agent_id   TEXT NOT NULL,
+    revision   INTEGER NOT NULL,
+    config     TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (agent_id, revision)
+  );
+  CREATE TABLE IF NOT EXISTS ops_agent_runs (
+    id             TEXT PRIMARY KEY,
+    agent_id       TEXT NOT NULL,
+    revision       INTEGER NOT NULL,
+    task_id        TEXT,
+    routine_run_id TEXT,
+    trigger        TEXT NOT NULL,
+    status         TEXT NOT NULL,
+    stop_reason    TEXT,
+    started_at     INTEGER NOT NULL,
+    finished_at    INTEGER,
+    report_id      TEXT,
+    error          TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_ops_agent_runs_agent ON ops_agent_runs(agent_id, started_at);
+  CREATE TABLE IF NOT EXISTS ops_reports (
+    id          TEXT PRIMARY KEY,
+    agent_id    TEXT NOT NULL,
+    run_id      TEXT,
+    title       TEXT NOT NULL,
+    period_from TEXT,
+    period_to   TEXT,
+    body        TEXT NOT NULL,
+    structured  TEXT,
+    audience    TEXT,
+    created_at  INTEGER NOT NULL,
+    read_at     INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_ops_reports_agent ON ops_reports(agent_id, created_at);
+  CREATE TABLE IF NOT EXISTS ops_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+`);
+
+const REPORT_LIMIT_DEFAULT = 50;
+const REPORT_LIMIT_MAX = 200;
+const RECENT_REPORTS = 5;
+
+interface ProjectRow {
+  id: string;
+  name: string;
+  created_at: number;
+  updated_at: number;
+}
+
+interface SourceRow {
+  id: string;
+  name: string;
+  kind: SourceKind;
+  projects: string;
+  config: string;
+  mode: SourceMode;
+  state: SourceState;
+  last_check_at: number | null;
+  last_check: string | null;
+  created_at: number;
+  updated_at: number;
+  archived_at: number | null;
+}
+
+interface AgentRow {
+  id: string;
+  name: string;
+  state: AgentState;
+  current_revision: number;
+  routine_id: string | null;
+  created_at: number;
+  updated_at: number;
+  config: string;
+}
+
+interface RevisionRow {
+  agent_id: string;
+  revision: number;
+  config: string;
+  created_at: number;
+}
+
+interface ReportRow {
+  id: string;
+  agent_id: string;
+  run_id: string | null;
+  title: string;
+  period_from: string | null;
+  period_to: string | null;
+  body: string;
+  structured: string | null;
+  audience: string | null;
+  created_at: number;
+  read_at: number | null;
+}
+
+const toProject = (row: ProjectRow): ProjectRecord => ({ id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at });
+
+const toSource = (row: SourceRow): SourceRecord => ({
+  id: row.id,
+  name: row.name,
+  kind: row.kind,
+  projects: JSON.parse(row.projects) as string[],
+  config: JSON.parse(row.config) as SourceConfig,
+  mode: row.mode,
+  state: row.state,
+  lastCheckAt: row.last_check_at,
+  lastCheck: row.last_check ? (JSON.parse(row.last_check) as SourceCheck) : null,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+  archivedAt: row.archived_at,
+});
+
+const toAgent = (row: AgentRow): AgentRecord => ({
+  id: row.id,
+  name: row.name,
+  state: row.state,
+  currentRevision: row.current_revision,
+  routineId: row.routine_id,
+  config: JSON.parse(row.config) as AgentConfig,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+const toRevision = (row: RevisionRow): AgentRevisionRecord => ({
+  agentId: row.agent_id,
+  revision: row.revision,
+  config: JSON.parse(row.config) as AgentConfig,
+  createdAt: row.created_at,
+});
+
+const toReport = (row: ReportRow): ReportRecord => ({
+  id: row.id,
+  agentId: row.agent_id,
+  runId: row.run_id,
+  title: row.title,
+  periodFrom: row.period_from,
+  periodTo: row.period_to,
+  body: row.body,
+  structured: row.structured ? (JSON.parse(row.structured) as OpsReportPayload) : null,
+  audience: row.audience,
+  createdAt: row.created_at,
+  readAt: row.read_at,
+});
+
+const projectColumns = `id, name, created_at, updated_at`;
+
+export function listProjects(): ProjectRecord[] {
+  return (db.prepare(`SELECT ${projectColumns} FROM ops_projects ORDER BY name COLLATE NOCASE, id`).all() as ProjectRow[]).map(toProject);
+}
+
+export function getProject(id: string): ProjectRecord | null {
+  const row = db.prepare(`SELECT ${projectColumns} FROM ops_projects WHERE id = ?`).get(id) as ProjectRow | undefined;
+  return row ? toProject(row) : null;
+}
+
+export function upsertProject(id: string, name: string): ProjectRecord {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO ops_projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
+  ).run(id, name, now, now);
+  return getProject(id) as ProjectRecord;
+}
+
+export const createProject = (name: string): ProjectRecord => upsertProject(randomUUID(), name);
+
+export function renameProject(id: string, name: string): ProjectRecord {
+  if (!getProject(id)) throw new NotFoundError("project not found");
+  return upsertProject(id, name);
+}
+
+export function deleteProject(id: string): void {
+  if (db.prepare(`DELETE FROM ops_projects WHERE id = ?`).run(id).changes === 0) throw new NotFoundError("project not found");
+}
+
+const sourceColumns = `id, name, kind, projects, config, mode, state, last_check_at, last_check, created_at, updated_at, archived_at`;
+
+export function listSources(options: { includeArchived?: boolean } = {}): SourceRecord[] {
+  const where = options.includeArchived ? "" : "WHERE archived_at IS NULL";
+  return (db.prepare(`SELECT ${sourceColumns} FROM ops_sources ${where} ORDER BY name COLLATE NOCASE, id`).all() as SourceRow[]).map(toSource);
+}
+
+export function getSource(id: string): SourceRecord | null {
+  const row = db.prepare(`SELECT ${sourceColumns} FROM ops_sources WHERE id = ?`).get(id) as SourceRow | undefined;
+  return row ? toSource(row) : null;
+}
+
+export function createSource(input: SourceInput, id: string = randomUUID()): SourceRecord {
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO ops_sources (id, name, kind, projects, config, mode, state, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'not-configured', ?, ?)`,
+  ).run(id, input.name, input.kind, JSON.stringify(input.projects), JSON.stringify(input.config), input.mode, now, now);
+  return getSource(id) as SourceRecord;
+}
+
+export function updateSource(id: string, input: SourceInput, revive = false): SourceRecord {
+  const current = getSource(id);
+  if (!current) throw new NotFoundError("source not found");
+  const configChanged = JSON.stringify(current.config) !== JSON.stringify(input.config);
+  const now = Date.now();
+  db.prepare(
+    `UPDATE ops_sources SET name = ?, kind = ?, projects = ?, config = ?, mode = ?, updated_at = ?,
+       archived_at = CASE WHEN ? THEN NULL ELSE archived_at END,
+       state = CASE WHEN ? THEN 'not-configured' ELSE state END,
+       last_check = CASE WHEN ? THEN NULL ELSE last_check END,
+       last_check_at = CASE WHEN ? THEN NULL ELSE last_check_at END
+     WHERE id = ?`,
+  ).run(input.name, input.kind, JSON.stringify(input.projects), JSON.stringify(input.config), input.mode, now, +revive, +configChanged, +configChanged, +configChanged, id);
+  return getSource(id) as SourceRecord;
+}
+
+export function archiveSource(id: string): SourceRecord {
+  if (!getSource(id)) throw new NotFoundError("source not found");
+  const now = Date.now();
+  db.prepare(`UPDATE ops_sources SET archived_at = ?, updated_at = ? WHERE id = ?`).run(now, now, id);
+  return getSource(id) as SourceRecord;
+}
+
+export function recordSourceCheck(id: string, state: SourceState, check: SourceCheck): SourceRecord {
+  if (!getSource(id)) throw new NotFoundError("source not found");
+  db.prepare(`UPDATE ops_sources SET state = ?, last_check = ?, last_check_at = ?, updated_at = ? WHERE id = ?`).run(state, JSON.stringify(check), check.checkedAt, Date.now(), id);
+  return getSource(id) as SourceRecord;
+}
+
+const agentSelect = `SELECT a.id, a.name, a.state, a.current_revision, a.routine_id, a.created_at, a.updated_at, r.config
+  FROM ops_agents a JOIN ops_agent_revisions r ON r.agent_id = a.id AND r.revision = a.current_revision`;
+
+export function listAgents(options: { includeArchived?: boolean } = {}): AgentRecord[] {
+  const where = options.includeArchived ? "" : "WHERE a.state != 'archived'";
+  return (db.prepare(`${agentSelect} ${where} ORDER BY a.name COLLATE NOCASE, a.id`).all() as AgentRow[]).map(toAgent);
+}
+
+export function getAgent(id: string): AgentRecord | null {
+  const row = db.prepare(`${agentSelect} WHERE a.id = ?`).get(id) as AgentRow | undefined;
+  return row ? toAgent(row) : null;
+}
+
+export function listRevisions(agentId: string): AgentRevisionRecord[] {
+  const rows = db.prepare(`SELECT agent_id, revision, config, created_at FROM ops_agent_revisions WHERE agent_id = ? ORDER BY revision DESC`).all(agentId) as RevisionRow[];
+  return rows.map(toRevision);
+}
+
+export function getRevision(agentId: string, revision: number): AgentRevisionRecord | null {
+  const row = db.prepare(`SELECT agent_id, revision, config, created_at FROM ops_agent_revisions WHERE agent_id = ? AND revision = ?`).get(agentId, revision) as RevisionRow | undefined;
+  return row ? toRevision(row) : null;
+}
+
+export function createAgent(name: string, config: AgentConfig, id: string = randomUUID(), state: AgentState = "draft"): AgentRecord {
+  const now = Date.now();
+  const insert = db.transaction(() => {
+    db.prepare(`INSERT INTO ops_agents (id, name, state, current_revision, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)`).run(id, name, state, now, now);
+    db.prepare(`INSERT INTO ops_agent_revisions (agent_id, revision, config, created_at) VALUES (?, 1, ?, ?)`).run(id, JSON.stringify(config), now);
+  });
+  insert();
+  return getAgent(id) as AgentRecord;
+}
+
+export interface AgentUpdate {
+  name?: string;
+  config?: AgentConfig;
+  state?: AgentState;
+}
+
+export function updateAgent(id: string, patch: AgentUpdate): { agent: AgentRecord; revisionCreated: boolean } {
+  const apply = db.transaction((): boolean => {
+    const current = getAgent(id);
+    if (!current) throw new NotFoundError("agent not found");
+    const now = Date.now();
+    const changed = patch.config !== undefined && JSON.stringify(patch.config) !== JSON.stringify(current.config);
+    const revision = changed ? current.currentRevision + 1 : current.currentRevision;
+    if (changed) {
+      db.prepare(`INSERT INTO ops_agent_revisions (agent_id, revision, config, created_at) VALUES (?, ?, ?, ?)`).run(id, revision, JSON.stringify(patch.config), now);
+    }
+    db.prepare(`UPDATE ops_agents SET name = ?, state = ?, current_revision = ?, updated_at = ? WHERE id = ?`).run(patch.name ?? current.name, patch.state ?? current.state, revision, now, id);
+    return changed;
+  });
+  const revisionCreated = apply();
+  return { agent: getAgent(id) as AgentRecord, revisionCreated };
+}
+
+export function setAgentState(id: string, state: AgentState): AgentRecord {
+  return updateAgent(id, { state }).agent;
+}
+
+export function setAgentRoutine(id: string, routineId: string | null): AgentRecord {
+  if (!getAgent(id)) throw new NotFoundError("agent not found");
+  db.prepare(`UPDATE ops_agents SET routine_id = ?, updated_at = ? WHERE id = ?`).run(routineId, Date.now(), id);
+  return getAgent(id) as AgentRecord;
+}
+
+export interface NewReport {
+  agentId: string;
+  runId?: string | null;
+  title: string;
+  periodFrom?: string | null;
+  periodTo?: string | null;
+  body: string;
+  structured?: OpsReportPayload | null;
+  audience?: string | null;
+}
+
+const reportColumns = `id, agent_id, run_id, title, period_from, period_to, body, structured, audience, created_at, read_at`;
+
+export function createReport(input: NewReport): ReportRecord {
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO ops_reports (id, agent_id, run_id, title, period_from, period_to, body, structured, audience, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.agentId,
+    input.runId ?? null,
+    input.title,
+    input.periodFrom ?? null,
+    input.periodTo ?? null,
+    input.body,
+    input.structured ? JSON.stringify(input.structured) : null,
+    input.audience ?? null,
+    Date.now(),
+  );
+  return getReport(id) as ReportRecord;
+}
+
+export function getReport(id: string): ReportRecord | null {
+  const row = db.prepare(`SELECT ${reportColumns} FROM ops_reports WHERE id = ?`).get(id) as ReportRow | undefined;
+  return row ? toReport(row) : null;
+}
+
+export function listReports(options: { agentId?: string | null; limit?: number } = {}): ReportRecord[] {
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? REPORT_LIMIT_DEFAULT) || REPORT_LIMIT_DEFAULT, 1), REPORT_LIMIT_MAX);
+  const rows = options.agentId
+    ? db.prepare(`SELECT ${reportColumns} FROM ops_reports WHERE agent_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(options.agentId, limit)
+    : db.prepare(`SELECT ${reportColumns} FROM ops_reports ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(limit);
+  return (rows as ReportRow[]).map(toReport);
+}
+
+export function markReportRead(id: string): ReportRecord {
+  if (!getReport(id)) throw new NotFoundError("report not found");
+  db.prepare(`UPDATE ops_reports SET read_at = COALESCE(read_at, ?) WHERE id = ?`).run(Date.now(), id);
+  return getReport(id) as ReportRecord;
+}
+
+function getOpsSetting(key: string): string | null {
+  const row = db.prepare(`SELECT value FROM ops_settings WHERE key = ?`).get(key) as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+function setOpsSetting(key: string, value: string): void {
+  db.prepare(`INSERT INTO ops_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, value);
+}
+
+export const isPaused = (): boolean => getOpsSetting("paused") === "1";
+
+export const setPaused = (paused: boolean): void => setOpsSetting("paused", paused ? "1" : "0");
+
+export function getGlobalLimits(): GlobalLimits {
+  const raw = getOpsSetting("limits");
+  return raw ? { ...DEFAULT_GLOBAL_LIMITS, ...(JSON.parse(raw) as Partial<GlobalLimits>) } : { ...DEFAULT_GLOBAL_LIMITS };
+}
+
+export const setGlobalLimits = (limits: GlobalLimits): void => setOpsSetting("limits", JSON.stringify(limits));
+
+export function getAudiences(): Audience[] {
+  const raw = getOpsSetting("audiences");
+  return raw ? (JSON.parse(raw) as Audience[]) : [];
+}
+
+export const setAudiences = (audiences: Audience[]): void => setOpsSetting("audiences", JSON.stringify(audiences));
+
+export function getOverview(): OperationsOverview {
+  const agents = listAgents();
+  const sources = listSources();
+  const unread = db.prepare(`SELECT COUNT(*) AS total FROM ops_reports WHERE read_at IS NULL`).get() as { total: number };
+  return {
+    paused: isPaused(),
+    limits: getGlobalLimits(),
+    counts: {
+      agents: agents.length,
+      activeAgents: agents.filter((agent) => agent.state === "active").length,
+      sources: sources.length,
+      readySources: sources.filter((source) => source.state === "ready").length,
+      unreadReports: unread.total,
+    },
+    nextRuns: [],
+    recentReports: listReports({ limit: RECENT_REPORTS }).map((report) => ({
+      id: report.id,
+      title: report.title,
+      agentId: report.agentId,
+      createdAt: report.createdAt,
+      read: report.readAt !== null,
+    })),
+  };
+}

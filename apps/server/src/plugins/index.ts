@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { corePlugin } from "./core.js";
 import { delegatedPlugin } from "./delegated.js";
 import { limitsPlugin } from "./limits.js";
+import { operationsPlugin } from "./operations.js";
 import { orderedRoutes } from "./registry.js";
 import { reportsPlugin } from "./reports.js";
 import { sharePlugin } from "./share.js";
@@ -23,6 +24,7 @@ export const SERVER_PLUGINS: readonly ServerPlugin[] = [
   reportsPlugin,
   sharePlugin,
   trailPlugin,
+  operationsPlugin,
 ];
 
 export function mountPlugins(app: Pick<Express, "use">): void {

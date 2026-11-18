@@ -1,0 +1,19 @@
+{
+  "contractVersion": 1,
+  "revision": "r-42",
+  "period": { "from": "2026-02-01", "to": "2026-02-28" },
+  "generatedAt": "2026-03-02T10:00:00Z",
+  "series": [
+    {
+      "metric": "orders",
+      "unit": "count",
+      "dimensions": { "channel": "web" },
+      "points": [
+        { "from": "2026-02-01", "to": "2026-02-14", "value": 120, "completeness": "complete" },
+        { "from": "2026-02-15", "to": "2026-02-28", "value": null, "completeness": "unknown" }
+      ]
+    }
+  ],
+  "rawRef": null,
+  "notes": ["demo data"]
+}

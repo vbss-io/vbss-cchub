@@ -1,0 +1,286 @@
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
+import { getSettings } from "../delegation-store.js";
+import { NotFoundError } from "../delegation-launch.js";
+import { asString, sendError } from "../route-helpers.js";
+import { broadcast } from "../sse.js";
+import { exportPack, importPack } from "./pack.js";
+import {
+  archiveSource,
+  createAgent,
+  createProject,
+  createSource,
+  deleteProject,
+  getAgent,
+  getGlobalLimits,
+  getOverview,
+  getReport,
+  getSource,
+  isPaused,
+  listAgents,
+  listProjects,
+  listReports,
+  listRevisions,
+  listSources,
+  markReportRead,
+  renameProject,
+  setGlobalLimits,
+  setPaused,
+  updateAgent,
+  updateSource,
+} from "./store.js";
+import type { AgentConfig } from "./types.js";
+import { bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSourceInput } from "./validation.js";
+
+const notifyChanged = (): void => broadcast("operations", { changedAt: Date.now() });
+
+const handle =
+  (action: (req: Request, res: Response) => void): RequestHandler =>
+  (req, res) => {
+    try {
+      action(req, res);
+    } catch (err) {
+      sendError(res, err);
+    }
+  };
+
+const idOf = (req: Request): string => String(req.params.id);
+
+const bodyOf = (req: Request): Record<string, unknown> => object(req.body ?? {}, "body");
+
+function assertSourcesExist(config: AgentConfig): void {
+  for (const id of config.sources) {
+    const source = getSource(id);
+    if (!source || source.archivedAt !== null) bad(`config.sources references unknown source "${id}"`);
+  }
+}
+
+function projectsRouter(): Router {
+  const router = Router();
+
+  router.get("/projects", handle((_req, res) => void res.json(listProjects())));
+
+  router.post(
+    "/projects",
+    handle((req, res) => {
+      const project = createProject(parseName(bodyOf(req).name, "name"));
+      notifyChanged();
+      res.status(201).json(project);
+    }),
+  );
+
+  router.put(
+    "/projects/:id",
+    handle((req, res) => {
+      const project = renameProject(idOf(req), parseName(bodyOf(req).name, "name"));
+      notifyChanged();
+      res.json(project);
+    }),
+  );
+
+  router.delete(
+    "/projects/:id",
+    handle((req, res) => {
+      deleteProject(idOf(req));
+      notifyChanged();
+      res.json({ ok: true });
+    }),
+  );
+
+  return router;
+}
+
+function sourcesRouter(): Router {
+  const router = Router();
+
+  router.get("/sources", handle((req, res) => void res.json(listSources({ includeArchived: req.query.archived === "1" }))));
+
+  router.post(
+    "/sources",
+    handle((req, res) => {
+      const source = createSource(parseSourceInput(req.body));
+      notifyChanged();
+      res.status(201).json(source);
+    }),
+  );
+
+  router.get(
+    "/sources/:id",
+    handle((req, res) => {
+      const source = getSource(idOf(req));
+      if (!source) throw new NotFoundError("source not found");
+      res.json(source);
+    }),
+  );
+
+  router.put(
+    "/sources/:id",
+    handle((req, res) => {
+      const current = getSource(idOf(req));
+      if (!current) throw new NotFoundError("source not found");
+      const input = parseSourceInput({ name: current.name, projects: current.projects, config: current.config, mode: current.mode, ...bodyOf(req) });
+      const source = updateSource(current.id, input);
+      notifyChanged();
+      res.json(source);
+    }),
+  );
+
+  router.delete(
+    "/sources/:id",
+    handle((req, res) => {
+      const source = archiveSource(idOf(req));
+      notifyChanged();
+      res.json(source);
+    }),
+  );
+
+  return router;
+}
+
+function agentView(id: string): Record<string, unknown> {
+  const agent = getAgent(id);
+  if (!agent) throw new NotFoundError("agent not found");
+  return { ...agent, revisions: listRevisions(id) };
+}
+
+function agentsRouter(): Router {
+  const router = Router();
+
+  router.get("/agents", handle((req, res) => void res.json(listAgents({ includeArchived: req.query.archived === "1" }))));
+
+  router.post(
+    "/agents",
+    handle((req, res) => {
+      const body = bodyOf(req);
+      const name = parseName(body.name, "name");
+      const config = parseAgentConfig(body.config);
+      assertSourcesExist(config);
+      const agent = createAgent(name, config);
+      notifyChanged();
+      res.status(201).json({ ...agent, revisions: listRevisions(agent.id) });
+    }),
+  );
+
+  router.get("/agents/:id", handle((req, res) => void res.json(agentView(idOf(req)))));
+
+  router.put(
+    "/agents/:id",
+    handle((req, res) => {
+      const body = bodyOf(req);
+      const id = idOf(req);
+      if (!getAgent(id)) throw new NotFoundError("agent not found");
+      const config = body.config === undefined ? undefined : parseAgentConfig(body.config);
+      if (config) assertSourcesExist(config);
+      updateAgent(id, { name: body.name === undefined ? undefined : parseName(body.name, "name"), config });
+      notifyChanged();
+      res.json(agentView(id));
+    }),
+  );
+
+  router.post(
+    "/agents/:id/state",
+    handle((req, res) => {
+      const id = idOf(req);
+      if (!getAgent(id)) throw new NotFoundError("agent not found");
+      updateAgent(id, { state: parseAgentState(bodyOf(req).state) });
+      notifyChanged();
+      res.json(agentView(id));
+    }),
+  );
+
+  return router;
+}
+
+function reportsRouter(): Router {
+  const router = Router();
+
+  router.get(
+    "/reports",
+    handle((req, res) => {
+      const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+      res.json(listReports({ agentId: asString(req.query.agentId), limit: Number.isFinite(limit) ? limit : undefined }));
+    }),
+  );
+
+  router.get(
+    "/reports/:id",
+    handle((req, res) => {
+      const report = getReport(idOf(req));
+      if (!report) throw new NotFoundError("report not found");
+      res.json(report);
+    }),
+  );
+
+  router.post(
+    "/reports/:id/read",
+    handle((req, res) => {
+      const report = markReportRead(idOf(req));
+      notifyChanged();
+      res.json(report);
+    }),
+  );
+
+  return router;
+}
+
+function settingsRouter(): Router {
+  const router = Router();
+  const view = (): { paused: boolean; limits: ReturnType<typeof getGlobalLimits> } => ({ paused: isPaused(), limits: getGlobalLimits() });
+
+  router.get("/overview", handle((_req, res) => void res.json(getOverview())));
+
+  router.get("/settings", handle((_req, res) => void res.json(view())));
+
+  router.put(
+    "/settings",
+    handle((req, res) => {
+      const body = bodyOf(req);
+      if (body.paused !== undefined && typeof body.paused !== "boolean") bad("paused must be a boolean");
+      const limits = body.limits === undefined ? null : parseGlobalLimits(body.limits, getGlobalLimits());
+      if (typeof body.paused === "boolean") setPaused(body.paused);
+      if (limits) setGlobalLimits(limits);
+      notifyChanged();
+      res.json(view());
+    }),
+  );
+
+  return router;
+}
+
+function packRouter(): Router {
+  const router = Router();
+
+  router.get("/pack/export", handle((_req, res) => void res.json(exportPack())));
+
+  router.post(
+    "/pack/import",
+    handle((req, res) => {
+      const body = bodyOf(req);
+      if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") bad("dryRun must be a boolean");
+      const result = importPack(body.pack, { dryRun: body.dryRun !== false });
+      if (!result.dryRun) notifyChanged();
+      res.json(result);
+    }),
+  );
+
+  return router;
+}
+
+function featureGate(_req: Request, res: Response, next: NextFunction): void {
+  if (!getSettings().features.operations) {
+    res.status(404).json({ error: "operations plugin is off" });
+    return;
+  }
+  next();
+}
+
+export function operationsRouter(): Router {
+  const router = Router();
+  router.use(featureGate);
+  router.use(projectsRouter());
+  router.use(sourcesRouter());
+  router.use(agentsRouter());
+  router.use(reportsRouter());
+  router.use(settingsRouter());
+  router.use(packRouter());
+  return router;
+}

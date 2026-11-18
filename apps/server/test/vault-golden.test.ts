@@ -83,7 +83,7 @@ function settingsFor(root: string): DelegationSettings {
     autonomy: "full",
     ownerName: "alex",
     runTimeoutMinutes: 60,
-    features: { daily: true, trail: false, usage: false, limits: false, tasks: true, flow: false, delegated: false, workspaces: false, reports: false, share: false, widget: false },
+    features: { daily: true, trail: false, usage: false, limits: false, tasks: true, flow: false, delegated: false, workspaces: false, reports: false, share: false, widget: false, operations: false },
     tasks: {
       root: "projects",
       section: "Open loops",

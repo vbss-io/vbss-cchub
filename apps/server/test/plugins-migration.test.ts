@@ -43,6 +43,13 @@ describe("plugin flags migration", () => {
     assert.equal(store.getSetting("plugins.migrated"), "1");
   });
 
+  it("keeps the opt-in operations flag off when the hub already had data", () => {
+    insertSession(db, "s-1");
+    store.migratePluginFlags();
+    assert.equal(store.getSettings().features.operations, false);
+    assert.equal(store.getSetting("features.operations"), null);
+  });
+
   it("turns the six plugin flags on when hub_settings already had rows", () => {
     store.setSetting("ownerName", "someone");
     assert.equal(store.migratePluginFlags(), true);

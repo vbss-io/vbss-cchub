@@ -41,7 +41,7 @@ after(async () => {
 describe("GET /delegation/plugins", () => {
   it("lists every server plugin with its name, state and MCP tools", async () => {
     const list = await plugins();
-    assert.deepEqual(list.map((plugin) => plugin.id), ["core", "today", "tasks", "delegated", "usage", "limits", "workspaces", "reports", "share", "trail"]);
+    assert.deepEqual(list.map((plugin) => plugin.id), ["core", "today", "tasks", "delegated", "usage", "limits", "workspaces", "reports", "share", "trail", "operations"]);
     for (const plugin of list) assert.deepEqual(Object.keys(plugin), ["id", "name", "enabled", "tools"]);
     assert.equal(list.flatMap((plugin) => plugin.tools).length, 25);
     assert.deepEqual(list.find((plugin) => plugin.id === "share")?.tools, ["hub_shares", "hub_share_create", "hub_share_update", "hub_share_activity", "hub_tunnel"]);

@@ -95,9 +95,12 @@ export interface DelegationFeatures {
   reports: boolean;
   share: boolean;
   widget: boolean;
+  operations: boolean;
 }
 
-export const PLUGIN_FEATURE_KEYS = ["flow", "delegated", "workspaces", "reports", "share", "widget"] as const;
+export const PLUGIN_FEATURE_KEYS = ["flow", "delegated", "workspaces", "reports", "share", "widget", "operations"] as const;
+
+export const MIGRATED_PLUGIN_FEATURE_KEYS = PLUGIN_FEATURE_KEYS.filter((key) => key !== "operations");
 
 export const UI_KEY_RE = /^[a-z][a-z0-9-]{0,31}$/;
 export const UI_WIDTH_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
