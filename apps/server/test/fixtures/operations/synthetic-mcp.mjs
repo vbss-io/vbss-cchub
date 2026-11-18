@@ -3,6 +3,7 @@ import { createInterface } from "node:readline";
 
 const HEALTH_MODE = process.env.SYNTH_HEALTH ?? "ok";
 const SLOW_MS = Number(process.env.SYNTH_SLOW_MS ?? 0) || 0;
+const HEALTH_SLOW_MS = Number(process.env.SYNTH_HEALTH_SLOW_MS ?? 0) || 0;
 const CRASH = process.env.SYNTH_CRASH ?? "";
 const LEAK_VAR = process.env.SYNTH_LEAK ?? "";
 const FLOOD = process.env.SYNTH_FLOOD ?? "";
@@ -182,7 +183,8 @@ lines.on("line", (line) => {
   if (request.id === undefined || request.id === null) return;
   if (FLOOD === "notify" && request.method !== "initialize") return;
   if (CRASH === "1" && request.method === "initialize") return crash();
-  const delay = request.method === "initialize" ? 0 : SLOW_MS;
+  const healthCall = request.method === "tools/call" && request.params?.name === "source_health";
+  const delay = request.method === "initialize" ? 0 : healthCall && HEALTH_SLOW_MS > 0 ? HEALTH_SLOW_MS : SLOW_MS;
   if (delay > 0) setTimeout(() => respond(request), delay);
   else respond(request);
 });

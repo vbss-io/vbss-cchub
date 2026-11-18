@@ -208,6 +208,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     assert.ok(Date.now() - started < 60_000);
   });
 
+  it("gives the source_health call its own, longer timeout", async () => {
+    assert.equal(check.CHECK_REQUEST_TIMEOUT_MS, 20_000);
+    assert.equal(check.CHECK_HEALTH_TIMEOUT_MS, 90_000);
+    const result = await check.checkSource(make(mcpConfig({ SYNTH_HEALTH_SLOW_MS: "1500" })), { timeoutMs: 600, healthTimeoutMs: 8000 });
+    assert.equal(result.state, "ready");
+    assert.match(result.check.summary, /health ok/);
+    const slow = await check.checkSource(make(mcpConfig({ SYNTH_HEALTH_SLOW_MS: "120000" })), { timeoutMs: 8000, healthTimeoutMs: 400 });
+    assert.equal(slow.state, "degraded");
+    assert.match(slow.check.problems.join("|"), /timed out after 400 ms/);
+  });
+
   it("degrades with a readable summary when the server crashes on initialize", async () => {
     const result = await run(mcpConfig({ SYNTH_CRASH: "1" }));
     assert.equal(result.state, "degraded");
