@@ -1,0 +1,263 @@
+import { useEffect, useState } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { errorText } from "../../hub-request";
+import { fetchOpsAgent, fetchOpsRuns, fetchOpsStats, runOpsAgent, setOpsAgentState } from "../../operations-api";
+import {
+  AGENT_STATE_LABEL,
+  AGENT_STATE_TONE,
+  formatCost,
+  formatDuration,
+  formatTokens,
+  RUN_STATUS_LABEL,
+  RUN_STATUS_TONE,
+  sourceName,
+  STATS_WINDOWS,
+  stopReasonLabel,
+  TRIGGER_LABEL,
+} from "../../operations-model";
+import type { OpsAgent, OpsAgentState, OpsRevision, OpsRun, OpsSource, OpsStats } from "../../operations-types";
+import { describeSchedule } from "../../routine-model";
+import { relativeTime } from "../../time";
+import { ErrorLine, Section, StateChip } from "./parts";
+
+interface Props {
+  agent: OpsAgent;
+  sources: OpsSource[];
+  version: number;
+  onBack: () => void;
+  onEdit: () => void;
+  onChanged: () => Promise<void>;
+}
+
+const DEFAULT_WINDOW = 30;
+
+function StatsPanel({ stats, sources }: { stats: OpsStats; sources: OpsSource[] }) {
+  return (
+    <div className="ops__stats">
+      <dl className="details">
+        <dt>Runs</dt>
+        <dd>{stats.runs}</dd>
+        <dt>Average cost</dt>
+        <dd>
+          {formatCost(stats.avgCostUsd)} <span className="muted small">over {stats.pricedRuns} priced runs</span>
+        </dd>
+        <dt>Total cost</dt>
+        <dd>{formatCost(stats.totalCostUsd)}</dd>
+        <dt>Priced runs</dt>
+        <dd>
+          {stats.pricedRuns} priced, {stats.unpricedRuns} unpriced
+        </dd>
+        <dt>Average tokens</dt>
+        <dd>{formatTokens(stats.avgTokensIn, stats.avgTokensOut)}</dd>
+        <dt>Average duration</dt>
+        <dd>{formatDuration(stats.avgDurationMs)}</dd>
+      </dl>
+      <div>
+        <h4 className="ops__subhead">Sources used per run</h4>
+        {stats.sourcesUsed.length === 0 ? (
+          <p className="hint">No source use recorded in this window.</p>
+        ) : (
+          <ul className="ops__plain">
+            {stats.sourcesUsed.map((used) => (
+              <li key={used.sourceId}>
+                {sourceName(sources, used.sourceId)} <span className="muted small">in {used.runs} runs</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AgentDetail({ agent, sources, version, onBack, onEdit, onChanged }: Props) {
+  const [revisions, setRevisions] = useState<OpsRevision[]>([]);
+  const [runs, setRuns] = useState<OpsRun[] | null>(null);
+  const [stats, setStats] = useState<OpsStats | null>(null);
+  const [days, setDays] = useState(DEFAULT_WINDOW);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void fetchOpsAgent(agent.id)
+      .then((detail) => {
+        if (alive) setRevisions(detail.revisions);
+      })
+      .catch(() => undefined);
+    void fetchOpsRuns(agent.id)
+      .then((list) => {
+        if (alive) setRuns(list);
+      })
+      .catch(() => {
+        if (alive) setRuns([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [agent.id, version]);
+
+  useEffect(() => {
+    let alive = true;
+    void fetchOpsStats(agent.id, days)
+      .then((next) => {
+        if (alive) setStats(next);
+      })
+      .catch(() => {
+        if (alive) setStats(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [agent.id, days, version]);
+
+  const act = async (action: () => Promise<unknown>, fallback: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      await onChanged();
+    } catch (err) {
+      setError(errorText(err, fallback));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeState = (state: OpsAgentState) => void act(() => setOpsAgentState(agent.id, state), "Could not change the agent.");
+
+  const config = agent.config;
+  const archived = agent.state === "archived";
+
+  return (
+    <div className="ops__stack">
+      <div className="ops__crumbs">
+        <button type="button" className="act act--ghost" onClick={onBack}>
+          Back to agents
+        </button>
+      </div>
+      <div className="ops__cardhead">
+        <h2 className="ops__title">{agent.name}</h2>
+        <StateChip label={AGENT_STATE_LABEL[agent.state]} tone={AGENT_STATE_TONE[agent.state]} />
+        <span className="muted small">Revision {agent.currentRevision}</span>
+        <span className="spacer" />
+        {(agent.state === "draft" || agent.state === "paused") && (
+          <button type="button" className="act act--focus" disabled={busy} onClick={() => changeState("active")}>
+            Activate
+          </button>
+        )}
+        {agent.state === "active" && (
+          <button type="button" className="act" disabled={busy} onClick={() => changeState("paused")}>
+            Pause
+          </button>
+        )}
+        <button type="button" className="act" disabled={busy || archived} onClick={() => void act(() => runOpsAgent(agent.id), "Could not start the run.")}>
+          Run now
+        </button>
+        <button type="button" className="act" disabled={busy || archived} onClick={onEdit}>
+          Edit
+        </button>
+        <button type="button" className="act act--ghost" disabled={busy || archived} onClick={() => setArchiving(true)}>
+          Archive
+        </button>
+      </div>
+      <ErrorLine text={error} />
+
+      <p className="ops__objective">{config.objective}</p>
+      <p className="ops__meta">
+        {config.schedule === null ? "No schedule" : describeSchedule(config.schedule)} · {config.sources.length} sources · Output {config.outputFormat}
+        {config.audience !== null && <> · For {config.audience}</>}
+      </p>
+      <p className="hint">Schedules run through Routines; they fire only while the Delegated plugin is on.</p>
+
+      <Section
+        title="Stats"
+        actions={
+          <div className="runs-origin" role="group" aria-label="Stats window">
+            {STATS_WINDOWS.map((size) => (
+              <button key={size} type="button" className={`runs-origin__btn ${days === size ? "runs-origin__btn--on" : ""}`} aria-pressed={days === size} onClick={() => setDays(size)}>
+                {size} days
+              </button>
+            ))}
+          </div>
+        }
+      >
+        {stats === null ? <p className="hint">Loading the stats...</p> : <StatsPanel stats={stats} sources={sources} />}
+      </Section>
+
+      <Section title="Runs">
+        {runs === null ? (
+          <p className="hint">Loading the runs...</p>
+        ) : runs.length === 0 ? (
+          <p className="hint">No runs yet. Use Run now to start the first one.</p>
+        ) : (
+          <div className="ops__tablewrap">
+            <table className="ops__table">
+              <thead>
+                <tr>
+                  <th>Started</th>
+                  <th>Trigger</th>
+                  <th>Status</th>
+                  <th>Duration</th>
+                  <th>Stop reason</th>
+                  <th>Tokens</th>
+                  <th>Cost</th>
+                  <th>Sources</th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.map((run) => (
+                  <tr key={run.id}>
+                    <td>{relativeTime(run.startedAt)}</td>
+                    <td>{TRIGGER_LABEL[run.trigger]}</td>
+                    <td>
+                      <StateChip label={RUN_STATUS_LABEL[run.status]} tone={RUN_STATUS_TONE[run.status]} />
+                    </td>
+                    <td>{formatDuration(run.durationMs)}</td>
+                    <td>{stopReasonLabel(run.stopReason)}</td>
+                    <td>{formatTokens(run.tokensIn, run.tokensOut)}</td>
+                    <td>{formatCost(run.costUsd)}</td>
+                    <td>{run.sourcesUsed.length === 0 ? "-" : run.sourcesUsed.map((id) => sourceName(sources, id)).join(", ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title="Revisions">
+        {revisions.length === 0 ? (
+          <p className="hint">No revisions loaded.</p>
+        ) : (
+          <ul className="ops__rows">
+            {revisions.map((revision) => (
+              <li key={revision.revision} className="ops__row">
+                <strong>Revision {revision.revision}</strong>
+                {revision.revision === agent.currentRevision && <span className="tag tag--go">Current</span>}
+                <span className="muted small ops__clip">{revision.config.objective}</span>
+                <span className="spacer" />
+                <time className="muted small">{relativeTime(revision.createdAt)}</time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      {archiving && (
+        <ConfirmDialog
+          title={`Archive "${agent.name}"?`}
+          body="The agent stops running and its schedule is removed. Its reports and run history stay."
+          confirmLabel="Archive"
+          danger
+          onCancel={() => setArchiving(false)}
+          onConfirm={() => {
+            setArchiving(false);
+            changeState("archived");
+          }}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,218 @@
+import { Fragment, useState } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import type { WorkspaceRecord } from "../../delegation";
+import { errorText } from "../../hub-request";
+import { archiveOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
+import type { OperationsState } from "../../operations-hooks";
+import { emptySourceForm, formFromSource, healthValue, projectName, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import type { OpsSource, OpsSourceCheck, OpsSourceInput } from "../../operations-types";
+import { relativeTime } from "../../time";
+import { ErrorLine, StateChip } from "./parts";
+import { SourceForm } from "./SourceForm";
+
+interface Props {
+  state: OperationsState;
+  workspaces: WorkspaceRecord[];
+}
+
+type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; source: OpsSource };
+
+function CheckPanel({ check }: { check: OpsSourceCheck }) {
+  const health = check.health;
+  return (
+    <div className="ops__check" role="region" aria-label="Test result">
+      <p>
+        <StateChip label={check.ok ? "Passed" : "Failed"} tone={check.ok ? "go" : "hold"} /> {check.summary}
+      </p>
+      {check.problems.length > 0 && (
+        <div>
+          <h4 className="ops__subhead">Problems</h4>
+          <ul className="ops__plain">
+            {check.problems.map((problem, index) => (
+              <li key={index}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div>
+        <h4 className="ops__subhead">Tools</h4>
+        {check.tools.length === 0 ? (
+          <p className="hint">No tools reported.</p>
+        ) : (
+          <ul className="ops__chips">
+            {check.tools.map((tool) => (
+              <li key={tool} className="chip">
+                {tool}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {health !== null && (
+        <div>
+          <h4 className="ops__subhead">Health</h4>
+          <dl className="details">
+            <dt>Sign-in</dt>
+            <dd>{health.credential.state}</dd>
+            <dt>Coverage</dt>
+            <dd>
+              {health.coverage.from ?? "-"} to {health.coverage.to ?? "-"}
+            </dd>
+            <dt>Latest data</dt>
+            <dd>{health.latestDataAt ?? "-"}</dd>
+            {Object.entries(health.details).map(([key, value]) => (
+              <Fragment key={key}>
+                <dt>{key}</dt>
+                <dd>{healthValue(value)}</dd>
+              </Fragment>
+            ))}
+          </dl>
+          {health.problems.length > 0 && (
+            <ul className="ops__plain">
+              {health.problems.map((problem, index) => (
+                <li key={index}>{problem}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SourcesTab({ state, workspaces }: Props) {
+  const { sources, projects, reload } = state;
+  const [mode, setMode] = useState<Mode>({ kind: "list" });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, OpsSourceCheck>>({});
+  const [archiving, setArchiving] = useState<OpsSource | null>(null);
+
+  const close = () => {
+    setMode({ kind: "list" });
+    setFormError(null);
+  };
+
+  const submit = async (input: OpsSourceInput) => {
+    setBusy("form");
+    setFormError(null);
+    try {
+      if (mode.kind === "edit") await updateOpsSource(mode.source.id, input);
+      else await createOpsSource(input);
+      await reload();
+      setMode({ kind: "list" });
+    } catch (err) {
+      setFormError(errorText(err, "Could not save the source."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const test = async (source: OpsSource) => {
+    setBusy(`test:${source.id}`);
+    setError(null);
+    try {
+      const result = await testOpsSource(source.id);
+      setChecks((current) => ({ ...current, [source.id]: result.check }));
+      await reload();
+    } catch (err) {
+      setError(errorText(err, "Could not test the source."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const archive = async (source: OpsSource) => {
+    setBusy(`archive:${source.id}`);
+    setError(null);
+    try {
+      await archiveOpsSource(source.id);
+      await reload();
+    } catch (err) {
+      setError(errorText(err, "Could not archive the source."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (mode.kind !== "list") {
+    return (
+      <SourceForm
+        key={mode.kind === "edit" ? mode.source.id : "new"}
+        initial={mode.kind === "edit" ? formFromSource(mode.source) : emptySourceForm()}
+        editing={mode.kind === "edit"}
+        projects={projects}
+        workspaces={workspaces}
+        busy={busy === "form"}
+        error={formError}
+        onSubmit={(input) => void submit(input)}
+        onCancel={close}
+      />
+    );
+  }
+
+  return (
+    <div className="ops__stack">
+      <div className="ops__cardhead">
+        <h2 className="ops__title">Sources</h2>
+        <span className="spacer" />
+        <button type="button" className="act act--focus" onClick={() => setMode({ kind: "new" })}>
+          New source
+        </button>
+      </div>
+      <ErrorLine text={error} />
+      {sources.length === 0 ? (
+        <p className="empty">No sources yet. A source is where an agent reads its data: an MCP server, a folder or a workspace.</p>
+      ) : (
+        <ul className="ops__cards">
+          {sources.map((source) => {
+            const check = checks[source.id];
+            return (
+              <li key={source.id} className="ops__card">
+                <div className="ops__cardhead">
+                  <strong className="ops__name">{source.name}</strong>
+                  <span className="chip">{SOURCE_KIND_LABEL[source.kind]}</span>
+                  <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
+                  <span className="spacer" />
+                  <button type="button" className="act" disabled={busy !== null} onClick={() => void test(source)}>
+                    Test
+                  </button>
+                  <button type="button" className="act" disabled={busy !== null} onClick={() => setMode({ kind: "edit", source })}>
+                    Edit
+                  </button>
+                  <button type="button" className="act act--ghost" disabled={busy !== null} onClick={() => setArchiving(source)}>
+                    Archive
+                  </button>
+                </div>
+                <p className="ops__meta">
+                  {SOURCE_MODE_LABEL[source.mode]}
+                  {source.projects.length > 0 && <> · {source.projects.map((id) => projectName(projects, id)).join(", ")}</>}
+                </p>
+                <p className="ops__meta">
+                  {source.lastCheckAt === null ? "Never checked" : `Checked ${relativeTime(source.lastCheckAt)}`}
+                  {source.lastCheck !== null && <> · {source.lastCheck.summary}</>}
+                </p>
+                {check !== undefined && <CheckPanel check={check} />}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {archiving !== null && (
+        <ConfirmDialog
+          title={`Archive "${archiving.name}"?`}
+          body="Agents stop using this source. It can still appear in exported packs while an agent references it."
+          confirmLabel="Archive"
+          danger
+          onCancel={() => setArchiving(null)}
+          onConfirm={() => {
+            const target = archiving;
+            setArchiving(null);
+            void archive(target);
+          }}
+        />
+      )}
+    </div>
+  );
+}
