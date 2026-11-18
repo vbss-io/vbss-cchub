@@ -1,6 +1,6 @@
 import { BadRequestError } from "../delegation-launch.js";
 import { parseSchedule } from "../routine-schedule.js";
-import { isSecretEnvName } from "../secrets.js";
+import { isSecretEnvName, NOT_SECRET_NAME } from "../secrets.js";
 import {
   AGENT_STATES,
   DEFAULT_AGENT_LIMITS,
@@ -127,6 +127,9 @@ interface TokenFinding extends CredentialFinding {
 const ENV_FIX = "keep it empty and put the value in envFile";
 const LINE_FIX = "put it in envFile";
 const KEY_FIX = "remove it";
+const COMMAND_PLACEHOLDER = "REPLACE_ME";
+const COMMAND_REMOVED = "command removed because it contained a credential; set it before using the source";
+const COMMAND_PLACEHOLDER_FIX = `replace ${COMMAND_PLACEHOLDER} with the real command`;
 
 const tokenRule = (body: string): RegExp => new RegExp(`(?:^|[^A-Za-z0-9])(?:${body})`);
 
@@ -212,7 +215,8 @@ function valueReason(value: string): string | null {
   return null;
 }
 
-const isSecretVariable = (name: string): boolean => isSecretEnvName(name) || /_PAT$/i.test(name) || /PASSPHRASE/i.test(name);
+const isSecretVariable = (name: string): boolean =>
+  isSecretEnvName(name) || ((/_PAT$/i.test(name) || /PASSPHRASE/i.test(name)) && !NOT_SECRET_NAME.test(name));
 
 function scanEnv(env: Record<string, string>, baseline: Record<string, string> | undefined): EnvFinding[] {
   const findings: EnvFinding[] = [];
@@ -281,6 +285,16 @@ function scrubTokens(tokens: string[], findings: TokenFinding[]): string[] {
   return tokens.flatMap((token, index) => (dropped.has(index) ? [] : [trimmed.get(index) ?? token]));
 }
 
+function scrubArgs(args: string[]): string[] {
+  let current = args;
+  for (let pass = 0; pass <= args.length; pass += 1) {
+    const findings = scanArgs(current);
+    if (findings.length === 0) break;
+    current = scrubTokens(current, findings);
+  }
+  return current;
+}
+
 function scrubCommand(command: string, findings: TokenFinding[]): string {
   if (findings.length === 0) return command;
   const tokens = commandTokens(command);
@@ -300,9 +314,12 @@ export function scrubMcpConfig(config: McpSourceConfig): { config: McpSourceConf
   for (const key of Object.keys(config.env).sort()) {
     if (!dropped.has(key)) env[key] = cleared.has(key) ? "" : (config.env[key] as string);
   }
+  const scrubbedCommand = scrubCommand(config.command, commandFindings);
+  const findings: CredentialFinding[] = [...commandFindings, ...argFindings, ...envFindings].map(({ location, reason, fix }) => ({ location, reason, fix }));
+  if (scrubbedCommand === "") findings.push({ location: "config.command", reason: COMMAND_REMOVED, fix: COMMAND_PLACEHOLDER_FIX });
   return {
-    config: { ...config, command: scrubCommand(config.command, commandFindings), args: scrubTokens(config.args, argFindings), env },
-    findings: [...commandFindings, ...argFindings, ...envFindings].map(({ location, reason, fix }) => ({ location, reason, fix })),
+    config: { ...config, command: scrubbedCommand === "" ? COMMAND_PLACEHOLDER : scrubbedCommand, args: scrubArgs(config.args), env },
+    findings,
   };
 }
 
@@ -315,11 +332,15 @@ function parseEnvShape(value: unknown): Record<string, string> {
   if (value === undefined) return {};
   const source = object(value, "config.env");
   const env: Record<string, string> = {};
-  for (const key of Object.keys(source).sort()) {
-    const entry = source[key];
-    if (typeof entry !== "string") return bad(`config.env.${key} must be a string`);
-    env[key] = entry;
-  }
+  Object.keys(source)
+    .sort()
+    .forEach((key, index) => {
+      const entry = source[key];
+      if (typeof entry !== "string") {
+        const location = valueReason(key) === null ? `config.env.${key}` : `config.env key[${index}]`;
+        bad(`${location} must be a string`);
+      } else env[key] = entry;
+    });
   return env;
 }
 

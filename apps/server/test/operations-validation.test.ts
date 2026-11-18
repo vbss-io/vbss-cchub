@@ -77,6 +77,7 @@ const POSITIVES: Positive[] = [
   ["authorization header inside command", { command: "curl -H Authorization: Bearer abc123def456ghi789" }, "config.command", /authorization header/, "abc123def456ghi789"],
   ["token as env key with empty value", { env: { [GH]: "" } }, "config.env key[0]", /GitHub token/, GH],
   ["url password as env key", { env: { "https://u:pw9@h.test": "" } }, "config.env key[0]", /URL that contains a password/, "pw9"],
+  ["gpg passphrase named env key", { env: { GPG_PASSPHRASE: "abc" } }, "config.env.GPG_PASSPHRASE", /looks like a secret/, "abc"],
   ["secret named env key", { env: { API_TOKEN: "abc" } }, "config.env.API_TOKEN", /looks like a secret/, "abc"],
   ["pat named env key", { env: { GITHUB_PAT: "plain" } }, "config.env.GITHUB_PAT", /looks like a secret/, "plain"],
   ["passphrase named env key", { env: { my_passphrase_value: "plain" } }, "config.env.my_passphrase_value", /looks like a secret/, "plain"],
@@ -107,6 +108,9 @@ const NEGATIVES: [label: string, extra: Extra][] = [
   ["uuid", { env: { REQUEST: "123e4567-e89b-12d3-a456-426614174000" } }],
   ["base64-ish id under 20 chars", { env: { ID: "dXNlcjpwYXNzd29y", OTHER: "aB3dE5gH7jK9mN1" } }],
   ["token word without authorization context", { env: { NOTE: "token abcdefghijklmnop" } }],
+  ["passphrase file env key", { env: { GPG_PASSPHRASE_FILE: "/x" } }],
+  ["passphrase path env key", { env: { SSH_PASSPHRASE_PATH: "/x" } }],
+  ["pat dir env key", { env: { GITHUB_PAT_DIR: "/x" } }],
   ["empty secret named key", { env: { API_TOKEN: "" } }],
   ["command with ordinary flags", { command: "npx --yes server --token-file /x --no-password" }],
   ["command with empty token flag", { command: "npx server --token=" }],
@@ -128,6 +132,31 @@ describe("credential rules reject", () => {
       );
     });
   }
+});
+
+describe("credential keys are never echoed", () => {
+  const key = `ghp_${"A".repeat(40)}`;
+  it("uses the positional form when an env key is a credential and its value is not a string", () => {
+    assert.throws(
+      () => validation.parseSourceInput(mcp({ env: { REGION: "north", [key]: 1 } })),
+      (err: Error) => {
+        assert.equal(err.message, "config.env key[1] must be a string");
+        assert.equal(err.message.includes(key), false);
+        return true;
+      },
+    );
+  });
+
+  it("uses the positional form for a url password key", () => {
+    assert.throws(
+      () => validation.parseSourceInput(mcp({ env: { "https://u:pw9@h.test": null } })),
+      (err: Error) => err.message === "config.env key[0] must be a string",
+    );
+  });
+
+  it("keeps the named form for an ordinary key", () => {
+    assert.throws(() => validation.parseSourceInput(mcp({ env: { REGION: 1 } })), /config\.env\.REGION must be a string/);
+  });
 });
 
 describe("credential rules accept", () => {
@@ -228,6 +257,23 @@ describe("scrubMcpConfig", () => {
     const result = scrub({ command: "curl -H Authorization: Bearer abc123def456ghi789" });
     assert.equal(result.config.command, "curl");
     assert.deepEqual(result.findings.map((finding) => finding.location), ["config.command"]);
+  });
+
+  it("keeps dropping until no credential flag sits next to a plain word", () => {
+    const first = scrub({ args: ["--token", `--api-key=ghp_${"A".repeat(40)}`, "serve"] });
+    assert.doesNotThrow(() => validation.parseSourceInput({ name: "Demo", config: first.config }));
+    assert.equal(JSON.stringify(first).includes("ghp_"), false);
+    const second = scrub({ args: ["--pass", "--secret", "pw9", "keep"] });
+    assert.doesNotThrow(() => validation.parseSourceInput({ name: "Demo", config: second.config }));
+    assert.equal(JSON.stringify(second).includes("pw9"), false);
+  });
+
+  it("replaces a command that is removed entirely with a placeholder and warns", () => {
+    const result = scrub({ command: "postgres://u:pw9@h/db" });
+    assert.equal(result.config.command, "REPLACE_ME");
+    assert.ok(result.findings.some((finding) => finding.location === "config.command" && /command removed because it contained a credential/.test(finding.reason)));
+    assert.equal(JSON.stringify(result).includes("pw9"), false);
+    assert.doesNotThrow(() => validation.parseSourceInput({ name: "Demo", config: result.config }));
   });
 
   it("leaves a clean config untouched", () => {
