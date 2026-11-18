@@ -152,3 +152,43 @@ describe("operations guard policy", () => {
     assert.match(decide("mcp__demo-source__snapshot", {}, null) ?? "", /MCP servers of the owner/);
   });
 });
+
+function decideAsHome(toolName: string, toolInput: Record<string, unknown>): string | null {
+  const env: NodeJS.ProcessEnv = { ...process.env, HUB_GUARD_SHELL: "0", HOME: tmp, USERPROFILE: tmp, HUB_GUARD_POLICY: JSON.stringify(policy) };
+  const result = spawnSync(process.execPath, [guard], {
+    input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: toolName, tool_input: toolInput, cwd: ws }),
+    encoding: "utf8",
+    env,
+    timeout: 10_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stdout.trim();
+  if (!line) return null;
+  return (JSON.parse(line) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;
+}
+
+describe("operations guard path forms", () => {
+  it("expands a leading tilde to the home folder before checking", () => {
+    assert.match(decideAsHome("Grep", { pattern: "x", path: "~" }) ?? "", /outside the sources|data folder/);
+    assert.match(decideAsHome("Grep", { pattern: "x", path: "~/data/operations/runs" }) ?? "", /off limits|secret/);
+    assert.match(decideAsHome("Grep", { pattern: "x", path: "~\\data" }) ?? "", /off limits|secret/);
+    assert.match(decideAsHome("Glob", { pattern: "*", path: "~/data" }) ?? "", /off limits|secret/);
+    assert.match(decideAsHome("LS", { path: "~/outside" }) ?? "", /outside the sources/);
+    assert.match(decideAsHome("Glob", { pattern: "~/data/**" }) ?? "", /off limits|secret|outside/);
+    assert.equal(decideAsHome("Grep", { pattern: "x", path: "~/ws/src" }), null);
+  });
+
+  it("trims surrounding whitespace before checking", () => {
+    assert.match(decideAsHome("Grep", { pattern: "x", path: ` ${data}` }) ?? "", /off limits|data folder/);
+    assert.match(decideAsHome("Read", { file_path: `${join(data, "hub.db")} ` }) ?? "", /secret file|off limits/);
+    assert.match(decideAsHome("Glob", { pattern: "*", path: `\t${outside}\n` }) ?? "", /outside the sources/);
+    assert.equal(decideAsHome("Grep", { pattern: "x", path: " src " }), null);
+  });
+
+  it("refuses other home or variable forms instead of guessing", () => {
+    assert.match(decideAsHome("Grep", { pattern: "x", path: "~someone/data" }) ?? "", /unsupported path form/);
+    assert.match(decideAsHome("Grep", { pattern: "x", path: "$HOME/data" }) ?? "", /unsupported path form/);
+    assert.match(decideAsHome("LS", { path: "%USERPROFILE%\\data" }) ?? "", /unsupported path form/);
+    assert.match(decideAsHome("Glob", { pattern: "$HOME/**" }) ?? "", /unsupported pattern form/);
+  });
+});

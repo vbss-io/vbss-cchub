@@ -185,9 +185,16 @@ type McpServerEntry = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+const CONNECTION_PASSWORD = /(?:^|;)\s*(?:password|pwd)\s*=\s*([^;]+)/gi;
+
+const connectionPasswords = (item: string): string[] => [...item.matchAll(CONNECTION_PASSWORD)].map((match) => (match[1] ?? "").trim()).filter((value) => value !== "");
+
 function secretEntryValues(value: unknown): string[] {
   if (!isRecord(value)) return [];
-  return Object.entries(value).flatMap(([key, item]) => (typeof item === "string" && item !== "" && (isSecretVariable(key) || valueReason(item) !== null) ? [item] : []));
+  return Object.entries(value).flatMap(([key, item]) => {
+    if (typeof item !== "string" || item === "") return [];
+    return isSecretVariable(key) || valueReason(item) !== null ? [item] : connectionPasswords(item);
+  });
 }
 
 const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
