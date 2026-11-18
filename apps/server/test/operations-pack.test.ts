@@ -347,4 +347,35 @@ describe("exportPack", () => {
     for (const secret of ["leaked-value", "pw9", "hunter2", "abc999", leaked]) assert.equal(text.includes(secret), false, secret);
     assert.doesNotThrow(() => pack.importPack(exported, { dryRun: true }));
   });
+
+  const storeRaw = (config: Record<string, unknown>): void => {
+    dbHandle.prepare(`UPDATE ops_sources SET config = ? WHERE id = 'demo-source'`).run(JSON.stringify({ kind: "mcp", serverName: "demo-source", command: "node", args: [], env: {}, envFile: null, ...config }));
+  };
+
+  const repros: [label: string, config: Record<string, unknown>, location: string, secret: string][] = [
+    ["a command that is a credential url", { command: "postgres://u:pw9@h/db" }, "config.command", "pw9"],
+    ["a credential flag followed by a dropped credential flag", { args: ["--token", `--api-key=ghp_${"A".repeat(40)}`, "serve"] }, "config.args[1]", "ghp_"],
+    ["chained credential flags", { args: ["--pass", "--secret", "pw9", "keep"] }, "config.args[2]", "pw9"],
+  ];
+  for (const [label, config, location, secret] of repros) {
+    it(`exports ${label} so that it imports into a fresh database`, () => {
+      pack.importPack(loadPack(), { dryRun: false });
+      storeRaw(config);
+      const exported = pack.exportPack();
+      assert.ok(exported.warnings.some((warning) => warning.source === "demo-source" && warning.location === location), JSON.stringify(exported.warnings));
+      assert.equal(JSON.stringify(exported).includes(secret), false);
+      dbHandle.exec(`DELETE FROM ops_projects; DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_reports; DELETE FROM ops_settings;`);
+      assert.doesNotThrow(() => pack.importPack(exported, { dryRun: false }));
+      assert.ok(store.getSource("demo-source"));
+    });
+  }
+
+  it("names the removed command in the warnings and exports the placeholder", () => {
+    pack.importPack(loadPack(), { dryRun: false });
+    storeRaw({ command: "postgres://u:pw9@h/db" });
+    const exported = pack.exportPack();
+    const source = exported.sources.find((entry) => entry.id === "demo-source");
+    assert.equal((source?.config as { command: string }).command, "REPLACE_ME");
+    assert.ok(exported.warnings.some((warning) => warning.location === "config.command" && /set it before using the source/.test(warning.reason)));
+  });
 });
