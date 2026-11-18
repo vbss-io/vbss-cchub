@@ -183,4 +183,10 @@ describe("per-run redaction set", () => {
     assert.match(validation.valueReason("Bearer abcdefghijklmnop") ?? "", /authorization header/);
     assert.deepEqual(profile.serverSecrets({ env: "x", headers: null }), []);
   });
+
+  it("redacts passwords inside connection strings under ordinary keys", () => {
+    assert.deepEqual(profile.serverSecrets({ env: { CONNECTION_STRING: "Server=x;Password=hunter2hunter2;Database=y" } }), ["hunter2hunter2"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DSN: "host=db; pwd = s3cretvalue ;" } }), ["s3cretvalue"]);
+    assert.deepEqual(profile.serverSecrets({ env: { REGION: "north", NOTE: "password policy is strict" } }), []);
+  });
 });

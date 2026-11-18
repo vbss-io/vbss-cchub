@@ -1,5 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const SECRET_PATH = /(^|[\\/])(\.env(\.[^\\/]*)?|[^\\/]*\.(pem|key|pfx|p12)|id_rsa[^\\/]*|id_ed25519[^\\/]*|\.mcp\.json|\.claude\.json|settings\.local\.json|credentials[^\\/]*|hub\.token|hub\.db)$/i;
 const PROC_ENV = /(^|[\\/])proc[\\/]([^\\/]+[\\/])?environ$|(^|[\\/])proc[\\/]self([\\/]|$)/i;
@@ -226,17 +227,30 @@ function checkPattern(policy, pattern, cwd) {
   return isAbsolute(pattern) ? checkTarget(policy, staticPrefix(pattern), cwd, false) : null;
 }
 
+const HOME_PREFIX = /^~(?=$|[\\/])/;
+
+function expandTarget(raw) {
+  const target = raw.trim();
+  if (HOME_PREFIX.test(target)) return join(homedir(), target.slice(1));
+  if (target.startsWith("~") || /[$%]/.test(target)) return null;
+  return target;
+}
+
 function checkPolicy(policy, tool, input, cwd) {
   if (tool.startsWith("mcp__")) return policy.mcp.some((name) => tool.startsWith(`mcp__${name}__`)) ? ALLOW : `MCP server not allowed in this run (${tool})`;
   if (WRITE_TOOLS.has(tool)) return "operations runs are read-only";
-  const targets = PATH_KEYS.map((key) => text(input[key])).filter(Boolean);
-  if (targets.length === 0 && SEARCH_TOOLS.has(tool)) targets.push(cwd);
-  for (const target of targets) {
+  const raws = PATH_KEYS.map((key) => text(input[key])).filter((value) => value.trim() !== "");
+  if (raws.length === 0 && SEARCH_TOOLS.has(tool)) raws.push(cwd);
+  for (const raw of raws) {
+    const target = expandTarget(raw);
+    if (target === null) return `unsupported path form (${raw})`;
     const hit = checkTarget(policy, target, cwd, tool === "Grep");
     if (hit) return hit;
   }
-  const patterns = [tool === "Glob" ? text(input.pattern) : "", tool === "Grep" ? text(input.glob) : ""].filter(Boolean);
-  for (const pattern of patterns) {
+  const rawPatterns = [tool === "Glob" ? text(input.pattern) : "", tool === "Grep" ? text(input.glob) : ""].filter((value) => value.trim() !== "");
+  for (const raw of rawPatterns) {
+    const pattern = expandTarget(raw);
+    if (pattern === null) return `unsupported pattern form (${raw})`;
     const hit = checkPattern(policy, pattern, cwd);
     if (hit) return hit;
   }
