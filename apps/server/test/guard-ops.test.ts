@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
@@ -190,5 +190,96 @@ describe("operations guard path forms", () => {
     assert.match(decideAsHome("Grep", { pattern: "x", path: "$HOME/data" }) ?? "", /unsupported path form/);
     assert.match(decideAsHome("LS", { path: "%USERPROFILE%\\data" }) ?? "", /unsupported path form/);
     assert.match(decideAsHome("Glob", { pattern: "$HOME/**" }) ?? "", /unsupported pattern form/);
+  });
+});
+
+const msys = (path: string): string => `/${path.slice(0, 1).toLowerCase()}/${path.slice(3).split("\\").join("/")}`;
+
+describe("operations guard Windows drive forms", { skip: process.platform !== "win32" }, () => {
+  const driveRoot = { ...policy, roots: [{ path: `${ws.slice(0, 2)}${sep}`, file: false, exclude: [] }] };
+
+  it("reads /c/... paths as drive paths, the way the CLI does", () => {
+    assert.match(decide("Read", { file_path: msys(join(data, "notes.txt")) }, driveRoot) ?? "", /off limits/);
+    assert.match(decide("Grep", { pattern: "x", path: msys(data) }, driveRoot) ?? "", /off limits/);
+    assert.match(decide("LS", { path: `  ${msys(data)}` }, driveRoot) ?? "", /off limits/);
+    assert.match(decide("Glob", { pattern: `${msys(data)}/**` }, driveRoot) ?? "", /off limits/);
+    assert.match(decide("Read", { file_path: msys(join(outside, "x.txt")) }) ?? "", /outside the sources/);
+    assert.match(decide("LS", { path: "/z" }, driveRoot) ?? "", /outside the sources/);
+    assert.match(decide("Read", { file_path: "/z/x.txt" }, driveRoot) ?? "", /outside the sources/);
+    assert.equal(decide("Read", { file_path: msys(join(ws, "src", "a.ts")) }), null);
+    assert.equal(decide("Glob", { pattern: `${msys(ws)}/src/*.ts` }), null);
+  });
+});
+
+describe("operations guard run config and pattern checks", () => {
+  it("treats any name ending in .mcp.json as a secret file", () => {
+    for (const name of ["0f0e0d0c-1111-4222-8333-444455556666.mcp.json", "team.mcp.json", "A.MCP.JSON"]) {
+      assert.match(decide("Read", { file_path: join(ws, "src", name) }) ?? "", /secret file/, name);
+    }
+    assert.match(decide("Glob", { pattern: "src/*.mcp.json" }) ?? "", /secret/);
+    assert.equal(decide("Read", { file_path: join(ws, "src", "mcp.json.md") }), null);
+  });
+
+  it("checks the folder a relative Glob pattern or Grep glob lists", () => {
+    const excluded = { ...policy, roots: [{ path: ws, file: false, exclude: ["private", "docs/sub/**"] }] };
+    assert.match(decide("Glob", { pattern: "private/*", path: ws }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "private/**/*.md" }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "{src,private}/*" }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "sub/*", path: join(ws, "docs") }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Grep", { pattern: "x", path: join(ws, "src"), glob: "{a,.hubdata}/../x" }) ?? "", /cannot leave/);
+    assert.match(decide("Glob", { pattern: "{.env,x}" }, excluded) ?? "", /secret/);
+    assert.equal(decide("Glob", { pattern: "src/**/*.ts" }, excluded), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, excluded), null);
+    assert.equal(decide("Glob", { pattern: "docs/*.md" }, excluded), null);
+  });
+
+  it("refuses single-level wildcards that step into a wholly excluded folder", () => {
+    const excluded = { ...policy, roots: [{ path: ws, file: false, exclude: ["private", "/docs/sub/**", "docs/*.md"] }] };
+    assert.match(decide("Glob", { pattern: "privat?/*" }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "src/[pq]rivate/x" }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "*/*.md" }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "docs/s*/*" }, excluded) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "*/sub/*", path: ws }, excluded) ?? "", /excluded by the source/);
+    assert.equal(decide("Glob", { pattern: "privat?" }, excluded), null);
+    assert.equal(decide("Glob", { pattern: "docs/*" }, excluded), null);
+    assert.equal(decide("Glob", { pattern: "src/*/a.ts" }, { ...policy, roots: [{ path: ws, file: false, exclude: ["/docs/sub/**"] }] }), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts" }, excluded), null);
+  });
+
+  it("refuses relative patterns that would list the hub data folder", () => {
+    const inside = { ...policy, roots: [{ path: ws, file: false, exclude: [] }], deny: [join(ws, ".hubdata")] };
+    assert.match(decide("Glob", { pattern: ".hubdata/*" }, inside) ?? "", /off limits/);
+    assert.match(decide("Glob", { pattern: "*/notes.txt" }, inside) ?? "", /hub data folder/);
+    assert.match(decide("Glob", { pattern: "**/*.txt" }, inside) ?? "", /hub data folder/);
+    assert.match(decide("Glob", { pattern: ".hub?ata/**" }, inside) ?? "", /hub data folder/);
+    assert.equal(decide("Glob", { pattern: "src/**" }, inside), null);
+    assert.equal(decide("Glob", { pattern: "*" }, inside), null);
+  });
+
+  it("labels ops denials as the run guard and keeps the share label otherwise", () => {
+    assert.match(decide("Write", { file_path: join(ws, "src", "b.ts"), content: "x" }) ?? "", /^CC Hub run guard: /);
+    assert.match(decide("Read", { file_path: join(ws, "src", "a.ts") }, "not json") ?? "", /^CC Hub run guard: /);
+    assert.match(decide("mcp__demo-source__snapshot", {}, null) ?? "", /^CC Hub share guard: /);
+  });
+});
+
+describe("operations guard anchored excludes", () => {
+  const anchored = { ...policy, roots: [{ path: ws, file: false, exclude: ["/notes.md", "/.hubdata/**", "readme.md"] }] };
+
+  it("matches a leading-slash pattern only from the source root", () => {
+    writeFileSync(join(ws, "notes.md"), "x");
+    writeFileSync(join(ws, "src", "notes.md"), "x");
+    assert.match(decide("Read", { file_path: join(ws, "notes.md") }, anchored) ?? "", /excluded by the source/);
+    assert.equal(decide("Read", { file_path: join(ws, "src", "notes.md") }, anchored), null);
+    assert.match(decide("Read", { file_path: join(ws, ".hubdata", "notes.txt") }, anchored) ?? "", /excluded by the source/);
+    assert.match(decide("Read", { file_path: join(ws, "docs", "sub", "readme.md") }, anchored) ?? "", /excluded by the source/);
+  });
+
+  it("blocks Grep only on folders that can contain an anchored pattern", () => {
+    const rootOnly = { ...policy, roots: [{ path: ws, file: false, exclude: ["/notes.md", "/private/**"] }] };
+    assert.match(decide("Grep", { pattern: "x", path: ws }, rootOnly) ?? "", /search covers a folder excluded/);
+    assert.equal(decide("Grep", { pattern: "x", path: join(ws, "src") }, rootOnly), null);
+    assert.equal(decide("Grep", { pattern: "x", path: join(ws, "docs") }, rootOnly), null);
+    assert.match(decide("Grep", { pattern: "x", path: join(ws, "private") }, rootOnly) ?? "", /excluded|search covers/);
   });
 });

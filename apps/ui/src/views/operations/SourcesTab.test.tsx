@@ -127,6 +127,7 @@ test("creating a path source sends the path and excluded paths", async () => {
   await user.type(screen.getByLabelText("Name"), "Reports folder");
   await user.type(screen.getByLabelText("Path"), "C:/data/reports");
   await user.click(screen.getByRole("button", { name: "Add exclusion" }));
+  expect(screen.getByText("Start with / to match from the source root.")).toBeTruthy();
   await user.type(screen.getByLabelText("Excluded paths 1"), "C:/data/reports/tmp");
   await user.click(screen.getByRole("button", { name: "Create source" }));
   await waitFor(() =>
@@ -151,6 +152,7 @@ test("creating a workspace source offers the hub workspaces and server names", a
   await user.click(screen.getByRole("button", { name: "Add server" }));
   await user.type(screen.getByLabelText("MCP server names 1"), "analytics");
   await user.click(screen.getByRole("button", { name: "Add exclusion" }));
+  expect(screen.getByText("Start with / to match from the source root.")).toBeTruthy();
   await user.type(screen.getByLabelText("Excluded paths 1"), "dist");
   await user.click(screen.getByRole("button", { name: "Create source" }));
   await waitFor(() =>
