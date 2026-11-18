@@ -1,14 +1,18 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { config } from "../config.js";
 import { getSettings } from "../delegation-store.js";
 import { ASK_DISALLOWED_TOOLS, READ_TOOLS, type RunProfile } from "../share-types.js";
 import { findWorkspace, isDirectory } from "../workspaces.js";
-import { getRevision, getSource } from "./store.js";
-import type { AgentConfig, SourceRecord } from "./types.js";
+import { ACTIVE_RUN_STATUSES, getAgentRun, getRevision, getSource, updateAgentRun } from "./store.js";
+import type { AgentConfig, AgentRunRecord, SourceRecord } from "./types.js";
+import { ID_RE } from "./validation.js";
 
 export const OPS_CREATED_BY_PREFIX = "ops:";
 export const OPS_SHARE_LABEL = "operations";
+export const NOT_OPS_RUN = "not an operations run";
+export const OPS_RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REVISION_RE = /^[1-9][0-9]{0,8}$/;
 const MCP_CONFIG_SUFFIX = ".mcp.json";
 const MINUTE_MS = 60_000;
 
@@ -25,14 +29,37 @@ export function parseOpsCreatedBy(createdBy: string | null): OpsTaskRef | null {
   const parts = createdBy.slice(OPS_CREATED_BY_PREFIX.length).split(":");
   if (parts.length !== 3) return null;
   const [agentId, revisionText, opsRunId] = parts as [string, string, string];
-  const revision = Number(revisionText);
-  if (!agentId || !opsRunId || !Number.isInteger(revision) || revision < 1) return null;
-  return { agentId, revision, opsRunId };
+  if (!ID_RE.test(agentId) || !REVISION_RE.test(revisionText) || !OPS_RUN_ID_RE.test(opsRunId)) return null;
+  return { agentId, revision: Number(revisionText), opsRunId };
 }
 
 export const opsRunsDir = (): string => join(config.dataDir, "operations", "runs");
 export const opsWorkDir = (): string => join(config.dataDir, "operations", "workdir");
-export const opsMcpConfigPath = (opsRunId: string): string => join(opsRunsDir(), `${opsRunId}${MCP_CONFIG_SUFFIX}`);
+
+export function insideRunsDir(path: string): string {
+  const dir = resolve(opsRunsDir());
+  const full = resolve(path);
+  const rel = relative(dir, full);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) throw new Error("the operations run config must stay inside the runs folder");
+  return full;
+}
+
+export function opsMcpConfigPath(opsRunId: string): string {
+  if (!OPS_RUN_ID_RE.test(opsRunId)) throw new Error(`invalid operations run id "${opsRunId.slice(0, 80)}"`);
+  return insideRunsDir(join(opsRunsDir(), `${opsRunId}${MCP_CONFIG_SUFFIX}`));
+}
+
+export function authorizeOpsRun(ref: OpsTaskRef, taskId: string): AgentRunRecord {
+  const run = getAgentRun(ref.opsRunId);
+  const bound =
+    run !== null &&
+    run.agentId === ref.agentId &&
+    run.revision === ref.revision &&
+    ACTIVE_RUN_STATUSES.includes(run.status) &&
+    (run.taskId === null || run.taskId === taskId);
+  if (!run || !bound) throw new Error(NOT_OPS_RUN);
+  return run.taskId === null ? updateAgentRun(run.id, { taskId }) : run;
+}
 
 export function removeOpsMcpConfig(opsRunId: string): void {
   rmSync(opsMcpConfigPath(opsRunId), { force: true });
@@ -228,7 +255,8 @@ export function opsSystemContext(ref: OpsTaskRef, unavailable: readonly Unavaila
   return lines.join("\n");
 }
 
-export function buildOpsProfile(ref: OpsTaskRef): OpsRunProfile {
+export function buildOpsProfile(ref: OpsTaskRef, taskId: string): OpsRunProfile {
+  authorizeOpsRun(ref, taskId);
   const revision = getRevision(ref.agentId, ref.revision);
   if (!revision) throw new Error(`agent ${ref.agentId} revision ${ref.revision} not found`);
   const agentConfig = revision.config;

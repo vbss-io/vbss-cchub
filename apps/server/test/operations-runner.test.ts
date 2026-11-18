@@ -406,6 +406,8 @@ describe("gates and limits", () => {
     const agent = store.createAgent("Final", config());
     const finished = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "failed" });
     const opsTask = { ...task, createdBy: profile.opsCreatedBy({ agentId: agent.id, revision: 1, opsRunId: finished.id }) };
+    assert.equal(runner.handleOpsRunFinished({ ...info, task: opsTask }), null);
+    store.updateAgentRun(finished.id, { taskId: task.id });
     assert.equal(runner.handleOpsRunFinished({ ...info, task: opsTask })?.status, "failed");
     assert.equal(runner.opsRunSummary({ ...info, task: opsTask }), "Operations run failed");
   });

@@ -329,7 +329,8 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
   const ref = parseOpsCreatedBy(info.task.createdBy);
   if (!ref) return null;
   const run = getAgentRun(ref.opsRunId);
-  if (!run || (FINAL_STATUSES as readonly string[]).includes(run.status)) return run;
+  if (!run || run.taskId !== info.task.id || run.agentId !== ref.agentId || run.revision !== ref.revision) return null;
+  if ((FINAL_STATUSES as readonly string[]).includes(run.status)) return run;
   const outcome = outcomeOf(info);
   pausedAborts.delete(info.task.id);
   const finishedAt = Date.now();

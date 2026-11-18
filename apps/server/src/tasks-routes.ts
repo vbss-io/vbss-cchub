@@ -3,7 +3,7 @@ import { getSession, sessionByPid } from "./db.js";
 import { broadcast } from "./sse.js";
 import { runtimeSnapshot } from "./runtimes.js";
 import { taskCost, listCodexRunLinks, archiveTask, clearTaskWorktreePath, getTask, getTaskDetail, listTaskEvents, listTasks, markTaskMerged, TaskBusyError, unarchiveTask, setTaskOrigin, listTasksByOrigin, resolveTaskId } from "./delegation-store.js";
-import { abortRun, delegateTask, startRun, repoPathOf } from "./delegation-launch.js";
+import { abortRun, delegateTask, isOpsTask, isReservedCreatedBy, OPS_RERUN_ERROR, reservedCreatedByPrefixes, startRun, repoPathOf } from "./delegation-launch.js";
 import { discardTaskWorktree, mergeTaskWorktree, worktreeStatus } from "./worktrees.js";
 import { CODEX_SANDBOXES, ISOLATION_MODES, ORIGIN_CLIENTS, PERMISSION_MODES, RUNNERS, TASK_STATUSES, type CodexSandbox, type Isolation, type OriginClient, type PermissionMode, type RunKind, type Runner, type TaskStatus } from "./delegation-types.js";
 import { isDirectory } from "./workspaces.js";
@@ -144,6 +144,11 @@ export function tasksRouter(): Router {
 
   router.post("/tasks", (req, res) => {
     const body = req.body as Record<string, unknown>;
+    const source = asString(body.source);
+    if (isReservedCreatedBy(source)) {
+      res.status(400).json({ error: `source cannot start with a reserved prefix (${reservedCreatedByPrefixes().join(", ")})` });
+      return;
+    }
     void (async () => {
       try {
         const originPid = typeof body.originPid === "number" ? body.originPid : null;
@@ -161,7 +166,7 @@ export function tasksRouter(): Router {
           permissionMode: oneOf<PermissionMode>(body.permissionMode, PERMISSION_MODES, "permissionMode"),
           sandbox: oneOf<CodexSandbox>(body.sandbox, CODEX_SANDBOXES, "sandbox"),
           title: asString(body.title),
-          source: asString(body.source),
+          source,
           isolation: oneOf<Isolation>(body.isolation, ISOLATION_MODES, "isolation"),
           originSessionId: origin.originSessionId,
           originClient: origin.originClient,
@@ -187,6 +192,10 @@ export function tasksRouter(): Router {
     const task = getTask(req.params.id);
     if (!task) {
       res.status(404).json({ error: "task not found" });
+      return;
+    }
+    if (isOpsTask(task)) {
+      res.status(409).json({ error: OPS_RERUN_ERROR, code: "operations" });
       return;
     }
     let permissionMode: PermissionMode | null;
@@ -224,6 +233,10 @@ export function tasksRouter(): Router {
     const task = getTask(link.taskId);
     if (!task) {
       res.status(404).json({ error: "task not found" });
+      return;
+    }
+    if (isOpsTask(task)) {
+      res.status(409).json({ error: OPS_RERUN_ERROR, code: "operations" });
       return;
     }
     if (task.runner !== "codex" || task.sessionId !== req.params.id) {

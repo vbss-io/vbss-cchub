@@ -18,6 +18,7 @@ const { db } = await import("../src/db.js");
 const envFile = join(box.tmp, "demo.env");
 const SECRET = "sk-demo-secret-0123456789";
 const WS_SECRET = "ws-alpha-secret-abcdef";
+const RUN_ID = "0f0e0d0c-1111-4222-8333-444455556666";
 
 const config = (extra: Partial<AgentConfig> = {}): AgentConfig => ({
   objective: "Summarise the week",
@@ -68,10 +69,10 @@ beforeEach(() => {
 
 describe("ops createdBy", () => {
   it("round-trips the agent, revision and run ids and rejects malformed values", () => {
-    const ref = { agentId: "agent-1", revision: 3, opsRunId: "run-9" };
-    assert.equal(profile.opsCreatedBy(ref), "ops:agent-1:3:run-9");
-    assert.deepEqual(profile.parseOpsCreatedBy("ops:agent-1:3:run-9"), ref);
-    for (const bad of [null, "", "routine:x", "share:a:b", "ops:a:b", "ops:a:0:r", "ops:a:x:r", "ops::1:r", "ops:a:1:", "ops:a:1:r:extra"]) {
+    const ref = { agentId: "agent-1", revision: 3, opsRunId: RUN_ID };
+    assert.equal(profile.opsCreatedBy(ref), `ops:agent-1:3:${RUN_ID}`);
+    assert.deepEqual(profile.parseOpsCreatedBy(`ops:agent-1:3:${RUN_ID}`), ref);
+    for (const bad of [null, "", "routine:x", "share:a:b", "ops:a:b", `ops:a:0:${RUN_ID}`, `ops:a:x:${RUN_ID}`, `ops::1:${RUN_ID}`, "ops:a:1:", `ops:a:1:${RUN_ID}:extra`, "ops:a:1:run-9"]) {
       assert.equal(profile.parseOpsCreatedBy(bad), null, String(bad));
     }
   });
@@ -159,7 +160,8 @@ describe("MCP config", () => {
 describe("operations run profile", () => {
   it("closes every built-in tool when the agent has no file source and writes an empty MCP config", () => {
     const agent = store.createAgent("No sources", config());
-    const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: "run-empty" });
+    const runId = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "waiting" }).id;
+    const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: runId }, "task-empty");
     try {
       assert.deepEqual(built.tools, []);
       assert.deepEqual(built.allowedTools, []);
@@ -174,19 +176,19 @@ describe("operations run profile", () => {
       assert.ok(built.disallowedTools?.includes("Bash"));
       assert.ok(built.disallowedTools?.includes("PowerShell"));
       assert.ok(built.disallowedTools?.includes("Read(**/.env)"));
-      assert.equal(built.mcpConfigPath, profile.opsMcpConfigPath("run-empty"));
+      assert.equal(built.mcpConfigPath, profile.opsMcpConfigPath(runId));
       assert.deepEqual(JSON.parse(readFileSync(built.mcpConfigPath ?? "", "utf8")), { mcpServers: {} });
       assert.doesNotMatch(built.systemContext, /unavailable/);
     } finally {
       built.cleanup();
     }
-    assert.equal(existsSync(profile.opsMcpConfigPath("run-empty")), false);
+    assert.equal(existsSync(profile.opsMcpConfigPath(runId)), false);
   });
 
   it("keeps the readonly guard for file-only agents and drops it once an MCP server is in play", () => {
     const repo = source("Repo A", { kind: "path", path: box.repoA });
     const fileOnly = store.createAgent("Files", config({ sources: [repo, "unknown-id"] }));
-    const files = profile.buildOpsProfile({ agentId: fileOnly.id, revision: 1, opsRunId: "run-files" });
+    const files = profile.buildOpsProfile({ agentId: fileOnly.id, revision: 1, opsRunId: store.createAgentRun({ agentId: fileOnly.id, revision: 1, trigger: "manual", status: "waiting" }).id }, "task-files");
     assert.deepEqual(files.tools, ["Read", "Grep", "Glob", "LS"]);
     assert.deepEqual(files.allowedTools, ["Read", "Grep", "Glob", "LS"]);
     assert.equal(files.guard, "readonly");
@@ -194,7 +196,7 @@ describe("operations run profile", () => {
     files.cleanup();
     const mcp = source("Demo MCP", mcpConfig("demo-source", { envFile }));
     const mixed = store.createAgent("Mixed", config({ sources: [repo, mcp] }));
-    const both = profile.buildOpsProfile({ agentId: mixed.id, revision: 1, opsRunId: "run-mixed" });
+    const both = profile.buildOpsProfile({ agentId: mixed.id, revision: 1, opsRunId: store.createAgentRun({ agentId: mixed.id, revision: 1, trigger: "manual", status: "waiting" }).id }, "task-mixed");
     assert.equal(both.guard, null);
     assert.deepEqual(both.allowedTools, ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*"]);
     assert.ok(both.secrets.includes(SECRET));
@@ -202,16 +204,20 @@ describe("operations run profile", () => {
     both.cleanup();
   });
 
-  it("fails for an unknown revision", () => {
-    assert.throws(() => profile.buildOpsProfile({ agentId: "missing", revision: 1, opsRunId: "x" }), /revision 1 not found/);
+  it("fails for an unknown run or revision", () => {
+    assert.throws(() => profile.buildOpsProfile({ agentId: "missing", revision: 1, opsRunId: RUN_ID }, "task-x"), /not an operations run/);
+    const agent = store.createAgent("Old", config());
+    const run = store.createAgentRun({ agentId: agent.id, revision: 4, trigger: "manual", status: "waiting" });
+    assert.throws(() => profile.buildOpsProfile({ agentId: agent.id, revision: 4, opsRunId: run.id }, "task-x"), /revision 4 not found/);
   });
 
   it("removes stale MCP config files except the ones still in use", () => {
     mkdirSync(profile.opsRunsDir(), { recursive: true });
-    for (const id of ["stale-1", "stale-2", "live"]) writeFileSync(profile.opsMcpConfigPath(id), "{}");
+    const live = "aaaaaaaa-1111-4222-8333-444455556666";
+    for (const id of ["bbbbbbbb-1111-4222-8333-444455556666", "cccccccc-1111-4222-8333-444455556666", live]) writeFileSync(profile.opsMcpConfigPath(id), "{}");
     writeFileSync(join(profile.opsRunsDir(), "notes.txt"), "keep");
-    assert.equal(profile.cleanupStaleOpsMcpConfigs(new Set(["live"])), 2);
-    assert.equal(existsSync(profile.opsMcpConfigPath("live")), true);
+    assert.equal(profile.cleanupStaleOpsMcpConfigs(new Set([live])), 2);
+    assert.equal(existsSync(profile.opsMcpConfigPath(live)), true);
     assert.equal(existsSync(join(profile.opsRunsDir(), "notes.txt")), true);
     rmSync(profile.opsRunsDir(), { recursive: true, force: true });
     assert.equal(profile.cleanupStaleOpsMcpConfigs(), 0);
@@ -274,9 +280,11 @@ describe("ops tasks in the launcher", () => {
     assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), true);
     launch.abortRun(task.id, "stop");
     await s2Until(() => !launch.isTaskActive(task.id));
-    const stale = launch.createInternalTask({ title: "ops stale", prompt: "x", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "claude", createdBy });
+    const staleRun = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "waiting" });
+    const stale = launch.createInternalTask({ title: "ops stale", prompt: "x", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "claude", createdBy: profile.opsCreatedBy({ agentId: agent.id, revision: 1, opsRunId: staleRun.id }) });
     delegation.beginRun({ taskId: stale.id, kind: "launch", runner: "claude", prompt: "x", model: null, permissionMode: null, sessionId: null });
-    assert.throws(() => launch.startRun(stale, "continue", "x", null, null), delegation.TaskBusyError);
+    assert.throws(() => launch.startRun(stale, "launch", "x", null, null), delegation.TaskBusyError);
+    assert.equal(existsSync(profile.opsMcpConfigPath(staleRun.id)), false);
     assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
   });
 
@@ -285,14 +293,16 @@ describe("ops tasks in the launcher", () => {
     const finished: string[] = [];
     const stop = launch.onRunFinished((info) => finished.push(`${info.status}:${info.error ?? ""}`));
     try {
-      const task = launch.createInternalTask({ title: "ops broken", prompt: "hello", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "claude", createdBy: "ops:ghost:4:run-x" });
+      const agent = store.createAgent("Ghost", config());
+      const run = store.createAgentRun({ agentId: agent.id, revision: 4, trigger: "manual", status: "analyzing" });
+      const task = launch.createInternalTask({ title: "ops broken", prompt: "hello", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "claude", createdBy: profile.opsCreatedBy({ agentId: agent.id, revision: 4, opsRunId: run.id }) });
       launch.startRun(task, "launch", "hello", null, null);
       const detail = delegation.getTaskDetail(task.id);
       assert.equal(detail?.task.status, "failed");
       assert.match(detail?.runs[0]?.error ?? "", /revision 4 not found/);
       assert.deepEqual(finished, []);
       await Promise.resolve();
-      assert.deepEqual(finished, ["failed:agent ghost revision 4 not found"]);
+      assert.deepEqual(finished, [`failed:agent ${agent.id} revision 4 not found`]);
       assert.equal(existsSync(box.claudeCapture), false);
     } finally {
       stop();
