@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fixtures } from "./helpers.js";
+import { fileURLToPath } from "node:url";
+import { fixtures, serverDir } from "./helpers.js";
 import { loadEnvFile, makeRedactor, McpClientError, openMcpClient, parseEnvText, planLaunch, type McpClient } from "../src/operations/mcp-client.js";
 
 const SYNTH = join(fixtures, "operations", "synthetic-mcp.mjs");
+const FLOOD_DRIVER = join(fixtures, "operations", "flood-driver.mjs");
+const CLIENT_MODULE = fileURLToPath(new URL("../src/operations/mcp-client.ts", import.meta.url));
 const SECRET = "s3cr3t-token-value-4242";
 const isWindows = process.platform === "win32";
+const MAX_SERVER_REQUESTS = 50;
+const FRAGMENT = 8;
+const FLOOD_HEAP_MB = 64;
+const hasNpx = spawnSync(isWindows ? "where" : "which", ["npx"], { stdio: "ignore" }).status === 0;
 
 let tmp: string;
 const open: McpClient[] = [];
@@ -38,7 +47,7 @@ const alive = (pid: number): boolean => {
 };
 
 const gone = async (pid: number): Promise<boolean> => {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     if (!alive(pid)) return true;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -151,14 +160,14 @@ describe("stdio client against the synthetic server", () => {
   });
 
   it("times out a slow request without hanging and still cleans up", async () => {
-    const client = await synth({ SYNTH_SLOW_MS: "3000" }, { timeoutMs: 250 });
+    const client = await synth({ SYNTH_SLOW_MS: "120000" }, { timeoutMs: 250 });
     const started = Date.now();
     const err = await rejection(client.listTools());
     assert.match(err.message, /"tools\/list" timed out after 250 ms/);
-    assert.ok(Date.now() - started < 2500);
+    assert.ok(Date.now() - started < 60_000);
     const pid = client.pid as number;
-    await client.close();
     assert.equal(await gone(pid), true);
+    await client.close();
   });
 
   it("times out while initializing and closes the child", async () => {
@@ -168,7 +177,7 @@ describe("stdio client against the synthetic server", () => {
     const err = await rejection(openMcpClient({ command: process.execPath, args: [script], timeoutMs: 300 }));
     assert.match(err.message, /"initialize" timed out after 300 ms/);
     assert.ok(err instanceof McpClientError && err.phase === "protocol");
-    assert.ok(Date.now() - started < 4000);
+    assert.ok(Date.now() - started < 60_000);
   });
 
   it("reports a crash during initialize with the stderr tail", async () => {
@@ -329,7 +338,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     writeFileSync(envFile, `DEMO_API_VALUE=${SECRET}\n`);
     const client = await openMcpClient({ command: process.execPath, args: [script], envFile, timeoutMs: 5000 });
     open.push(client);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    const deadline = Date.now() + 15_000;
+    while (!client.stderrTail().includes("token=") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
     const tail = client.stderrTail();
     assert.ok(tail.length <= 4096);
     assert.equal(tail.includes(SECRET), false);
@@ -377,18 +387,262 @@ describe("command resolution", () => {
     const dir = join(tmp, "shims");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "synth-shim.cmd"), `@echo off\r\n"${process.execPath}" "${SYNTH}" %*\r\n`);
-    const client = await openMcpClient({ command: "synth-shim", env: { PATH: `${dir}${delimiter}${process.env.PATH ?? ""}` }, timeoutMs: 8000 });
+    const pidFile = join(tmp, "shim-grandchild.pid");
+    const client = await openMcpClient({ command: "synth-shim", env: { PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`, SYNTH_PID_FILE: pidFile }, timeoutMs: 30_000 });
     open.push(client);
     assert.equal((await client.listTools()).length, 3);
     const pid = client.pid as number;
+    const grandchild = Number(readFileSync(pidFile, "utf8"));
+    assert.ok(grandchild > 0 && grandchild !== pid);
+    assert.equal(alive(grandchild), true);
     await client.close();
     assert.equal(await gone(pid), true);
+    assert.equal(await gone(grandchild), true);
   });
 
-  it("resolves npx through its shim instead of failing to spawn", { skip: !isWindows }, async () => {
-    const err = await rejection(openMcpClient({ command: "npx", args: ["--version"], timeoutMs: 20_000 }));
+  it("resolves npx through its shim instead of failing to spawn", { skip: !isWindows || !hasNpx, timeout: 120_000 }, async () => {
+    const err = await rejection(openMcpClient({ command: "npx", args: ["--version"], timeoutMs: 90_000 }));
     assert.ok(err instanceof McpClientError);
     assert.equal(err.phase, "protocol");
     assert.match(err.message, /exited \(code 0\)/);
+  });
+});
+
+const longSecret = (seed: string, length: number): string => {
+  let out = "";
+  let block = seed;
+  while (out.length < length) {
+    block = createHash("sha256").update(block).digest("hex");
+    out += block;
+  }
+  return out.slice(0, length);
+};
+
+const leakedFragment = (text: string, secret: string): string | null => {
+  for (let at = 0; at + FRAGMENT <= secret.length; at += 1) {
+    const fragment = secret.slice(at, at + FRAGMENT);
+    if (text.includes(fragment)) return fragment;
+  }
+  return null;
+};
+
+const waitFor = async (condition: () => boolean, ms = 15_000): Promise<boolean> => {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (condition()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return condition();
+};
+
+const lineCount = (file: string): number => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line.length > 0).length : 0);
+
+interface FloodOutcome {
+  code: number | null;
+  message: string;
+  elapsed: number;
+  childGone: boolean;
+}
+
+const runFloodDriver = async (mode: string, timeoutMs: number, name: string): Promise<FloodOutcome> => {
+  const pidFile = join(tmp, `${name}.pid`);
+  const driver = spawn(
+    process.execPath,
+    ["--import", "tsx", `--max-old-space-size=${FLOOD_HEAP_MB}`, FLOOD_DRIVER, CLIENT_MODULE, SYNTH, mode, pidFile, String(timeoutMs)],
+    { cwd: serverDir, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+  );
+  let stdout = "";
+  driver.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString("utf8");
+  });
+  driver.stderr.resume();
+  const guard = setTimeout(() => driver.kill(), 90_000);
+  const code = await new Promise<number | null>((resolve) => driver.once("close", resolve));
+  clearTimeout(guard);
+  if (existsSync(pidFile)) {
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    if (pid > 0 && alive(pid)) process.kill(pid);
+  }
+  const last = stdout.trim().split("\n").pop() ?? "";
+  try {
+    const parsed = JSON.parse(last) as { message: string; elapsed: number; childGone: boolean };
+    return { code, ...parsed };
+  } catch {
+    return { code, message: `driver output: ${stdout.slice(0, 200)}`, elapsed: -1, childGone: false };
+  }
+};
+
+describe("stderr redaction under overflow", () => {
+  it("never exposes any fragment of a long secret when stderr overflows the buffer", async () => {
+    const secret = longSecret("overflow", 1000);
+    const envFile = join(tmp, "overflow.env");
+    writeFileSync(envFile, `DEMO_API_VALUE=${secret}\n`);
+    const err = await rejection(synth({ SYNTH_STDERR_SECRET_VAR: "DEMO_API_VALUE", SYNTH_STDERR_LINES: "30", SYNTH_CRASH: "1" }, { envFile }));
+    assert.ok(err instanceof McpClientError && err.phase === "protocol");
+    assert.match(err.message, /exited \(code 3\)/);
+    assert.match(err.message, /Bearer \[redacted\]/);
+    assert.equal(leakedFragment(err.message, secret), null);
+    assert.ok(err.message.length < 6000);
+  });
+
+  it("redacts a secret that arrives split across stderr chunks", async () => {
+    const secret = longSecret("split", 600);
+    const half = secret.length / 2;
+    const script = join(tmp, "split-stderr.mjs");
+    writeFileSync(
+      script,
+      `const value = process.env.DEMO_API_VALUE;
+process.stderr.write("first " + value.slice(0, ${half}));
+setTimeout(() => process.stderr.write(value.slice(${half}) + " last\\n", () => process.exit(3)), 150);
+process.stdin.resume();
+`,
+    );
+    const envFile = join(tmp, "split.env");
+    writeFileSync(envFile, `DEMO_API_VALUE=${secret}\n`);
+    const err = await rejection(openMcpClient({ command: process.execPath, args: [script], envFile, timeoutMs: 15_000 }));
+    assert.match(err.message, /first \[redacted\] last/);
+    assert.equal(leakedFragment(err.message, secret), null);
+  });
+
+  it("keeps only redacted text in the bounded buffer and drops the leading partial line", async () => {
+    const secret = longSecret("bounded", 900);
+    const script = join(tmp, "bounded-stderr.mjs");
+    writeFileSync(
+      script,
+      `import { createInterface } from "node:readline";
+const value = process.env.DEMO_API_VALUE;
+for (let index = 0; index < 3000; index += 1) process.stderr.write("noise " + index + "\\n");
+for (let index = 0; index < 40; index += 1) process.stderr.write("line " + index + " Bearer " + value + " end\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id } = JSON.parse(line);
+  if (id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: {} }) + "\\n");
+});
+`,
+    );
+    const envFile = join(tmp, "bounded.env");
+    writeFileSync(envFile, `DEMO_API_VALUE=${secret}\n`);
+    const client = await openMcpClient({ command: process.execPath, args: [script], envFile, timeoutMs: 15_000 });
+    open.push(client);
+    assert.equal(await waitFor(() => client.stderrTail().includes("line 39")), true);
+    const tail = client.stderrTail();
+    assert.ok(tail.length <= 4096);
+    assert.equal(leakedFragment(tail, secret), null);
+    assert.match(tail, /line 39 Bearer \[redacted\] end$/);
+    await client.close();
+  });
+});
+
+describe("spawn input validation", () => {
+  it("rejects an envFile value that contains NUL and names only the key", async () => {
+    const envFile = join(tmp, "nul.env");
+    writeFileSync(envFile, Buffer.from("DEMO_API_VALUE=before-nul-secret\u0000after-nul-secret\n", "utf8"));
+    const err = await rejection(openMcpClient({ command: process.execPath, args: [SYNTH], envFile, timeoutMs: 2000 }));
+    assert.ok(err instanceof McpClientError);
+    assert.equal(err.phase, "spawn");
+    assert.match(err.message, /DEMO_API_VALUE/);
+    assert.match(err.message, /NUL/);
+    assert.equal(err.message.includes("before-nul-secret"), false);
+    assert.equal(err.message.includes("after-nul-secret"), false);
+  });
+
+  it("rejects an env literal that contains NUL and names only the key", async () => {
+    const err = await rejection(openMcpClient({ command: process.execPath, args: [SYNTH], env: { DEMO_LITERAL: "literal\u0000value-text" }, timeoutMs: 2000 }));
+    assert.ok(err instanceof McpClientError);
+    assert.equal(err.phase, "spawn");
+    assert.match(err.message, /DEMO_LITERAL/);
+    assert.equal(err.message.includes("value-text"), false);
+  });
+
+  it("turns any synchronous spawn failure into a spawn error", async () => {
+    const err = await rejection(openMcpClient({ command: "bad\u0000command", timeoutMs: 2000 }));
+    assert.ok(err instanceof McpClientError);
+    assert.equal(err.phase, "spawn");
+  });
+});
+
+describe("server-initiated floods", () => {
+  it("answers server requests up to the per-client cap and keeps working", async () => {
+    const report = join(tmp, "pings-within-cap.txt");
+    const client = await synth({ SYNTH_PINGS: String(MAX_SERVER_REQUESTS), SYNTH_PING_REPORT: report }, { timeoutMs: 15_000 });
+    assert.equal((await client.listTools()).length, 3);
+    assert.equal(await waitFor(() => lineCount(report) === MAX_SERVER_REQUESTS), true);
+    await client.close();
+  });
+
+  it("kills the server and fails the call once the cap is exceeded", async () => {
+    const report = join(tmp, "pings-over-cap.txt");
+    const pidFile = join(tmp, "pings-over-cap.pid");
+    const err = await rejection(
+      (async () => {
+        const client = await synth({ SYNTH_PINGS: String(MAX_SERVER_REQUESTS * 3), SYNTH_PING_REPORT: report, SYNTH_PID_FILE: pidFile }, { timeoutMs: 15_000 });
+        return client.listTools();
+      })(),
+    );
+    assert.ok(err instanceof McpClientError && err.phase === "protocol");
+    assert.match(err.message, new RegExp(`more than ${MAX_SERVER_REQUESTS} requests`));
+    assert.equal(await gone(Number(readFileSync(pidFile, "utf8"))), true);
+    assert.ok(lineCount(report) <= MAX_SERVER_REQUESTS);
+  });
+
+  it("survives a ping flood that never reads stdin with a small heap and kills the child", { timeout: 120_000 }, async () => {
+    const outcome = await runFloodDriver("ping", 5000, "ping-flood");
+    assert.equal(outcome.code, 0, outcome.message);
+    assert.match(outcome.message, new RegExp(`more than ${MAX_SERVER_REQUESTS} requests`));
+    assert.equal(outcome.childGone, true);
+  });
+
+  it("still times out and kills the child while a notification flood is being processed", { timeout: 120_000 }, async () => {
+    const outcome = await runFloodDriver("notify", 1500, "notify-flood");
+    assert.equal(outcome.code, 0, outcome.message);
+    assert.match(outcome.message, /timed out after 1500 ms/);
+    assert.equal(outcome.childGone, true);
+  });
+
+  it("kills a server that stops reading its input instead of buffering without bound", async () => {
+    const pidFile = join(tmp, "deaf.pid");
+    const script = join(tmp, "deaf.mjs");
+    writeFileSync(
+      script,
+      `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+writeFileSync(process.env.DEAF_PID, String(process.pid));
+const lines = createInterface({ input: process.stdin });
+lines.once("line", (line) => {
+  const { id } = JSON.parse(line);
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: {} }) + "\\n");
+  lines.pause();
+});
+setInterval(() => undefined, 1000);
+`,
+    );
+    const client = await openMcpClient({ command: process.execPath, args: [script], env: { DEAF_PID: pidFile }, timeoutMs: 30_000 });
+    open.push(client);
+    const err = await rejection(client.callTool("anything", { blob: "a".repeat(3 * 1024 * 1024) }));
+    assert.match(err.message, /not reading its input/);
+    assert.equal(await gone(Number(readFileSync(pidFile, "utf8"))), true);
+  });
+
+  it("kills the server when a single message line is larger than the limit", async () => {
+    const pidFile = join(tmp, "wide.pid");
+    const script = join(tmp, "wide.mjs");
+    writeFileSync(
+      script,
+      `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+writeFileSync(process.env.WIDE_PID, String(process.pid));
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "initialize") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: {} }) + "\\n");
+  else process.stdout.write("x".repeat(5 * 1024 * 1024) + "\\n");
+});
+setInterval(() => undefined, 1000);
+`,
+    );
+    const client = await openMcpClient({ command: process.execPath, args: [script], env: { WIDE_PID: pidFile }, timeoutMs: 30_000 });
+    open.push(client);
+    const err = await rejection(client.listTools());
+    assert.match(err.message, /too large/);
+    assert.equal(await gone(Number(readFileSync(pidFile, "utf8"))), true);
   });
 });

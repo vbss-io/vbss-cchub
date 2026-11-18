@@ -1,4 +1,4 @@
-import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, opendirSync, readFileSync, statSync, type Dir, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
 import { getSettings } from "../delegation-store.js";
 import { broadcast } from "../sse.js";
@@ -10,10 +10,20 @@ import type { McpSourceConfig, PathSourceConfig, SourceCheck, SourceRecord, Sour
 
 const DEFAULT_CHECK_TIMEOUT_MS = 10_000;
 const PATH_FILE_CAP = 1000;
+const PATH_SCAN_CAP = 5000;
 const COLLECT_PROBLEM = "collect mode needs source_health and source_snapshot";
+
+export interface PathFs {
+  statSync(path: string): Stats;
+  accessSync(path: string, mode: number): void;
+  opendirSync(path: string): Dir;
+}
+
+const realFs: PathFs = { statSync, accessSync, opendirSync };
 
 export interface SourceCheckOptions {
   timeoutMs?: number;
+  fs?: PathFs;
 }
 
 export interface SourceCheckResult {
@@ -32,12 +42,21 @@ const outcome = (state: SourceState, summary: string, problems: string[], extra:
 
 const messageOf = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
 
+const codeOf = (err: unknown): string => {
+  const code = typeof err === "object" && err !== null ? (err as { code?: unknown }).code : undefined;
+  return typeof code === "string" && /^[A-Z0-9_]{1,32}$/.test(code) ? code : "UNKNOWN";
+};
+
 function redactDeep<T>(value: T, redact: (text: string) => string): T {
   if (typeof value === "string") return redact(value) as T;
   if (Array.isArray(value)) return value.map((item) => redactDeep(item, redact)) as T;
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) out[key] = redactDeep(entry, redact);
+    for (const [key, entry] of Object.entries(value)) {
+      const safeKey = redact(key);
+      if (Object.hasOwn(out, safeKey)) continue;
+      Object.defineProperty(out, safeKey, { value: redactDeep(entry, redact), enumerable: true, writable: true, configurable: true });
+    }
     return out as T;
   }
   return value;
@@ -92,7 +111,7 @@ async function checkMcp(source: SourceRecord, config: McpSourceConfig, options: 
   try {
     client = await openMcpClient({ command: config.command, args: config.args, env: config.env, envFile: config.envFile, timeoutMs });
   } catch (err) {
-    const message = messageOf(err, "cannot start the MCP server");
+    const message = err instanceof McpClientError ? err.message : "cannot start the MCP server";
     if (err instanceof McpClientError && err.phase === "spawn") return outcome("not-configured", `Cannot start the MCP server: ${message}`, [message]);
     return outcome("degraded", `The MCP server did not initialize: ${message}`, [message]);
   }
@@ -107,25 +126,44 @@ async function checkMcp(source: SourceRecord, config: McpSourceConfig, options: 
   }
 }
 
-function fileEntries(dir: string): { count: number; capped: boolean; bytes: number; latest: number } {
+function closeQuietly(handle: Dir): void {
+  try {
+    handle.closeSync();
+  } catch {
+    return;
+  }
+}
+
+function fileEntries(dir: string, fs: PathFs): { count: number; capped: boolean; bytes: number; latest: number } {
   let count = 0;
   let bytes = 0;
   let latest = 0;
   let capped = false;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    if (count >= PATH_FILE_CAP) {
-      capped = true;
-      break;
+  let scanned = 0;
+  const handle = fs.opendirSync(dir);
+  try {
+    for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
+      if (scanned >= PATH_SCAN_CAP) {
+        capped = true;
+        break;
+      }
+      scanned += 1;
+      if (!entry.isFile()) continue;
+      if (count >= PATH_FILE_CAP) {
+        capped = true;
+        break;
+      }
+      try {
+        const stats = fs.statSync(join(dir, entry.name));
+        count += 1;
+        bytes += stats.size;
+        latest = Math.max(latest, stats.mtimeMs);
+      } catch {
+        continue;
+      }
     }
-    try {
-      const stats = statSync(join(dir, entry.name));
-      count += 1;
-      bytes += stats.size;
-      latest = Math.max(latest, stats.mtimeMs);
-    } catch {
-      continue;
-    }
+  } finally {
+    closeQuietly(handle);
   }
   return { count, capped, bytes, latest };
 }
@@ -136,19 +174,28 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function checkPath(config: PathSourceConfig): SourceCheckResult {
-  let stats;
+function checkPath(config: PathSourceConfig, fs: PathFs): SourceCheckResult {
+  let stats: Stats;
   try {
-    stats = statSync(config.path);
-  } catch {
-    return outcome("waiting-file", `Waiting for the path to appear: ${config.path}`, [`path does not exist: ${config.path}`]);
+    stats = fs.statSync(config.path);
+  } catch (err) {
+    const code = codeOf(err);
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return outcome("waiting-file", `Waiting for the path to appear: ${config.path}`, [`path does not exist: ${config.path}`]);
+    }
+    return outcome("degraded", `The path is not accessible: ${config.path}`, [`path not accessible (${code})`]);
   }
   try {
-    accessSync(config.path, constants.R_OK);
-  } catch {
-    return outcome("degraded", `The path is not readable: ${config.path}`, [`path is not readable: ${config.path}`]);
+    fs.accessSync(config.path, constants.R_OK);
+  } catch (err) {
+    return outcome("degraded", `The path is not readable: ${config.path}`, [`path not readable (${codeOf(err)})`]);
   }
-  const summary = stats.isDirectory() ? fileEntries(config.path) : { count: 1, capped: false, bytes: stats.size, latest: stats.mtimeMs };
+  let summary: { count: number; capped: boolean; bytes: number; latest: number };
+  try {
+    summary = stats.isDirectory() ? fileEntries(config.path, fs) : { count: 1, capped: false, bytes: stats.size, latest: stats.mtimeMs };
+  } catch (err) {
+    return outcome("degraded", `The path is not readable: ${config.path}`, [`path not readable (${codeOf(err)})`]);
+  }
   if (summary.count === 0) return outcome("waiting-file", `The folder is empty: ${config.path}`, ["no files found in the folder"]);
   const count = `${summary.count}${summary.capped ? "+" : ""} file${summary.count === 1 ? "" : "s"}`;
   const latest = new Date(summary.latest).toISOString();
@@ -192,9 +239,13 @@ function checkWorkspace(config: WorkspaceSourceConfig): SourceCheckResult {
 
 export async function evaluateSource(source: SourceRecord, options: SourceCheckOptions = {}): Promise<SourceCheckResult> {
   const config = source.config;
-  if (config.kind === "mcp") return checkMcp(source, config, options);
-  if (config.kind === "path") return checkPath(config);
-  return checkWorkspace(config);
+  try {
+    if (config.kind === "mcp") return await checkMcp(source, config, options);
+    if (config.kind === "path") return checkPath(config, options.fs ?? realFs);
+    return checkWorkspace(config);
+  } catch (err) {
+    return outcome("degraded", "The check failed unexpectedly", [`check failed (${codeOf(err)})`]);
+  }
 }
 
 export async function checkSource(source: SourceRecord, options: SourceCheckOptions = {}): Promise<SourceTestResult> {
