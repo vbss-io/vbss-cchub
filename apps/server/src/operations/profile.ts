@@ -6,7 +6,7 @@ import { ASK_DISALLOWED_TOOLS, READ_TOOLS, type GuardPolicy, type GuardRoot, typ
 import { findWorkspace, isDirectory } from "../workspaces.js";
 import { ACTIVE_RUN_STATUSES, getAgentRun, getRevision, getSource, updateAgentRun } from "./store.js";
 import type { AgentConfig, AgentRunRecord, SourceRecord } from "./types.js";
-import { ID_RE } from "./validation.js";
+import { credentialArgValues, ID_RE, isSecretVariable, valueReason } from "./validation.js";
 
 export const OPS_CREATED_BY_PREFIX = "ops:";
 export const OPS_SHARE_LABEL = "operations";
@@ -185,8 +185,16 @@ type McpServerEntry = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-function stringValues(value: unknown): string[] {
-  return isRecord(value) ? Object.values(value).filter((item): item is string => typeof item === "string") : [];
+function secretEntryValues(value: unknown): string[] {
+  if (!isRecord(value)) return [];
+  return Object.entries(value).flatMap(([key, item]) => (typeof item === "string" && item !== "" && (isSecretVariable(key) || valueReason(item) !== null) ? [item] : []));
+}
+
+const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+
+export function serverSecrets(entry: Record<string, unknown>): string[] {
+  const url = typeof entry.url === "string" && valueReason(entry.url) !== null ? [entry.url] : [];
+  return [...secretEntryValues(entry.env), ...secretEntryValues(entry.headers), ...credentialArgValues(stringList(entry.args)), ...url];
 }
 
 function readEnvFile(path: string, sourceName: string): Record<string, string> {
@@ -220,8 +228,9 @@ function sourceServers(source: SourceRecord, secrets: string[]): Record<string, 
   const sourceConfig = source.config;
   if (sourceConfig.kind === "mcp") {
     const fromFile = sourceConfig.envFile ? readEnvFile(sourceConfig.envFile, source.name) : {};
-    secrets.push(...Object.values(fromFile));
-    return { [toolServerName(sourceConfig.serverName)]: { command: sourceConfig.command, args: sourceConfig.args, env: { ...sourceConfig.env, ...fromFile } } };
+    const entry = { command: sourceConfig.command, args: sourceConfig.args, env: { ...sourceConfig.env, ...fromFile } };
+    secrets.push(...Object.values(fromFile), ...serverSecrets({ args: entry.args, env: sourceConfig.env }));
+    return { [toolServerName(sourceConfig.serverName)]: entry };
   }
   if (sourceConfig.kind !== "workspace" || sourceConfig.mcpServers.length === 0) return {};
   const servers = workspaceServers(workspaceRoot(sourceConfig.workspace), sourceConfig.workspace);
@@ -229,7 +238,7 @@ function sourceServers(source: SourceRecord, secrets: string[]): Record<string, 
   for (const name of sourceConfig.mcpServers) {
     const entry = servers[name];
     if (!isRecord(entry)) throw new Error(`workspace "${sourceConfig.workspace}" has no MCP server "${name}"`);
-    secrets.push(...stringValues(entry.env), ...stringValues(entry.headers));
+    secrets.push(...serverSecrets(entry));
     picked[toolServerName(name)] = entry;
   }
   return picked;

@@ -204,7 +204,7 @@ function hasAuthorizationValue(value: string): boolean {
   return AUTH_VALUE.test(value);
 }
 
-function valueReason(value: string): string | null {
+export function valueReason(value: string): string | null {
   const variants = value.includes("%") ? [value, value.replace(PERCENT_ESCAPE, " ")] : [value];
   for (const [label, rule] of TOKEN_RULES) {
     if (variants.some((variant) => rule.test(variant))) return `looks like ${label}`;
@@ -215,7 +215,7 @@ function valueReason(value: string): string | null {
   return null;
 }
 
-const isSecretVariable = (name: string): boolean =>
+export const isSecretVariable = (name: string): boolean =>
   isSecretEnvName(name) || ((/_PAT$/i.test(name) || /PASSPHRASE/i.test(name)) && !NOT_SECRET_NAME.test(name));
 
 function scanEnv(env: Record<string, string>, baseline: Record<string, string> | undefined): EnvFinding[] {
@@ -270,6 +270,13 @@ function scanCommand(command: string): TokenFinding[] {
 }
 
 const scanArgs = (args: string[]): TokenFinding[] => scanTokens(args, (index) => `config.args[${index}]`);
+
+export function credentialArgValues(args: string[]): string[] {
+  return scanArgs(args).flatMap((finding) => {
+    const token = args[finding.index] ?? "";
+    return finding.kind === "inline" ? [token, token.slice(token.indexOf("=") + 1)] : [token];
+  });
+}
 
 function scrubTokens(tokens: string[], findings: TokenFinding[]): string[] {
   const dropped = new Set<number>();
