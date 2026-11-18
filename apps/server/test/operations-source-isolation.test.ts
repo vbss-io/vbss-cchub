@@ -130,3 +130,57 @@ describe("the operations guard policy of a run", () => {
     }
   });
 });
+
+describe("per-run redaction set", () => {
+  it("keeps env file values and credential-shaped settings, and leaves ordinary words alone", () => {
+    const envFile = join(box.tmp, "redaction.env");
+    writeFileSync(envFile, ["API_TOKEN=sk-file-secret-0123456789abcdef", "PLAIN=value-1", ""].join("\n"));
+    writeFileSync(
+      mcpFile(),
+      JSON.stringify({
+        mcpServers: {
+          alpha: {
+            command: "node",
+            args: ["--token", "ghp_abcdefghijklmnopqrstuvwxyz0123", "--port", "5432", "--api-key=supersecretvalue1"],
+            env: { REGION: "useast-region-1", DB_PASSWORD: "hunter2hunter2", CONN: "postgres://u:pw123456@db.example/x", MODE: "production", EMPTY_TOKEN: "" },
+          },
+          web: { type: "http", url: "https://user:pass1234@api.example/mcp", headers: { Authorization: "Bearer header-secret-xyz", Accept: "application/json" } },
+          plain: { type: "http", url: "https://api.example/mcp", args: "not-a-list" },
+        },
+      }),
+    );
+    const built = build([
+      source("Server", { kind: "mcp", serverName: "srv", command: "node", args: ["server.js", "--verbose"], env: { REGION: "eu-west-region" }, envFile }),
+      source("Pilot", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha", "web", "plain"] }),
+    ]);
+    try {
+      const secrets = new Set(built.secrets);
+      for (const value of [
+        "sk-file-secret-0123456789abcdef",
+        "value-1",
+        "hunter2hunter2",
+        "postgres://u:pw123456@db.example/x",
+        "ghp_abcdefghijklmnopqrstuvwxyz0123",
+        "--api-key=supersecretvalue1",
+        "supersecretvalue1",
+        "https://user:pass1234@api.example/mcp",
+        "Bearer header-secret-xyz",
+      ]) {
+        assert.ok(secrets.has(value), value);
+      }
+      for (const value of ["useast-region-1", "production", "5432", "application/json", "eu-west-region", "server.js", "--verbose", "https://api.example/mcp", ""]) {
+        assert.equal(secrets.has(value), false, value);
+      }
+    } finally {
+      built.cleanup();
+    }
+  });
+
+  it("exposes the reused credential checks", () => {
+    assert.deepEqual(validation.credentialArgValues(["--password", "pw-123456", "--name", "demo"]), ["pw-123456"]);
+    assert.equal(validation.isSecretVariable("GITHUB_PAT"), true);
+    assert.equal(validation.isSecretVariable("REGION"), false);
+    assert.match(validation.valueReason("Bearer abcdefghijklmnop") ?? "", /authorization header/);
+    assert.deepEqual(profile.serverSecrets({ env: "x", headers: null }), []);
+  });
+});
