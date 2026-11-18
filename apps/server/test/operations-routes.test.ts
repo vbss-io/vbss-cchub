@@ -137,6 +137,29 @@ describe("sources", () => {
     assert.equal(operationsEvents(), 0);
   });
 
+  it("rejects secrets on update, in other env names and in args, leaving the source untouched", async () => {
+    const created = (await hub.http("POST", `${BASE}/sources`, mcpBody())).json as { id: string };
+    events.length = 0;
+    for (const [patch, pattern] of [
+      [{ env: { API_TOKEN: "abc" } }, /API_TOKEN looks like a secret/],
+      [{ env: { GITHUB_PAT: "ghp_x" } }, /GITHUB_PAT looks like a secret/],
+      [{ env: { AUTH_URL: "ghp_abcdef" } }, /AUTH_URL holds a credential-looking value/],
+      [{ args: ["--token=abc123"] }, /config\.args\[0\]/],
+      [{ args: ["--password", "hunter2"] }, /config\.args\[1\]/],
+    ] as [Record<string, unknown>, RegExp][]) {
+      const res = await hub.http("PUT", `${BASE}/sources/${created.id}`, mcpBody(patch));
+      assert.equal(res.status, 400, JSON.stringify(patch));
+      assert.match(errorOf(res.json), pattern);
+      assert.doesNotMatch(res.text, /ghp_abcdef|abc123|hunter2/);
+      const post = await hub.http("POST", `${BASE}/sources`, mcpBody(patch));
+      assert.equal(post.status, 400, JSON.stringify(patch));
+    }
+    const stored = store.getSource(created.id);
+    assert.deepEqual((stored?.config as { env: Record<string, string> }).env, { REGION: "north" });
+    assert.equal(store.listSources().length, 1);
+    assert.equal(operationsEvents(), 0);
+  });
+
   it("validates names, kinds and modes", async () => {
     for (const body of [
       mcpBody({ serverName: "Bad_Name" }),
