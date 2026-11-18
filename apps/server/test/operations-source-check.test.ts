@@ -582,6 +582,32 @@ describe("workspace sources", () => {
     assert.equal((await run({ kind: "workspace", workspace: "pilot", mcpServers: ["demo-store"] })).state, "degraded");
   });
 
+  it("degrades when a chosen workspace server is http or sse and names it", async () => {
+    const remote = JSON.stringify({
+      mcpServers: {
+        "demo-store": { command: "node" },
+        "demo-http": { type: "http", url: "http://127.0.0.1:1/mcp" },
+        "demo-sse": { type: "sse", url: "http://127.0.0.1:1/sse", headers: { Authorization: `Bearer ${MCP_JSON_SECRET}` } },
+        "demo-url": { url: "http://127.0.0.1:1/x" },
+        "demo-stdio": { type: "stdio", command: "node" },
+      },
+    });
+    writeWorkspace("pilot", remote);
+    const result = await run({ kind: "workspace", workspace: "pilot", mcpServers: ["demo-store", "demo-http", "demo-sse", "demo-url", "demo-stdio"] });
+    assert.equal(result.state, "degraded");
+    assert.equal(result.check.ok, false);
+    assert.match(result.check.summary, /^Workspace pilot: 5 of 5 MCP servers found, 3 not supported in agent runs$/);
+    assert.equal(result.check.problems.length, 3);
+    for (const name of ["demo-http", "demo-sse", "demo-url"]) {
+      assert.ok(result.check.problems.includes(`MCP server "${name}": http/sse servers are not supported in agent runs`), name);
+    }
+    assert.equal(JSON.stringify(result.check).includes(MCP_JSON_SECRET), false);
+    const stdio = await run({ kind: "workspace", workspace: "pilot", mcpServers: ["demo-store", "demo-stdio"] });
+    assert.equal(stdio.state, "ready");
+    const mixed = await run({ kind: "workspace", workspace: "pilot", mcpServers: ["demo-http", "demo-ghost"] });
+    assert.deepEqual(mixed.check.problems, ['MCP server "demo-ghost" is not in the workspace .mcp.json', 'MCP server "demo-http": http/sse servers are not supported in agent runs']);
+  });
+
   it("falls back to the folder named after the workspace when the file lists no context folder", async () => {
     writeWorkspace("loose", servers, false);
     const result = await run({ kind: "workspace", workspace: "loose", mcpServers: ["demo-files"] });
