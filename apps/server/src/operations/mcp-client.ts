@@ -52,7 +52,7 @@ export interface McpToolInfo {
 export interface McpClient {
   readonly pid: number | null;
   listTools(): Promise<McpToolInfo[]>;
-  callTool(name: string, args?: Record<string, unknown>): Promise<string>;
+  callTool(name: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<string>;
   stderrTail(): string;
   redact(text: string): string;
   close(): Promise<void>;
@@ -465,7 +465,7 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
     failAll(failure("protocol", `MCP server exited (${abortReason || exitNote})${tail ? `: ${tail}` : ""}`));
   });
 
-  const request = (method: string, params: Json): Promise<unknown> =>
+  const request = (method: string, params: Json, limitMs: number = timeoutMs): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (exited || closed) {
         const tail = stderrTail();
@@ -477,10 +477,10 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
       nextId += 1;
       const timer = setTimeout(() => {
         pending.delete(id);
-        const message = `MCP request "${method}" timed out after ${timeoutMs} ms`;
+        const message = `MCP request "${method}" timed out after ${limitMs} ms`;
         reject(failure("protocol", message));
         abort(message);
-      }, timeoutMs);
+      }, limitMs);
       pending.set(id, { method, resolve, reject, timer });
       write({ id, method, params });
     });
@@ -512,8 +512,8 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
       }
       return tools;
     },
-    async callTool(name, args = {}) {
-      const result = await request("tools/call", { name, arguments: args });
+    async callTool(name, args = {}, limitMs = timeoutMs) {
+      const result = await request("tools/call", { name, arguments: args }, limitMs);
       const { text, isError } = toolText(result);
       if (isError) throw failure("protocol", `tool "${name}" failed: ${text}`);
       return text;

@@ -8,7 +8,8 @@ import { parseSourceHealth, SOURCE_HEALTH_TOOL, SOURCE_SNAPSHOT_TOOL, type Sourc
 import { recordSourceCheck } from "./store.js";
 import type { McpSourceConfig, PathSourceConfig, SourceCheck, SourceRecord, SourceState, WorkspaceSourceConfig } from "./types.js";
 
-const DEFAULT_CHECK_TIMEOUT_MS = 10_000;
+export const CHECK_REQUEST_TIMEOUT_MS = 20_000;
+export const CHECK_HEALTH_TIMEOUT_MS = 90_000;
 const PATH_FILE_CAP = 1000;
 const PATH_SCAN_CAP = 5000;
 const COLLECT_PROBLEM = "collect mode needs source_health and source_snapshot";
@@ -23,6 +24,7 @@ const realFs: PathFs = { statSync, accessSync, opendirSync };
 
 export interface SourceCheckOptions {
   timeoutMs?: number;
+  healthTimeoutMs?: number;
   fs?: PathFs;
 }
 
@@ -86,7 +88,7 @@ function judgeHealth(health: SourceHealth, toolCount: number): SourceCheckResult
   return outcome("ready", `Connected, ${toolCount} tools, health ok${expiring}${latest}`, [], common);
 }
 
-async function evaluateConnected(client: McpClient, mode: SourceRecord["mode"]): Promise<SourceCheckResult> {
+async function evaluateConnected(client: McpClient, mode: SourceRecord["mode"], healthTimeoutMs: number): Promise<SourceCheckResult> {
   const tools = (await client.listTools()).map((tool) => tool.name);
   const hasHealth = tools.includes(SOURCE_HEALTH_TOOL);
   const hasSnapshot = tools.includes(SOURCE_SNAPSHOT_TOOL);
@@ -96,7 +98,7 @@ async function evaluateConnected(client: McpClient, mode: SourceRecord["mode"]):
   if (!hasHealth) return outcome("ready", `Connected, ${tools.length} tools (no ${SOURCE_HEALTH_TOOL} tool)`, [], { tools });
   let health: SourceHealth;
   try {
-    health = parseHealth(await client.callTool(SOURCE_HEALTH_TOOL));
+    health = parseHealth(await client.callTool(SOURCE_HEALTH_TOOL, {}, healthTimeoutMs));
   } catch (err) {
     const message = messageOf(err, "source_health failed");
     return outcome("degraded", "Connected, but the health check failed", [message], { tools });
@@ -106,7 +108,8 @@ async function evaluateConnected(client: McpClient, mode: SourceRecord["mode"]):
 }
 
 async function checkMcp(source: SourceRecord, config: McpSourceConfig, options: SourceCheckOptions): Promise<SourceCheckResult> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? CHECK_REQUEST_TIMEOUT_MS;
+  const healthTimeoutMs = options.healthTimeoutMs ?? options.timeoutMs ?? CHECK_HEALTH_TIMEOUT_MS;
   let client: McpClient;
   try {
     client = await openMcpClient({ command: config.command, args: config.args, env: config.env, envFile: config.envFile, timeoutMs });
@@ -116,7 +119,7 @@ async function checkMcp(source: SourceRecord, config: McpSourceConfig, options: 
     return outcome("degraded", `The MCP server did not initialize: ${message}`, [message]);
   }
   try {
-    const result = await evaluateConnected(client, source.mode);
+    const result = await evaluateConnected(client, source.mode, healthTimeoutMs);
     return redactDeep(result, client.redact);
   } catch (err) {
     const message = client.redact(messageOf(err, "the MCP server failed"));
