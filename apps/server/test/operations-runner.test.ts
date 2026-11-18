@@ -31,6 +31,10 @@ emit({ type: "system", subtype: "hook_started", hook_event: "SessionStart", sess
 emit({ type: "system", subtype: "init", session_id: session, model, mcp_servers: servers.map((name) => ({ name, status: "connected" })) });
 if (mode === "fail") { process.stderr.write("fake failure\n"); process.exit(2); }
 if (mode === "sleep") await sleep(20000);
+if (mode === "usage-sleep") {
+  emit({ type: "assistant", session_id: session, message: { id: "u1", model, usage: { input_tokens: 400, cache_creation_input_tokens: 100, cache_read_input_tokens: 5000, output_tokens: 50 }, content: [{ type: "text", text: "thinking" }] } });
+  await sleep(20000);
+}
 if (mode === "tokens") {
   for (let i = 1; i <= 40; i += 1) {
     emit({ type: "stream_event", session_id: session, event: { type: "message_start", message: { id: "msg_" + i, usage: { input_tokens: 400, cache_creation_input_tokens: 100, cache_read_input_tokens: 5000, output_tokens: 1 } } } });
@@ -366,7 +370,7 @@ describe("gates and limits", () => {
     store.setGlobalLimits({ maxRunsPerDay: 1, maxTokensPerDay: null });
     assert.throws(() => runner.runAgent(free.id, { trigger: "manual" }), /global limit of 1 runs per day/);
     store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: 100 });
-    assert.throws(() => runner.runAgent(free.id, { trigger: "manual" }), /global limit of 100 tokens per day \(1420 used\)/);
+    assert.throws(() => runner.runAgent(free.id, { trigger: "manual" }), /global limit of 100 tokens per day \(420 used\)/);
     store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: null });
     assert.equal(store.listAgentRuns(agent.id).filter((run) => run.stopReason === "run-limit").length, 1);
   });
@@ -410,6 +414,63 @@ describe("gates and limits", () => {
     store.updateAgentRun(finished.id, { taskId: task.id });
     assert.equal(runner.handleOpsRunFinished({ ...info, task: opsTask })?.status, "failed");
     assert.equal(runner.opsRunSummary({ ...info, task: opsTask }), "Operations run failed");
+  });
+});
+
+describe("counted tokens", () => {
+  const hubRun = (taskId: string): { tokens_in: number | null; tokens_out: number | null } =>
+    db.prepare(`SELECT tokens_in, tokens_out FROM hub_runs WHERE task_id = ?`).get(taskId) as { tokens_in: number | null; tokens_out: number | null };
+
+  it("records the cap counter of a token-limit stop and keeps the run telemetry", async () => {
+    setMode("tokens");
+    const agent = store.createAgent("Counted", config({ limits: { maxTurns: 9, maxDurationMin: 2, maxTokensPerRun: 2000, maxRunsPerDay: null } }));
+    const { run, task } = runner.runAgent(agent.id, { trigger: "manual" });
+    const done = await finalRun(run.id);
+    assert.equal(done.stopReason, "token-limit");
+    assert.ok((done.countedTokens ?? 0) > 2000 && (done.countedTokens ?? 0) <= 2200, `counted ${done.countedTokens}`);
+    assert.ok((hubRun(task.id).tokens_in ?? 0) > 20000);
+    assert.equal(store.tokensUsedSince(0, agent.id), done.countedTokens);
+  });
+
+  it("records a time-limit stop and trips the global daily token limit with it", async () => {
+    setMode("usage-sleep");
+    const agent = store.createAgent("Timed", config({ limits: { maxTurns: 9, maxDurationMin: 0.02, maxTokensPerRun: null, maxRunsPerDay: null } }));
+    const { run, task } = runner.runAgent(agent.id, { trigger: "manual" });
+    const done = await finalRun(run.id);
+    assert.equal(done.stopReason, "time-limit");
+    assert.equal(done.countedTokens, 550);
+    assert.deepEqual(hubRun(task.id), { tokens_in: 5500, tokens_out: 50 });
+    store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: 500 });
+    try {
+      assert.throws(() => runner.runAgent(agent.id, { trigger: "manual" }), /global limit of 500 tokens per day \(550 used\)/);
+    } finally {
+      store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: null });
+    }
+  });
+
+  it("records a paused abort after usage and keeps runs without usage unknown in stats", async () => {
+    setMode("usage-sleep");
+    const agent = store.createAgent("Aborted", config({ sources: [mcpSourceId] }));
+    const first = runner.runAgent(agent.id, { trigger: "manual" });
+    await s2Until(() => existsSync(capturePath));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    runner.pauseAll(true);
+    const paused = await finalRun(first.run.id);
+    runner.resumeAll();
+    assert.equal(paused.stopReason, "paused");
+    assert.equal(paused.countedTokens, 550);
+    setMode("sleep");
+    rmSync(capturePath, { force: true });
+    const second = runner.runAgent(agent.id, { trigger: "manual" });
+    await s2Until(() => existsSync(capturePath) && launch.isTaskActive(second.task.id));
+    launch.abortRun(second.task.id, "stop");
+    const unknown = await finalRun(second.run.id);
+    assert.equal(unknown.countedTokens, null);
+    const view = stats.agentStats(agent.id, 30);
+    assert.equal(view.countedTokens, 550);
+    assert.equal(view.countedRuns, 1);
+    assert.equal(view.uncountedRuns, 1);
+    assert.equal(stats.agentStats(store.createAgent("Never", config()).id, 30).countedTokens, null);
   });
 });
 

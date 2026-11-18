@@ -80,6 +80,9 @@ export interface AgentStats {
   avgTokensIn: number | null;
   avgTokensOut: number | null;
   avgDurationMs: number | null;
+  countedTokens: number | null;
+  countedRuns: number;
+  uncountedRuns: number;
   sourcesUsed: { sourceId: string; runs: number }[];
 }
 
@@ -95,6 +98,7 @@ export function agentStats(agentId: string, days: number, now: number = Date.now
   const executed = views.filter((view) => view.taskId !== null);
   const priced = present(executed.map((view) => view.costUsd));
   const totalCostUsd = priced.length > 0 ? priced.reduce((sum, value) => sum + value, 0) : null;
+  const counted = present(executed.map((view) => view.countedTokens));
   const usage = new Map<string, number>();
   for (const view of executed) for (const id of view.sourcesUsed) usage.set(id, (usage.get(id) ?? 0) + 1);
   return {
@@ -110,6 +114,9 @@ export function agentStats(agentId: string, days: number, now: number = Date.now
     avgTokensIn: average(present(executed.map((view) => view.tokensIn))),
     avgTokensOut: average(present(executed.map((view) => view.tokensOut))),
     avgDurationMs: average(present(executed.map((view) => view.durationMs))),
+    countedTokens: counted.length > 0 ? counted.reduce((sum, value) => sum + value, 0) : null,
+    countedRuns: counted.length,
+    uncountedRuns: executed.length - counted.length,
     sourcesUsed: [...usage.entries()].map(([sourceId, runs]) => ({ sourceId, runs })).sort((a, b) => b.runs - a.runs || a.sourceId.localeCompare(b.sourceId)),
   };
 }
