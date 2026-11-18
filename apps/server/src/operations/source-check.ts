@@ -6,6 +6,7 @@ import { findWorkspace } from "../workspaces.js";
 import { McpClientError, openMcpClient, type McpClient } from "./mcp-client.js";
 import { parseSourceHealth, SOURCE_HEALTH_TOOL, SOURCE_SNAPSHOT_TOOL, type SourceHealth } from "./source-contract.js";
 import { recordSourceCheck } from "./store.js";
+import { isRemoteMcpEntry, REMOTE_MCP_PROBLEM } from "./validation.js";
 import type { McpSourceConfig, PathSourceConfig, SourceCheck, SourceRecord, SourceState, WorkspaceSourceConfig } from "./types.js";
 
 export const CHECK_REQUEST_TIMEOUT_MS = 20_000;
@@ -205,17 +206,19 @@ function checkPath(config: PathSourceConfig, fs: PathFs): SourceCheckResult {
   return outcome("ready", `${count}, ${formatBytes(summary.bytes)}, latest change ${latest}`, []);
 }
 
-function mcpServerNames(file: string): string[] | null {
+function mcpServerEntries(file: string): Record<string, unknown> | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, "utf8"));
   } catch {
     return null;
   }
-  if (typeof parsed !== "object" || parsed === null) return [];
+  if (typeof parsed !== "object" || parsed === null) return {};
   const servers = (parsed as { mcpServers?: unknown }).mcpServers;
-  return typeof servers === "object" && servers !== null && !Array.isArray(servers) ? Object.keys(servers) : [];
+  return typeof servers === "object" && servers !== null && !Array.isArray(servers) ? (servers as Record<string, unknown>) : {};
 }
+
+const isRemoteServer = (entry: unknown): boolean => typeof entry === "object" && entry !== null && !Array.isArray(entry) && isRemoteMcpEntry(entry as Record<string, unknown>);
 
 function checkWorkspace(config: WorkspaceSourceConfig): SourceCheckResult {
   const root = getSettings().workspacesRoot;
@@ -229,15 +232,20 @@ function checkWorkspace(config: WorkspaceSourceConfig): SourceCheckResult {
   }
   if (config.mcpServers.length === 0) return outcome("ready", `Workspace ${config.workspace} found, no MCP servers selected`, []);
   const base = workspace.contextPath ?? (root ? resolve(root, workspace.name) : null);
-  const names = base ? mcpServerNames(join(base, ".mcp.json")) : null;
-  if (names === null) {
+  const entries = base ? mcpServerEntries(join(base, ".mcp.json")) : null;
+  if (entries === null) {
     return outcome("degraded", `Workspace ${config.workspace} has no readable .mcp.json`, ["the workspace root has no readable .mcp.json"]);
   }
-  const missing = config.mcpServers.filter((name) => !names.includes(name));
-  if (missing.length > 0) {
-    return outcome("degraded", `Workspace ${config.workspace}: ${config.mcpServers.length - missing.length} of ${config.mcpServers.length} MCP servers found`, missing.map((name) => `MCP server "${name}" is not in the workspace .mcp.json`));
-  }
-  return outcome("ready", `Workspace ${config.workspace}: ${config.mcpServers.length} of ${config.mcpServers.length} MCP servers found`, []);
+  const missing = config.mcpServers.filter((name) => !Object.hasOwn(entries, name));
+  const remote = config.mcpServers.filter((name) => Object.hasOwn(entries, name) && isRemoteServer(entries[name]));
+  const found = `${config.mcpServers.length - missing.length} of ${config.mcpServers.length} MCP servers found`;
+  if (missing.length === 0 && remote.length === 0) return outcome("ready", `Workspace ${config.workspace}: ${found}`, []);
+  const unsupported = remote.length > 0 ? `, ${remote.length} not supported in agent runs` : "";
+  const problems = [
+    ...missing.map((name) => `MCP server "${name}" is not in the workspace .mcp.json`),
+    ...remote.map((name) => `MCP server "${name}": ${REMOTE_MCP_PROBLEM}`),
+  ];
+  return outcome("degraded", `Workspace ${config.workspace}: ${found}${unsupported}`, problems);
 }
 
 export async function evaluateSource(source: SourceRecord, options: SourceCheckOptions = {}): Promise<SourceCheckResult> {

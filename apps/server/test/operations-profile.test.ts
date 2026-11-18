@@ -208,6 +208,41 @@ PLAIN_SETTING='${fileSecrets[1]}'
   });
 });
 
+describe("legacy and remote sources", () => {
+  it("marks an MCP source unavailable when its command still holds a credential", () => {
+    const legacy = source("Legacy command", mcpConfig("legacy-cmd"));
+    db.prepare(`UPDATE ops_sources SET config = ? WHERE id = ?`).run(
+      JSON.stringify({ kind: "mcp", serverName: "legacy-cmd", command: "node --token tok-legacy-9911 postgres://u:Ypass9988@h", args: [], env: {}, envFile: null }),
+      legacy,
+    );
+    const built = profile.buildMcpConfig(profile.planSources(config({ sources: [legacy] })));
+    assert.deepEqual(built.mcpServers, {});
+    assert.match(built.unavailable[0]?.reason ?? "", /keeps a credential in its settings/);
+    assert.ok(built.secrets.includes("tok-legacy-9911"));
+    assert.ok(built.secrets.includes("postgres://u:Ypass9988@h"));
+  });
+
+  it("lists a workspace http/sse server as unavailable in the run prompt and keeps the source files", () => {
+    const remote = source("Remote", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha", "beta.srv"] });
+    const agent = store.createAgent("Remote", config({ sources: [remote] }));
+    const run = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "waiting" });
+    const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: run.id }, "task-remote");
+    try {
+      assert.match(built.systemContext, /Sources unavailable in this run/);
+      assert.match(built.systemContext, new RegExp(`- ${remote}: .*"beta.srv".*http/sse servers are not supported in agent runs`));
+      assert.doesNotMatch(built.systemContext, /"alpha"/);
+      assert.deepEqual(built.guardPolicy.roots.map((root) => root.path), [box.contextDir]);
+      assert.ok(built.guardPolicy.mcp.includes("alpha"));
+    } finally {
+      built.cleanup();
+    }
+    const plain = source("Plain", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha"] });
+    const clean = profile.buildMcpConfig(profile.planSources(config({ sources: [plain] })));
+    assert.deepEqual(clean.gaps, []);
+    assert.equal(profile.buildMcpConfig(profile.planSources(config({ sources: [remote] }))).gaps.length, 1);
+  });
+});
+
 describe("operations run profile", () => {
   it("closes every built-in tool when the agent has no file source and writes an empty MCP config", () => {
     const agent = store.createAgent("No sources", config());

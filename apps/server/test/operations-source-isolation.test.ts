@@ -86,6 +86,13 @@ describe("excludePaths on file sources", () => {
     assert.throws(() => validation.parseExcludePaths(["/../x"]), /cannot leave the source folder/);
   });
 
+  it("rejects dot and empty path segments that could never match", () => {
+    for (const glob of ["/./secret", "./secret", "a/./b", ".", "a//b", "a/b/.", "a\\.\\b", "a\\\\b"]) {
+      assert.throws(() => validation.parseExcludePaths([glob]), /cannot contain "\." or empty path segments/, glob);
+    }
+    assert.deepEqual(validation.parseExcludePaths(["a.b/c", "/.local/x", "private/", "docs/*.md", "...x"]), ["a.b/c", "/.local/x", "private/", "docs/*.md", "...x"]);
+  });
+
   it("reads legacy rows without excludePaths as an empty list", () => {
     const id = source("Legacy", { kind: "path", path: box.repoA });
     db.prepare(`UPDATE ops_sources SET config = ? WHERE id = ?`).run(JSON.stringify({ kind: "path", path: box.repoA }), id);
@@ -206,5 +213,24 @@ describe("per-run redaction set", () => {
     assert.deepEqual(profile.serverSecrets({ env: { DB: 'Server=x;Password="c;d9Secret";Database=y' } }), ["c;d9Secret"]);
     assert.deepEqual(profile.serverSecrets({ env: { DB: "Server=x;User Password=Sup3rS3cret!" } }), ["Sup3rS3cret!"]);
     assert.deepEqual(profile.serverSecrets({ args: ["--port", "5432", "Server=x;Database=y"] }), []);
+  });
+
+  it("captures whole quoted connection-string passwords with escaped quotes and braces", () => {
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Server=x;Password='ab''cdSECRET';Database=y" } }), ["ab'cdSECRET", "ab''cdSECRET"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: 'Server=x;Password="ab""cdSECRET";Database=y' } }), ['ab"cdSECRET', 'ab""cdSECRET']);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Server=x;Pwd={se;cretXYZ};Database=y" } }), ["se;cretXYZ"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Server=x;Pwd={se}}cret;XYZ};Database=y" } }), ["se}cret;XYZ", "se}}cret;XYZ"]);
+    assert.deepEqual(profile.serverSecrets({ args: ["--conn=Pwd={se;cretXYZ};Server=x"] }), ["se;cretXYZ"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Password='a;Pwd=hiddenValue1';Pwd=realValue99" } }), ["a;Pwd=hiddenValue1", "realValue99"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Password='open;Database=y" } }), ["'open"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Password=''" } }), []);
+  });
+
+  it("applies the credential checks to the command too", () => {
+    assert.deepEqual(profile.serverSecrets({ command: "node" }), []);
+    assert.deepEqual(profile.serverSecrets({ command: "node --token tok-9911 postgres://u:Y9password@h" }), ["tok-9911", "postgres://u:Y9password@h"]);
+    assert.deepEqual(profile.serverSecrets({ command: "node --api-key=inl-7788" }), ["--api-key=inl-7788", "inl-7788"]);
+    assert.deepEqual(profile.serverSecrets({ command: "run Server=x;Password=cmdPass123" }), ["cmdPass123"]);
+    assert.deepEqual(profile.serverSecrets({ command: 7 }), []);
   });
 });

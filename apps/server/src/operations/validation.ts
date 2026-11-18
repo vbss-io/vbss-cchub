@@ -271,11 +271,20 @@ function scanCommand(command: string): TokenFinding[] {
 
 const scanArgs = (args: string[]): TokenFinding[] => scanTokens(args, (index) => `config.args[${index}]`);
 
-export function credentialArgValues(args: string[]): string[] {
-  return scanArgs(args).flatMap((finding) => {
-    const token = args[finding.index] ?? "";
+function findingValues(tokens: string[], findings: TokenFinding[]): string[] {
+  return findings.flatMap((finding) => {
+    const token = tokens[finding.index] ?? "";
     return finding.kind === "inline" ? [token, token.slice(token.indexOf("=") + 1)] : [token];
   });
+}
+
+export const credentialArgValues = (args: string[]): string[] => findingValues(args, scanArgs(args));
+
+export function credentialCommandValues(command: string): string[] {
+  const tokens = commandTokens(command);
+  const found = findingValues(tokens, scanTokens(tokens, () => "config.command"));
+  if (found.length > 0) return found;
+  return valueReason(command) === null ? [] : [command];
 }
 
 function scrubTokens(tokens: string[], findings: TokenFinding[]): string[] {
@@ -376,6 +385,9 @@ export function parseExcludePaths(value: unknown): string[] {
       return bad(`${path} must be relative to the source folder (start with / to match from the source root)`);
     }
     if (glob.split(/[\\/]/).includes("..")) return bad(`${path} cannot leave the source folder`);
+    if (rest.replace(/[\\/]+$/, "").split(/[\\/]/).some((segment) => segment === "." || segment === "")) {
+      return bad(`${path} cannot contain "." or empty path segments`);
+    }
     return glob;
   });
 }
@@ -440,4 +452,11 @@ export function parseAudience(value: unknown, path: string): Audience {
     name: parseName(source.name, `${path}.name`),
     description: optionalText(source.description, `${path}.description`, ""),
   };
+}
+
+export const REMOTE_MCP_PROBLEM = "http/sse servers are not supported in agent runs";
+
+export function isRemoteMcpEntry(entry: Record<string, unknown>): boolean {
+  if (entry.type !== undefined && entry.type !== "stdio") return true;
+  return typeof entry.command !== "string" || entry.command.trim() === "";
 }

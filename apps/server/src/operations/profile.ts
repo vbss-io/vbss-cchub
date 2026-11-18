@@ -7,7 +7,7 @@ import { findWorkspace, isDirectory } from "../workspaces.js";
 import { parseEnvText } from "./mcp-client.js";
 import { ACTIVE_RUN_STATUSES, getAgentRun, getRevision, getSource, updateAgentRun } from "./store.js";
 import type { AgentConfig, AgentRunRecord, SourceRecord } from "./types.js";
-import { credentialArgValues, ID_RE, isSecretVariable, valueReason } from "./validation.js";
+import { credentialArgValues, credentialCommandValues, ID_RE, isRemoteMcpEntry, isSecretVariable, REMOTE_MCP_PROBLEM, valueReason } from "./validation.js";
 
 export const OPS_CREATED_BY_PREFIX = "ops:";
 export const OPS_SHARE_LABEL = "operations";
@@ -178,10 +178,44 @@ type McpServerEntry = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const CONNECTION_PASSWORD = /(?:^|;)\s*(?:[^;=]*[\s:._-])?(?:password|pwd)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^;]*))/gi;
+const PASSWORD_KEY = /(?:^|;)\s*(?:[^;=]*[\s:._-])?(?:password|pwd)\s*=\s*/gi;
+const CLOSING_QUOTE: Record<string, string> = { "'": "'", '"': '"', "{": "}" };
 
-const connectionPasswords = (item: string): string[] =>
-  [...item.matchAll(CONNECTION_PASSWORD)].map((match) => (match[1] ?? match[2] ?? match[3] ?? "").trim()).filter((value) => value !== "");
+interface ConnectionValue {
+  value: string;
+  raw: string;
+  end: number;
+}
+
+function connectionValue(text: string, start: number): ConnectionValue {
+  const close = CLOSING_QUOTE[text[start] ?? ""];
+  if (close !== undefined) {
+    let value = "";
+    for (let index = start + 1; index < text.length; index += 1) {
+      const char = text[index];
+      if (char !== close) value += char;
+      else if (text[index + 1] === close) {
+        value += close;
+        index += 1;
+      } else return { value, raw: text.slice(start + 1, index), end: index + 1 };
+    }
+  }
+  const stop = text.indexOf(";", start);
+  const end = stop < 0 ? text.length : stop;
+  const raw = text.slice(start, end);
+  return { value: raw, raw, end };
+}
+
+function connectionPasswords(item: string): string[] {
+  const found = new Set<string>();
+  const key = new RegExp(PASSWORD_KEY.source, PASSWORD_KEY.flags);
+  for (let match = key.exec(item); match !== null; match = key.exec(item)) {
+    const parsed = connectionValue(item, match.index + match[0].length);
+    key.lastIndex = parsed.end;
+    for (const candidate of [parsed.value, parsed.raw]) if (candidate.trim() !== "") found.add(candidate.trim());
+  }
+  return [...found];
+}
 
 function argPasswords(arg: string): string[] {
   const equals = arg.startsWith("-") ? arg.indexOf("=") : -1;
@@ -198,10 +232,16 @@ function secretEntryValues(value: unknown): string[] {
 
 const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
+function commandSecrets(command: unknown): string[] {
+  if (typeof command !== "string") return [];
+  const tokens = command.split(/\s+/).filter((token) => token !== "");
+  return [...credentialCommandValues(command), ...new Set([...connectionPasswords(command), ...tokens.flatMap(argPasswords)])];
+}
+
 export function serverSecrets(entry: Record<string, unknown>): string[] {
   const url = typeof entry.url === "string" && valueReason(entry.url) !== null ? [entry.url] : [];
   const args = stringList(entry.args);
-  return [...secretEntryValues(entry.env), ...secretEntryValues(entry.headers), ...credentialArgValues(args), ...args.flatMap(argPasswords), ...url];
+  return [...secretEntryValues(entry.env), ...secretEntryValues(entry.headers), ...commandSecrets(entry.command), ...credentialArgValues(args), ...args.flatMap(argPasswords), ...url];
 }
 
 function readEnvFile(path: string, sourceName: string): Record<string, string> {
@@ -231,14 +271,15 @@ export interface OpsMcpConfig {
   mcpServers: Record<string, McpServerEntry>;
   secrets: string[];
   unavailable: UnavailableSource[];
+  gaps: UnavailableSource[];
 }
 
-function sourceServers(source: SourceRecord, secrets: string[]): Record<string, McpServerEntry> {
+function sourceServers(source: SourceRecord, secrets: string[], gaps: UnavailableSource[]): Record<string, McpServerEntry> {
   const sourceConfig = source.config;
   const launcher = opsLauncherScript();
   if (sourceConfig.kind === "mcp") {
     const fromFile = sourceConfig.envFile ? readEnvFile(sourceConfig.envFile, source.name) : {};
-    const inSettings = serverSecrets({ args: sourceConfig.args, env: sourceConfig.env });
+    const inSettings = serverSecrets({ command: sourceConfig.command, args: sourceConfig.args, env: sourceConfig.env });
     secrets.push(...Object.values(fromFile), ...inSettings);
     if (inSettings.length > 0) throw new Error(`source "${source.name}" keeps a credential in its settings; move it to the env file`);
     const envFile = sourceConfig.envFile ? ["--source-env-file", sourceConfig.envFile] : [];
@@ -253,17 +294,20 @@ function sourceServers(source: SourceRecord, secrets: string[]): Record<string, 
     const entry = Object.hasOwn(servers, name) ? servers[name] : undefined;
     if (!isRecord(entry)) throw new Error(`workspace "${sourceConfig.workspace}" has no MCP server "${name}"`);
     secrets.push(...serverSecrets(entry));
+    if (isRemoteMcpEntry(entry)) gaps.push({ sourceId: source.id, reason: `workspace "${sourceConfig.workspace}" MCP server "${name}": ${REMOTE_MCP_PROBLEM}` });
     picked[toolServerName(name)] = { command: config.nodeBin, args: [launcher, "--workspace-mcp", workspaceMcpFile(root), "--server", name] };
   }
   return picked;
 }
 
 export function buildMcpConfig(plan: SourcePlan): OpsMcpConfig {
-  const result: OpsMcpConfig = { mcpServers: {}, secrets: [], unavailable: [] };
+  const result: OpsMcpConfig = { mcpServers: {}, secrets: [], unavailable: [], gaps: [] };
   for (const source of plan.sources) {
     const secrets: string[] = [];
+    const gaps: UnavailableSource[] = [];
     try {
-      Object.assign(result.mcpServers, sourceServers(source, secrets));
+      Object.assign(result.mcpServers, sourceServers(source, secrets, gaps));
+      result.gaps.push(...gaps);
     } catch (err) {
       result.unavailable.push({ sourceId: source.id, reason: err instanceof Error ? err.message : String(err) });
     }
@@ -318,7 +362,7 @@ export function buildOpsProfile(ref: OpsTaskRef, taskId: string): OpsRunProfile 
   const plan = planSources(agentConfig);
   const mcp = buildMcpConfig(plan);
   const serverNames = Object.keys(mcp.mcpServers);
-  const unavailable = [...plan.unavailable, ...mcp.unavailable];
+  const unavailable = [...plan.unavailable, ...mcp.unavailable, ...mcp.gaps];
   const dropped = new Set(mcp.unavailable.map((item) => item.sourceId));
   const roots: GuardRoot[] = plan.roots.filter((root) => !dropped.has(root.sourceId)).map(({ path, file, exclude }) => ({ path, file, exclude: [...exclude] }));
   const builtIns = roots.length > 0 ? [...READ_TOOLS] : [];
