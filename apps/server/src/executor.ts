@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "./config.js";
 import type { CodexSandbox, PermissionMode, Runner } from "./delegation-types.js";
+import type { GuardPolicy } from "./share-types.js";
 import { portRangeOf } from "./task-ports.js";
 
 const MAX_RESULT_CHARS = 200_000;
@@ -44,6 +45,7 @@ export interface RunRequest {
   permissionPrompts?: "host" | "none";
   tools?: string[];
   guard?: "readonly" | "shell";
+  guardPolicy?: GuardPolicy;
   shareLabel?: string;
   mcpConfigPath?: string;
   maxTokens?: number;
@@ -256,6 +258,7 @@ export function shareEnv(shell: boolean, label = "share", total = false, writeSc
   env.HUB_PORT = String(config.port);
   env.HUB_HOST_TARGET = "127.0.0.1";
   delete env.HUB_SKIP;
+  delete env.HUB_GUARD_POLICY;
   return env;
 }
 
@@ -499,6 +502,7 @@ function claudeSpec(req: RunRequest): ProcessSpec {
   if (req.disallowedTools && req.disallowedTools.length > 0) args.push("--disallowedTools", ...req.disallowedTools);
   for (const dir of req.addDirs) args.push("--add-dir", dir);
   const env = withRunIds(req.guard || req.isolatedEnv ? shareEnv(req.guard === "shell", req.shareLabel ?? "share") : hubEnv(), req);
+  if (req.guard && req.guardPolicy) env.HUB_GUARD_POLICY = JSON.stringify(req.guardPolicy);
   const expected = startupExpectations({
     cwd: req.cwd,
     env,

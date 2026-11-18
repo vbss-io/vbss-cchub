@@ -1,4 +1,5 @@
-import { resolve, sep } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 const SECRET_PATH = /(^|[\\/])(\.env(\.[^\\/]*)?|[^\\/]*\.(pem|key|pfx|p12)|id_rsa[^\\/]*|id_ed25519[^\\/]*|\.mcp\.json|\.claude\.json|settings\.local\.json|credentials[^\\/]*|hub\.token|hub\.db)$/i;
 const PROC_ENV = /(^|[\\/])proc[\\/]([^\\/]+[\\/])?environ$|(^|[\\/])proc[\\/]self([\\/]|$)/i;
@@ -90,6 +91,158 @@ function checkContent(content, label) {
   return null;
 }
 
+const ALLOW = "allow";
+const OPS_SECRET_SEGMENT = /^\.(ssh|aws|azure|kube|gnupg|docker)$/i;
+const OPS_SECRET_NAME = /^(\.env|\.env\..*|.*\.env|\.mcp\.json.*|.*\.(pem|key|pfx|p12)|id_rsa.*|id_ed25519.*|\.?credentials.*|.*kubeconfig.*|settings\.local\.json|\.claude\.json|hub\.db.*|hub\.token)$/i;
+const GCLOUD_DIR = /(^|[\\/])\.config[\\/]+gcloud([\\/]|$)/i;
+const GLOB_CHARS = /[*?[\]{}]/;
+const PATH_KEYS = ["file_path", "path", "notebook_path"];
+const SEARCH_TOOLS = new Set(["Grep", "Glob", "LS"]);
+const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+const isTextList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+function readPolicy() {
+  const raw = process.env.HUB_GUARD_POLICY;
+  if (raw === undefined) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const roots = Array.isArray(parsed?.roots) && parsed.roots.every((root) => root && typeof root.path === "string" && typeof root.file === "boolean" && isTextList(root.exclude));
+    return roots && isTextList(parsed.mcp) && isTextList(parsed.deny) ? parsed : false;
+  } catch {
+    return false;
+  }
+}
+
+const fold = (path) => (process.platform === "win32" || process.platform === "darwin" ? path.toLowerCase() : path);
+
+function within(target, root) {
+  const rel = relative(fold(root), fold(target));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function variants(path) {
+  try {
+    const real = realpathSync.native(path);
+    return real === path ? [path] : [path, real];
+  } catch {
+    return [path];
+  }
+}
+
+function isDir(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function secretKind(path) {
+  const segments = path.split(/[\\/]+/).filter(Boolean);
+  if (segments.some((segment) => OPS_SECRET_SEGMENT.test(segment)) || GCLOUD_DIR.test(path)) return "secret folder";
+  if (OPS_SECRET_NAME.test(segments[segments.length - 1] ?? "") || PROC_ENV.test(path)) return "secret file";
+  return null;
+}
+
+const globText = (glob) => glob.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+
+function excludeMatcher(glob) {
+  let pattern = globText(glob);
+  if (!pattern.includes("/")) pattern = `**/${pattern}`;
+  let out = "";
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index];
+    if (char === "*" && pattern[index + 1] === "*") {
+      const slash = pattern[index + 2] === "/";
+      out += slash ? "(?:[^/]*/)*" : ".*";
+      index += slash ? 2 : 1;
+    } else if (char === "*") out += "[^/]*";
+    else if (char === "?") out += "[^/]";
+    else out += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}(?:/.*)?$`, "i");
+}
+
+function mayContain(dir, glob) {
+  const pattern = globText(glob);
+  if (!pattern.includes("/")) return true;
+  const fixed = [];
+  for (const segment of pattern.split("/")) {
+    if (GLOB_CHARS.test(segment)) break;
+    fixed.push(segment);
+  }
+  const prefix = fixed.join("/").toLowerCase();
+  const folder = dir.toLowerCase();
+  return prefix === "" || folder === "" || prefix === folder || prefix.startsWith(`${folder}/`) || folder.startsWith(`${prefix}/`);
+}
+
+function matchRoot(policy, candidate) {
+  for (const root of policy.roots) {
+    for (const base of variants(resolve(root.path))) {
+      if (root.file ? fold(candidate) === fold(base) : within(candidate, base)) return { root, base };
+    }
+  }
+  return null;
+}
+
+function checkTarget(policy, target, cwd, contentSearch) {
+  for (const candidate of variants(resolve(cwd, target))) {
+    const secret = secretKind(candidate);
+    if (secret) return `${secret} (${target})`;
+    for (const denied of policy.deny.flatMap((path) => variants(resolve(path)))) {
+      if (within(candidate, denied)) return `the hub data folder and the run configuration are off limits (${target})`;
+      if (contentSearch && within(denied, candidate)) return `the search would cover the hub data folder (${target})`;
+    }
+    const match = matchRoot(policy, candidate);
+    if (!match) return `outside the sources of this run (${target})`;
+    if (match.root.file) continue;
+    const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
+    if (rel !== "" && match.root.exclude.some((glob) => excludeMatcher(glob).test(rel))) return `excluded by the source (${target})`;
+    if (contentSearch && isDir(candidate) && match.root.exclude.some((glob) => mayContain(rel, glob))) {
+      return `the search covers a folder excluded by the source; search a narrower folder or read files directly (${target})`;
+    }
+  }
+  return null;
+}
+
+function staticPrefix(pattern) {
+  let out = "";
+  for (const part of pattern.split(/([\\/]+)/)) {
+    if (GLOB_CHARS.test(part)) break;
+    out += part;
+  }
+  return out;
+}
+
+function checkPattern(policy, pattern, cwd) {
+  const segments = pattern.split(/[\\/]+/).filter(Boolean);
+  if (segments.includes("..")) return `patterns cannot leave the sources of this run (${pattern})`;
+  for (const segment of segments) {
+    const literal = segment.replace(/[*?]/g, "");
+    if (OPS_SECRET_SEGMENT.test(segment) || (literal !== "" && OPS_SECRET_NAME.test(literal))) return `secret file or folder (${pattern})`;
+  }
+  if (GCLOUD_DIR.test(pattern)) return `secret file or folder (${pattern})`;
+  return isAbsolute(pattern) ? checkTarget(policy, staticPrefix(pattern), cwd, false) : null;
+}
+
+function checkPolicy(policy, tool, input, cwd) {
+  if (tool.startsWith("mcp__")) return policy.mcp.some((name) => tool.startsWith(`mcp__${name}__`)) ? ALLOW : `MCP server not allowed in this run (${tool})`;
+  if (WRITE_TOOLS.has(tool)) return "operations runs are read-only";
+  const targets = PATH_KEYS.map((key) => text(input[key])).filter(Boolean);
+  if (targets.length === 0 && SEARCH_TOOLS.has(tool)) targets.push(cwd);
+  for (const target of targets) {
+    const hit = checkTarget(policy, target, cwd, tool === "Grep");
+    if (hit) return hit;
+  }
+  const patterns = [tool === "Glob" ? text(input.pattern) : "", tool === "Grep" ? text(input.glob) : ""].filter(Boolean);
+  for (const pattern of patterns) {
+    const hit = checkPattern(policy, pattern, cwd);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 async function main() {
   let payload;
   try {
@@ -100,10 +253,17 @@ async function main() {
   const tool = text(payload.tool_name);
   const input = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
   const allowShell = process.env.HUB_GUARD_SHELL === "1";
+  const policy = readPolicy();
+  if (policy === false) deny("the run guard policy is invalid");
 
   if (tool === "Read" || tool === "Grep" || tool === "Glob" || tool === "LS" || tool === "NotebookEdit") {
     const hit = checkPaths(input);
     if (hit) deny(hit);
+  }
+  if (policy) {
+    const verdict = checkPolicy(policy, tool, input, text(payload.cwd) || process.cwd());
+    if (verdict === ALLOW) process.exit(0);
+    if (verdict) deny(verdict);
   }
   if (tool === "Edit" || tool === "Write" || tool === "MultiEdit" || tool === "NotebookEdit") {
     const path = text(input.file_path) || text(input.notebook_path);

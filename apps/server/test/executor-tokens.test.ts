@@ -12,7 +12,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 for await (const chunk of process.stdin) void chunk;
 const mode = process.env.FAKE_TOKENS_MODE ?? "";
 const session = "tokens-session";
+emit({ type: "system", subtype: "hook_started", hook_event: "SessionStart", session_id: session });
 emit({ type: "system", subtype: "init", session_id: session, model: "fake", mcp_servers: [] });
+if (mode === "env") {
+  emit({ type: "result", subtype: "success", is_error: false, session_id: session, result: process.env.HUB_GUARD_POLICY ?? "none", permission_denials: [] });
+  process.exit(0);
+}
 const turn = (id) => {
   emit({ type: "stream_event", session_id: session, event: { type: "message_start", message: { id, usage: { input_tokens: 400, cache_creation_input_tokens: 100, cache_read_input_tokens: 5000, output_tokens: 1 } } } });
   emit({ type: "stream_event", session_id: session, event: { type: "message_delta", usage: { output_tokens: 50 } } });
@@ -77,6 +82,24 @@ before(async () => {
 
 after(() => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+describe("guard policy plumbing", () => {
+  it("hands the run policy to the guard hook and never inherits one from the hub", async () => {
+    const policy = { mcp: ["alpha"], roots: [{ path: dataDir, file: false, exclude: [] }], deny: [join(dataDir, "data")] };
+    process.env.HUB_SHARE_ENV_PASSTHROUGH = "FAKE_TOKENS_MODE,HUB_GUARD_POLICY";
+    process.env.HUB_GUARD_POLICY = "inherited";
+    try {
+      const passed = await inMode("env", () => runTask(request({ guard: "readonly", guardPolicy: policy, shareLabel: "operations" })));
+      assert.equal(passed.status, "completed", passed.error ?? "");
+      assert.deepEqual(JSON.parse(passed.result ?? "null"), policy);
+      const stripped = await inMode("env", () => runTask(request({ guard: "readonly", shareLabel: "share" })));
+      assert.equal(stripped.result, "none");
+    } finally {
+      delete process.env.HUB_SHARE_ENV_PASSTHROUGH;
+      delete process.env.HUB_GUARD_POLICY;
+    }
+  });
 });
 
 describe("counted tokens on every exit path", () => {

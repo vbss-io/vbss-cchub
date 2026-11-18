@@ -36,12 +36,14 @@ export interface McpSourceConfig {
 export interface PathSourceConfig {
   kind: "path";
   path: string;
+  excludePaths?: string[];
 }
 
 export interface WorkspaceSourceConfig {
   kind: "workspace";
   workspace: string;
   mcpServers: string[];
+  excludePaths?: string[];
 }
 
 export type SourceConfig = McpSourceConfig | PathSourceConfig | WorkspaceSourceConfig;

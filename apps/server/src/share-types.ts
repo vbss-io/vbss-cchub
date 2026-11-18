@@ -122,6 +122,18 @@ export interface RunProfile {
 
 export const READ_TOOLS = ["Read", "Grep", "Glob", "LS"];
 
+export interface GuardRoot {
+  path: string;
+  file: boolean;
+  exclude: string[];
+}
+
+export interface GuardPolicy {
+  mcp: string[];
+  roots: GuardRoot[];
+  deny: string[];
+}
+
 export const SECRET_READ_RULES = [
   "Read(**/.env)",
   "Read(**/.env.*)",
