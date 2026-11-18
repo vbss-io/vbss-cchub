@@ -7,6 +7,7 @@ import {
   type AgentConfig,
   type AgentRecord,
   type AgentRevisionRecord,
+  type AgentRunRecord,
   type AgentState,
   type Audience,
   type GlobalLimits,
@@ -14,12 +15,15 @@ import {
   type OpsReportPayload,
   type ProjectRecord,
   type ReportRecord,
+  type RunStatus,
+  type RunTrigger,
   type SourceCheck,
   type SourceConfig,
   type SourceKind,
   type SourceMode,
   type SourceRecord,
   type SourceState,
+  type StopReason,
 } from "./types.js";
 
 db.exec(`
@@ -450,4 +454,127 @@ export function getOverview(): OperationsOverview {
       read: report.readAt !== null,
     })),
   };
+}
+
+interface AgentRunRow {
+  id: string;
+  agent_id: string;
+  revision: number;
+  task_id: string | null;
+  routine_run_id: string | null;
+  trigger: RunTrigger;
+  status: RunStatus;
+  stop_reason: StopReason | null;
+  started_at: number;
+  finished_at: number | null;
+  report_id: string | null;
+  error: string | null;
+}
+
+const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
+  id: row.id,
+  agentId: row.agent_id,
+  revision: row.revision,
+  taskId: row.task_id,
+  routineRunId: row.routine_run_id,
+  trigger: row.trigger,
+  status: row.status,
+  stopReason: row.stop_reason,
+  startedAt: row.started_at,
+  finishedAt: row.finished_at,
+  reportId: row.report_id,
+  error: row.error,
+});
+
+const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error`;
+const RUN_LIMIT_DEFAULT = 50;
+const RUN_LIMIT_MAX = 500;
+export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["waiting", "analyzing"];
+
+export interface NewAgentRun {
+  agentId: string;
+  revision: number;
+  trigger: RunTrigger;
+  status: RunStatus;
+  routineRunId?: string | null;
+  stopReason?: StopReason | null;
+  error?: string | null;
+  startedAt?: number;
+}
+
+export function createAgentRun(input: NewAgentRun, id: string = randomUUID()): AgentRunRecord {
+  const startedAt = input.startedAt ?? Date.now();
+  const final = !(ACTIVE_RUN_STATUSES as readonly string[]).includes(input.status);
+  db.prepare(
+    `INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error)
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+  ).run(id, input.agentId, input.revision, input.routineRunId ?? null, input.trigger, input.status, input.stopReason ?? null, startedAt, final ? startedAt : null, input.error ?? null);
+  return getAgentRun(id) as AgentRunRecord;
+}
+
+export function getAgentRun(id: string): AgentRunRecord | null {
+  const row = db.prepare(`SELECT ${runColumns} FROM ops_agent_runs WHERE id = ?`).get(id) as AgentRunRow | undefined;
+  return row ? toAgentRun(row) : null;
+}
+
+export interface AgentRunPatch {
+  taskId?: string | null;
+  status?: RunStatus;
+  stopReason?: StopReason | null;
+  finishedAt?: number | null;
+  reportId?: string | null;
+  error?: string | null;
+}
+
+export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord {
+  const current = getAgentRun(id);
+  if (!current) throw new NotFoundError("run not found");
+  const next = { ...current, ...patch };
+  db.prepare(`UPDATE ops_agent_runs SET task_id = ?, status = ?, stop_reason = ?, finished_at = ?, report_id = ?, error = ? WHERE id = ?`).run(
+    next.taskId,
+    next.status,
+    next.stopReason,
+    next.finishedAt,
+    next.reportId,
+    next.error,
+    id,
+  );
+  return getAgentRun(id) as AgentRunRecord;
+}
+
+export function listAgentRuns(agentId: string, options: { limit?: number; since?: number } = {}): AgentRunRecord[] {
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? RUN_LIMIT_DEFAULT) || RUN_LIMIT_DEFAULT, 1), RUN_LIMIT_MAX);
+  const rows = db
+    .prepare(`SELECT ${runColumns} FROM ops_agent_runs WHERE agent_id = ? AND started_at >= ? ORDER BY started_at DESC, rowid DESC LIMIT ?`)
+    .all(agentId, options.since ?? 0, limit) as AgentRunRow[];
+  return rows.map(toAgentRun);
+}
+
+export function listActiveAgentRuns(agentId: string | null = null): AgentRunRecord[] {
+  const rows = (
+    agentId
+      ? db.prepare(`SELECT ${runColumns} FROM ops_agent_runs WHERE status IN ('waiting', 'analyzing') AND agent_id = ? ORDER BY started_at`).all(agentId)
+      : db.prepare(`SELECT ${runColumns} FROM ops_agent_runs WHERE status IN ('waiting', 'analyzing') ORDER BY started_at`).all()
+  ) as AgentRunRow[];
+  return rows.map(toAgentRun);
+}
+
+export function countExecutedRunsSince(since: number, agentId: string | null = null): number {
+  const row = (
+    agentId
+      ? db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_runs WHERE task_id IS NOT NULL AND started_at >= ? AND agent_id = ?`).get(since, agentId)
+      : db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_runs WHERE task_id IS NOT NULL AND started_at >= ?`).get(since)
+  ) as { total: number };
+  return row.total;
+}
+
+export function tokensUsedSince(since: number): number {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(COALESCE(h.tokens_in, 0) + COALESCE(h.tokens_out, 0)), 0) AS total
+       FROM ops_agent_runs r JOIN hub_runs h ON h.task_id = r.task_id
+       WHERE r.task_id IS NOT NULL AND r.started_at >= ?`,
+    )
+    .get(since) as { total: number };
+  return row.total;
 }
