@@ -148,7 +148,25 @@ function secretKind(path) {
   return null;
 }
 
-const globText = (glob) => glob.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+function stripTrailing(path) {
+  if (process.platform !== "win32") return path;
+  let invalid = false;
+  const stripped = path.replace(/[^\\/]+/g, (segment) => {
+    if (segment === "." || segment === "..") return segment;
+    const kept = segment.replace(/[. ]+$/, "");
+    if (kept === "") invalid = true;
+    return kept;
+  });
+  return invalid ? null : stripped;
+}
+
+const declared = (path) => stripTrailing(path) ?? path;
+
+function denied(policy) {
+  return policy.deny.flatMap((path) => variants(resolve(declared(path))));
+}
+
+const globText = (glob) => declared(glob).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
 
 function excludePattern(glob) {
   const pattern = globText(glob);
@@ -186,7 +204,7 @@ function mayContain(dir, glob) {
 
 function matchRoot(policy, candidate) {
   for (const root of policy.roots) {
-    for (const base of variants(resolve(root.path))) {
+    for (const base of variants(resolve(declared(root.path)))) {
       if (root.file ? fold(candidate) === fold(base) : within(candidate, base)) return { root, base };
     }
   }
@@ -197,9 +215,9 @@ function checkTarget(policy, target, cwd, contentSearch) {
   for (const candidate of variants(resolve(cwd, target))) {
     const secret = secretKind(candidate);
     if (secret) return `${secret} (${target})`;
-    for (const denied of policy.deny.flatMap((path) => variants(resolve(path)))) {
-      if (within(candidate, denied)) return `the hub data folder and the run configuration are off limits (${target})`;
-      if (contentSearch && within(denied, candidate)) return `the search would cover the hub data folder (${target})`;
+    for (const blocked of denied(policy)) {
+      if (within(candidate, blocked)) return `the hub data folder and the run configuration are off limits (${target})`;
+      if (contentSearch && within(blocked, candidate)) return `the search would cover the hub data folder (${target})`;
     }
     const match = matchRoot(policy, candidate);
     if (!match) return `outside the sources of this run (${target})`;
@@ -320,9 +338,9 @@ function stepsIntoExcluded(rest, relParts, glob) {
 
 function checkListing(policy, dir, rest, label) {
   for (const candidate of variants(dir)) {
-    for (const denied of policy.deny.flatMap((path) => variants(resolve(path)))) {
-      if (fold(candidate) === fold(denied) || !within(denied, candidate)) continue;
-      if (reaches(rest, relative(candidate, denied).split(sep))) return `the pattern would list the hub data folder (${label})`;
+    for (const blocked of denied(policy)) {
+      if (fold(candidate) === fold(blocked) || !within(blocked, candidate)) continue;
+      if (reaches(rest, relative(candidate, blocked).split(sep))) return `the pattern would list the hub data folder (${label})`;
     }
     const match = matchRoot(policy, candidate);
     if (!match || match.root.file) continue;
@@ -338,7 +356,9 @@ function checkListing(policy, dir, rest, label) {
 function checkPattern(policy, pattern, base) {
   const alternatives = expandBraces(pattern);
   if (alternatives === null) return `the pattern has too many alternatives (${pattern})`;
-  for (const alternative of alternatives) {
+  for (const unclean of alternatives) {
+    const alternative = stripTrailing(unclean);
+    if (alternative === null) return `unsupported pattern form (${pattern})`;
     const segments = alternative.split(/[\\/]+/).filter(Boolean);
     if (segments.includes("..")) return `patterns cannot leave the sources of this run (${pattern})`;
     for (const segment of segments) {
@@ -362,6 +382,11 @@ const HOME_PREFIX = /^~(?=$|[\\/])/;
 const MSYS_DRIVE = /^\/([a-zA-Z])(?=$|\/)/;
 
 function expandTarget(raw) {
+  const target = expandRaw(raw);
+  return target === null ? null : stripTrailing(target);
+}
+
+function expandRaw(raw) {
   const target = raw.trim();
   if (HOME_PREFIX.test(target)) return join(homedir(), target.slice(1));
   if (target.startsWith("~") || /[$%]/.test(target)) return null;
