@@ -189,4 +189,14 @@ describe("per-run redaction set", () => {
     assert.deepEqual(profile.serverSecrets({ env: { DSN: "host=db; pwd = s3cretvalue ;" } }), ["s3cretvalue"]);
     assert.deepEqual(profile.serverSecrets({ env: { REGION: "north", NOTE: "password policy is strict" } }), []);
   });
+
+  it("redacts connection-string passwords in args and keeps quoted values whole", () => {
+    assert.deepEqual(profile.serverSecrets({ args: ["--conn", "Server=x;Password=Sup3rS3cret!"] }), ["Sup3rS3cret!"]);
+    assert.deepEqual(profile.serverSecrets({ args: ["--connection-string=Server=x;Password=Sup3rS3cret!"] }), ["Sup3rS3cret!"]);
+    assert.deepEqual(profile.serverSecrets({ args: ["--conn=Pwd=Sup3rS3cret!;Server=x"] }), ["Sup3rS3cret!"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Server=x;Password='a;b9Secret'" } }), ["a;b9Secret"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: 'Server=x;Password="c;d9Secret";Database=y' } }), ["c;d9Secret"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB: "Server=x;User Password=Sup3rS3cret!" } }), ["Sup3rS3cret!"]);
+    assert.deepEqual(profile.serverSecrets({ args: ["--port", "5432", "Server=x;Database=y"] }), []);
+  });
 });
