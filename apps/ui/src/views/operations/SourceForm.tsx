@@ -80,7 +80,7 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
               <span>Path</span>
               <input className="in" value={form.path} placeholder="Absolute path of a folder" onChange={(event) => patch({ path: event.target.value })} />
             </label>
-            <StringListEditor label="Excluded paths" items={form.excludePaths} addLabel="Add exclusion" placeholder="A folder or file to leave out" onChange={(excludePaths) => patch({ excludePaths })} />
+            <StringListEditor label="Excluded paths" items={form.excludePaths} addLabel="Add exclusion" placeholder="A folder or file to leave out" hint="Start with / to match from the source root." onChange={(excludePaths) => patch({ excludePaths })} />
           </>
         )}
 
@@ -99,7 +99,7 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
               </select>
             </label>
             <StringListEditor label="MCP server names" items={form.mcpServers} addLabel="Add server" placeholder="Name of a server the workspace already has" onChange={(mcpServers) => patch({ mcpServers })} />
-            <StringListEditor label="Excluded paths" items={form.excludePaths} addLabel="Add exclusion" placeholder="A folder or file to leave out" onChange={(excludePaths) => patch({ excludePaths })} />
+            <StringListEditor label="Excluded paths" items={form.excludePaths} addLabel="Add exclusion" placeholder="A folder or file to leave out" hint="Start with / to match from the source root." onChange={(excludePaths) => patch({ excludePaths })} />
           </>
         )}
 

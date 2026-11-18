@@ -59,9 +59,11 @@ function readStdin() {
   });
 }
 
+let guardName = "share";
+
 function deny(reason) {
   process.stdout.write(
-    `${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `CC Hub share guard: ${reason}` } })}\n`,
+    `${JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `CC Hub ${guardName} guard: ${reason}` } })}\n`,
   );
   process.exit(0);
 }
@@ -94,7 +96,7 @@ function checkContent(content, label) {
 
 const ALLOW = "allow";
 const OPS_SECRET_SEGMENT = /^\.(ssh|aws|azure|kube|gnupg|docker)$/i;
-const OPS_SECRET_NAME = /^(\.env|\.env\..*|.*\.env|\.mcp\.json.*|.*\.(pem|key|pfx|p12)|id_rsa.*|id_ed25519.*|\.?credentials.*|.*kubeconfig.*|settings\.local\.json|\.claude\.json|hub\.db.*|hub\.token)$/i;
+const OPS_SECRET_NAME = /^(\.env|\.env\..*|.*\.env|.*\.mcp\.json.*|.*\.(pem|key|pfx|p12)|id_rsa.*|id_ed25519.*|\.?credentials.*|.*kubeconfig.*|settings\.local\.json|\.claude\.json|hub\.db.*|hub\.token)$/i;
 const GCLOUD_DIR = /(^|[\\/])\.config[\\/]+gcloud([\\/]|$)/i;
 const GLOB_CHARS = /[*?[\]{}]/;
 const PATH_KEYS = ["file_path", "path", "notebook_path"];
@@ -148,9 +150,14 @@ function secretKind(path) {
 
 const globText = (glob) => glob.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
 
+function excludePattern(glob) {
+  const pattern = globText(glob);
+  if (pattern.startsWith("/")) return pattern.replace(/^\/+/, "");
+  return pattern.includes("/") ? pattern : `**/${pattern}`;
+}
+
 function excludeMatcher(glob) {
-  let pattern = globText(glob);
-  if (!pattern.includes("/")) pattern = `**/${pattern}`;
+  const pattern = excludePattern(glob);
   let out = "";
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index];
@@ -166,8 +173,7 @@ function excludeMatcher(glob) {
 }
 
 function mayContain(dir, glob) {
-  const pattern = globText(glob);
-  if (!pattern.includes("/")) return true;
+  const pattern = excludePattern(glob);
   const fixed = [];
   for (const segment of pattern.split("/")) {
     if (GLOB_CHARS.test(segment)) break;
@@ -216,23 +222,151 @@ function staticPrefix(pattern) {
   return out;
 }
 
-function checkPattern(policy, pattern, cwd) {
-  const segments = pattern.split(/[\\/]+/).filter(Boolean);
-  if (segments.includes("..")) return `patterns cannot leave the sources of this run (${pattern})`;
-  for (const segment of segments) {
-    const literal = segment.replace(/[*?]/g, "");
-    if (OPS_SECRET_SEGMENT.test(segment) || (literal !== "" && OPS_SECRET_NAME.test(literal))) return `secret file or folder (${pattern})`;
+const MAX_ALTERNATIVES = 64;
+const LISTING_PROBE = "\u0000";
+
+function braceRange(pattern) {
+  for (let open = pattern.indexOf("{"); open >= 0; open = pattern.indexOf("{", open + 1)) {
+    let depth = 0;
+    let start = open + 1;
+    const parts = [];
+    for (let index = open; index < pattern.length; index += 1) {
+      const char = pattern[index];
+      if (char === "{") depth += 1;
+      else if (char === "," && depth === 1) {
+        parts.push(pattern.slice(start, index));
+        start = index + 1;
+      } else if (char === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          parts.push(pattern.slice(start, index));
+          if (parts.length > 1) return { open, close: index, parts };
+          break;
+        }
+      }
+    }
   }
-  if (GCLOUD_DIR.test(pattern)) return `secret file or folder (${pattern})`;
-  return isAbsolute(pattern) ? checkTarget(policy, staticPrefix(pattern), cwd, false) : null;
+  return null;
+}
+
+function expandBraces(pattern) {
+  const done = [];
+  const queue = [pattern];
+  while (queue.length > 0) {
+    const item = queue.shift();
+    const range = braceRange(item);
+    if (range === null) done.push(item);
+    else for (const part of range.parts) queue.push(item.slice(0, range.open) + part + item.slice(range.close + 1));
+    if (done.length + queue.length > MAX_ALTERNATIVES) return null;
+  }
+  return done;
+}
+
+function segmentMatcher(segment) {
+  let out = "";
+  for (let index = 0; index < segment.length; index += 1) {
+    const char = segment[index];
+    const close = char === "[" ? segment.indexOf("]", index + 2) : -1;
+    if (char === "*") out += "[^/]*";
+    else if (char === "?") out += "[^/]";
+    else if (close > 0) {
+      const body = segment.slice(index + 1, close).replace(/\\/g, "\\\\");
+      out += `[${body.startsWith("!") ? `^${body.slice(1)}` : body}]`;
+      index = close;
+    } else out += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  try {
+    return new RegExp(`^${out}$`, process.platform === "win32" || process.platform === "darwin" ? "i" : "");
+  } catch {
+    return /^/;
+  }
+}
+
+function reaches(pattern, target, globstar = true) {
+  const seen = new Map();
+  const step = (at, depth) => {
+    const key = `${at}:${depth}`;
+    if (seen.has(key)) return seen.get(key);
+    let result;
+    if (depth === target.length) result = at < pattern.length;
+    else if (at === pattern.length) result = false;
+    else if (pattern[at] === "**") result = globstar && (step(at + 1, depth) || step(at, depth + 1));
+    else result = segmentMatcher(pattern[at]).test(target[depth]) && step(at + 1, depth + 1);
+    seen.set(key, result);
+    return result;
+  };
+  return step(0, 0);
+}
+
+function excludedFolder(glob) {
+  const pattern = excludePattern(glob).replace(/\/\*\*$/, "");
+  if (pattern.startsWith("**/") && !pattern.slice(3).includes("/") && !GLOB_CHARS.test(pattern.slice(3))) return { anywhere: true, name: pattern.slice(3), segments: [] };
+  if (pattern === "" || GLOB_CHARS.test(pattern)) return null;
+  return { anywhere: false, name: "", segments: pattern.split("/").filter(Boolean) };
+}
+
+function stepsIntoExcluded(rest, relParts, glob) {
+  const folder = excludedFolder(glob);
+  if (folder === null) return false;
+  if (folder.anywhere) {
+    const globstar = rest.indexOf("**");
+    const fixed = rest.slice(0, globstar < 0 ? rest.length - 1 : Math.min(globstar, rest.length - 1));
+    return fixed.some((segment) => segmentMatcher(segment).test(folder.name));
+  }
+  if (folder.segments.length <= relParts.length) return false;
+  if (!relParts.every((part, index) => fold(part) === fold(folder.segments[index]))) return false;
+  return reaches(rest, folder.segments.slice(relParts.length), false);
+}
+
+function checkListing(policy, dir, rest, label) {
+  for (const candidate of variants(dir)) {
+    for (const denied of policy.deny.flatMap((path) => variants(resolve(path)))) {
+      if (fold(candidate) === fold(denied) || !within(denied, candidate)) continue;
+      if (reaches(rest, relative(candidate, denied).split(sep))) return `the pattern would list the hub data folder (${label})`;
+    }
+    const match = matchRoot(policy, candidate);
+    if (!match || match.root.file) continue;
+    const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
+    const inside = rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`;
+    if (match.root.exclude.some((glob) => excludeMatcher(glob).test(inside))) return `excluded by the source (${label})`;
+    const relParts = rel === "" ? [] : rel.split("/");
+    if (match.root.exclude.some((glob) => stepsIntoExcluded(rest, relParts, glob))) return `excluded by the source (${label})`;
+  }
+  return null;
+}
+
+function checkPattern(policy, pattern, base) {
+  const alternatives = expandBraces(pattern);
+  if (alternatives === null) return `the pattern has too many alternatives (${pattern})`;
+  for (const alternative of alternatives) {
+    const segments = alternative.split(/[\\/]+/).filter(Boolean);
+    if (segments.includes("..")) return `patterns cannot leave the sources of this run (${pattern})`;
+    for (const segment of segments) {
+      const literal = segment.replace(/[*?]/g, "");
+      if (OPS_SECRET_SEGMENT.test(segment) || (literal !== "" && OPS_SECRET_NAME.test(literal))) return `secret file or folder (${pattern})`;
+    }
+    if (GCLOUD_DIR.test(alternative)) return `secret file or folder (${pattern})`;
+    const prefix = staticPrefix(alternative);
+    const dir = resolve(base, prefix);
+    const hit = checkTarget(policy, dir, base, false);
+    if (hit) return hit;
+    const rest = alternative.slice(prefix.length).split(/[\\/]+/).filter(Boolean);
+    if (rest.length === 0) continue;
+    const listed = checkListing(policy, dir, rest, pattern);
+    if (listed) return listed;
+  }
+  return null;
 }
 
 const HOME_PREFIX = /^~(?=$|[\\/])/;
+const MSYS_DRIVE = /^\/([a-zA-Z])(?=$|\/)/;
 
 function expandTarget(raw) {
   const target = raw.trim();
   if (HOME_PREFIX.test(target)) return join(homedir(), target.slice(1));
   if (target.startsWith("~") || /[$%]/.test(target)) return null;
+  const drive = process.platform === "win32" ? MSYS_DRIVE.exec(target) : null;
+  if (drive) return `${drive[1].toUpperCase()}:\\${target.slice(3)}`;
   return target;
 }
 
@@ -247,11 +381,13 @@ function checkPolicy(policy, tool, input, cwd) {
     const hit = checkTarget(policy, target, cwd, tool === "Grep");
     if (hit) return hit;
   }
+  const listing = expandTarget(text(input.path));
+  const base = listing && listing !== "" ? resolve(cwd, listing) : cwd;
   const rawPatterns = [tool === "Glob" ? text(input.pattern) : "", tool === "Grep" ? text(input.glob) : ""].filter((value) => value.trim() !== "");
   for (const raw of rawPatterns) {
     const pattern = expandTarget(raw);
     if (pattern === null) return `unsupported pattern form (${raw})`;
-    const hit = checkPattern(policy, pattern, cwd);
+    const hit = checkPattern(policy, pattern, base);
     if (hit) return hit;
   }
   return null;
@@ -268,6 +404,7 @@ async function main() {
   const input = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
   const allowShell = process.env.HUB_GUARD_SHELL === "1";
   const policy = readPolicy();
+  if (policy !== null) guardName = "run";
   if (policy === false) deny("the run guard policy is invalid");
 
   if (tool === "Read" || tool === "Grep" || tool === "Glob" || tool === "LS" || tool === "NotebookEdit") {

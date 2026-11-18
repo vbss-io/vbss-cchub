@@ -371,7 +371,10 @@ export function parseExcludePaths(value: unknown): string[] {
   return stringList(value, "config.excludePaths").map((glob, index) => {
     const path = `config.excludePaths[${index}]`;
     if (glob.length > MAX_EXCLUDE) return bad(`${path} must be at most ${MAX_EXCLUDE} characters`);
-    if (glob.startsWith("/") || glob.startsWith("\\") || DRIVE_PATH.test(glob)) return bad(`${path} must be relative to the source folder`);
+    const rest = glob.startsWith("/") ? glob.slice(1) : glob;
+    if (rest === "" || /^[\\/]/.test(rest) || glob.startsWith("\\") || DRIVE_PATH.test(rest)) {
+      return bad(`${path} must be relative to the source folder (start with / to match from the source root)`);
+    }
     if (glob.split(/[\\/]/).includes("..")) return bad(`${path} cannot leave the source folder`);
     return glob;
   });

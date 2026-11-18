@@ -65,7 +65,10 @@ describe("excludePaths on file sources", () => {
 
   it("rejects absolute, escaping, oversized and non-string globs", () => {
     for (const [value, message] of [
-      [["/etc/x"], /relative to the source folder/],
+      [["//server/share"], /relative to the source folder/],
+      [["/"], /relative to the source folder/],
+      [["/C:/x"], /relative to the source folder/],
+      [["/\\x"], /relative to the source folder/],
       [["\\\\server\\share"], /relative to the source folder/],
       [["C:x"], /relative to the source folder/],
       [["../x"], /cannot leave the source folder/],
@@ -76,6 +79,11 @@ describe("excludePaths on file sources", () => {
     ] as const) {
       assert.throws(() => validation.parseSourceConfig({ kind: "path", path: "C:/x", excludePaths: value }), message, JSON.stringify(value));
     }
+  });
+
+  it("accepts patterns anchored to the source root with one leading slash", () => {
+    assert.deepEqual(validation.parseExcludePaths(["/financas.md", "/.local/**", "private"]), ["/financas.md", "/.local/**", "private"]);
+    assert.throws(() => validation.parseExcludePaths(["/../x"]), /cannot leave the source folder/);
   });
 
   it("reads legacy rows without excludePaths as an empty list", () => {
