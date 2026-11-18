@@ -283,3 +283,55 @@ describe("operations guard anchored excludes", () => {
     assert.match(decide("Grep", { pattern: "x", path: join(ws, "private") }, rootOnly) ?? "", /excluded|search covers/);
   });
 });
+
+describe("operations guard trailing dots and spaces", { skip: process.platform !== "win32" }, () => {
+  const hidden = { ...policy, roots: [{ path: ws, file: false, exclude: ["private", "/docs/sub/**"] }], deny: [join(ws, ".hubdata")] };
+  const marks = [".", "..", ". .", " ", ". "];
+
+  it("denies an excluded folder reached through a name that Windows normalises", () => {
+    for (const mark of marks) {
+      const folder = `private${mark}`;
+      assert.match(decide("Read", { file_path: `${ws}\\${folder}\\notes.md` }, hidden) ?? "", /excluded by the source/, `read ${JSON.stringify(folder)}`);
+      assert.match(decide("Grep", { pattern: "x", path: `${ws}\\${folder}\\sub` }, hidden) ?? "", /excluded by the source|secret|outside/, `grep ${JSON.stringify(folder)}`);
+      assert.match(decide("Glob", { pattern: `${folder}\\*` }, hidden) ?? "", /excluded by the source/, `glob ${JSON.stringify(folder)}`);
+      assert.match(decide("Glob", { pattern: `{src,${folder}}/*` }, hidden) ?? "", /excluded by the source/, `glob braces ${JSON.stringify(folder)}`);
+    }
+    assert.match(decide("Grep", { pattern: "x", path: `${ws}\\private.` }, hidden) ?? "", /excluded by the source/);
+    assert.match(decide("Grep", { pattern: "x", path: `${ws}\\private..` }, hidden) ?? "", /excluded by the source/);
+    assert.match(decide("Read", { file_path: `${ws}\\docs. \\sub.\\readme.md` }, hidden) ?? "", /excluded by the source/);
+  });
+
+  it("denies the hub data folder and files under it through those names", () => {
+    for (const mark of marks) {
+      const folder = `.hubdata${mark}`;
+      assert.match(decide("Grep", { pattern: "x", path: `${ws}\\${folder}` }, hidden) ?? "", /off limits|hub data folder/, `grep ${JSON.stringify(folder)}`);
+      assert.match(decide("Read", { file_path: `${ws}\\${folder}\\notes.txt` }, hidden) ?? "", /off limits/, `read ${JSON.stringify(folder)}`);
+      assert.match(decide("Glob", { pattern: `${folder}\\*` }, hidden) ?? "", /off limits|hub data folder/, `glob ${JSON.stringify(folder)}`);
+      assert.match(decide("LS", { path: `${ws}\\${folder}` }, hidden) ?? "", /off limits|hub data folder/, `ls ${JSON.stringify(folder)}`);
+    }
+    assert.match(decide("Read", { file_path: `${ws}\\.hubdata.\\notes.txt` }, hidden) ?? "", /off limits/);
+  });
+
+  it("normalises the data folder and the root declared in the policy", () => {
+    const declared = { ...policy, roots: [{ path: `${ws}.`, file: false, exclude: ["private."] }], deny: [`${join(ws, ".hubdata")}.`] };
+    assert.match(decide("Read", { file_path: join(ws, ".hubdata", "notes.txt") }, declared) ?? "", /off limits/);
+    assert.match(decide("Read", { file_path: join(ws, "private", "notes.md") }, declared) ?? "", /excluded by the source/);
+    assert.equal(decide("Read", { file_path: join(ws, "src", "a.ts") }, declared), null);
+  });
+
+  it("refuses segments made only of dots and spaces other than . and ..", () => {
+    assert.match(decide("Read", { file_path: `${ws}\\src\\...\\a.ts` }, hidden) ?? "", /unsupported path form/);
+    assert.match(decide("Glob", { pattern: "src/. ./*" }, hidden) ?? "", /unsupported pattern form/);
+    assert.equal(decide("Read", { file_path: `${ws}\\src\\.\\a.ts` }, hidden), null);
+  });
+
+  it("leaves names with inner dots and secret names alone", () => {
+    writeFileSync(join(ws, "src", "a.b"), "x");
+    assert.equal(decide("Read", { file_path: join(ws, "src", "a.b") }, hidden), null);
+    assert.equal(decide("Glob", { pattern: "src/a.b" }, hidden), null);
+    assert.equal(decide("Read", { file_path: join(ws, "src", "x.test.ts") }, hidden), null);
+    assert.match(decide("Read", { file_path: join(ws, "src", ".env.example") }, hidden) ?? "", /secret file/);
+    assert.match(decide("Read", { file_path: `${ws}\\src.\\.env.example` }, hidden) ?? "", /secret file/);
+    assert.match(decide("Glob", { pattern: "src./.env.*" }, hidden) ?? "", /secret/);
+  });
+});
