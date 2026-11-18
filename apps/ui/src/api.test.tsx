@@ -244,6 +244,7 @@ test("subscribe wires every event to its handler and closes the source on cleanu
     onUsage: vi.fn(),
     onHistory: vi.fn(),
     onRoutines: vi.fn(),
+    onOperations: vi.fn(),
     onRoutineRun: vi.fn(),
     onRoutinesInbox: vi.fn(),
     onUiPrefs: vi.fn(),
@@ -289,11 +290,12 @@ test("subscribe wires every event to its handler and closes the source on cleanu
   expect(handlers.onNavigate).toHaveBeenCalledWith("#/today");
   source.emit("routines-inbox", { unread: 4 });
   expect(handlers.onRoutinesInbox).toHaveBeenCalledWith(4);
-  for (const name of ["report", "limits", "usage", "routines"]) source.emit(name);
+  for (const name of ["report", "limits", "usage", "routines", "operations"]) source.emit(name);
   expect(handlers.onReport).toHaveBeenCalledTimes(1);
   expect(handlers.onLimits).toHaveBeenCalledTimes(1);
   expect(handlers.onUsage).toHaveBeenCalledTimes(1);
   expect(handlers.onRoutines).toHaveBeenCalledTimes(1);
+  expect(handlers.onOperations).toHaveBeenCalledTimes(1);
   source.emit("ui-prefs", { sidebar: { order: ["a"], pinned: [] }, layout: { board: { w: 3 } } });
   expect(handlers.onUiPrefs).toHaveBeenCalledWith({ sidebar: { order: ["a"], pinned: [] }, layout: { board: { w: 3 } } });
 

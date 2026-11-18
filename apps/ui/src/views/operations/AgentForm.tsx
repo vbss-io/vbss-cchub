@@ -1,0 +1,167 @@
+import { useState } from "react";
+import { buildAgentPayload, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
+import type { OpsProject, OpsSource } from "../../operations-types";
+import { EVERY_HOURS_MAX, EVERY_HOURS_MIN, SCHEDULE_KINDS, toggleDay, WEEKDAY_SHORT, type ScheduleKind } from "../../routine-model";
+import { ChipPicker, ErrorLine, StringListEditor } from "./parts";
+
+interface Props {
+  initial: AgentFormState;
+  editing: boolean;
+  sources: OpsSource[];
+  projects: OpsProject[];
+  busy: boolean;
+  error: string | null;
+  onSubmit: (payload: AgentPayload) => void;
+  onCancel: () => void;
+}
+
+const DAY_ORDER: readonly number[] = [1, 2, 3, 4, 5, 6, 0];
+
+export function AgentForm({ initial, editing, sources, projects, busy, error, onSubmit, onCancel }: Props) {
+  const [form, setForm] = useState<AgentFormState>(initial);
+  const patch = (change: Partial<AgentFormState>) => setForm((current) => ({ ...current, ...change }));
+  const built = buildAgentPayload(form);
+  const problem = typeof built === "string" ? built : null;
+
+  return (
+    <section className="panel ops__form" aria-label={editing ? "Edit agent" : "New agent"}>
+      <h3>{editing ? "Edit agent" : "New agent"}</h3>
+      <div className="form">
+        <label className="field">
+          <span>Name</span>
+          <input className="in" value={form.name} onChange={(event) => patch({ name: event.target.value })} />
+        </label>
+        <label className="field">
+          <span>Objective</span>
+          <textarea className="in area" value={form.objective} onChange={(event) => patch({ objective: event.target.value })} />
+          <small>What the agent is here to find out or keep an eye on.</small>
+        </label>
+        <label className="field">
+          <span>Instructions</span>
+          <textarea className="in area" value={form.instructions} onChange={(event) => patch({ instructions: event.target.value })} />
+          <small>How it should work: what to compare, what to cite, what to avoid.</small>
+        </label>
+        <StringListEditor
+          label="Expected outcomes"
+          items={form.expectedOutcomes}
+          addLabel="Add outcome"
+          placeholder="Something the report must answer"
+          onChange={(expectedOutcomes) => patch({ expectedOutcomes })}
+        />
+        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty="No projects yet. Add them in Settings." onChange={(next) => patch({ projects: next })} />
+        <ChipPicker label="Sources" options={sources.map((source) => ({ id: source.id, label: source.name }))} selected={form.sources} empty="No sources yet. Add one in the Sources tab." onChange={(next) => patch({ sources: next })} />
+        <label className="field">
+          <span>Model (optional)</span>
+          <input className="in" value={form.model} placeholder="Default model" onChange={(event) => patch({ model: event.target.value })} />
+        </label>
+
+        <fieldset className="ops__list">
+          <legend>Limits</legend>
+          <div className="rt__row">
+            <label className="field rt__grow">
+              <span>Max turns</span>
+              <input className="in" inputMode="numeric" value={form.maxTurns} onChange={(event) => patch({ maxTurns: event.target.value })} />
+            </label>
+            <label className="field rt__grow">
+              <span>Max minutes</span>
+              <input className="in" inputMode="numeric" value={form.maxDurationMin} onChange={(event) => patch({ maxDurationMin: event.target.value })} />
+            </label>
+            <label className="field rt__grow">
+              <span>Tokens per run</span>
+              <input className="in" inputMode="numeric" value={form.maxTokensPerRun} placeholder="No limit" onChange={(event) => patch({ maxTokensPerRun: event.target.value })} />
+            </label>
+            <label className="field rt__grow">
+              <span>Runs per day</span>
+              <input className="in" inputMode="numeric" value={form.maxRunsPerDay} placeholder="No limit" onChange={(event) => patch({ maxRunsPerDay: event.target.value })} />
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset className="ops__list">
+          <legend>Schedule</legend>
+          <label className="check">
+            <input type="checkbox" checked={form.scheduled} onChange={(event) => patch({ scheduled: event.target.checked })} />
+            Run on a schedule
+          </label>
+          {form.scheduled && (
+            <>
+              <div className="rt__row">
+                <label className="field rt__grow">
+                  <span>Repeats</span>
+                  <select className="select" value={form.scheduleKind} onChange={(event) => patch({ scheduleKind: event.target.value as ScheduleKind })}>
+                    {SCHEDULE_KINDS.map((kind) => (
+                      <option key={kind.key} value={kind.key}>
+                        {kind.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {form.scheduleKind !== "interval" && (
+                  <label className="field">
+                    <span>Time</span>
+                    <input className="in rt__time" type="time" value={form.time} onChange={(event) => patch({ time: event.target.value })} />
+                  </label>
+                )}
+                {form.scheduleKind === "interval" && (
+                  <label className="field">
+                    <span>Every (hours)</span>
+                    <input className="in rt__time" inputMode="numeric" value={form.everyHours} onChange={(event) => patch({ everyHours: event.target.value })} />
+                  </label>
+                )}
+              </div>
+              {form.scheduleKind === "weekdays" && (
+                <div className="rt__days" role="group" aria-label="Days">
+                  {DAY_ORDER.map((day) => (
+                    <button key={day} type="button" className={`pill ${form.days.includes(day) ? "pill--on" : ""}`} aria-pressed={form.days.includes(day)} onClick={() => patch({ days: toggleDay(form.days, day) })}>
+                      {WEEKDAY_SHORT[day]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {form.scheduleKind === "interval" && (
+                <small className="hint">
+                  From {EVERY_HOURS_MIN} to {EVERY_HOURS_MAX} hours. Times are in this computer's local time.
+                </small>
+              )}
+            </>
+          )}
+          <small className="hint">Schedules run through Routines; they fire only while the Delegated plugin is on.</small>
+        </fieldset>
+
+        <label className="field">
+          <span>Audience</span>
+          <input className="in" value={form.audience} placeholder="Who reads the report" onChange={(event) => patch({ audience: event.target.value })} />
+        </label>
+        <label className="field">
+          <span>Output format</span>
+          <input className="in" value={form.outputFormat} onChange={(event) => patch({ outputFormat: event.target.value })} />
+        </label>
+        <StringListEditor
+          label="Stop conditions"
+          items={form.stopConditions}
+          addLabel="Add stop condition"
+          placeholder="When to stop and report what is known"
+          onChange={(stopConditions) => patch({ stopConditions })}
+        />
+
+        {problem !== null && <p className="hint">{problem}</p>}
+        <ErrorLine text={error} />
+        <div className="actions">
+          <button type="button" className="act act--ghost" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="act act--focus"
+            disabled={busy || problem !== null}
+            onClick={() => {
+              if (typeof built !== "string") onSubmit(built);
+            }}
+          >
+            {editing ? "Save agent" : "Create agent"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

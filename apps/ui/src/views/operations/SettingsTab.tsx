@@ -1,0 +1,326 @@
+import { useEffect, useState, type ChangeEvent } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { errorText } from "../../hub-request";
+import { createOpsProject, deleteOpsProject, exportOpsPack, importOpsPack, renameOpsProject, saveOpsLimits } from "../../operations-api";
+import type { OperationsState } from "../../operations-hooks";
+import { bucketTotal, downloadJson, limitField, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL } from "../../operations-model";
+import type { OpsExportWarning, OpsImportPlan, OpsProject } from "../../operations-types";
+import { ErrorLine, Section } from "./parts";
+
+function LimitsPanel({ state }: { state: OperationsState }) {
+  const limits = state.settings?.limits ?? null;
+  const [runs, setRuns] = useState("");
+  const [tokens, setTokens] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (limits === null) return;
+    setRuns(limitField(limits.maxRunsPerDay));
+    setTokens(limitField(limits.maxTokensPerDay));
+  }, [limits?.maxRunsPerDay, limits?.maxTokensPerDay]);
+
+  const save = async () => {
+    const maxRunsPerDay = parseLimitField(runs, "Runs per day");
+    if (typeof maxRunsPerDay === "string") return setError(maxRunsPerDay);
+    const maxTokensPerDay = parseLimitField(tokens, "Tokens per day");
+    if (typeof maxTokensPerDay === "string") return setError(maxTokensPerDay);
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await saveOpsLimits({ maxRunsPerDay, maxTokensPerDay });
+      await state.reload();
+      setSaved(true);
+    } catch (err) {
+      setError(errorText(err, "Could not save the limits."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Global limits">
+      <p className="hint">Limits across every agent together. Leave a field empty for no limit.</p>
+      <div className="rt__row">
+        <label className="field rt__grow">
+          <span>Runs per day</span>
+          <input className="in" inputMode="numeric" value={runs} placeholder="No limit" onChange={(event) => setRuns(event.target.value)} />
+        </label>
+        <label className="field rt__grow">
+          <span>Tokens per day</span>
+          <input className="in" inputMode="numeric" value={tokens} placeholder="No limit" onChange={(event) => setTokens(event.target.value)} />
+        </label>
+      </div>
+      <ErrorLine text={error} />
+      <div className="actions">
+        {saved && (
+          <span className="muted small" role="status">
+            Limits saved.
+          </span>
+        )}
+        <button type="button" className="act act--focus" disabled={busy || limits === null} onClick={() => void save()}>
+          Save limits
+        </button>
+      </div>
+    </Section>
+  );
+}
+
+function PlanView({ plan }: { plan: OpsImportPlan }) {
+  return (
+    <ul className="ops__rows" aria-label="Import plan">
+      {PLAN_ENTITIES.map((entity) => {
+        const bucket = plan[entity];
+        return (
+          <li key={entity} className="ops__row ops__row--col">
+            <strong>{PLAN_ENTITY_LABEL[entity]}</strong>
+            {bucketTotal(bucket) === 0 ? (
+              <span className="muted small">Nothing in the pack.</span>
+            ) : (
+              <span className="small">
+                {bucket.create.length} to create, {bucket.update.length} to update, {bucket.unchanged.length} unchanged
+              </span>
+            )}
+            {bucket.create.length > 0 && <span className="muted small">Create: {bucket.create.join(", ")}</span>}
+            {bucket.update.length > 0 && <span className="muted small">Update: {bucket.update.join(", ")}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function PackPanel({ state }: { state: OperationsState }) {
+  const [warnings, setWarnings] = useState<OpsExportWarning[] | null>(null);
+  const [text, setText] = useState("");
+  const [plan, setPlan] = useState<OpsImportPlan | null>(null);
+  const [applied, setApplied] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const exportPack = async () => {
+    setBusy("export");
+    setError(null);
+    try {
+      const { warnings: found, ...pack } = await exportOpsPack();
+      downloadJson("operations-pack.json", pack);
+      setWarnings(found);
+    } catch (err) {
+      setError(errorText(err, "Could not export the pack."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const edit = (value: string) => {
+    setText(value);
+    setPlan(null);
+    setApplied(false);
+  };
+
+  const pickFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file === undefined) return;
+    void file.text().then(edit);
+  };
+
+  const importPack = async (dryRun: boolean) => {
+    const parsed = parsePackText(text);
+    if (!parsed.ok) return setError(parsed.error);
+    setBusy("import");
+    setError(null);
+    try {
+      const result = await importOpsPack(parsed.pack, dryRun);
+      setPlan(result.plan);
+      setApplied(!dryRun);
+      if (!dryRun) await state.reload();
+    } catch (err) {
+      setError(errorText(err, "Could not import the pack."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Section title="Pack">
+      <p className="hint">A pack holds your projects, sources, agents and audiences so you can move them to another machine. Secrets are never included.</p>
+      <div className="actions ops__actions-start">
+        <button type="button" className="act" disabled={busy !== null} onClick={() => void exportPack()}>
+          Export pack
+        </button>
+      </div>
+      {warnings !== null && (
+        <div role="region" aria-label="Export warnings">
+          {warnings.length === 0 ? (
+            <p className="hint">Exported with no warnings.</p>
+          ) : (
+            <>
+              <p className="hint">Some values were removed from the export:</p>
+              <ul className="ops__plain">
+                {warnings.map((warning, index) => (
+                  <li key={index}>
+                    {warning.source}: {warning.location} {warning.reason}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+      <div className="form">
+        <label className="field">
+          <span>Import a pack</span>
+          <input className="in" type="file" accept="application/json,.json" aria-label="Pack file" onChange={pickFile} />
+        </label>
+        <label className="field">
+          <span>Or paste the pack</span>
+          <textarea className="in area" value={text} placeholder="Paste the pack JSON here" onChange={(event) => edit(event.target.value)} />
+        </label>
+        <div className="actions ops__actions-start">
+          <button type="button" className="act" disabled={busy !== null || text.trim().length === 0} onClick={() => void importPack(true)}>
+            Check import
+          </button>
+          {plan !== null && !applied && (
+            <button type="button" className="act act--focus" disabled={busy !== null} onClick={() => void importPack(false)}>
+              Apply import
+            </button>
+          )}
+        </div>
+      </div>
+      <ErrorLine text={error} />
+      {plan !== null && (
+        <div>
+          <p className="hint" role="status">
+            {applied ? "Import applied." : "Nothing is changed yet. Review the plan, then apply it."}
+          </p>
+          <PlanView plan={plan} />
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function ProjectRow({ project, busy, onRename, onDelete }: { project: OpsProject; busy: boolean; onRename: (name: string) => void; onDelete: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(project.name);
+  if (editing) {
+    return (
+      <li className="ops__row">
+        <input className="in" aria-label={`Name of ${project.name}`} value={name} maxLength={NAME_MAX} onChange={(event) => setName(event.target.value)} />
+        <button
+          type="button"
+          className="act act--focus"
+          disabled={busy || name.trim().length === 0}
+          onClick={() => {
+            onRename(name.trim());
+            setEditing(false);
+          }}
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          className="act act--ghost"
+          onClick={() => {
+            setName(project.name);
+            setEditing(false);
+          }}
+        >
+          Cancel
+        </button>
+      </li>
+    );
+  }
+  return (
+    <li className="ops__row">
+      <strong className="ops__name">{project.name}</strong>
+      <span className="spacer" />
+      <button type="button" className="act" disabled={busy} onClick={() => setEditing(true)}>
+        Rename
+      </button>
+      <button type="button" className="act act--ghost" disabled={busy} onClick={onDelete}>
+        Delete
+      </button>
+    </li>
+  );
+}
+
+function ProjectsPanel({ state }: { state: OperationsState }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<OpsProject | null>(null);
+
+  const run = async (action: () => Promise<unknown>, fallback: string): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      await state.reload();
+      return true;
+    } catch (err) {
+      setError(errorText(err, fallback));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = async () => {
+    if (await run(() => createOpsProject(name.trim()), "Could not add the project.")) setName("");
+  };
+
+  return (
+    <Section title="Projects">
+      <p className="hint">Projects group agents and sources by what they are about.</p>
+      {state.projects.length === 0 ? (
+        <p className="hint">No projects yet.</p>
+      ) : (
+        <ul className="ops__rows" aria-label="Projects">
+          {state.projects.map((project) => (
+            <ProjectRow
+              key={`${project.id}:${project.updatedAt}`}
+              project={project}
+              busy={busy}
+              onRename={(next) => void run(() => renameOpsProject(project.id, next), "Could not rename the project.")}
+              onDelete={() => setDeleting(project)}
+            />
+          ))}
+        </ul>
+      )}
+      <div className="ops__listrow">
+        <input className="in" aria-label="New project name" value={name} maxLength={NAME_MAX} placeholder="Project name" onChange={(event) => setName(event.target.value)} />
+        <button type="button" className="act act--focus" disabled={busy || name.trim().length === 0} onClick={() => void add()}>
+          Add project
+        </button>
+      </div>
+      <ErrorLine text={error} />
+      {deleting !== null && (
+        <ConfirmDialog
+          title={`Delete "${deleting.name}"?`}
+          body="The project is removed. Agents and sources that mention it keep working."
+          confirmLabel="Delete"
+          danger
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            const target = deleting;
+            setDeleting(null);
+            void run(() => deleteOpsProject(target.id), "Could not delete the project.");
+          }}
+        />
+      )}
+    </Section>
+  );
+}
+
+export function SettingsTab({ state }: { state: OperationsState }) {
+  return (
+    <div className="ops__stack">
+      <LimitsPanel state={state} />
+      <PackPanel state={state} />
+      <ProjectsPanel state={state} />
+    </div>
+  );
+}

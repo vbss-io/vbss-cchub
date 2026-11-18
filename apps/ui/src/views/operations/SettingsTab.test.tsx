@@ -1,0 +1,270 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { OperationsState } from "../../operations-hooks";
+import type { OpsImportPlan } from "../../operations-types";
+import { operationsState, project } from "../../test-support/operations-fixtures";
+import { SettingsTab } from "./SettingsTab";
+
+const api = vi.hoisted(() => ({
+  saveOpsLimits: vi.fn<(limits: unknown) => Promise<unknown>>(),
+  exportOpsPack: vi.fn<() => Promise<unknown>>(),
+  importOpsPack: vi.fn<(pack: unknown, dryRun: boolean) => Promise<unknown>>(),
+  createOpsProject: vi.fn<(name: string) => Promise<unknown>>(),
+  renameOpsProject: vi.fn<(id: string, name: string) => Promise<unknown>>(),
+  deleteOpsProject: vi.fn<(id: string) => Promise<unknown>>(),
+}));
+
+vi.mock("../../operations-api", () => api);
+
+const plan = (): OpsImportPlan => ({
+  projects: { create: ["p2"], update: [], unchanged: ["p1"] },
+  sources: { create: [], update: ["s1"], unchanged: [] },
+  agents: { create: ["a2"], update: ["a1"], unchanged: [] },
+  audiences: { create: [], update: [], unchanged: [] },
+});
+
+const PACK = '{"format":"cchub-operations-pack","version":1,"timezone":"UTC","projects":[],"sources":[],"agents":[],"audiences":[],"warnings":[{"x":1}]}';
+
+beforeEach(() => {
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.saveOpsLimits.mockResolvedValue({ paused: false, limits: { maxRunsPerDay: 5, maxTokensPerDay: 100000 } });
+  api.exportOpsPack.mockResolvedValue({ format: "cchub-operations-pack", version: 1, timezone: "UTC", projects: [], sources: [], agents: [], audiences: [], warnings: [] });
+  api.importOpsPack.mockResolvedValue({ dryRun: true, plan: plan() });
+  api.createOpsProject.mockResolvedValue(project());
+  api.renameOpsProject.mockResolvedValue(project());
+  api.deleteOpsProject.mockResolvedValue({ ok: true });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const setup = (state: OperationsState = operationsState()) => {
+  render(<SettingsTab state={state} />);
+  return state;
+};
+
+const section = (name: string) => within(screen.getByRole("region", { name }));
+
+test("the global limits are prefilled and saved as numbers or null", async () => {
+  const user = userEvent.setup();
+  const state = setup();
+  const limits = section("Global limits");
+  expect((limits.getByLabelText("Runs per day") as HTMLInputElement).value).toBe("10");
+  expect((limits.getByLabelText("Tokens per day") as HTMLInputElement).value).toBe("");
+  await user.clear(limits.getByLabelText("Runs per day"));
+  await user.type(limits.getByLabelText("Runs per day"), "5");
+  await user.type(limits.getByLabelText("Tokens per day"), "100000");
+  await user.click(limits.getByRole("button", { name: "Save limits" }));
+  await waitFor(() => expect(api.saveOpsLimits).toHaveBeenCalledWith({ maxRunsPerDay: 5, maxTokensPerDay: 100000 }));
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+  expect((await limits.findByRole("status")).textContent).toBe("Limits saved.");
+  await user.clear(limits.getByLabelText("Runs per day"));
+  await user.click(limits.getByRole("button", { name: "Save limits" }));
+  await waitFor(() => expect(api.saveOpsLimits).toHaveBeenLastCalledWith({ maxRunsPerDay: null, maxTokensPerDay: 100000 }));
+});
+
+test("invalid limits are refused locally and server errors are shown", async () => {
+  const user = userEvent.setup();
+  setup();
+  const limits = section("Global limits");
+  await user.clear(limits.getByLabelText("Runs per day"));
+  await user.type(limits.getByLabelText("Runs per day"), "abc");
+  await user.click(limits.getByRole("button", { name: "Save limits" }));
+  expect(limits.getByRole("alert").textContent).toMatch(/Runs per day must be a whole number/);
+  expect(api.saveOpsLimits).not.toHaveBeenCalled();
+  await user.clear(limits.getByLabelText("Runs per day"));
+  await user.type(limits.getByLabelText("Tokens per day"), "-4");
+  await user.click(limits.getByRole("button", { name: "Save limits" }));
+  expect(limits.getByRole("alert").textContent).toMatch(/Tokens per day must be a whole number/);
+  await user.clear(limits.getByLabelText("Tokens per day"));
+  api.saveOpsLimits.mockRejectedValueOnce(new Error("limits.maxRunsPerDay must be a positive integer or null"));
+  await user.click(limits.getByRole("button", { name: "Save limits" }));
+  expect((await limits.findByRole("alert")).textContent).toBe("limits.maxRunsPerDay must be a positive integer or null");
+  api.saveOpsLimits.mockRejectedValueOnce("x");
+  await user.click(limits.getByRole("button", { name: "Save limits" }));
+  await waitFor(() => expect(limits.getByRole("alert").textContent).toBe("Could not save the limits."));
+});
+
+test("limits cannot be saved before the settings load", () => {
+  setup(operationsState({ settings: null }));
+  expect((section("Global limits").getByRole("button", { name: "Save limits" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("export downloads the pack as a json file without the warnings and lists them", async () => {
+  const user = userEvent.setup();
+  const created: Blob[] = [];
+  vi.stubGlobal("URL", { createObjectURL: (blob: Blob) => (created.push(blob), "blob:pack"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    expect(this.download).toBe("operations-pack.json");
+    expect(this.href).toBe("blob:pack");
+  });
+  api.exportOpsPack.mockResolvedValue({
+    format: "cchub-operations-pack",
+    version: 1,
+    timezone: "UTC",
+    projects: [],
+    sources: [],
+    agents: [],
+    audiences: [],
+    warnings: [{ source: "s1", location: "config.env.TOKEN", reason: "looks like a secret" }],
+  });
+  setup();
+  await user.click(section("Pack").getByRole("button", { name: "Export pack" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  const saved = JSON.parse(await created[0]!.text()) as Record<string, unknown>;
+  expect(saved.format).toBe("cchub-operations-pack");
+  expect(saved).not.toHaveProperty("warnings");
+  const warnings = within(await screen.findByRole("region", { name: "Export warnings" }));
+  expect(warnings.getByText("s1: config.env.TOKEN looks like a secret")).toBeTruthy();
+});
+
+test("an export with no warnings says so and a failed export shows an error", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:pack", revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  setup();
+  await user.click(section("Pack").getByRole("button", { name: "Export pack" }));
+  expect(await screen.findByText("Exported with no warnings.")).toBeTruthy();
+  api.exportOpsPack.mockRejectedValueOnce(new Error("export failed"));
+  await user.click(section("Pack").getByRole("button", { name: "Export pack" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("export failed");
+  api.exportOpsPack.mockRejectedValueOnce("x");
+  await user.click(section("Pack").getByRole("button", { name: "Export pack" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not export the pack."));
+});
+
+test("import checks first with a dry run, shows the plan, then applies", async () => {
+  const user = userEvent.setup();
+  const state = setup();
+  const pack = section("Pack");
+  const check = pack.getByRole("button", { name: "Check import" }) as HTMLButtonElement;
+  expect(check.disabled).toBe(true);
+  expect(pack.queryByRole("button", { name: "Apply import" })).toBeNull();
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(check);
+  await waitFor(() => expect(api.importOpsPack).toHaveBeenCalledTimes(1));
+  const sent = api.importOpsPack.mock.calls[0] as [Record<string, unknown>, boolean];
+  expect(sent[1]).toBe(true);
+  expect(sent[0]).not.toHaveProperty("warnings");
+  const planList = within(await screen.findByRole("list", { name: "Import plan" }));
+  expect(planList.getByText("1 to create, 0 to update, 1 unchanged")).toBeTruthy();
+  expect(planList.getByText("0 to create, 1 to update, 0 unchanged")).toBeTruthy();
+  expect(planList.getByText("1 to create, 1 to update, 0 unchanged")).toBeTruthy();
+  expect(planList.getByText("Nothing in the pack.")).toBeTruthy();
+  expect(planList.getByText("Create: p2")).toBeTruthy();
+  expect(planList.getByText("Update: a1")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("Nothing is changed yet");
+  expect(state.reload).not.toHaveBeenCalled();
+  api.importOpsPack.mockResolvedValue({ dryRun: false, plan: plan() });
+  await user.click(pack.getByRole("button", { name: "Apply import" }));
+  await waitFor(() => expect(api.importOpsPack).toHaveBeenCalledTimes(2));
+  expect(api.importOpsPack.mock.calls[1]?.[1]).toBe(false);
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+  expect(screen.getByRole("status").textContent).toBe("Import applied.");
+  expect(pack.queryByRole("button", { name: "Apply import" })).toBeNull();
+});
+
+test("editing the pack text after a check drops the plan", async () => {
+  const user = userEvent.setup();
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  await screen.findByRole("list", { name: "Import plan" });
+  await user.type(pack.getByLabelText("Or paste the pack"), " ");
+  expect(screen.queryByRole("list", { name: "Import plan" })).toBeNull();
+  expect(pack.queryByRole("button", { name: "Apply import" })).toBeNull();
+});
+
+test("a pack can be loaded from a file", async () => {
+  const user = userEvent.setup();
+  setup();
+  const pack = section("Pack");
+  await user.upload(pack.getByLabelText("Pack file"), new File([PACK], "pack.json", { type: "application/json" }));
+  await waitFor(() => expect((pack.getByLabelText("Or paste the pack") as HTMLTextAreaElement).value).toBe(PACK));
+  await user.upload(pack.getByLabelText("Pack file"), []);
+});
+
+test("invalid json is refused before any request and server errors are shown", async () => {
+  const user = userEvent.setup();
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste("{nope");
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  expect(pack.getByRole("alert").textContent).toBe("That is not valid JSON.");
+  expect(api.importOpsPack).not.toHaveBeenCalled();
+  await user.clear(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  api.importOpsPack.mockRejectedValueOnce(new Error('agent "a2" references unknown source "s9"'));
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  expect((await pack.findByRole("alert")).textContent).toBe('agent "a2" references unknown source "s9"');
+  api.importOpsPack.mockRejectedValueOnce("x");
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  await waitFor(() => expect(pack.getByRole("alert").textContent).toBe("Could not import the pack."));
+});
+
+test("projects can be added, renamed and deleted", async () => {
+  const user = userEvent.setup();
+  const state = setup();
+  const projects = section("Projects");
+  expect(projects.getByText("Platform")).toBeTruthy();
+  const add = projects.getByRole("button", { name: "Add project" }) as HTMLButtonElement;
+  expect(add.disabled).toBe(true);
+  await user.type(projects.getByLabelText("New project name"), "  Growth ");
+  await user.click(add);
+  await waitFor(() => expect(api.createOpsProject).toHaveBeenCalledWith("Growth"));
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+  expect((projects.getByLabelText("New project name") as HTMLInputElement).value).toBe("");
+
+  await user.click(projects.getByRole("button", { name: "Rename" }));
+  await user.clear(projects.getByLabelText("Name of Platform"));
+  await user.type(projects.getByLabelText("Name of Platform"), "Core");
+  await user.click(projects.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(api.renameOpsProject).toHaveBeenCalledWith("p1", "Core"));
+
+  await user.click(projects.getByRole("button", { name: "Delete" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(api.deleteOpsProject).not.toHaveBeenCalled();
+  await user.click(projects.getByRole("button", { name: "Delete" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(api.deleteOpsProject).toHaveBeenCalledWith("p1"));
+});
+
+test("cancelling a rename restores the name and an empty name cannot be saved", async () => {
+  const user = userEvent.setup();
+  setup();
+  const projects = section("Projects");
+  await user.click(projects.getByRole("button", { name: "Rename" }));
+  await user.clear(projects.getByLabelText("Name of Platform"));
+  expect((projects.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.type(projects.getByLabelText("Name of Platform"), "Temp");
+  await user.click(projects.getByRole("button", { name: "Cancel" }));
+  expect(projects.getByText("Platform")).toBeTruthy();
+  await user.click(projects.getByRole("button", { name: "Rename" }));
+  expect((projects.getByLabelText("Name of Platform") as HTMLInputElement).value).toBe("Platform");
+});
+
+test("project errors are shown inline and an empty list says so", async () => {
+  const user = userEvent.setup();
+  api.createOpsProject.mockRejectedValueOnce(new Error("name is required"));
+  setup();
+  const projects = section("Projects");
+  await user.type(projects.getByLabelText("New project name"), "X");
+  await user.click(projects.getByRole("button", { name: "Add project" }));
+  expect((await projects.findByRole("alert")).textContent).toBe("name is required");
+  expect((projects.getByLabelText("New project name") as HTMLInputElement).value).toBe("X");
+  api.createOpsProject.mockRejectedValueOnce("x");
+  await user.click(projects.getByRole("button", { name: "Add project" }));
+  await waitFor(() => expect(projects.getByRole("alert").textContent).toBe("Could not add the project."));
+});
+
+test("with no projects the list is empty", () => {
+  setup(operationsState({ projects: [] }));
+  expect(screen.getByText("No projects yet.")).toBeTruthy();
+});

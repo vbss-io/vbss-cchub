@@ -1,0 +1,459 @@
+import { formatTokenCount, formatUsd } from "./cost-model";
+import type {
+  OpsAgent,
+  OpsAgentConfig,
+  OpsAgentState,
+  OpsHealthValue,
+  OpsPlanBucket,
+  OpsProject,
+  OpsRunStatus,
+  OpsRunTrigger,
+  OpsSource,
+  OpsSourceInput,
+  OpsSourceKind,
+  OpsSourceMode,
+  OpsSourceState,
+  OpsStopReason,
+} from "./operations-types";
+import { DEFAULT_TIME, emptyRoutineForm, scheduleFromForm, type ScheduleKind } from "./routine-model";
+
+export type Tone = "go" | "pend" | "hold" | "muted";
+
+export const SOURCE_STATE_LABEL: Readonly<Record<OpsSourceState, string>> = {
+  "not-configured": "Not set up",
+  "waiting-file": "Waiting for files",
+  ready: "Ready",
+  degraded: "Needs attention",
+  "credential-expired": "Sign-in expired",
+  paused: "Paused",
+};
+
+export const SOURCE_STATE_TONE: Readonly<Record<OpsSourceState, Tone>> = {
+  "not-configured": "muted",
+  "waiting-file": "pend",
+  ready: "go",
+  degraded: "hold",
+  "credential-expired": "hold",
+  paused: "muted",
+};
+
+export const AGENT_STATE_LABEL: Readonly<Record<OpsAgentState, string>> = {
+  draft: "Draft",
+  active: "Active",
+  paused: "Paused",
+  archived: "Archived",
+};
+
+export const AGENT_STATE_TONE: Readonly<Record<OpsAgentState, Tone>> = {
+  draft: "muted",
+  active: "go",
+  paused: "pend",
+  archived: "muted",
+};
+
+export const RUN_STATUS_LABEL: Readonly<Record<OpsRunStatus, string>> = {
+  waiting: "Waiting",
+  analyzing: "Analyzing",
+  completed: "Completed",
+  partial: "Partial",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+export const RUN_STATUS_TONE: Readonly<Record<OpsRunStatus, Tone>> = {
+  waiting: "pend",
+  analyzing: "pend",
+  completed: "go",
+  partial: "pend",
+  failed: "hold",
+  cancelled: "muted",
+};
+
+export const STOP_REASON_LABEL: Readonly<Record<OpsStopReason, string>> = {
+  "token-limit": "Token limit reached",
+  "turn-limit": "Turn limit reached",
+  "time-limit": "Time limit reached",
+  "run-limit": "Daily limit reached",
+  paused: "Paused",
+  cancelled: "Cancelled",
+  error: "Error",
+};
+
+export const TRIGGER_LABEL: Readonly<Record<OpsRunTrigger, string>> = {
+  manual: "Manual",
+  schedule: "Schedule",
+  "catch-up": "Catch-up",
+};
+
+export const SOURCE_KIND_LABEL: Readonly<Record<OpsSourceKind, string>> = {
+  mcp: "MCP server",
+  path: "Folder",
+  workspace: "Workspace",
+};
+
+export const SOURCE_MODE_LABEL: Readonly<Record<OpsSourceMode, string>> = {
+  investigation: "Investigation",
+  collect: "Collect",
+};
+
+export const SOURCE_KINDS: readonly OpsSourceKind[] = ["mcp", "path", "workspace"];
+
+export const SOURCE_MODES: readonly OpsSourceMode[] = ["investigation", "collect"];
+
+export const STATS_WINDOWS: readonly number[] = [7, 30, 90];
+
+export const NAME_MAX = 120;
+
+export const MAX_TURNS_LIMIT = 200;
+
+export const MAX_DURATION_LIMIT = 240;
+
+export const SERVER_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,40}$/;
+
+export const stopReasonLabel = (reason: OpsStopReason | null): string => (reason === null ? "-" : STOP_REASON_LABEL[reason]);
+
+export const formatCost = (costUsd: number | null): string => (costUsd === null ? "unknown" : formatUsd(costUsd));
+
+const tokenPart = (value: number | null): string => (value === null ? "-" : formatTokenCount(value));
+
+export const formatTokens = (tokensIn: number | null, tokensOut: number | null): string =>
+  tokensIn === null && tokensOut === null ? "unknown" : `${tokenPart(tokensIn)} in / ${tokenPart(tokensOut)} out`;
+
+export function formatDuration(ms: number | null): string {
+  if (ms === null) return "-";
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+export const formatPeriod = (from: string | null, to: string | null): string => {
+  if (from === null && to === null) return "No period";
+  return `${from ?? "start"} to ${to ?? "now"}`;
+};
+
+export const healthValue = (value: OpsHealthValue): string => (value === null ? "-" : String(value));
+
+export const projectName = (projects: readonly OpsProject[], id: string): string => projects.find((project) => project.id === id)?.name ?? id;
+
+export const sourceName = (sources: readonly OpsSource[], id: string): string => sources.find((source) => source.id === id)?.name ?? id;
+
+export const agentName = (agents: readonly OpsAgent[], id: string): string => agents.find((agent) => agent.id === id)?.name ?? "Unknown agent";
+
+export const needsAttention = (source: OpsSource): boolean => source.state !== "ready";
+
+export const toggleItem = (items: readonly string[], item: string): string[] => (items.includes(item) ? items.filter((entry) => entry !== item) : [...items, item]);
+
+export const cleanList = (items: readonly string[]): string[] => items.map((item) => item.trim()).filter((item) => item.length > 0);
+
+export interface AgentForm {
+  name: string;
+  objective: string;
+  instructions: string;
+  expectedOutcomes: string[];
+  projects: string[];
+  sources: string[];
+  model: string;
+  maxTurns: string;
+  maxDurationMin: string;
+  maxTokensPerRun: string;
+  maxRunsPerDay: string;
+  scheduled: boolean;
+  scheduleKind: ScheduleKind;
+  time: string;
+  days: number[];
+  everyHours: string;
+  audience: string;
+  outputFormat: string;
+  stopConditions: string[];
+}
+
+export const emptyAgentForm = (): AgentForm => ({
+  name: "",
+  objective: "",
+  instructions: "",
+  expectedOutcomes: [],
+  projects: [],
+  sources: [],
+  model: "",
+  maxTurns: "30",
+  maxDurationMin: "10",
+  maxTokensPerRun: "",
+  maxRunsPerDay: "",
+  scheduled: false,
+  scheduleKind: "daily",
+  time: DEFAULT_TIME,
+  days: [1, 2, 3, 4, 5],
+  everyHours: "6",
+  audience: "",
+  outputFormat: "markdown",
+  stopConditions: [],
+});
+
+export interface AgentTemplate {
+  key: string;
+  label: string;
+  description: string;
+  fields: Partial<AgentForm>;
+}
+
+export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
+  {
+    key: "cost-monitor",
+    label: "Cost monitor",
+    description: "Tracks spending and flags unusual changes.",
+    fields: {
+      name: "Cost monitor",
+      objective: "Track spending across the connected sources and flag unusual changes.",
+      instructions: "Compare the latest period with the previous one. Cite the source and period of every figure. Say what is missing instead of guessing.",
+      expectedOutcomes: ["Spend per period compared with the previous period", "Items that grew faster than expected", "Suggested actions to reduce cost"],
+      outputFormat: "markdown",
+    },
+  },
+  {
+    key: "product-health",
+    label: "Product health",
+    description: "Summarizes availability, errors and usage.",
+    fields: {
+      name: "Product health",
+      objective: "Summarize how the product is doing: availability, errors and usage trends.",
+      instructions: "Start with what changed since the last report. Separate facts from hypotheses and state how confident each hypothesis is.",
+      expectedOutcomes: ["Availability and error highlights", "Usage trends over the period", "Open risks that need attention"],
+      outputFormat: "markdown",
+    },
+  },
+  {
+    key: "content-insights",
+    label: "Content insights",
+    description: "Reviews what performed well and what did not.",
+    fields: {
+      name: "Content insights",
+      objective: "Review recent content performance and highlight what resonated and what did not.",
+      instructions: "Rank items by their results in the period. Explain likely reasons and mark them as hypotheses.",
+      expectedOutcomes: ["Top performing items and why", "Underperforming items", "Ideas for the next period"],
+      outputFormat: "markdown",
+    },
+  },
+];
+
+export const formFromTemplate = (template: AgentTemplate | null): AgentForm => ({ ...emptyAgentForm(), ...(template?.fields ?? {}) });
+
+export function formFromAgent(agent: OpsAgent): AgentForm {
+  const config = agent.config;
+  const base = emptyAgentForm();
+  const schedule = config.schedule;
+  return {
+    ...base,
+    name: agent.name,
+    objective: config.objective,
+    instructions: config.instructions,
+    expectedOutcomes: [...config.expectedOutcomes],
+    projects: [...config.projects],
+    sources: [...config.sources],
+    model: config.model ?? "",
+    maxTurns: String(config.limits.maxTurns),
+    maxDurationMin: String(config.limits.maxDurationMin),
+    maxTokensPerRun: config.limits.maxTokensPerRun === null ? "" : String(config.limits.maxTokensPerRun),
+    maxRunsPerDay: config.limits.maxRunsPerDay === null ? "" : String(config.limits.maxRunsPerDay),
+    scheduled: schedule !== null,
+    scheduleKind: schedule?.kind ?? base.scheduleKind,
+    time: schedule === null || schedule.kind === "interval" ? base.time : schedule.time,
+    days: schedule?.kind === "weekdays" ? [...schedule.days] : base.days,
+    everyHours: schedule?.kind === "interval" ? String(schedule.everyHours) : base.everyHours,
+    audience: config.audience ?? "",
+    outputFormat: config.outputFormat,
+    stopConditions: [...config.stopConditions],
+  };
+}
+
+const wholeNumber = (raw: string): number | null => (/^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null);
+
+const boundedField = (raw: string, label: string, max: number): number | string => {
+  const value = wholeNumber(raw);
+  return value !== null && value >= 1 && value <= max ? value : `${label} must be a whole number from 1 to ${max}.`;
+};
+
+const optionalField = (raw: string, label: string): number | null | string => {
+  if (raw.trim() === "") return null;
+  const value = wholeNumber(raw);
+  return value !== null && value >= 1 ? value : `${label} must be a whole number above zero, or empty for no limit.`;
+};
+
+export interface AgentPayload {
+  name: string;
+  config: OpsAgentConfig;
+}
+
+export function buildAgentPayload(form: AgentForm): AgentPayload | string {
+  const name = form.name.trim();
+  if (name.length === 0) return "Give the agent a name.";
+  if (name.length > NAME_MAX) return `The name can have up to ${NAME_MAX} characters.`;
+  if (form.objective.trim().length === 0) return "Describe the objective.";
+  const maxTurns = boundedField(form.maxTurns, "Max turns", MAX_TURNS_LIMIT);
+  if (typeof maxTurns === "string") return maxTurns;
+  const maxDurationMin = boundedField(form.maxDurationMin, "Max minutes", MAX_DURATION_LIMIT);
+  if (typeof maxDurationMin === "string") return maxDurationMin;
+  const maxTokensPerRun = optionalField(form.maxTokensPerRun, "Tokens per run");
+  if (typeof maxTokensPerRun === "string") return maxTokensPerRun;
+  const maxRunsPerDay = optionalField(form.maxRunsPerDay, "Runs per day");
+  if (typeof maxRunsPerDay === "string") return maxRunsPerDay;
+  const schedule = form.scheduled ? scheduleFromForm({ ...emptyRoutineForm(), scheduleKind: form.scheduleKind, time: form.time, days: form.days, everyHours: form.everyHours }) : null;
+  if (typeof schedule === "string") return schedule;
+  const model = form.model.trim();
+  const audience = form.audience.trim();
+  return {
+    name,
+    config: {
+      objective: form.objective.trim(),
+      expectedOutcomes: cleanList(form.expectedOutcomes),
+      projects: form.projects,
+      sources: form.sources,
+      model: model.length > 0 ? model : null,
+      limits: { maxTurns, maxDurationMin, maxTokensPerRun, maxRunsPerDay },
+      audience: audience.length > 0 ? audience : null,
+      outputFormat: form.outputFormat.trim().length > 0 ? form.outputFormat.trim() : "markdown",
+      stopConditions: cleanList(form.stopConditions),
+      schedule,
+      instructions: form.instructions.trim(),
+    },
+  };
+}
+
+export interface EnvPair {
+  key: string;
+  value: string;
+}
+
+export interface SourceForm {
+  kind: OpsSourceKind;
+  name: string;
+  projects: string[];
+  mode: OpsSourceMode;
+  serverName: string;
+  command: string;
+  args: string[];
+  env: EnvPair[];
+  envFile: string;
+  path: string;
+  workspace: string;
+  mcpServers: string[];
+  excludePaths: string[];
+}
+
+export const emptySourceForm = (kind: OpsSourceKind = "mcp"): SourceForm => ({
+  kind,
+  name: "",
+  projects: [],
+  mode: "investigation",
+  serverName: "",
+  command: "",
+  args: [],
+  env: [],
+  envFile: "",
+  path: "",
+  workspace: "",
+  mcpServers: [],
+  excludePaths: [],
+});
+
+const excludesOf = (config: { excludePaths?: string[] }): string[] => (Array.isArray(config.excludePaths) ? [...config.excludePaths] : []);
+
+export function formFromSource(source: OpsSource): SourceForm {
+  const base: SourceForm = { ...emptySourceForm(source.kind), name: source.name, projects: [...source.projects], mode: source.mode };
+  const config = source.config;
+  if (config.kind === "mcp") {
+    return {
+      ...base,
+      serverName: config.serverName,
+      command: config.command,
+      args: [...config.args],
+      env: Object.entries(config.env).map(([key, value]) => ({ key, value })),
+      envFile: config.envFile ?? "",
+    };
+  }
+  if (config.kind === "path") return { ...base, path: config.path, excludePaths: excludesOf(config) };
+  return { ...base, workspace: config.workspace, mcpServers: [...config.mcpServers], excludePaths: excludesOf(config) };
+}
+
+function envRecord(pairs: readonly EnvPair[]): Record<string, string> | string {
+  const record: Record<string, string> = {};
+  for (const pair of pairs) {
+    const key = pair.key.trim();
+    if (key.length === 0) {
+      if (pair.value.length === 0) continue;
+      return "Every environment variable needs a name.";
+    }
+    if (Object.hasOwn(record, key)) return `The environment variable ${key} is listed twice.`;
+    record[key] = pair.value;
+  }
+  return record;
+}
+
+export function buildSourcePayload(form: SourceForm): OpsSourceInput | string {
+  const name = form.name.trim();
+  if (name.length === 0) return "Give the source a name.";
+  if (name.length > NAME_MAX) return `The name can have up to ${NAME_MAX} characters.`;
+  const common = { name, projects: form.projects, mode: form.mode };
+  if (form.kind === "path") {
+    const path = form.path.trim();
+    if (path.length === 0) return "Enter the folder path.";
+    return { ...common, config: { kind: "path", path, excludePaths: cleanList(form.excludePaths) } };
+  }
+  if (form.kind === "workspace") {
+    const workspace = form.workspace.trim();
+    if (workspace.length === 0) return "Pick a workspace.";
+    return { ...common, config: { kind: "workspace", workspace, mcpServers: cleanList(form.mcpServers), excludePaths: cleanList(form.excludePaths) } };
+  }
+  const serverName = form.serverName.trim();
+  if (!SERVER_NAME_PATTERN.test(serverName)) return "The server name uses lowercase letters, numbers and dashes, and starts with a letter or number.";
+  const command = form.command.trim();
+  if (command.length === 0) return "Enter the command that starts the server.";
+  const env = envRecord(form.env);
+  if (typeof env === "string") return env;
+  const envFile = form.envFile.trim();
+  return { ...common, config: { kind: "mcp", serverName, command, args: cleanList(form.args), env, envFile: envFile.length > 0 ? envFile : null } };
+}
+
+export type PackParse = { ok: true; pack: unknown } | { ok: false; error: string };
+
+export function parsePackText(text: string): PackParse {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "That is not valid JSON." };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, error: "A pack is a JSON object." };
+  const { warnings: _warnings, ...pack } = parsed as Record<string, unknown>;
+  return { ok: true, pack };
+}
+
+export const PLAN_ENTITIES = ["projects", "sources", "agents", "audiences"] as const;
+
+export const PLAN_ENTITY_LABEL: Readonly<Record<(typeof PLAN_ENTITIES)[number], string>> = {
+  projects: "Projects",
+  sources: "Sources",
+  agents: "Agents",
+  audiences: "Audiences",
+};
+
+export const bucketTotal = (bucket: OpsPlanBucket): number => bucket.create.length + bucket.update.length + bucket.unchanged.length;
+
+export const limitField = (value: number | null): string => (value === null ? "" : String(value));
+
+export function parseLimitField(raw: string, label: string): number | null | string {
+  return optionalField(raw, label);
+}
+
+export function downloadJson(filename: string, value: unknown): void {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}

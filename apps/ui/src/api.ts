@@ -249,6 +249,7 @@ export interface HubEvents {
   onUsage?: () => void;
   onHistory?: (status: HistoryIndexStatus) => void;
   onRoutines?: () => void;
+  onOperations?: () => void;
   onRoutineRun?: (event: RoutineRunEvent) => void;
   onRoutinesInbox?: (unread: number) => void;
   onUiPrefs?: (prefs: UiPrefs) => void;
@@ -324,6 +325,7 @@ export function subscribe(handlers: HubEvents): () => void {
   source.addEventListener("usage", () => handlers.onUsage?.());
   source.addEventListener("history", (event) => handlers.onHistory?.(data<HistoryIndexStatus>(event)));
   source.addEventListener("routines", () => handlers.onRoutines?.());
+  source.addEventListener("operations", () => handlers.onOperations?.());
   source.addEventListener("routine-run", (event) => handlers.onRoutineRun?.(data<RoutineRunEvent>(event)));
   source.addEventListener("routines-inbox", (event) => handlers.onRoutinesInbox?.(data<{ unread: number }>(event).unread));
   source.addEventListener("ui-prefs", (event) => handlers.onUiPrefs?.(normalizeUiPrefs(data<unknown>(event))));
