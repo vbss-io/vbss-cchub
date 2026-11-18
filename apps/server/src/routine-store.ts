@@ -41,6 +41,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_hub_routine_runs_task ON hub_routine_runs(task_id);
 `);
 
+const hubRoutineColumns = new Set((db.prepare(`PRAGMA table_info(hub_routines)`).all() as { name: string }[]).map((column) => column.name));
+for (const [name, type] of [["agent_id", "TEXT"]] as const) {
+  if (!hubRoutineColumns.has(name)) db.exec(`ALTER TABLE hub_routines ADD COLUMN ${name} ${type}`);
+}
+db.exec(`CREATE INDEX IF NOT EXISTS idx_hub_routines_agent ON hub_routines(agent_id)`);
+
 export const ROUTINE_TRIGGERS = ["schedule", "catch-up", "manual"] as const;
 export type RoutineTrigger = (typeof ROUTINE_TRIGGERS)[number];
 
@@ -63,6 +69,7 @@ export interface RoutineRecord {
   lastFiredAt: number | null;
   createdAt: number;
   updatedAt: number;
+  agentId: string | null;
 }
 
 export interface RoutineRunRecord {
@@ -100,6 +107,7 @@ interface RoutineRow {
   last_fired_at: number | null;
   created_at: number;
   updated_at: number;
+  agent_id: string | null;
 }
 
 interface RoutineRunRow {
@@ -146,6 +154,7 @@ const toRoutine = (row: RoutineRow): RoutineRecord => ({
   lastFiredAt: row.last_fired_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
+  agentId: row.agent_id ?? null,
 });
 
 const toRoutineRun = (row: RoutineRunRow): RoutineRunRecord => ({
@@ -170,10 +179,11 @@ const toRoutineRun = (row: RoutineRunRow): RoutineRunRecord => ({
 const RUN_SELECT = `SELECT rr.*, r.name AS routine_name FROM hub_routine_runs rr LEFT JOIN hub_routines r ON r.id = rr.routine_id`;
 
 const insertRoutineStmt = db.prepare(`
-  INSERT INTO hub_routines (id, name, prompt, workspace, repo, cwd, runner, model, schedule, enabled, anchor_at, next_fire_at, last_fired_at, created_at, updated_at)
-  VALUES (@id, @name, @prompt, @workspace, @repo, @cwd, @runner, @model, @schedule, @enabled, @anchorAt, @nextFireAt, NULL, @now, @now)
+  INSERT INTO hub_routines (id, name, prompt, workspace, repo, cwd, runner, model, schedule, enabled, anchor_at, next_fire_at, last_fired_at, created_at, updated_at, agent_id)
+  VALUES (@id, @name, @prompt, @workspace, @repo, @cwd, @runner, @model, @schedule, @enabled, @anchorAt, @nextFireAt, NULL, @now, @now, @agentId)
 `);
 const getRoutineStmt = db.prepare(`SELECT * FROM hub_routines WHERE id = ?`);
+const getRoutineByAgentStmt = db.prepare(`SELECT * FROM hub_routines WHERE agent_id = ? ORDER BY created_at ASC, rowid ASC LIMIT 1`);
 const listRoutinesStmt = db.prepare(`SELECT * FROM hub_routines ORDER BY created_at ASC, rowid ASC`);
 const updateRoutineStmt = db.prepare(`
   UPDATE hub_routines SET name = @name, prompt = @prompt, workspace = @workspace, repo = @repo, cwd = @cwd, runner = @runner, model = @model,
@@ -215,6 +225,7 @@ export interface RoutineInput {
   model: string | null;
   schedule: RoutineSchedule;
   enabled: boolean;
+  agentId?: string | null;
 }
 
 export function createRoutine(input: RoutineInput, now: number = Date.now()): RoutineRecord {
@@ -233,12 +244,18 @@ export function createRoutine(input: RoutineInput, now: number = Date.now()): Ro
     anchorAt: now,
     nextFireAt: input.enabled ? nextFireAfter(input.schedule, now, now) : null,
     now,
+    agentId: input.agentId ?? null,
   });
   return getRoutine(id) as RoutineRecord;
 }
 
 export function getRoutine(id: string): RoutineRecord | null {
   const row = getRoutineStmt.get(id) as RoutineRow | undefined;
+  return row ? toRoutine(row) : null;
+}
+
+export function getRoutineByAgent(agentId: string): RoutineRecord | null {
+  const row = getRoutineByAgentStmt.get(agentId) as RoutineRow | undefined;
   return row ? toRoutine(row) : null;
 }
 
@@ -285,6 +302,7 @@ export function advanceRoutine(id: string, nextFireAt: number | null, firedAt: n
 }
 
 export function insertRoutineRun(input: {
+  id?: string;
   routineId: string;
   taskId: string | null;
   trigger: RoutineTrigger;
@@ -296,7 +314,7 @@ export function insertRoutineRun(input: {
   note?: string | null;
   missedSlots?: number | null;
 }): RoutineRunRecord {
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const startedAt = input.startedAt ?? Date.now();
   insertRunStmt.run({
     id,

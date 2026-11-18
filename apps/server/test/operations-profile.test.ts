@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, beforeEach, describe, it } from "node:test";
+import { s1Sandbox } from "./helpers/s1-env.js";
+import { s2Until } from "./helpers/s2-env.js";
+import type { AgentConfig, SourceConfig } from "../src/operations/types.js";
+
+const box = s1Sandbox("cch-ops-profile-", { HUB_DELEGATION: "1", FAKE_CLAUDE_DELAY_MS: "20" });
+
+const delegation = await import("../src/delegation-store.js");
+const launch = await import("../src/delegation-launch.js");
+const store = await import("../src/operations/store.js");
+const profile = await import("../src/operations/profile.js");
+const secrets = await import("../src/secrets.js");
+const { db } = await import("../src/db.js");
+
+const envFile = join(box.tmp, "demo.env");
+const SECRET = "sk-demo-secret-0123456789";
+const WS_SECRET = "ws-alpha-secret-abcdef";
+
+const config = (extra: Partial<AgentConfig> = {}): AgentConfig => ({
+  objective: "Summarise the week",
+  expectedOutcomes: [],
+  projects: [],
+  sources: [],
+  model: null,
+  limits: { maxTurns: 12, maxDurationMin: 5, maxTokensPerRun: 5000, maxRunsPerDay: null },
+  audience: null,
+  outputFormat: "markdown",
+  stopConditions: [],
+  schedule: null,
+  instructions: "",
+  ...extra,
+});
+
+const source = (name: string, sourceConfig: SourceConfig): string =>
+  store.createSource({ name, kind: sourceConfig.kind, projects: [], config: sourceConfig, mode: "investigation" }).id;
+
+const mcpConfig = (serverName: string, extra: Partial<Extract<SourceConfig, { kind: "mcp" }>> = {}): SourceConfig => ({
+  kind: "mcp",
+  serverName,
+  command: "node",
+  args: ["server.js"],
+  env: { REGION: "eu" },
+  envFile: null,
+  ...extra,
+});
+
+before(() => {
+  delegation.updateSettings({ workspacesRoot: box.root, autonomy: "full", features: { operations: true, delegated: true } });
+  writeFileSync(envFile, ["# demo", "", `API_TOKEN="${SECRET}"`, "export SHORT=abc", "PLAIN = value-1", "not a line"].join("\n"));
+  writeFileSync(
+    join(box.contextDir, ".mcp.json"),
+    JSON.stringify({ mcpServers: { alpha: { command: "node", args: ["a.js"], env: { ALPHA_KEY: WS_SECRET } }, "beta.srv": { type: "http", url: "http://127.0.0.1:1", headers: { Authorization: "Bearer header-secret-xyz" } } } }),
+  );
+});
+
+after(() => {
+  launch.abortActiveRuns("test over");
+  if (db.open) db.close();
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+});
+
+beforeEach(() => {
+  db.exec(`DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_agent_runs; DELETE FROM ops_reports;`);
+});
+
+describe("ops createdBy", () => {
+  it("round-trips the agent, revision and run ids and rejects malformed values", () => {
+    const ref = { agentId: "agent-1", revision: 3, opsRunId: "run-9" };
+    assert.equal(profile.opsCreatedBy(ref), "ops:agent-1:3:run-9");
+    assert.deepEqual(profile.parseOpsCreatedBy("ops:agent-1:3:run-9"), ref);
+    for (const bad of [null, "", "routine:x", "share:a:b", "ops:a:b", "ops:a:0:r", "ops:a:x:r", "ops::1:r", "ops:a:1:", "ops:a:1:r:extra"]) {
+      assert.equal(profile.parseOpsCreatedBy(bad), null, String(bad));
+    }
+  });
+});
+
+describe("env files", () => {
+  it("parses comments, quotes, export prefixes and skips junk", () => {
+    assert.deepEqual(profile.parseEnvFile(readFileSync(envFile, "utf8")), { API_TOKEN: SECRET, SHORT: "abc", PLAIN: "value-1" });
+    assert.deepEqual(profile.parseEnvFile("A='single quoted'\r\nB=\"\"\nC='"), { A: "single quoted", B: "", C: "'" });
+  });
+});
+
+describe("source plan", () => {
+  it("collects paths, workspace roots and MCP servers, and marks unavailable sources instead of failing", () => {
+    const filePath = join(box.repoB, "export.csv");
+    writeFileSync(filePath, "a,b\n");
+    const ids = [
+      source("Demo MCP", mcpConfig("demo-source")),
+      source("Repo A", { kind: "path", path: box.repoA }),
+      source("Export", { kind: "path", path: filePath }),
+      source("Pilot", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha", "beta.srv"] }),
+      source("Relative", { kind: "path", path: "relative/dir" }),
+      source("Gone", { kind: "path", path: join(box.tmp, "missing") }),
+      source("Nowhere", { kind: "workspace", workspace: "nowhere", mcpServers: [] }),
+    ];
+    const archived = source("Archived", { kind: "path", path: box.repoA });
+    store.archiveSource(archived);
+    const plan = profile.planSources(config({ sources: [...ids, archived, "unknown-id"] }));
+    assert.deepEqual(plan.sources.map((item) => item.name), ["Demo MCP", "Repo A", "Export", "Pilot"]);
+    assert.deepEqual(plan.paths, [box.repoA, box.repoB]);
+    assert.deepEqual(plan.workspaceRoots, [box.contextDir]);
+    assert.deepEqual(plan.serverSources, { "demo-source": ids[0], alpha: ids[3], beta_srv: ids[3] });
+    assert.deepEqual(
+      plan.unavailable.map((item) => item.reason),
+      ["the path must be absolute", "the path does not exist", 'workspace "nowhere" not found', "the source was removed", "the source was removed"],
+    );
+  });
+
+  it("refuses two sources exposing the same MCP server name", () => {
+    const first = source("One", mcpConfig("dup"));
+    const second = source("Two", mcpConfig("dup"));
+    assert.throws(() => profile.planSources(config({ sources: [first, second] })), /two sources expose the MCP server "dup"/);
+  });
+
+  it("reports a workspace without a usable folder", () => {
+    writeFileSync(join(box.root, "empty.code-workspace"), JSON.stringify({ folders: [] }));
+    assert.throws(() => profile.workspaceRoot("empty"), /has no usable folder/);
+  });
+});
+
+describe("MCP config", () => {
+  it("uses only the chosen servers, merges the env file and collects every secret value", () => {
+    const ids = [source("Demo MCP", mcpConfig("demo-source", { envFile })), source("Pilot", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha"] })];
+    const built = profile.buildMcpConfig(profile.planSources(config({ sources: ids })));
+    assert.deepEqual(Object.keys(built.mcpServers).sort(), ["alpha", "demo-source"]);
+    assert.deepEqual(built.mcpServers["demo-source"], { command: "node", args: ["server.js"], env: { REGION: "eu", API_TOKEN: SECRET, SHORT: "abc", PLAIN: "value-1" } });
+    assert.deepEqual(built.mcpServers.alpha, { command: "node", args: ["a.js"], env: { ALPHA_KEY: WS_SECRET } });
+    assert.deepEqual(built.secrets.sort(), [SECRET, "abc", "value-1", WS_SECRET].sort());
+    assert.deepEqual(built.unavailable, []);
+  });
+
+  it("collects header values and marks unreadable env files, missing servers and broken .mcp.json as unavailable", () => {
+    const headers = source("Beta", { kind: "workspace", workspace: "pilot", mcpServers: ["beta.srv"] });
+    const missingEnv = source("No env", mcpConfig("no-env", { envFile: join(box.tmp, "absent.env") }));
+    const missingServer = source("No server", { kind: "workspace", workspace: "pilot", mcpServers: ["gamma"] });
+    const built = profile.buildMcpConfig(profile.planSources(config({ sources: [headers, missingEnv, missingServer] })));
+    assert.deepEqual(Object.keys(built.mcpServers), ["beta_srv"]);
+    assert.ok(built.secrets.includes("Bearer header-secret-xyz"));
+    assert.deepEqual(built.unavailable.map((item) => item.reason), ['source "No env" envFile could not be read', 'workspace "pilot" has no MCP server "gamma"']);
+    const original = readFileSync(join(box.contextDir, ".mcp.json"), "utf8");
+    try {
+      writeFileSync(join(box.contextDir, ".mcp.json"), "{ not json");
+      const broken = profile.buildMcpConfig(profile.planSources(config({ sources: [headers] })));
+      assert.deepEqual(broken.unavailable.map((item) => item.reason), ['workspace "pilot" .mcp.json could not be parsed']);
+      writeFileSync(join(box.contextDir, ".mcp.json"), JSON.stringify({ servers: {} }));
+      assert.match(profile.buildMcpConfig(profile.planSources(config({ sources: [headers] }))).unavailable[0]?.reason ?? "", /could not be parsed/);
+      rmSync(join(box.contextDir, ".mcp.json"));
+      assert.deepEqual(profile.buildMcpConfig(profile.planSources(config({ sources: [headers] }))).unavailable.map((item) => item.reason), ['workspace "pilot" has no .mcp.json']);
+    } finally {
+      writeFileSync(join(box.contextDir, ".mcp.json"), original);
+    }
+  });
+});
+
+describe("operations run profile", () => {
+  it("closes every built-in tool when the agent has no file source and writes an empty MCP config", () => {
+    const agent = store.createAgent("No sources", config());
+    const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: "run-empty" });
+    try {
+      assert.deepEqual(built.tools, []);
+      assert.deepEqual(built.allowedTools, []);
+      assert.equal(built.guard, null);
+      assert.equal(built.permissionMode, "dontAsk");
+      assert.equal(built.permissionPrompts, "none");
+      assert.equal(built.restricted, true);
+      assert.equal(built.strictMcpConfig, true);
+      assert.equal(built.maxTurns, 12);
+      assert.equal(built.maxTokens, 5000);
+      assert.equal(built.timeoutMs, 5 * 60_000);
+      assert.ok(built.disallowedTools?.includes("Bash"));
+      assert.ok(built.disallowedTools?.includes("PowerShell"));
+      assert.ok(built.disallowedTools?.includes("Read(**/.env)"));
+      assert.equal(built.mcpConfigPath, profile.opsMcpConfigPath("run-empty"));
+      assert.deepEqual(JSON.parse(readFileSync(built.mcpConfigPath ?? "", "utf8")), { mcpServers: {} });
+      assert.doesNotMatch(built.systemContext, /unavailable/);
+    } finally {
+      built.cleanup();
+    }
+    assert.equal(existsSync(profile.opsMcpConfigPath("run-empty")), false);
+  });
+
+  it("keeps the readonly guard for file-only agents and drops it once an MCP server is in play", () => {
+    const repo = source("Repo A", { kind: "path", path: box.repoA });
+    const fileOnly = store.createAgent("Files", config({ sources: [repo, "unknown-id"] }));
+    const files = profile.buildOpsProfile({ agentId: fileOnly.id, revision: 1, opsRunId: "run-files" });
+    assert.deepEqual(files.tools, ["Read", "Grep", "Glob", "LS"]);
+    assert.deepEqual(files.allowedTools, ["Read", "Grep", "Glob", "LS"]);
+    assert.equal(files.guard, "readonly");
+    assert.match(files.systemContext, /Sources unavailable in this run[\s\S]*unknown-id: the source was removed/);
+    files.cleanup();
+    const mcp = source("Demo MCP", mcpConfig("demo-source", { envFile }));
+    const mixed = store.createAgent("Mixed", config({ sources: [repo, mcp] }));
+    const both = profile.buildOpsProfile({ agentId: mixed.id, revision: 1, opsRunId: "run-mixed" });
+    assert.equal(both.guard, null);
+    assert.deepEqual(both.allowedTools, ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*"]);
+    assert.ok(both.secrets.includes(SECRET));
+    if (process.platform !== "win32") assert.equal(statSync(both.mcpConfigPath ?? "").mode & 0o777, 0o600);
+    both.cleanup();
+  });
+
+  it("fails for an unknown revision", () => {
+    assert.throws(() => profile.buildOpsProfile({ agentId: "missing", revision: 1, opsRunId: "x" }), /revision 1 not found/);
+  });
+
+  it("removes stale MCP config files except the ones still in use", () => {
+    mkdirSync(profile.opsRunsDir(), { recursive: true });
+    for (const id of ["stale-1", "stale-2", "live"]) writeFileSync(profile.opsMcpConfigPath(id), "{}");
+    writeFileSync(join(profile.opsRunsDir(), "notes.txt"), "keep");
+    assert.equal(profile.cleanupStaleOpsMcpConfigs(new Set(["live"])), 2);
+    assert.equal(existsSync(profile.opsMcpConfigPath("live")), true);
+    assert.equal(existsSync(join(profile.opsRunsDir(), "notes.txt")), true);
+    rmSync(profile.opsRunsDir(), { recursive: true, force: true });
+    assert.equal(profile.cleanupStaleOpsMcpConfigs(), 0);
+  });
+});
+
+describe("per-run redaction", () => {
+  it("redacts values, scrubs a clipped secret prefix and ignores values too short to be secrets", () => {
+    const redact = secrets.createRunRedactor([SECRET, "abc", "abc"]);
+    assert.equal(redact(`token ${SECRET} and ${SECRET}`), "token [redacted] and [redacted]");
+    assert.equal(redact(`clipped ${SECRET.slice(0, 9)}`), "clipped [redacted]");
+    assert.equal(redact("abc stays"), "abc stays");
+    assert.deepEqual(secrets.runSecretValues(["abcdef", "abc", "abcdefgh", "abcdef"]), ["abcdefgh", "abcdef"]);
+  });
+
+  it("never lets a secret through when the stream splits it across chunks", () => {
+    const stream = secrets.createStreamRedactor([SECRET, "other-secret-value"]);
+    const pieces = `start ${SECRET} middle ${SECRET}${SECRET} end`.match(/.{1,5}/g) ?? [];
+    let out = "";
+    for (const piece of pieces) out += stream.push(piece);
+    out += stream.end();
+    assert.equal(out, "start [redacted] middle [redacted][redacted] end");
+    const overlap = secrets.createStreamRedactor(["aaaaaab", "aaab-xyz"]);
+    const text = overlap.push("xxaaaaaab-xyz") + overlap.end();
+    assert.doesNotMatch(text, /aaaaaab|aaab-xyz/);
+    const none = secrets.createStreamRedactor([]);
+    assert.equal(none.push("plain") + none.end(), "plain");
+  });
+});
+
+describe("ops tasks in the launcher", () => {
+  it("always runs Claude for an ops task even when the task asks for Codex", async () => {
+    rmSync(box.claudeCapture, { force: true });
+    rmSync(box.codexCapture, { force: true });
+    const agent = store.createAgent("Codex refused", config());
+    const run = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "analyzing" });
+    const task = launch.createInternalTask({ title: "ops codex", prompt: "hello", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "codex", createdBy: profile.opsCreatedBy({ agentId: agent.id, revision: 1, opsRunId: run.id }) });
+    launch.startRun(task, "launch", "hello", null, null);
+    const done = await s2Until(() => {
+      const detail = delegation.getTaskDetail(task.id);
+      return detail && detail.task.status !== "running" && detail.task.status !== "pending" ? detail : null;
+    });
+    assert.equal(done.runs[0]?.runner, "claude");
+    assert.equal(done.runs[0]?.permissionMode, "dontAsk");
+    assert.equal(existsSync(box.codexCapture), false);
+    const argv = (JSON.parse(readFileSync(box.claudeCapture, "utf8")) as { argv: string[] }).argv;
+    assert.ok(argv.includes("--restricted"));
+    assert.equal(argv[argv.indexOf("--tools") + 1], "");
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
+  });
+
+  it("refuses a second run of a busy ops task without touching the live config, and cleans up when the store refuses", async () => {
+    const agent = store.createAgent("Busy", config());
+    const run = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "analyzing" });
+    const createdBy = profile.opsCreatedBy({ agentId: agent.id, revision: 1, opsRunId: run.id });
+    const task = launch.createInternalTask({ title: "ops busy", prompt: "sleep:3000", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "claude", createdBy });
+    launch.startRun(task, "launch", "sleep:3000", null, null);
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), true);
+    assert.throws(() => launch.startRun(task, "continue", "again", null, null), delegation.TaskBusyError);
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), true);
+    launch.abortRun(task.id, "stop");
+    await s2Until(() => !launch.isTaskActive(task.id));
+    const stale = launch.createInternalTask({ title: "ops stale", prompt: "x", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "claude", createdBy });
+    delegation.beginRun({ taskId: stale.id, kind: "launch", runner: "claude", prompt: "x", model: null, permissionMode: null, sessionId: null });
+    assert.throws(() => launch.startRun(stale, "continue", "x", null, null), delegation.TaskBusyError);
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
+  });
+
+  it("fails the run at start, without spawning, when the profile cannot be built", async () => {
+    rmSync(box.claudeCapture, { force: true });
+    const finished: string[] = [];
+    const stop = launch.onRunFinished((info) => finished.push(`${info.status}:${info.error ?? ""}`));
+    try {
+      const task = launch.createInternalTask({ title: "ops broken", prompt: "hello", workspace: "operations", cwd: box.tmp, addDirs: [], runner: "claude", createdBy: "ops:ghost:4:run-x" });
+      launch.startRun(task, "launch", "hello", null, null);
+      const detail = delegation.getTaskDetail(task.id);
+      assert.equal(detail?.task.status, "failed");
+      assert.match(detail?.runs[0]?.error ?? "", /revision 4 not found/);
+      assert.deepEqual(finished, []);
+      await Promise.resolve();
+      assert.deepEqual(finished, ["failed:agent ghost revision 4 not found"]);
+      assert.equal(existsSync(box.claudeCapture), false);
+    } finally {
+      stop();
+    }
+  });
+});

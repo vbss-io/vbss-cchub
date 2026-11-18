@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
-import { runTask, type RunEvent } from "./executor.js";
+import { runTask, type ExecutorStopReason, type RunEvent } from "./executor.js";
 import { markCodexRolloutAfterRun } from "./codex-rollout-mark.js";
 import { broadcast } from "./sse.js";
 import { appendHubSource } from "./second-brain.js";
-import { appendRunEvent, beginRun, createTask, finishRun, getSettings, getTaskDetail, listTasks } from "./delegation-store.js";
+import { appendRunEvent, beginRun, createTask, finishRun, getSettings, getTaskDetail, listTasks, TaskBusyError } from "./delegation-store.js";
 import { allocatePortBase, portRangeOf } from "./task-ports.js";
 import type { Autonomy, CodexSandbox, Isolation, IsolationReason, OriginClient, PermissionMode, RunKind, Runner, TaskDetail, TaskRecord, TaskStatus } from "./delegation-types.js";
 import { headCommit, taskGitDir } from "./review-diff.js";
@@ -13,9 +13,13 @@ import { finishShareRequestByTask, getShare } from "./share-store.js";
 import { endSession, getSession, listClaims, releaseClaimsOfSession } from "./db.js";
 import { SHARE_CREATED_BY_PREFIX, implementGuardrail, implementProfile, type RunProfile, type TrustLevel } from "./share-types.js";
 import { discoverWorkspaces, findRepo, findWorkspace, isDirectory, samePath } from "./workspaces.js";
+import { createRunRedactor, createStreamRedactor, type StreamRedactor, type TextRedactor } from "./secrets.js";
+import { buildOpsProfile, OPS_SHARE_LABEL, parseOpsCreatedBy, type OpsRunProfile } from "./operations/profile.js";
 
 const activeRuns = new Map<string, AbortController>();
 const FLUSH_MS = 400;
+
+export type RunStopReason = ExecutorStopReason | "time-limit";
 
 export interface RunFinishedInfo {
   task: TaskRecord;
@@ -25,6 +29,7 @@ export interface RunFinishedInfo {
   result: string | null;
   error: string | null;
   costUsd: number | null;
+  stopReason?: RunStopReason | null;
 }
 
 type RunFinishedListener = (info: RunFinishedInfo) => void;
@@ -151,32 +156,42 @@ export function brainNote(text: string): void {
 class RunLog {
   private pending = "";
   private timer: NodeJS.Timeout | null = null;
+  private readonly stream: StreamRedactor | null;
+  private readonly redact: TextRedactor | null;
 
   constructor(
     private readonly runId: string,
     private readonly taskId: string,
-  ) {}
+    secrets: readonly string[] | null = null,
+  ) {
+    this.stream = secrets ? createStreamRedactor(secrets) : null;
+    this.redact = secrets ? createRunRedactor(secrets) : null;
+  }
 
   push(event: RunEvent): void {
-    broadcast("run-event", { taskId: this.taskId, runId: this.runId, kind: event.kind, text: event.text });
     if (event.kind === "text") {
+      if (!this.stream) broadcast("run-event", { taskId: this.taskId, runId: this.runId, kind: event.kind, text: event.text });
       this.pending += event.text;
       if (!this.timer) this.timer = setTimeout(() => this.flush(), FLUSH_MS);
       return;
     }
-    this.flush();
-    appendRunEvent({ runId: this.runId, taskId: this.taskId, kind: event.kind, text: event.text });
+    this.flush(true);
+    const text = this.redact ? this.redact(event.text) : event.text;
+    broadcast("run-event", { taskId: this.taskId, runId: this.runId, kind: event.kind, text });
+    appendRunEvent({ runId: this.runId, taskId: this.taskId, kind: event.kind, text });
   }
 
-  flush(): void {
+  flush(final = false): void {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.pending.length > 0) {
-      appendRunEvent({ runId: this.runId, taskId: this.taskId, kind: "text", text: this.pending });
-      this.pending = "";
-    }
+    const raw = this.pending;
+    this.pending = "";
+    const text = this.stream ? this.stream.push(raw) + (final ? this.stream.end() : "") : raw;
+    if (text.length === 0) return;
+    if (this.stream) broadcast("run-event", { taskId: this.taskId, runId: this.runId, kind: "text", text });
+    appendRunEvent({ runId: this.runId, taskId: this.taskId, kind: "text", text });
   }
 }
 
@@ -231,38 +246,75 @@ export function abortRun(taskId: string, reason: string): boolean {
   return true;
 }
 
+function failRunAtStart(task: TaskRecord, kind: RunKind, prompt: string, model: string | null, error: string): void {
+  const run = beginRun({ taskId: task.id, kind, runner: "claude", prompt, model, permissionMode: "dontAsk", sessionId: null });
+  finishRun({ runId: run.id, taskId: task.id, status: "failed", effectiveModel: null, sessionId: null, result: null, error, exitCode: null });
+  queueMicrotask(() => {
+    broadcast("delegation", { taskId: task.id });
+    notifyRunFinished({ task, runId: run.id, kind, status: "failed", result: null, error, costUsd: null, stopReason: null });
+  });
+}
+
 export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model: string | null, permissionMode: PermissionMode | null): void {
+  const opsRef = parseOpsCreatedBy(task.createdBy);
+  let ops: OpsRunProfile | null = null;
+  if (opsRef) {
+    if (activeRuns.has(task.id)) throw new TaskBusyError(task.id);
+    try {
+      ops = buildOpsProfile(opsRef);
+    } catch (err) {
+      failRunAtStart(task, kind, prompt, model, err instanceof Error ? err.message : String(err));
+      return;
+    }
+  }
+  const runner: Runner = ops ? "claude" : task.runner;
   const resumeSessionId = kind === "continue" ? task.sessionId : null;
-  const plannedSession = task.runner === "claude" && !resumeSessionId ? randomUUID() : null;
-  const trust = shareTrustFromCreatedBy(task.createdBy);
+  const plannedSession = runner === "claude" && !resumeSessionId ? randomUUID() : null;
+  const trust = ops ? null : shareTrustFromCreatedBy(task.createdBy);
   const fromShare = trust !== null;
-  const profile: RunProfile | null = trust ? implementProfile(trust) : null;
+  const profile: RunProfile | null = ops ?? (trust ? implementProfile(trust) : null);
   const autonomy = getSettings().autonomy;
   const autonomous = autonomy === "full";
   const permissions = profile ? null : resolveRunPermissions(permissionMode, autonomy);
   const effectiveMode: PermissionMode = profile ? profile.permissionMode : (permissions?.permissionMode ?? "acceptEdits");
   const effectiveSandbox: CodexSandbox | null =
-    task.runner === "codex" ? (profile ? profile.codexSandbox : (task.sandbox ?? (autonomous ? "danger-full-access" : "workspace-write"))) : null;
-  const run = beginRun({
-    taskId: task.id,
-    kind,
-    runner: task.runner,
-    prompt,
-    model,
-    permissionMode: effectiveMode,
-    sessionId: resumeSessionId ?? plannedSession,
-    startCommit: headCommit(taskGitDir(task, repoPathOf(task))),
-  });
+    runner === "codex" ? (profile ? profile.codexSandbox : (task.sandbox ?? (autonomous ? "danger-full-access" : "workspace-write"))) : null;
+  const redact: TextRedactor | null = ops ? createRunRedactor(ops.secrets) : null;
+  const clean = (text: string | null): string | null => (text !== null && redact ? redact(text) : text);
+  const release = (): void => {
+    try {
+      ops?.cleanup();
+    } catch (err) {
+      console.error(`operations run config cleanup failed: ${String(err)}`);
+    }
+  };
+  let run: ReturnType<typeof beginRun>;
+  try {
+    run = beginRun({
+      taskId: task.id,
+      kind,
+      runner,
+      prompt,
+      model,
+      permissionMode: effectiveMode,
+      sessionId: resumeSessionId ?? plannedSession,
+      startCommit: headCommit(taskGitDir(task, repoPathOf(task))),
+    });
+  } catch (err) {
+    release();
+    throw err;
+  }
   const controller = new AbortController();
   activeRuns.set(task.id, controller);
-  const log = new RunLog(run.id, task.id);
-  const timeoutMs = resolveRunTimeoutMs();
+  const log = new RunLog(run.id, task.id, ops ? ops.secrets : null);
+  const timeoutMs = ops ? ops.timeoutMs : resolveRunTimeoutMs();
+  let timedOut = false;
   const timer =
     timeoutMs > 0
-      ? setTimeout(
-          () => controller.abort(new Error(`timed out after ${Math.round(timeoutMs / 60_000)} min`)),
-          timeoutMs,
-        )
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort(new Error(`timed out after ${Math.max(1, Math.round(timeoutMs / 60_000))} min`));
+        }, timeoutMs)
       : null;
   const warningTimer =
     timeoutMs > TIMEOUT_WARNING_MS
@@ -270,13 +322,13 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
       : null;
   broadcast("delegation", { taskId: task.id });
   void runTask({
-    runner: task.runner,
+    runner,
     cwd: task.cwd,
     addDirs: task.addDirs,
     taskId: task.id,
     runId: run.id,
     prompt,
-    systemContext: taskContext(task),
+    systemContext: ops ? ops.systemContext : taskContext(task),
     model,
     permissionMode: effectiveMode,
     sandbox: effectiveSandbox,
@@ -291,11 +343,18 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
     disallowedTools: profile?.disallowedTools,
     maxTurns: profile?.maxTurns,
     guard: profile?.guard ?? undefined,
+    mcpConfigPath: ops?.mcpConfigPath ?? undefined,
+    maxTokens: ops?.maxTokens ?? undefined,
+    isolatedEnv: ops ? true : undefined,
+    shareLabel: ops ? OPS_SHARE_LABEL : undefined,
     signal: controller.signal,
     onEvent: (event) => log.push(event),
   })
-    .then((outcome) => {
-      log.flush();
+    .then((raw) => {
+      release();
+      log.flush(true);
+      const outcome = { ...raw, result: clean(raw.result), error: clean(raw.error) };
+      const stopReason: RunStopReason | null = outcome.stopReason ?? (outcome.status === "cancelled" && timedOut ? "time-limit" : null);
       finishRun({
         runId: run.id,
         taskId: task.id,
@@ -309,7 +368,7 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
         tokensIn: outcome.tokensIn,
         tokensOut: outcome.tokensOut,
       });
-      if (task.runner === "codex") markCodexRolloutAfterRun(outcome.sessionId ?? run.sessionId);
+      if (runner === "codex") markCodexRolloutAfterRun(outcome.sessionId ?? run.sessionId);
       const summary = outcome.status === "completed" ? (outcome.result ?? "").slice(0, 160) : (outcome.error ?? "");
       brainNote(`task ${outcome.status} · ${task.workspace} · ${task.title} (${task.runner}) — ${summary}`);
       if (task.dailyDate) broadcast("daily", { date: task.dailyDate, updatedAt: Date.now(), source: "hub", writeId: null });
@@ -320,11 +379,12 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
         broadcast("share-request", { taskId: task.id, status: ok ? "completed" : "failed" });
       }
       if (activeRuns.get(task.id) === controller) activeRuns.delete(task.id);
-      notifyRunFinished({ task, runId: run.id, kind, status: outcome.status, result: outcome.result, error: outcome.error, costUsd: outcome.costUsd });
+      notifyRunFinished({ task, runId: run.id, kind, status: outcome.status, result: outcome.result, error: outcome.error, costUsd: outcome.costUsd, stopReason });
     })
     .catch((err: unknown) => {
-      log.flush();
-      const message = err instanceof Error ? err.message : "executor crashed";
+      release();
+      log.flush(true);
+      const message = clean(err instanceof Error ? err.message : "executor crashed") ?? "executor crashed";
       try {
         finishRun({
           runId: run.id,
@@ -339,14 +399,15 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
       } catch (storeErr) {
         console.error(`run ${run.id} could not be finalized: ${String(storeErr)}`);
       }
-      if (task.runner === "codex") markCodexRolloutAfterRun(run.sessionId);
+      if (runner === "codex") markCodexRolloutAfterRun(run.sessionId);
       if (task.dailyDate) broadcast("daily", { date: task.dailyDate, updatedAt: Date.now(), source: "hub", writeId: null });
       endRunSession(run.sessionId, "run failed");
       if (fromShare) finishShareRequestByTask({ taskId: task.id, status: "failed", error: message, sessionId: null });
       if (activeRuns.get(task.id) === controller) activeRuns.delete(task.id);
-      notifyRunFinished({ task, runId: run.id, kind, status: "failed", result: null, error: message, costUsd: null });
+      notifyRunFinished({ task, runId: run.id, kind, status: "failed", result: null, error: message, costUsd: null, stopReason: null });
     })
     .finally(() => {
+      release();
       if (timer) clearTimeout(timer);
       if (warningTimer) clearTimeout(warningTimer);
       if (activeRuns.get(task.id) === controller) activeRuns.delete(task.id);

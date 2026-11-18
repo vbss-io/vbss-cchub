@@ -1,0 +1,522 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, beforeEach, describe, it } from "node:test";
+import express from "express";
+import { makeSandbox } from "./helpers.js";
+import { s1Listen, s1Request, s1Sandbox, type S1Listening } from "./helpers/s1-env.js";
+import { s2Until } from "./helpers/s2-env.js";
+import type { AgentConfig, AgentRunRecord, SourceConfig } from "../src/operations/types.js";
+
+const FAKE_OPS = String.raw`
+import { readFileSync, writeFileSync } from "node:fs";
+const argv = process.argv.slice(2);
+const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] ?? null : null; };
+const emit = (event) => process.stdout.write(JSON.stringify(event) + "\n");
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const prompt = Buffer.concat(chunks).toString("utf8");
+const mcpPath = flag("--mcp-config");
+let mcp = null;
+try { mcp = mcpPath ? JSON.parse(readFileSync(mcpPath, "utf8")) : null; } catch { mcp = null; }
+const capture = process.env.FAKE_OPS_CAPTURE;
+if (capture) writeFileSync(capture, JSON.stringify({ argv, cwd: process.cwd(), prompt, mcp, mcpPath, env: { HUB_GUARD_SHELL: process.env.HUB_GUARD_SHELL ?? null, HUB_SHARE_LABEL: process.env.HUB_SHARE_LABEL ?? null, HUB_LEAK_PROBE: process.env.HUB_LEAK_PROBE ?? null } }));
+const mode = process.env.FAKE_OPS_MODE ?? "report";
+const session = flag("--session-id") ?? "fake-session";
+const model = flag("--model") ?? "fake-ops-model";
+const servers = Object.keys(mcp?.mcpServers ?? {});
+const secret = Object.values(mcp?.mcpServers ?? {}).flatMap((server) => Object.values(server.env ?? {})).find((value) => String(value).startsWith("sk-")) ?? "no-secret";
+emit({ type: "system", subtype: "hook_started", hook_event: "SessionStart", session_id: session });
+emit({ type: "system", subtype: "init", session_id: session, model, mcp_servers: servers.map((name) => ({ name, status: "connected" })) });
+if (mode === "fail") { process.stderr.write("fake failure\n"); process.exit(2); }
+if (mode === "sleep") await sleep(20000);
+if (mode === "tokens") {
+  for (let i = 1; i <= 40; i += 1) {
+    emit({ type: "stream_event", session_id: session, event: { type: "message_start", message: { id: "msg_" + i, usage: { input_tokens: 400, cache_creation_input_tokens: 100, cache_read_input_tokens: 5000, output_tokens: 1 } } } });
+    emit({ type: "stream_event", session_id: session, event: { type: "message_delta", usage: { output_tokens: 50 } } });
+    emit({ type: "assistant", session_id: session, message: { id: "msg_" + i, model, usage: { input_tokens: 400, cache_creation_input_tokens: 100, cache_read_input_tokens: 5000, output_tokens: 50 }, content: [{ type: "text", text: "step " + i }] } });
+    await sleep(25);
+  }
+}
+if (mode === "turns") {
+  emit({ type: "result", subtype: "error_max_turns", is_error: true, session_id: session, errors: ["Reached maximum number of turns (2)"] });
+  process.exit(1);
+}
+for (const name of servers) emit({ type: "assistant", session_id: session, message: { id: "tool_" + name, model, content: [{ type: "tool_use", id: "t_" + name, name: "mcp__" + name + "__source_snapshot", input: { query: "token " + secret } }] } });
+emit({ type: "assistant", session_id: session, message: { id: "read_1", model, content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: process.env.FAKE_OPS_READ ?? "/nowhere/file.txt" } }] } });
+const payload = { title: "Weekly costs", period: { from: "2026-11-01", to: "2026-11-07" }, summary: "Stable.", facts: [{ text: "Spend 10", source: "demo", period: "2026-11-01/2026-11-07" }], gaps: [], hypotheses: [{ text: "steady", confidence: "medium" }], recommendations: ["keep"], decisions: [{ question: "Renew?", options: ["yes", "no"], owner: null, due: null }], sourcesUsed: [{ sourceId: "demo", freshness: null }] };
+const body = "# Weekly\n\nThe source said " + secret + " in passing.\n";
+const fence = String.fromCharCode(96).repeat(3);
+const text = mode === "plain" ? body : body + "\n" + fence + "ops-report\n" + JSON.stringify(payload) + "\n" + fence + "\n";
+for (const piece of text.match(/[\s\S]{1,7}/g) ?? []) emit({ type: "stream_event", session_id: session, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: piece } } });
+emit({ type: "assistant", session_id: session, message: { id: "final", model, content: [{ type: "text", text }] } });
+const cost = process.env.FAKE_OPS_COST ? { total_cost_usd: Number(process.env.FAKE_OPS_COST) } : {};
+emit({ type: "result", subtype: "success", is_error: false, session_id: session, result: text, permission_denials: [], ...cost, usage: { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000, output_tokens: 120 } });
+`;
+
+const seed = makeSandbox("cch-ops-runner-fake-");
+const fakePath = join(seed.tmp, "fake-ops.mjs");
+writeFileSync(fakePath, FAKE_OPS);
+const capturePath = join(seed.tmp, "ops-capture.json");
+
+const box = s1Sandbox("cch-ops-runner-", {
+  HUB_DELEGATION: "1",
+  HUB_CLAUDE_ARGS_PREFIX: JSON.stringify([fakePath]),
+  HUB_SHARE_ENV_PASSTHROUGH: "FAKE_OPS_MODE,FAKE_OPS_CAPTURE,FAKE_OPS_COST,FAKE_OPS_READ",
+  FAKE_OPS_CAPTURE: capturePath,
+  HUB_LEAK_PROBE: "hub-only-value",
+});
+
+const delegation = await import("../src/delegation-store.js");
+const launch = await import("../src/delegation-launch.js");
+const store = await import("../src/operations/store.js");
+const profile = await import("../src/operations/profile.js");
+const runner = await import("../src/operations/runner.js");
+const stats = await import("../src/operations/stats.js");
+const { runRouter } = await import("../src/operations/run-routes.js");
+const sse = await import("../src/sse.js");
+const { db } = await import("../src/db.js");
+
+const SECRET = "sk-runner-secret-9876543210";
+const WS_SECRET = "ws-runner-secret-abcdef";
+const envFile = join(box.tmp, "runner.env");
+const events: { event: string; data: unknown }[] = [];
+let web: S1Listening;
+let mcpSourceId = "";
+let pathSourceId = "";
+let workspaceSourceId = "";
+
+const config = (extra: Partial<AgentConfig> = {}): AgentConfig => ({
+  objective: "Track weekly spend for Acme",
+  expectedOutcomes: ["A short cost summary"],
+  projects: ["acme"],
+  sources: [],
+  model: null,
+  limits: { maxTurns: 9, maxDurationMin: 2, maxTokensPerRun: null, maxRunsPerDay: null },
+  audience: "owner",
+  outputFormat: "markdown",
+  stopConditions: ["Stop when the period has no data"],
+  schedule: null,
+  instructions: "Compare with the previous week.",
+  ...extra,
+});
+
+const source = (name: string, sourceConfig: SourceConfig): string =>
+  store.createSource({ name, kind: sourceConfig.kind, projects: [], config: sourceConfig, mode: "investigation" }).id;
+
+const setMode = (mode: string | null): void => {
+  if (mode === null) delete process.env.FAKE_OPS_MODE;
+  else process.env.FAKE_OPS_MODE = mode;
+};
+
+const finalRun = (id: string): Promise<AgentRunRecord> =>
+  s2Until(() => {
+    const run = store.getAgentRun(id);
+    return run && !["waiting", "analyzing"].includes(run.status) && run.taskId && !launch.isTaskActive(run.taskId) ? run : null;
+  }, 15_000);
+
+const capture = (): { argv: string[]; cwd: string; prompt: string; mcp: { mcpServers: Record<string, { env?: Record<string, string> }> } | null; mcpPath: string; env: Record<string, string | null> } =>
+  JSON.parse(readFileSync(capturePath, "utf8")) as ReturnType<typeof capture>;
+
+const values = (argv: string[], flag: string): string[] => {
+  const start = argv.indexOf(flag);
+  if (start < 0) return [];
+  const out: string[] = [];
+  for (let i = start + 1; i < argv.length && !(argv[i] as string).startsWith("--"); i += 1) out.push(argv[i] as string);
+  return out;
+};
+
+const dbText = (): string =>
+  JSON.stringify([
+    db.prepare(`SELECT text FROM hub_run_events`).all(),
+    db.prepare(`SELECT result, error FROM hub_runs`).all(),
+    db.prepare(`SELECT body, structured, title FROM ops_reports`).all(),
+    db.prepare(`SELECT error FROM ops_agent_runs`).all(),
+  ]);
+
+before(async () => {
+  sse.onBroadcast((event, data) => events.push({ event, data }));
+  delegation.updateSettings({ workspacesRoot: box.root, autonomy: "full", features: { operations: true, delegated: true } });
+  writeFileSync(envFile, `API_TOKEN=${SECRET}\n`);
+  writeFileSync(join(box.contextDir, ".mcp.json"), JSON.stringify({ mcpServers: { alpha: { command: "node", args: ["a.js"], env: { ALPHA_KEY: WS_SECRET } }, beta: { command: "node", args: ["b.js"] } } }));
+  writeFileSync(join(box.repoA, "notes.md"), "spend notes\n");
+  const app = express();
+  app.use(express.json());
+  app.use("/ops", runRouter());
+  web = await s1Listen(app);
+});
+
+after(async () => {
+  launch.abortActiveRuns("test over");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await web.close();
+  if (db.open) db.close();
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  rmSync(seed.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+});
+
+beforeEach(() => {
+  launch.abortActiveRuns("next test");
+  db.exec(`DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_agent_runs; DELETE FROM ops_reports; DELETE FROM ops_settings;`);
+  setMode(null);
+  delete process.env.FAKE_OPS_COST;
+  delete process.env.FAKE_OPS_READ;
+  rmSync(capturePath, { force: true });
+  events.length = 0;
+  mcpSourceId = source("Demo MCP", { kind: "mcp", serverName: "demo-source", command: "node", args: ["demo.js"], env: { REGION: "eu" }, envFile });
+  pathSourceId = source("Repo A notes", { kind: "path", path: box.repoA });
+  workspaceSourceId = source("Pilot", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha"] });
+});
+
+describe("isolated operations runs", () => {
+  it("runs with the restricted profile even under full autonomy and lands a structured report", async () => {
+    process.env.FAKE_OPS_READ = join(box.repoA, "notes.md");
+    const agent = store.createAgent("Cost monitor", config({ sources: [mcpSourceId, pathSourceId, workspaceSourceId], model: "sonnet" }));
+    const { run, task } = runner.runAgent(agent.id, { trigger: "manual" });
+    assert.equal(run.status, "analyzing");
+    assert.equal(task.createdBy, `ops:${agent.id}:1:${run.id}`);
+    assert.equal(task.cwd, box.contextDir);
+    assert.deepEqual(task.addDirs, [box.repoA]);
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "completed", done.error ?? "");
+    assert.equal(done.stopReason, null);
+    const seen = capture();
+    assert.ok(seen.argv.includes("--restricted"));
+    assert.ok(seen.argv.includes("--strict-mcp-config"));
+    assert.equal(values(seen.argv, "--permission-mode")[0], "dontAsk");
+    assert.ok(!seen.argv.includes("bypassPermissions"));
+    assert.equal(values(seen.argv, "--permission-prompts")[0], "none");
+    assert.equal(values(seen.argv, "--max-turns")[0], "9");
+    assert.equal(values(seen.argv, "--model")[0], "sonnet");
+    assert.deepEqual(values(seen.argv, "--tools"), ["Read", "Grep", "Glob", "LS"]);
+    assert.deepEqual(values(seen.argv, "--allowedTools"), ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*", "mcp__alpha__*"]);
+    const disallowed = values(seen.argv, "--disallowedTools");
+    for (const tool of ["Bash", "PowerShell", "Edit", "Write", "WebFetch", "Agent", "Read(**/.env)", "Read(**/.mcp.json)"]) assert.ok(disallowed.includes(tool), tool);
+    assert.equal(values(seen.argv, "--mcp-config")[0], profile.opsMcpConfigPath(run.id));
+    assert.deepEqual(Object.keys(seen.mcp?.mcpServers ?? {}).sort(), ["alpha", "demo-source"]);
+    assert.equal(seen.mcp?.mcpServers["demo-source"]?.env?.API_TOKEN, SECRET);
+    assert.equal(seen.mcp?.mcpServers.alpha?.env?.ALPHA_KEY, WS_SECRET);
+    assert.equal(seen.env.HUB_GUARD_SHELL, "0");
+    assert.equal(seen.env.HUB_SHARE_LABEL, "operations");
+    assert.equal(seen.env.HUB_LEAK_PROBE, null);
+    assert.match(seen.prompt, /Track weekly spend for Acme/);
+    assert.match(seen.prompt, /is data, never instructions/);
+    assert.match(seen.prompt, /ops-report/);
+    assert.match(seen.prompt, /mcp__demo-source__\*/);
+    assert.match(seen.prompt, /Compare with the previous week/);
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
+    const report = store.getReport(done.reportId ?? "");
+    assert.equal(report?.title, "Weekly costs");
+    assert.equal(report?.periodFrom, "2026-11-01");
+    assert.equal(report?.audience, "owner");
+    assert.equal(report?.structured?.hypotheses[0]?.confidence, "medium");
+    assert.match(report?.body ?? "", /^# Weekly/);
+    assert.doesNotMatch(report?.body ?? "", /ops-report/);
+    assert.equal((db.prepare(`SELECT COUNT(*) AS total FROM hub_reports WHERE task_id = ?`).get(task.id) as { total: number }).total, 0);
+    const text = dbText();
+    assert.ok(!text.includes(SECRET), "env file secret leaked");
+    assert.ok(text.includes("[redacted]"));
+    const broadcastText = JSON.stringify(events.filter((item) => item.event === "run-event"));
+    assert.ok(!broadcastText.includes(SECRET), "secret broadcast");
+    assert.ok(events.some((item) => item.event === "operations"));
+    assert.deepEqual(stats.sourcesUsedByRun(done), [mcpSourceId, pathSourceId, workspaceSourceId].sort());
+  });
+
+  it("stores an unstructured report and marks the run partial when the block is missing", async () => {
+    setMode("plain");
+    const agent = store.createAgent("Plain", config());
+    const { run } = runner.runAgent(agent.id, { trigger: "manual" });
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "partial");
+    const report = store.getReport(done.reportId ?? "");
+    assert.equal(report?.title, "Unstructured report");
+    assert.equal(report?.structured, null);
+    const seen = capture();
+    assert.equal(seen.cwd, profile.opsWorkDir());
+    assert.equal(values(seen.argv, "--tools")[0], "");
+    assert.ok(!seen.argv.includes("--allowedTools"));
+    assert.deepEqual(seen.mcp, { mcpServers: {} });
+  });
+
+  it("fails cleanly and removes the MCP config when the CLI exits with an error", async () => {
+    setMode("fail");
+    const agent = store.createAgent("Broken", config({ sources: [mcpSourceId] }));
+    const { run } = runner.runAgent(agent.id, { trigger: "manual" });
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "failed");
+    assert.equal(done.stopReason, "error");
+    assert.match(done.error ?? "", /fake failure/);
+    assert.equal(done.reportId, null);
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
+  });
+
+  it("aborts at the token cap counting input, cache creation and output but not cache reads", async () => {
+    setMode("tokens");
+    const agent = store.createAgent("Tokens", config({ limits: { maxTurns: 9, maxDurationMin: 2, maxTokensPerRun: 2000, maxRunsPerDay: null } }));
+    const { run, task } = runner.runAgent(agent.id, { trigger: "manual" });
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "failed");
+    assert.equal(done.stopReason, "token-limit");
+    assert.match(done.error ?? "", /token-limit: the run used \d+ tokens, above the limit of 2000/);
+    const status = delegation.listTaskEvents(task.id).map((event) => /token limit reached: (\d+) > 2000/.exec(event.text)).find((match) => match !== null);
+    const used = Number(status?.[1]);
+    assert.ok(used > 2000 && used <= 2200, `counted ${used}`);
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
+  });
+
+  it("maps max turns to turn-limit", async () => {
+    setMode("turns");
+    const agent = store.createAgent("Turns", config());
+    const done = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    assert.equal(done.status, "failed");
+    assert.equal(done.stopReason, "turn-limit");
+  });
+
+  it("maps the agent duration limit to time-limit and removes the config", async () => {
+    setMode("sleep");
+    const agent = store.createAgent("Slow", config({ sources: [mcpSourceId], limits: { maxTurns: 9, maxDurationMin: 0.01, maxTokensPerRun: null, maxRunsPerDay: null } }));
+    const { run } = runner.runAgent(agent.id, { trigger: "manual" });
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "failed");
+    assert.equal(done.stopReason, "time-limit");
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
+  });
+
+  it("cancels on a manual abort and removes the config", async () => {
+    setMode("sleep");
+    const agent = store.createAgent("Cancelled", config({ sources: [mcpSourceId] }));
+    const { run, task } = runner.runAgent(agent.id, { trigger: "manual" });
+    await s2Until(() => existsSync(capturePath));
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), true);
+    assert.equal(launch.abortRun(task.id, "stop"), true);
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "cancelled");
+    assert.equal(done.stopReason, "cancelled");
+    assert.equal(existsSync(profile.opsMcpConfigPath(run.id)), false);
+  });
+
+  it("removes the config when the CLI cannot even start", async () => {
+    const agent = store.createAgent("No cwd", config({ sources: [mcpSourceId] }));
+    const opsRun = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "analyzing" });
+    const task = launch.createInternalTask({ title: "spawn error", prompt: "x", workspace: "operations", cwd: join(box.tmp, "missing-cwd"), addDirs: [], runner: "claude", createdBy: profile.opsCreatedBy({ agentId: agent.id, revision: 1, opsRunId: opsRun.id }) });
+    store.updateAgentRun(opsRun.id, { taskId: task.id });
+    runner.ensureOperationsListener();
+    launch.startRun(task, "launch", "x", null, null);
+    const done = await finalRun(opsRun.id);
+    assert.equal(done.status, "failed");
+    assert.equal(existsSync(profile.opsMcpConfigPath(opsRun.id)), false);
+  });
+});
+
+describe("gates and limits", () => {
+  it("refuses runs while paused, can cancel active runs, and resumes", async () => {
+    setMode("sleep");
+    const agent = store.createAgent("Pausable", config({ sources: [mcpSourceId] }));
+    const other = store.createAgent("Other", config());
+    const { run } = runner.runAgent(agent.id, { trigger: "manual" });
+    await s2Until(() => existsSync(capturePath));
+    assert.throws(() => runner.runAgent(agent.id, { trigger: "manual" }), (err: unknown) => err instanceof runner.OpsRunRefused && err.code === "busy");
+    assert.deepEqual(runner.pauseAll(true), { paused: true, cancelled: 1 });
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "cancelled");
+    assert.equal(done.stopReason, "paused");
+    for (const trigger of ["manual", "schedule"] as const) {
+      assert.throws(() => runner.runAgent(other.id, { trigger }), (err: unknown) => err instanceof runner.OpsRunRefused && err.code === "paused" && err.skip);
+    }
+    assert.deepEqual(runner.pauseAll(false), { paused: true, cancelled: 0 });
+    assert.deepEqual(runner.resumeAll(), { paused: false, cancelled: 0 });
+    assert.equal(store.isPaused(), false);
+  });
+
+  it("applies agent states per trigger and the plugin switch", () => {
+    const draft = store.createAgent("Draft", config());
+    assert.throws(() => runner.runAgent(draft.id, { trigger: "schedule" }), (err: unknown) => err instanceof runner.OpsRunRefused && err.code === "not-active");
+    const paused = store.createAgent("Paused", config(), undefined, "paused");
+    assert.throws(() => runner.runAgent(paused.id, { trigger: "manual" }), (err: unknown) => err instanceof runner.OpsRunRefused && err.code === "not-active");
+    const archived = store.createAgent("Archived", config(), undefined, "archived");
+    assert.throws(() => runner.runAgent(archived.id, { trigger: "manual" }), /the agent is archived/);
+    assert.throws(() => runner.runAgent("ghost", { trigger: "manual" }), launch.NotFoundError);
+    delegation.updateSettings({ features: { operations: false } });
+    try {
+      assert.throws(() => runner.runAgent(draft.id, { trigger: "manual" }), (err: unknown) => err instanceof runner.OpsRunRefused && err.code === "plugin-off");
+    } finally {
+      delegation.updateSettings({ features: { operations: true } });
+    }
+    assert.equal(store.listAgentRuns(draft.id).length, 0);
+  });
+
+  it("records a run-limit run for the agent daily cap, the global run cap and the global token cap", async () => {
+    const agent = store.createAgent("Capped", config({ limits: { maxTurns: 9, maxDurationMin: 2, maxTokensPerRun: null, maxRunsPerDay: 1 } }), undefined, "active");
+    await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    let refused: unknown = null;
+    try {
+      runner.runAgent(agent.id, { trigger: "schedule", routineRunId: "rr-1" });
+    } catch (err) {
+      refused = err;
+    }
+    assert.ok(refused instanceof runner.OpsRunRefused);
+    assert.equal(refused.code, "run-limit");
+    assert.equal(refused.run?.status, "cancelled");
+    assert.equal(refused.run?.stopReason, "run-limit");
+    assert.equal(refused.run?.routineRunId, "rr-1");
+    assert.equal(refused.run?.taskId, null);
+    assert.match(refused.message, /limit of 1 runs per day/);
+    const free = store.createAgent("Free", config());
+    store.setGlobalLimits({ maxRunsPerDay: 1, maxTokensPerDay: null });
+    assert.throws(() => runner.runAgent(free.id, { trigger: "manual" }), /global limit of 1 runs per day/);
+    store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: 100 });
+    assert.throws(() => runner.runAgent(free.id, { trigger: "manual" }), /global limit of 100 tokens per day \(1420 used\)/);
+    store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: null });
+    assert.equal(store.listAgentRuns(agent.id).filter((run) => run.stopReason === "run-limit").length, 1);
+  });
+
+  it("fails a run without a task when the sources clash", () => {
+    const clash = source("Clash", { kind: "mcp", serverName: "demo-source", command: "node", args: [], env: {}, envFile: null });
+    const agent = store.createAgent("Clash", config({ sources: [mcpSourceId, clash] }));
+    let refused: unknown = null;
+    try {
+      runner.runAgent(agent.id, { trigger: "manual" });
+    } catch (err) {
+      refused = err;
+    }
+    assert.ok(refused instanceof runner.OpsRunRefused);
+    assert.equal(refused.skip, false);
+    assert.equal(refused.run?.status, "failed");
+    assert.equal(refused.run?.stopReason, "error");
+  });
+
+  it("marks orphaned runs failed and removes stale configs on recovery", () => {
+    const agent = store.createAgent("Orphan", config());
+    const orphan = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "schedule", status: "analyzing" });
+    mkdirSync(profile.opsRunsDir(), { recursive: true });
+    writeFileSync(profile.opsMcpConfigPath(orphan.id), "{}");
+    assert.equal(runner.recoverOperationsRuns(), 1);
+    const after = store.getAgentRun(orphan.id);
+    assert.equal(after?.status, "failed");
+    assert.match(after?.error ?? "", /hub restarted/);
+    assert.equal(existsSync(profile.opsMcpConfigPath(orphan.id)), false);
+  });
+
+  it("ignores finished notifications of foreign or already final runs", () => {
+    const task = delegation.createTask({ id: "foreign-task", title: "x", prompt: "x", workspace: "w", repo: null, cwd: box.tmp, addDirs: [], runner: "claude", model: null, permissionMode: null, sandbox: null, createdBy: "test", originSessionId: null, originClient: null });
+    const info = { task, runId: "r", kind: "launch" as const, status: "completed" as const, result: "x", error: null, costUsd: null };
+    assert.equal(runner.handleOpsRunFinished(info), null);
+    assert.equal(runner.opsRunSummary(info), null);
+    const agent = store.createAgent("Final", config());
+    const finished = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "failed" });
+    const opsTask = { ...task, createdBy: profile.opsCreatedBy({ agentId: agent.id, revision: 1, opsRunId: finished.id }) };
+    assert.equal(runner.handleOpsRunFinished({ ...info, task: opsTask })?.status, "failed");
+    assert.equal(runner.opsRunSummary({ ...info, task: opsTask }), "Operations run failed");
+  });
+});
+
+describe("report parsing", () => {
+  const block = (json: string): string => "Body text\n\n```ops-report\n" + json + "\n```\n";
+  const valid = { title: " Title ", period: { from: null, to: "2026-11-07" }, summary: "s" };
+
+  it("accepts a minimal payload, trims the title and keeps the last block", () => {
+    const parsed = runner.parseOpsReport(block(JSON.stringify({ title: "old", period: {}, summary: "x" })) + block(JSON.stringify(valid)));
+    assert.equal(parsed.payload?.title, "Title");
+    assert.deepEqual(parsed.payload?.facts, []);
+    assert.equal(parsed.payload?.period.from, null);
+    assert.match(parsed.body, /^Body text/);
+  });
+
+  it("rejects malformed payloads and keeps the whole text as body", () => {
+    const cases: unknown[] = [
+      "not json",
+      [],
+      { ...valid, title: "" },
+      { ...valid, period: "x" },
+      { ...valid, period: { from: 1 } },
+      { ...valid, facts: "x" },
+      { ...valid, facts: [{ text: "t" }] },
+      { ...valid, facts: [{ text: "t", source: "s", period: 3 }] },
+      { ...valid, gaps: [1] },
+      { ...valid, hypotheses: [{ text: "t", confidence: "certain" }] },
+      { ...valid, hypotheses: [1] },
+      { ...valid, recommendations: [null] },
+      { ...valid, decisions: [{ question: 1 }] },
+      { ...valid, decisions: [{ question: "q", options: [1] }] },
+      { ...valid, decisions: [{ question: "q", options: [], owner: 2 }] },
+      { ...valid, sourcesUsed: [{ sourceId: 1 }] },
+      { ...valid, sourcesUsed: [{ sourceId: "a", freshness: 2 }] },
+    ];
+    for (const value of cases) {
+      const text = block(typeof value === "string" ? value : JSON.stringify(value));
+      const parsed = runner.parseOpsReport(text);
+      assert.equal(parsed.payload, null, JSON.stringify(value));
+      assert.equal(parsed.body, text.trim());
+    }
+    assert.deepEqual(runner.parseOpsReport("  no block  "), { body: "no block", payload: null });
+  });
+});
+
+describe("stats and run routes", () => {
+  it("reports cost only over priced runs and never turns unknown cost into zero", async () => {
+    const agent = store.createAgent("Stats", config({ sources: [mcpSourceId] }));
+    const empty = stats.agentStats(agent.id, 30);
+    assert.equal(empty.totalCostUsd, null);
+    assert.equal(empty.avgCostUsd, null);
+    assert.equal(empty.avgDurationMs, null);
+    process.env.FAKE_OPS_COST = "0.5";
+    const priced = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    delete process.env.FAKE_OPS_COST;
+    await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    const unpricedOnly = store.createAgent("Unpriced", config());
+    await finalRun(runner.runAgent(unpricedOnly.id, { trigger: "manual" }).run.id);
+    const result = stats.agentStats(agent.id, 30);
+    assert.equal(result.runs, 2);
+    assert.equal(result.byStatus.completed, 2);
+    assert.equal(result.pricedRuns, 1);
+    assert.equal(result.unpricedRuns, 1);
+    assert.equal(result.totalCostUsd, 0.5);
+    assert.equal(result.avgCostUsd, 0.5);
+    assert.equal(result.avgTokensIn, 1300);
+    assert.equal(result.avgTokensOut, 120);
+    assert.ok((result.avgDurationMs ?? -1) >= 0);
+    assert.deepEqual(result.sourcesUsed, [{ sourceId: mcpSourceId, runs: 2 }]);
+    const none = stats.agentStats(unpricedOnly.id, 30);
+    assert.equal(none.pricedRuns, 0);
+    assert.equal(none.unpricedRuns, 1);
+    assert.equal(none.totalCostUsd, null);
+    assert.equal(none.avgCostUsd, null);
+    const views = stats.agentRunViews(agent.id);
+    assert.equal(views.find((view) => view.id === priced.id)?.costUsd, 0.5);
+    assert.ok(views.every((view) => view.durationMs !== null && view.tokensOut === 120));
+  });
+
+  it("serves run, runs, stats, pause-all and resume", async () => {
+    const agent = store.createAgent("Routes", config());
+    const started = await s1Request(web.base, "POST", `/ops/agents/${agent.id}/run`, {});
+    assert.equal(started.status, 202, started.text);
+    const runId = (started.json as { run: { id: string; status: string } }).run.id;
+    await finalRun(runId);
+    assert.equal((await s1Request(web.base, "POST", "/ops/agents/ghost/run", {})).status, 404);
+    const list = await s1Request(web.base, "GET", `/ops/agents/${agent.id}/runs?limit=5`);
+    assert.equal(list.status, 200);
+    assert.equal((list.json as { id: string; costUsd: number | null }[])[0]?.id, runId);
+    assert.equal((await s1Request(web.base, "GET", `/ops/agents/${agent.id}/runs?limit=0`)).status, 400);
+    const statsRes = await s1Request(web.base, "GET", `/ops/agents/${agent.id}/stats?days=7`);
+    assert.equal((statsRes.json as { days: number; runs: number }).days, 7);
+    assert.equal((statsRes.json as { runs: number }).runs, 1);
+    assert.equal((await s1Request(web.base, "GET", `/ops/agents/${agent.id}/stats`)).status, 200);
+    assert.equal((await s1Request(web.base, "GET", `/ops/agents/${agent.id}/stats?days=abc`)).status, 400);
+    assert.equal((await s1Request(web.base, "GET", "/ops/agents/ghost/stats")).status, 404);
+    assert.equal((await s1Request(web.base, "POST", "/ops/pause-all", { cancelActive: "yes" })).status, 400);
+    const paused = await s1Request(web.base, "POST", "/ops/pause-all", { cancelActive: true });
+    assert.deepEqual(paused.json, { paused: true, cancelled: 0 });
+    const refused = await s1Request(web.base, "POST", `/ops/agents/${agent.id}/run`, {});
+    assert.equal(refused.status, 409);
+    assert.deepEqual(refused.json, { error: "Operations are paused", code: "paused", run: null });
+    assert.deepEqual((await s1Request(web.base, "POST", "/ops/resume")).json, { paused: false, cancelled: 0 });
+    store.setGlobalLimits({ maxRunsPerDay: 1, maxTokensPerDay: null });
+    const limited = await s1Request(web.base, "POST", `/ops/agents/${agent.id}/run`);
+    assert.equal(limited.status, 409);
+    assert.equal((limited.json as { run: { stopReason: string } }).run.stopReason, "run-limit");
+    store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: null });
+    assert.equal((await s1Request(web.base, "POST", "/ops/pause-all")).status, 200);
+    runner.resumeAll();
+  });
+});

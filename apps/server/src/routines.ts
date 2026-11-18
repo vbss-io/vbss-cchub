@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { config } from "./config.js";
 import { createInternalTask, delegateTask, onRunFinished, startRun, type RunFinishedInfo } from "./delegation-launch.js";
@@ -21,6 +22,8 @@ import {
 } from "./routine-store.js";
 import { broadcast } from "./sse.js";
 import { isDirectory, samePath } from "./workspaces.js";
+import { parseOpsCreatedBy } from "./operations/profile.js";
+import { ensureOperationsListener, opsRunSummary, OpsRunRefused, recoverOperationsRuns, runAgent, syncAgentRoutines } from "./operations/runner.js";
 
 export const ROUTINE_SOURCE_PREFIX = "routine:";
 const SUMMARY_MAX = 4000;
@@ -78,7 +81,8 @@ function folderBusy(routine: RoutineRecord): boolean {
   );
 }
 
-function launchRoutineTask(routine: RoutineRecord): TaskRecord {
+function launchRoutineTask(routine: RoutineRecord, trigger: RoutineTrigger, routineRunId: string): TaskRecord {
+  if (routine.agentId) return runAgent(routine.agentId, { trigger, routineRunId }).task;
   const source = routineSource(routine.id);
   if (routine.workspace) {
     return delegateTask({
@@ -126,10 +130,18 @@ export function fireRoutine(routine: RoutineRecord, options: FireOptions): Routi
     return skipped;
   }
   let task: TaskRecord;
+  const routineRunId = randomUUID();
   try {
-    task = launchRoutineTask(routine);
+    task = launchRoutineTask(routine, options.trigger, routineRunId);
   } catch (err) {
+    if (err instanceof OpsRunRefused && err.skip) {
+      if (options.trigger === "manual") throw new RoutineGateError(err.message);
+      const skipped = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "skipped", dueAt: options.dueAt, startedAt: now, note: `Operations skipped this run: ${err.message}`, missedSlots: options.missedSlots ?? null });
+      broadcastInbox(skipped, routine.name);
+      return skipped;
+    }
     const failed = insertRoutineRun({
+      id: routineRunId,
       routineId: routine.id,
       taskId: null,
       trigger: options.trigger,
@@ -143,7 +155,7 @@ export function fireRoutine(routine: RoutineRecord, options: FireOptions): Routi
     broadcastInbox(failed, routine.name);
     return failed;
   }
-  const run = insertRoutineRun({ routineId: routine.id, taskId: task.id, trigger: options.trigger, status: "running", dueAt: options.dueAt, startedAt: now, note: options.note ?? null, missedSlots: options.missedSlots ?? null });
+  const run = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: task.id, trigger: options.trigger, status: "running", dueAt: options.dueAt, startedAt: now, note: options.note ?? null, missedSlots: options.missedSlots ?? null });
   advanceRoutine(routine.id, routine.nextFireAt, now);
   broadcast("routines", { changedAt: now });
   return run;
@@ -167,11 +179,13 @@ const STATUS_BY_OUTCOME: Record<string, RoutineRunStatus> = {
 };
 
 export function handleRunFinished(info: RunFinishedInfo): RoutineRunRecord | null {
-  if (routineIdOfTask(info.task) === null) return null;
+  const fromOperations = parseOpsCreatedBy(info.task.createdBy) !== null;
+  if (routineIdOfTask(info.task) === null && !fromOperations) return null;
   const pending = runningRoutineRunForTask(info.task.id);
   if (!pending) return null;
   const status = STATUS_BY_OUTCOME[info.status] ?? "failed";
-  const finished = finishRoutineRun(pending.id, { status, summary: summaryFor(info), error: status === "completed" ? null : info.error });
+  const summary = fromOperations ? opsRunSummary(info) : summaryFor(info);
+  const finished = finishRoutineRun(pending.id, { status, summary, error: status === "completed" ? null : info.error });
   if (!finished) return null;
   broadcastInbox(finished, info.task.title);
   return finished;
@@ -184,6 +198,11 @@ export interface TickOutcome {
 }
 
 export function runSchedulerTick(now: number = Date.now(), resumed = false): TickOutcome[] {
+  try {
+    syncAgentRoutines(now);
+  } catch (err) {
+    console.error(`operations schedule sync failed: ${String(err)}`);
+  }
   const gate = schedulerGate();
   const catchUpMs = getRoutineSettings().catchUpHours * 3_600_000;
   const outcomes: TickOutcome[] = [];
@@ -234,6 +253,7 @@ let lastTickAt: number | null = null;
 let unsubscribe: (() => void) | null = null;
 
 export function ensureRoutineListener(): void {
+  ensureOperationsListener();
   if (unsubscribe) return;
   unsubscribe = onRunFinished((info) => {
     handleRunFinished(info);
@@ -263,6 +283,8 @@ export function startRoutineScheduler(): void {
   if (tickTimer) return;
   const interrupted = markRoutineRunsInterrupted();
   if (interrupted > 0) console.log(`marked ${interrupted} routine runs interrupted on restart`);
+  const recovered = recoverOperationsRuns();
+  if (recovered > 0) console.log(`marked ${recovered} operations runs failed on restart`);
   const tickMs = Math.max(envMs("HUB_ROUTINES_TICK_MS", DEFAULT_TICK_MS), 50);
   bootTimer = setTimeout(() => tick(tickMs), envMs("HUB_ROUTINES_BOOT_DELAY_MS", DEFAULT_BOOT_DELAY_MS));
   bootTimer.unref();
