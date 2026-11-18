@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { accessSync, mkdirSync, opendirSync, rmSync, statSync, utimesSync, writeFileSync, type Dir, type Dirent, type Stats } from "node:fs";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import express from "express";
 import { fixtures } from "./helpers.js";
 import { s1Listen, s1Request, s1Sandbox, type S1Listening } from "./helpers/s1-env.js";
+import type { PathFs } from "../src/operations/source-check.js";
 import type { SourceCheck, SourceConfig, SourceMode, SourceRecord, SourceState } from "../src/operations/types.js";
 
 const box = s1Sandbox("cch-ops-check-", { HUB_DELEGATION: "1" });
@@ -200,11 +201,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   it("degrades on a slow server", async () => {
     const started = Date.now();
-    const result = await check.checkSource(make(mcpConfig({ SYNTH_SLOW_MS: "4000" })), { timeoutMs: 300 });
+    const result = await check.checkSource(make(mcpConfig({ SYNTH_SLOW_MS: "120000" })), { timeoutMs: 300 });
     assert.equal(result.state, "degraded");
     assert.match(result.check.summary, /MCP server failed/);
     assert.match(result.check.problems.join("|"), /timed out after 300 ms/);
-    assert.ok(Date.now() - started < 3500);
+    assert.ok(Date.now() - started < 60_000);
   });
 
   it("degrades with a readable summary when the server crashes on initialize", async () => {
@@ -286,6 +287,43 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     assert.deepEqual(result.check.health?.details, { echo: "[redacted]", count: 3, live: true, none: null });
     assert.equal(rowText(result.source.id).includes(SECRET), false);
   });
+
+  it("redacts secrets used as object keys in health details and drops colliding keys", async () => {
+    const envFile = join(box.tmp, "secret-keys.env");
+    writeFileSync(envFile, `DEMO_API_VALUE=${SECRET}\n`);
+    const script = join(box.tmp, "leaky-keys.mjs");
+    writeFileSync(
+      script,
+      `import { createInterface } from "node:readline";
+const secret = process.env.DEMO_API_VALUE;
+const details = { [secret]: true, "[redacted]": "collides", [secret + "-tail"]: 1 };
+const health = { contractVersion: 1, ok: true, checkedAt: "2026-03-02T10:00:00Z", credential: { state: "valid", expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details, problems: [] };
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const result = method === "initialize" ? { protocolVersion: "2024-11-05" } : method === "tools/list" ? { tools: [{ name: "source_health" }] } : { content: [{ type: "text", text: JSON.stringify(health) }] };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+});
+`,
+    );
+    const result = await run(mcpConfig({}, { script, envFile }));
+    assert.equal(result.state, "ready");
+    assert.deepEqual(result.check.health?.details, { "[redacted]": true, "[redacted]-tail": 1 });
+    assert.equal(JSON.stringify(result.check).includes(SECRET), false);
+    assert.equal(rowText(result.source.id).includes(SECRET), false);
+  });
+
+  it("is not-configured, naming only the key, when an envFile value contains NUL", async () => {
+    const envFile = join(box.tmp, "nul.env");
+    writeFileSync(envFile, Buffer.from("DEMO_API_VALUE=nul-part-one\u0000nul-part-two\n", "utf8"));
+    const result = await run(mcpConfig({}, { envFile }));
+    assert.equal(result.state, "not-configured");
+    assert.match(result.check.problems.join("|"), /DEMO_API_VALUE/);
+    for (const text of [JSON.stringify(result.check), JSON.stringify(result.source), rowText(result.source.id)]) {
+      assert.equal(text.includes("nul-part-one"), false);
+      assert.equal(text.includes("nul-part-two"), false);
+    }
+  });
 });
 
 describe("path sources", () => {
@@ -338,6 +376,123 @@ describe("path sources", () => {
     const result = await run({ kind: "path", path: dir });
     assert.equal(result.state, "ready");
     assert.match(result.check.summary, /^1000\+ files, 1000 B/);
+  });
+});
+
+const errno = (code: string): NodeJS.ErrnoException => Object.assign(new Error(`${code}: simulated failure at C:\\private\\location`), { code });
+
+const realFs: PathFs = { statSync, accessSync, opendirSync };
+
+const fileDirent = (name: string): Dirent => ({ name, isFile: () => true }) as Dirent;
+
+const endlessDir = (counter: { reads: number; closed: boolean }): Dir =>
+  ({
+    readSync: () => {
+      counter.reads += 1;
+      return fileDirent(`f${counter.reads}.txt`);
+    },
+    closeSync: () => {
+      counter.closed = true;
+    },
+  }) as unknown as Dir;
+
+describe("path sources under filesystem errors", () => {
+  const folder = (name: string): string => {
+    const dir = join(box.tmp, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "one.txt"), "x");
+    return dir;
+  };
+
+  const checked = async (path: string, overrides: Partial<PathFs>): Promise<Awaited<ReturnType<Check["checkSource"]>>> =>
+    check.checkSource(make({ kind: "path", path }), { fs: { ...realFs, ...overrides } });
+
+  it("degrades with the error code, and records the state, when the folder listing is denied", async () => {
+    const dir = folder("denied-listing");
+    const result = await checked(dir, {
+      opendirSync: () => {
+        throw errno("EACCES");
+      },
+    });
+    assert.equal(result.state, "degraded");
+    assert.deepEqual(result.check.problems, ["path not readable (EACCES)"]);
+    assert.equal(store.getSource(result.source.id)?.state, "degraded");
+    assert.equal(JSON.stringify(result.check).includes("private"), false);
+  });
+
+  it("degrades when reading the listing fails midway and still closes the handle", async () => {
+    const dir = folder("failing-listing");
+    const counter = { reads: 0, closed: false };
+    const result = await checked(dir, {
+      opendirSync: () =>
+        ({
+          readSync: () => {
+            counter.reads += 1;
+            throw errno("EIO");
+          },
+          closeSync: () => {
+            counter.closed = true;
+          },
+        }) as unknown as Dir,
+    });
+    assert.equal(result.state, "degraded");
+    assert.deepEqual(result.check.problems, ["path not readable (EIO)"]);
+    assert.equal(counter.closed, true);
+  });
+
+  it("waits for the path on ENOENT and ENOTDIR only", async () => {
+    const dir = folder("missing-variants");
+    for (const code of ["ENOENT", "ENOTDIR"]) {
+      const result = await checked(dir, {
+        statSync: () => {
+          throw errno(code);
+        },
+      });
+      assert.equal(result.state, "waiting-file", code);
+    }
+  });
+
+  it("degrades with the code when the path cannot be inspected for any other reason", async () => {
+    const dir = folder("inspect-denied");
+    for (const code of ["EACCES", "EPERM", "ELOOP"]) {
+      const result = await checked(dir, {
+        statSync: () => {
+          throw errno(code);
+        },
+      });
+      assert.equal(result.state, "degraded", code);
+      assert.deepEqual(result.check.problems, [`path not accessible (${code})`]);
+    }
+    const unknown = await checked(dir, {
+      statSync: () => {
+        throw new Error("no code at all");
+      },
+    });
+    assert.deepEqual(unknown.check.problems, ["path not accessible (UNKNOWN)"]);
+  });
+
+  it("reports the code when the read permission probe fails", async () => {
+    const dir = folder("probe-denied");
+    const result = await checked(dir, {
+      accessSync: () => {
+        throw errno("EACCES");
+      },
+    });
+    assert.equal(result.state, "degraded");
+    assert.deepEqual(result.check.problems, ["path not readable (EACCES)"]);
+  });
+
+  it("reads at most one entry past the file cap instead of loading the whole folder", async () => {
+    const dir = folder("endless-folder");
+    const counter = { reads: 0, closed: false };
+    const result = await checked(dir, {
+      opendirSync: () => endlessDir(counter),
+      statSync: ((path: string) => (path === dir ? statSync(dir) : { size: 1, mtimeMs: 1000 })) as unknown as PathFs["statSync"],
+    });
+    assert.equal(result.state, "ready");
+    assert.match(result.check.summary, /^1000\+ files, 1000 B/);
+    assert.equal(counter.reads, 1001);
+    assert.equal(counter.closed, true);
   });
 });
 

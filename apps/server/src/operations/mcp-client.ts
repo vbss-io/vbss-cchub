@@ -1,15 +1,19 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { delimiter, extname, join } from "node:path";
-import { redactSecrets } from "../secrets.js";
+import { redactSecrets, secretValues } from "../secrets.js";
 
 const PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_NAME = "cchub-operations";
 const CLIENT_VERSION = "1.0.0";
 const DEFAULT_TIMEOUT_MS = 15_000;
 const STDERR_KEEP = 4096;
-const STDERR_RAW_LIMIT = 16_384;
-const MAX_BUFFER = 8 * 1024 * 1024;
+const STDERR_STORE_LIMIT = 16_384;
+const MAX_LINE_LENGTH = 4 * 1024 * 1024;
+const MAX_STDIN_BACKLOG = 1024 * 1024;
+const MAX_SERVER_REQUESTS = 50;
+const LINES_PER_BATCH = 200;
+const MIN_FRAGMENT_LENGTH = 8;
 const MAX_LIST_PAGES = 10;
 const CLOSE_WAIT_MS = 3000;
 const MIN_REDACTED_LENGTH = 4;
@@ -101,7 +105,12 @@ export function loadEnvFile(path: string): Record<string, string> {
   return parseEnvText(raw);
 }
 
-export function makeRedactor(values: Iterable<string>): (text: string) => string {
+interface Redactor {
+  redact: (text: string) => string;
+  needles: string[];
+}
+
+function buildRedactor(values: Iterable<string>): Redactor {
   const needles = new Set<string>();
   for (const value of values) {
     if (value.length < MIN_REDACTED_LENGTH) continue;
@@ -110,10 +119,88 @@ export function makeRedactor(values: Iterable<string>): (text: string) => string
     if (escaped !== value) needles.add(escaped);
   }
   const ordered = [...needles].sort((a, b) => b.length - a.length);
-  return (text) => {
+  const redact = (text: string): string => {
     let out = redactSecrets(text);
     for (const needle of ordered) if (out.includes(needle)) out = out.split(needle).join(REDACTED);
     return out;
+  };
+  return { redact, needles: ordered };
+}
+
+export function makeRedactor(values: Iterable<string>): (text: string) => string {
+  return buildRedactor(values).redact;
+}
+
+function scrubFragments(text: string, secrets: string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    if (secret.length < MIN_FRAGMENT_LENGTH) continue;
+    const max = Math.min(secret.length - 1, out.length);
+    for (let length = max; length >= MIN_FRAGMENT_LENGTH; length -= 1) {
+      if (out.startsWith(secret.slice(secret.length - length))) {
+        out = out.slice(length);
+        break;
+      }
+    }
+    const room = Math.min(secret.length - 1, out.length);
+    for (let length = room; length >= MIN_FRAGMENT_LENGTH; length -= 1) {
+      if (out.endsWith(secret.slice(0, length))) {
+        out = out.slice(0, out.length - length);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+interface StderrSink {
+  push(chunk: string): void;
+  text(): string;
+}
+
+function createStderrSink(redact: (text: string) => string, secrets: string[]): StderrSink {
+  const holdBack = Math.max(0, ...secrets.map((secret) => secret.length - 1));
+  let stored = "";
+  let pending = "";
+
+  const safeCut = (raw: string): number => {
+    let cut = Math.max(0, raw.length - holdBack);
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const secret of secrets) {
+        let at = raw.indexOf(secret, Math.max(0, cut - secret.length + 1));
+        while (at >= 0 && at < cut) {
+          if (at + secret.length > cut) {
+            cut = at;
+            moved = true;
+            break;
+          }
+          at = raw.indexOf(secret, at + 1);
+        }
+      }
+    }
+    return cut;
+  };
+
+  const trim = (): void => {
+    if (stored.length <= STDERR_STORE_LIMIT) return;
+    const window = stored.slice(-STDERR_STORE_LIMIT);
+    const newline = window.indexOf("\n");
+    stored = newline >= 0 && newline < window.length - 1 ? window.slice(newline + 1) : window;
+  };
+
+  return {
+    push(chunk) {
+      const raw = pending + chunk;
+      const cut = safeCut(raw);
+      stored += redact(raw.slice(0, cut));
+      pending = raw.slice(cut);
+      trim();
+    },
+    text() {
+      return scrubFragments(redact(stored + pending).slice(-STDERR_KEEP), secrets).trim();
+    },
   };
 }
 
@@ -223,29 +310,37 @@ function toolText(result: unknown): { text: string; isError: boolean } {
   return { text: parts.join("\n"), isError: result.isError === true };
 }
 
+function assertNoNul(label: string, values: Record<string, string>): void {
+  for (const [key, value] of Object.entries(values)) {
+    if (value.includes("\0")) throw new McpClientError("spawn", `${label} value for ${key} contains a NUL character`);
+  }
+}
+
 export async function openMcpClient(options: McpClientOptions): Promise<McpClient> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fileEnv = options.envFile ? loadEnvFile(options.envFile) : {};
-  const redact = makeRedactor(Object.values(fileEnv));
-  const env = mergeEnv(process.env, [options.env ?? {}, fileEnv]);
+  const redactor = buildRedactor(Object.values(fileEnv));
+  const redact = redactor.redact;
   const failure = (phase: McpFailurePhase, message: string): McpClientError => new McpClientError(phase, redact(message));
 
-  let launch: Launch;
+  let child: ChildProcessWithoutNullStreams;
   try {
-    launch = planLaunch(options.command, options.args ?? [], env);
+    assertNoNul("envFile", fileEnv);
+    assertNoNul("env", options.env ?? {});
+    const env = mergeEnv(process.env, [options.env ?? {}, fileEnv]);
+    const launch = planLaunch(options.command, options.args ?? [], env);
+    child = spawn(launch.file, launch.args, {
+      cwd: options.cwd,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      shell: false,
+      detached: process.platform !== "win32",
+      windowsVerbatimArguments: launch.verbatim,
+    });
   } catch (err) {
-    throw failure("spawn", err instanceof Error ? err.message : "cannot plan the launch");
+    throw failure("spawn", err instanceof Error ? err.message : "cannot start the MCP server");
   }
-
-  const child = spawn(launch.file, launch.args, {
-    cwd: options.cwd,
-    env,
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-    shell: false,
-    detached: process.platform !== "win32",
-    windowsVerbatimArguments: launch.verbatim,
-  });
 
   await new Promise<void>((resolve, reject) => {
     child.once("spawn", resolve);
@@ -253,15 +348,18 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
   });
 
   const pid = child.pid ?? null;
+  const stderr = createStderrSink(redact, [...redactor.needles, ...secretValues()]);
   let exited = false;
   let exitNote = "";
   let closed = false;
+  let abortReason = "";
   let nextId = 1;
+  let serverRequests = 0;
   let stdoutBuffer = "";
-  let stderrRaw = "";
+  let draining = false;
   const pending = new Map<number, Pending>();
 
-  const stderrTail = (): string => redact(stderrRaw).slice(-STDERR_KEEP).trim();
+  const stderrTail = (): string => stderr.text();
 
   const failAll = (error: Error): void => {
     for (const [id, entry] of pending) {
@@ -271,15 +369,35 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
     }
   };
 
+  const terminate = (): void => {
+    if (exited || pid === null) return;
+    child.stdin.destroy();
+    killTree(pid);
+  };
+
+  const abort = (message: string): void => {
+    if (closed) return;
+    closed = true;
+    abortReason = message;
+    failAll(failure("protocol", message));
+    terminate();
+  };
+
   const write = (message: Json): void => {
-    if (exited || !child.stdin.writable) return;
+    if (exited || closed || !child.stdin.writable) return;
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    if (child.stdin.writableLength > MAX_STDIN_BACKLOG) abort("MCP server is not reading its input");
   };
 
   const onMessage = (message: unknown): void => {
     if (!isRecord(message)) return;
     if (typeof message.method === "string") {
       if (message.id === undefined || message.id === null) return;
+      serverRequests += 1;
+      if (serverRequests > MAX_SERVER_REQUESTS) {
+        abort(`MCP server sent more than ${MAX_SERVER_REQUESTS} requests`);
+        return;
+      }
       if (message.method === "ping") write({ id: message.id, result: {} });
       else write({ id: message.id, error: { code: -32601, message: `method not supported: ${message.method}` } });
       return;
@@ -297,27 +415,44 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
     entry.resolve(message.result);
   };
 
+  const drain = (): void => {
+    let start = 0;
+    let handled = 0;
+    let newline = stdoutBuffer.indexOf("\n", start);
+    while (newline >= 0 && !closed) {
+      if (handled >= LINES_PER_BATCH) {
+        stdoutBuffer = stdoutBuffer.slice(start);
+        child.stdout.pause();
+        draining = true;
+        setImmediate(drain);
+        return;
+      }
+      const line = stdoutBuffer.slice(start, newline).trim();
+      start = newline + 1;
+      handled += 1;
+      if (line.length > 0) onMessage(tryParse(line));
+      newline = stdoutBuffer.indexOf("\n", start);
+    }
+    stdoutBuffer = closed ? "" : stdoutBuffer.slice(start);
+    if (stdoutBuffer.length > MAX_LINE_LENGTH) {
+      stdoutBuffer = "";
+      abort("MCP server sent a line that is too large");
+    }
+    if (draining) {
+      draining = false;
+      child.stdout.resume();
+    }
+  };
+
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
+    if (closed) return;
     stdoutBuffer += chunk;
-    if (stdoutBuffer.length > MAX_BUFFER) {
-      stdoutBuffer = "";
-      failAll(failure("protocol", "MCP server sent a line that is too large"));
-      return;
-    }
-    let newline = stdoutBuffer.indexOf("\n");
-    while (newline >= 0) {
-      const line = stdoutBuffer.slice(0, newline).trim();
-      stdoutBuffer = stdoutBuffer.slice(newline + 1);
-      if (line.length > 0) onMessage(tryParse(line));
-      newline = stdoutBuffer.indexOf("\n");
-    }
+    drain();
   });
 
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk: string) => {
-    stderrRaw = (stderrRaw + chunk).slice(-STDERR_RAW_LIMIT);
-  });
+  child.stderr.on("data", (chunk: string) => stderr.push(chunk));
 
   child.stdin.on("error", () => undefined);
   child.on("error", () => undefined);
@@ -327,21 +462,24 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
   });
   child.on("close", () => {
     const tail = stderrTail();
-    failAll(failure("protocol", `MCP server exited (${exitNote})${tail ? `: ${tail}` : ""}`));
+    failAll(failure("protocol", `MCP server exited (${abortReason || exitNote})${tail ? `: ${tail}` : ""}`));
   });
 
   const request = (method: string, params: Json): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (exited || closed) {
         const tail = stderrTail();
-        reject(failure("protocol", `MCP server is not running${exitNote ? ` (${exitNote})` : ""}${tail ? `: ${tail}` : ""}`));
+        const note = abortReason || exitNote;
+        reject(failure("protocol", `MCP server is not running${note ? ` (${note})` : ""}${tail ? `: ${tail}` : ""}`));
         return;
       }
       const id = nextId;
       nextId += 1;
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(failure("protocol", `MCP request "${method}" timed out after ${timeoutMs} ms`));
+        const message = `MCP request "${method}" timed out after ${timeoutMs} ms`;
+        reject(failure("protocol", message));
+        abort(message);
       }, timeoutMs);
       pending.set(id, { method, resolve, reject, timer });
       write({ id, method, params });
@@ -351,10 +489,7 @@ export async function openMcpClient(options: McpClientOptions): Promise<McpClien
     if (closed) return waitForExit(child, () => exited);
     closed = true;
     failAll(failure("protocol", "MCP client closed"));
-    if (!exited && pid !== null) {
-      child.stdin.end();
-      killTree(pid);
-    }
+    terminate();
     await waitForExit(child, () => exited);
   };
 

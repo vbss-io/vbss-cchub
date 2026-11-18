@@ -1,9 +1,17 @@
+import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const HEALTH_MODE = process.env.SYNTH_HEALTH ?? "ok";
 const SLOW_MS = Number(process.env.SYNTH_SLOW_MS ?? 0) || 0;
 const CRASH = process.env.SYNTH_CRASH ?? "";
 const LEAK_VAR = process.env.SYNTH_LEAK ?? "";
+const FLOOD = process.env.SYNTH_FLOOD ?? "";
+const PING_COUNT = Number(process.env.SYNTH_PINGS ?? 0) || 0;
+const PING_REPORT = process.env.SYNTH_PING_REPORT ?? "";
+const PID_FILE = process.env.SYNTH_PID_FILE ?? "";
+const STDERR_VAR = process.env.SYNTH_STDERR_SECRET_VAR ?? "";
+const STDERR_LINES = Number(process.env.SYNTH_STDERR_LINES ?? 30) || 30;
+const PING_BASE_ID = 1000;
 const STORE = "demo-store";
 const METRIC = "orders";
 const DAY_MS = 86_400_000;
@@ -102,9 +110,29 @@ function callTool(name, args) {
 }
 
 function crash() {
-  process.stderr.write(`synthetic server crashed ${leaked()}\n`);
-  process.exit(3);
+  process.stderr.write(`synthetic server crashed ${leaked()}\n`, () => process.exit(3));
 }
+
+function pump(message) {
+  const block = `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`.repeat(2000);
+  const run = () => {
+    while (process.stdout.write(block)) continue;
+    process.stdout.once("drain", run);
+  };
+  run();
+}
+
+function afterInitialize() {
+  for (let index = 0; index < PING_COUNT; index += 1) send({ id: PING_BASE_ID + index, method: "ping" });
+  if (FLOOD === "ping") {
+    lines.pause();
+    pump({ id: 1, method: "ping" });
+  }
+  if (FLOOD === "notify") pump({ method: "notifications/message", params: { level: "info", data: "flood" } });
+}
+
+if (PID_FILE) writeFileSync(PID_FILE, String(process.pid));
+if (STDERR_VAR) for (let index = 0; index < STDERR_LINES; index += 1) process.stderr.write(`Bearer ${process.env[STDERR_VAR] ?? ""}\n`);
 
 function respond(request) {
   const { id, method, params } = request;
@@ -117,6 +145,7 @@ function respond(request) {
         serverInfo: { name: "synthetic-source", version: "1.0.0" },
       },
     });
+    afterInitialize();
     return;
   }
   if (method === "ping") {
@@ -128,7 +157,7 @@ function respond(request) {
     return;
   }
   if (method === "tools/call") {
-    if (CRASH === "call") crash();
+    if (CRASH === "call") return crash();
     send({ id, result: callTool(params?.name, params?.arguments) });
     return;
   }
@@ -146,8 +175,13 @@ lines.on("line", (line) => {
     send({ id: null, error: { code: -32700, message: "parse error" } });
     return;
   }
+  if (request.method === undefined && request.id >= PING_BASE_ID) {
+    if (PING_REPORT) appendFileSync(PING_REPORT, `${request.id}\n`);
+    return;
+  }
   if (request.id === undefined || request.id === null) return;
-  if (CRASH === "1" && request.method === "initialize") crash();
+  if (FLOOD === "notify" && request.method !== "initialize") return;
+  if (CRASH === "1" && request.method === "initialize") return crash();
   const delay = request.method === "initialize" ? 0 : SLOW_MS;
   if (delay > 0) setTimeout(() => respond(request), delay);
   else respond(request);
