@@ -6,6 +6,7 @@ import {
   buildAgentPayload,
   buildSourcePayload,
   cleanList,
+  CREDENTIAL_LABEL,
   emptyAgentForm,
   emptySourceForm,
   formatCost,
@@ -39,6 +40,10 @@ describe("labels", () => {
       "credential-expired": "Sign-in expired",
       paused: "Paused",
     });
+  });
+
+  test("sign-in states use friendly wording", () => {
+    expect(CREDENTIAL_LABEL).toEqual({ valid: "Signed in", expiring: "Sign-in expiring", expired: "Sign-in expired", unknown: "Sign-in status unknown" });
   });
 
   test("stop reasons are plain words", () => {

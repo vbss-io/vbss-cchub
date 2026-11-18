@@ -341,11 +341,34 @@ test("archiving asks for confirmation", async () => {
   await waitFor(() => expect(api.setOpsAgentState).toHaveBeenCalledWith("a1", "archived"));
 });
 
-test("an archived agent cannot run, edit or be archived again", async () => {
+test("an archived agent opens read-only with its runs, stats and revisions", async () => {
+  api.fetchOpsRuns.mockResolvedValue([run()]);
   setup(operationsState({ agents: [agent({ state: "archived" })] }), "a1");
-  expect(((await screen.findByRole("button", { name: "Run now" })) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Archive" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(await screen.findByText(/archived and read-only/)).toBeTruthy();
+  for (const name of ["Run now", "Edit", "Archive", "Activate", "Pause"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(await screen.findByText("Manual")).toBeTruthy();
+  expect(await screen.findByText("Average cost")).toBeTruthy();
+  expect(await screen.findByText("Revision 1")).toBeTruthy();
+});
+
+test("archived agents are hidden until Show archived is on", async () => {
+  const user = userEvent.setup();
+  const { onSelect } = setup(operationsState({ agents: [agent(), agent({ id: "a2", name: "Old agent", state: "archived" })] }));
+  expect(screen.queryByText("Old agent")).toBeNull();
+  expect(screen.getByText(/Show archived \(1\)/)).toBeTruthy();
+  await user.click(screen.getByRole("checkbox"));
+  expect(screen.getByText("Old agent")).toBeTruthy();
+  expect(screen.getByText("Archived")).toBeTruthy();
+  await user.click(screen.getAllByRole("button", { name: "Open" })[1] as HTMLElement);
+  expect(onSelect).toHaveBeenCalledWith("a2");
+});
+
+test("when only archived agents exist the list points at Show archived", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ agents: [agent({ state: "archived" })] }));
+  expect(screen.getByText(/No active agents/)).toBeTruthy();
+  await user.click(screen.getByRole("checkbox"));
+  expect(screen.getByText("Cost watcher")).toBeTruthy();
 });
 
 test("a state change failure is shown inline", async () => {
