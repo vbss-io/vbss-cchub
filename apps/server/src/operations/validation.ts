@@ -357,12 +357,30 @@ function parseMcpConfig(source: Record<string, unknown>, baseline: McpSourceConf
   return { kind: "mcp", serverName, command, args, env, envFile: nullableText(source.envFile, "config.envFile") };
 }
 
+const MAX_EXCLUDE = 300;
+const DRIVE_PATH = /^[A-Za-z]:/;
+
+export function parseExcludePaths(value: unknown): string[] {
+  return stringList(value, "config.excludePaths").map((glob, index) => {
+    const path = `config.excludePaths[${index}]`;
+    if (glob.length > MAX_EXCLUDE) return bad(`${path} must be at most ${MAX_EXCLUDE} characters`);
+    if (glob.startsWith("/") || glob.startsWith("\\") || DRIVE_PATH.test(glob)) return bad(`${path} must be relative to the source folder`);
+    if (glob.split(/[\\/]/).includes("..")) return bad(`${path} cannot leave the source folder`);
+    return glob;
+  });
+}
+
 export function parseSourceConfig(value: unknown, baseline?: SourceConfig): SourceConfig {
   const source = object(value, "config");
   if (source.kind === "mcp") return parseMcpConfig(source, baseline?.kind === "mcp" ? baseline : undefined);
-  if (source.kind === "path") return { kind: "path", path: requiredText(source.path, "config.path", 1000) };
+  if (source.kind === "path") return { kind: "path", path: requiredText(source.path, "config.path", 1000), excludePaths: parseExcludePaths(source.excludePaths) };
   if (source.kind === "workspace") {
-    return { kind: "workspace", workspace: requiredText(source.workspace, "config.workspace", 200), mcpServers: stringList(source.mcpServers, "config.mcpServers") };
+    return {
+      kind: "workspace",
+      workspace: requiredText(source.workspace, "config.workspace", 200),
+      mcpServers: stringList(source.mcpServers, "config.mcpServers"),
+      excludePaths: parseExcludePaths(source.excludePaths),
+    };
   }
   return bad(`config.kind must be one of: ${SOURCE_KINDS.join(", ")}`);
 }

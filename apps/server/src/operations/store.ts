@@ -161,12 +161,17 @@ interface ReportRow {
 
 const toProject = (row: ProjectRow): ProjectRecord => ({ id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at });
 
+function sourceConfigOf(raw: string): SourceConfig {
+  const parsed = JSON.parse(raw) as SourceConfig;
+  return parsed.kind === "mcp" ? parsed : { ...parsed, excludePaths: Array.isArray(parsed.excludePaths) ? parsed.excludePaths : [] };
+}
+
 const toSource = (row: SourceRow): SourceRecord => ({
   id: row.id,
   name: row.name,
   kind: row.kind,
   projects: JSON.parse(row.projects) as string[],
-  config: JSON.parse(row.config) as SourceConfig,
+  config: sourceConfigOf(row.config),
   mode: row.mode,
   state: row.state,
   lastCheckAt: row.last_check_at,

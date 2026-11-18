@@ -358,6 +358,7 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
     disallowedTools: profile?.disallowedTools,
     maxTurns: profile?.maxTurns,
     guard: profile?.guard ?? undefined,
+    guardPolicy: ops?.guardPolicy,
     mcpConfigPath: ops?.mcpConfigPath ?? undefined,
     maxTokens: ops?.maxTokens ?? undefined,
     isolatedEnv: ops ? true : undefined,

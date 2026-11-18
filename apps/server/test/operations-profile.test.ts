@@ -165,7 +165,8 @@ describe("operations run profile", () => {
     try {
       assert.deepEqual(built.tools, []);
       assert.deepEqual(built.allowedTools, []);
-      assert.equal(built.guard, null);
+      assert.equal(built.guard, "readonly");
+      assert.deepEqual(built.guardPolicy, { mcp: [], roots: [], deny: [box.dataDir, profile.opsMcpConfigPath(runId)] });
       assert.equal(built.permissionMode, "dontAsk");
       assert.equal(built.permissionPrompts, "none");
       assert.equal(built.restricted, true);
@@ -185,7 +186,7 @@ describe("operations run profile", () => {
     assert.equal(existsSync(profile.opsMcpConfigPath(runId)), false);
   });
 
-  it("keeps the readonly guard for file-only agents and drops it once an MCP server is in play", () => {
+  it("keeps the readonly guard for file-only agents and keeps it with an MCP allow-list once an MCP server is in play", () => {
     const repo = source("Repo A", { kind: "path", path: box.repoA });
     const fileOnly = store.createAgent("Files", config({ sources: [repo, "unknown-id"] }));
     const files = profile.buildOpsProfile({ agentId: fileOnly.id, revision: 1, opsRunId: store.createAgentRun({ agentId: fileOnly.id, revision: 1, trigger: "manual", status: "waiting" }).id }, "task-files");
@@ -197,7 +198,9 @@ describe("operations run profile", () => {
     const mcp = source("Demo MCP", mcpConfig("demo-source", { envFile }));
     const mixed = store.createAgent("Mixed", config({ sources: [repo, mcp] }));
     const both = profile.buildOpsProfile({ agentId: mixed.id, revision: 1, opsRunId: store.createAgentRun({ agentId: mixed.id, revision: 1, trigger: "manual", status: "waiting" }).id }, "task-mixed");
-    assert.equal(both.guard, null);
+    assert.equal(both.guard, "readonly");
+    assert.deepEqual(both.guardPolicy.mcp, ["demo-source"]);
+    assert.deepEqual(both.guardPolicy.roots, [{ path: box.repoA, file: false, exclude: [] }]);
     assert.deepEqual(both.allowedTools, ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*"]);
     assert.ok(both.secrets.includes(SECRET));
     if (process.platform !== "win32") assert.equal(statSync(both.mcpConfigPath ?? "").mode & 0o777, 0o600);
