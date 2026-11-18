@@ -3,7 +3,7 @@ import { openElsewhere } from "./codex-live.js";
 import { rolloutChangedSinceHubRun } from "./codex-rollout-mark.js";
 import { listCodexSessions } from "./codex-store.js";
 import { getSession } from "./db.js";
-import { createInternalTask, isTaskActive, repoPathOf, startRun } from "./delegation-launch.js";
+import { createInternalTask, isOpsTask, isTaskActive, OPS_RERUN_ERROR, repoPathOf, startRun } from "./delegation-launch.js";
 import { getTask, getTaskDetail, resolveTaskId, TaskBusyError, taskCost, taskCosts } from "./delegation-store.js";
 import type { TaskRecord } from "./delegation-types.js";
 import { ghStatus } from "./gh.js";
@@ -111,6 +111,10 @@ export function reviewRouter(): Router {
     const task = taskOf(req.params.id);
     if (!task) {
       res.status(404).json({ error: "task not found" });
+      return;
+    }
+    if (isOpsTask(task)) {
+      res.status(409).json({ error: OPS_RERUN_ERROR, code: "operations" });
       return;
     }
     const body = req.body as Record<string, unknown>;

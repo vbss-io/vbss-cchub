@@ -14,7 +14,7 @@ import { endSession, getSession, listClaims, releaseClaimsOfSession } from "./db
 import { SHARE_CREATED_BY_PREFIX, implementGuardrail, implementProfile, type RunProfile, type TrustLevel } from "./share-types.js";
 import { discoverWorkspaces, findRepo, findWorkspace, isDirectory, samePath } from "./workspaces.js";
 import { createRunRedactor, createStreamRedactor, type StreamRedactor, type TextRedactor } from "./secrets.js";
-import { buildOpsProfile, OPS_SHARE_LABEL, parseOpsCreatedBy, type OpsRunProfile } from "./operations/profile.js";
+import { buildOpsProfile, NOT_OPS_RUN, OPS_CREATED_BY_PREFIX, OPS_SHARE_LABEL, parseOpsCreatedBy, type OpsRunProfile } from "./operations/profile.js";
 
 const activeRuns = new Map<string, AbortController>();
 const FLUSH_MS = 400;
@@ -56,6 +56,19 @@ export function isTaskActive(taskId: string): boolean {
 
 export class BadRequestError extends Error {}
 export class NotFoundError extends Error {}
+
+const ROUTINE_CREATED_BY_PREFIX = "routine:";
+export const reservedCreatedByPrefixes = (): string[] => [OPS_CREATED_BY_PREFIX, SHARE_CREATED_BY_PREFIX, ROUTINE_CREATED_BY_PREFIX];
+export const OPS_RERUN_ERROR = "operations runs continue through the Operations plugin";
+
+const normalizedCreatedBy = (value: string | null): string => (value ?? "").trim().toLowerCase();
+
+export function isReservedCreatedBy(value: string | null): boolean {
+  const normalized = normalizedCreatedBy(value);
+  return reservedCreatedByPrefixes().some((prefix) => normalized.startsWith(prefix));
+}
+
+export const isOpsTask = (task: Pick<TaskRecord, "createdBy">): boolean => normalizedCreatedBy(task.createdBy).startsWith(OPS_CREATED_BY_PREFIX);
 
 export function titleFrom(prompt: string): string {
   const firstLine = prompt.split(/\r?\n/).find((line) => line.trim().length > 0) ?? prompt;
@@ -256,12 +269,13 @@ function failRunAtStart(task: TaskRecord, kind: RunKind, prompt: string, model: 
 }
 
 export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model: string | null, permissionMode: PermissionMode | null): void {
-  const opsRef = parseOpsCreatedBy(task.createdBy);
   let ops: OpsRunProfile | null = null;
-  if (opsRef) {
+  if (isOpsTask(task)) {
     if (activeRuns.has(task.id)) throw new TaskBusyError(task.id);
     try {
-      ops = buildOpsProfile(opsRef);
+      const opsRef = parseOpsCreatedBy(task.createdBy);
+      if (!opsRef || kind !== "launch") throw new Error(NOT_OPS_RUN);
+      ops = buildOpsProfile(opsRef, task.id);
     } catch (err) {
       failRunAtStart(task, kind, prompt, model, err instanceof Error ? err.message : String(err));
       return;
