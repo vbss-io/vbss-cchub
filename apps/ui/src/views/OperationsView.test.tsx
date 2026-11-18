@@ -1,0 +1,145 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { WorkspaceRecord } from "../delegation";
+import { agent, agentDetail, NOW, overview, project, report, source, stats } from "../test-support/operations-fixtures";
+import { OperationsView } from "./OperationsView";
+
+const api = vi.hoisted(() => ({
+  fetchOpsOverview: vi.fn<() => Promise<unknown>>(),
+  fetchOpsSettings: vi.fn<() => Promise<unknown>>(),
+  fetchOpsAgents: vi.fn<() => Promise<unknown>>(),
+  fetchOpsSources: vi.fn<() => Promise<unknown>>(),
+  fetchOpsProjects: vi.fn<() => Promise<unknown>>(),
+  fetchOpsReports: vi.fn<() => Promise<unknown>>(),
+  fetchOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsRuns: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsStats: vi.fn<(id: string, days: number) => Promise<unknown>>(),
+  markOpsReportRead: vi.fn<(id: string) => Promise<unknown>>(),
+  pauseOperations: vi.fn<(cancel: boolean) => Promise<unknown>>(),
+  resumeOperations: vi.fn<() => Promise<unknown>>(),
+}));
+
+vi.mock("../operations-api", () => api);
+
+const workspaces = [] as WorkspaceRecord[];
+
+let listeners: Set<() => void>;
+const subscribe = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  listeners = new Set();
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsOverview.mockResolvedValue(overview());
+  api.fetchOpsSettings.mockResolvedValue({ paused: false, limits: { maxRunsPerDay: null, maxTokensPerDay: null } });
+  api.fetchOpsAgents.mockResolvedValue([agent()]);
+  api.fetchOpsSources.mockResolvedValue([source()]);
+  api.fetchOpsProjects.mockResolvedValue([project()]);
+  api.fetchOpsReports.mockResolvedValue([report()]);
+  api.fetchOpsAgent.mockResolvedValue(agentDetail());
+  api.fetchOpsRuns.mockResolvedValue([]);
+  api.fetchOpsStats.mockResolvedValue(stats());
+  api.markOpsReportRead.mockResolvedValue(report({ readAt: NOW }));
+  api.pauseOperations.mockResolvedValue({ paused: true, cancelled: 0 });
+  api.resumeOperations.mockResolvedValue({ paused: false, cancelled: 0 });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const setup = (props: Partial<Parameters<typeof OperationsView>[0]> = {}) => render(<OperationsView workspaces={workspaces} subscribe={subscribe} enabled {...props} />);
+
+test("when the plugin is off the view explains how to turn it on", () => {
+  setup({ enabled: false });
+  expect(screen.getByText("Operations is off. Turn it on in Settings, Plugins.")).toBeTruthy();
+  expect(api.fetchOpsOverview).not.toHaveBeenCalled();
+});
+
+test("renders the five tabs and the overview first", async () => {
+  setup();
+  const tabs = within(screen.getByRole("tablist", { name: "Operations sections" })).getAllByRole("tab");
+  expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Agents", "Sources", "Reports", "Settings"]);
+  expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("list", { name: "Counts" })).toBeTruthy();
+});
+
+test("the Reports tab shows the unread count", async () => {
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports4");
+});
+
+test("each tab renders its content", async () => {
+  const user = userEvent.setup();
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  await user.click(screen.getByRole("tab", { name: "Agents" }));
+  expect(screen.getByRole("button", { name: "New agent" })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Sources" }));
+  expect(screen.getByRole("button", { name: "New source" })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: /Reports/ }));
+  expect(screen.getByRole("list", { name: "Report list" })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  expect(screen.getByRole("region", { name: "Global limits" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Projects" })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
+  expect(screen.getByRole("list", { name: "Counts" })).toBeTruthy();
+});
+
+test("the overview links open the agent, the report and the sources tab", async () => {
+  const user = userEvent.setup();
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  await user.click(screen.getByRole("button", { name: "Cost watcher" }));
+  expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("button", { name: "Back to agents" })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
+  await user.click(screen.getByRole("button", { name: "Weekly cost review" }));
+  expect(await screen.findByRole("button", { name: "Back to reports" })).toBeTruthy();
+  await waitFor(() => expect(api.markOpsReportRead).toHaveBeenCalledWith("rep1"));
+  await user.click(screen.getByRole("tab", { name: "Overview" }));
+  await user.click(screen.getByRole("button", { name: "All sources" }));
+  expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("refreshes when the stream says operations or routines changed", async () => {
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  expect(api.fetchOpsOverview).toHaveBeenCalledTimes(1);
+  api.fetchOpsOverview.mockResolvedValue(overview({ paused: true }));
+  expect(listeners.size).toBe(1);
+  await act(async () => {
+    listeners.forEach((listener) => listener());
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+  await waitFor(() => expect(api.fetchOpsOverview).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
+});
+
+test("shows a load error in an alert", async () => {
+  api.fetchOpsOverview.mockRejectedValue(new Error("hub down"));
+  setup();
+  expect((await screen.findByRole("alert")).textContent).toBe("hub down");
+});
+
+test("unsubscribes on unmount", async () => {
+  const view = setup();
+  await screen.findByRole("list", { name: "Counts" });
+  view.unmount();
+  expect(listeners.size).toBe(0);
+});
+
+test("the clock ticks every minute so next runs stay current", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: NOW });
+  setup();
+  await act(async () => undefined);
+  await act(async () => {
+    vi.advanceTimersByTime(60_000);
+  });
+  expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy();
+});

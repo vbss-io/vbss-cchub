@@ -1,0 +1,118 @@
+import type { ReactNode } from "react";
+import type { EnvPair, Tone } from "../../operations-model";
+import { toggleItem } from "../../operations-model";
+
+export function StateChip({ label, tone }: { label: string; tone: Tone }) {
+  return <span className={`tag tag--${tone}`}>{label}</span>;
+}
+
+export function ErrorLine({ text }: { text: string | null }) {
+  if (text === null) return null;
+  return (
+    <p className="error ops__error" role="alert">
+      {text}
+    </p>
+  );
+}
+
+interface ListEditorProps {
+  label: string;
+  items: string[];
+  placeholder?: string;
+  hint?: string;
+  addLabel: string;
+  onChange: (items: string[]) => void;
+}
+
+export function StringListEditor({ label, items, placeholder, hint, addLabel, onChange }: ListEditorProps) {
+  const update = (index: number, value: string) => onChange(items.map((item, at) => (at === index ? value : item)));
+  return (
+    <fieldset className="ops__list">
+      <legend>{label}</legend>
+      {hint !== undefined && <small className="hint">{hint}</small>}
+      {items.map((item, index) => (
+        <div key={index} className="ops__listrow">
+          <input className="in" aria-label={`${label} ${index + 1}`} value={item} placeholder={placeholder} onChange={(event) => update(index, event.target.value)} />
+          <button type="button" className="act act--ghost" aria-label={`Remove ${label} ${index + 1}`} onClick={() => onChange(items.filter((_, at) => at !== index))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <div>
+        <button type="button" className="act" onClick={() => onChange([...items, ""])}>
+          {addLabel}
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+interface EnvEditorProps {
+  pairs: EnvPair[];
+  onChange: (pairs: EnvPair[]) => void;
+}
+
+export function EnvEditor({ pairs, onChange }: EnvEditorProps) {
+  const update = (index: number, change: Partial<EnvPair>) => onChange(pairs.map((pair, at) => (at === index ? { ...pair, ...change } : pair)));
+  return (
+    <fieldset className="ops__list">
+      <legend>Environment variables</legend>
+      <small className="hint">Only values that are not secret. Secrets go in the env file.</small>
+      {pairs.map((pair, index) => (
+        <div key={index} className="ops__listrow ops__listrow--pair">
+          <input className="in" aria-label={`Variable name ${index + 1}`} value={pair.key} placeholder="NAME" onChange={(event) => update(index, { key: event.target.value })} />
+          <input className="in" aria-label={`Variable value ${index + 1}`} value={pair.value} placeholder="value" onChange={(event) => update(index, { value: event.target.value })} />
+          <button type="button" className="act act--ghost" aria-label={`Remove variable ${index + 1}`} onClick={() => onChange(pairs.filter((_, at) => at !== index))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <div>
+        <button type="button" className="act" onClick={() => onChange([...pairs, { key: "", value: "" }])}>
+          Add variable
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+interface ChipPickerProps {
+  label: string;
+  options: { id: string; label: string }[];
+  selected: string[];
+  empty: string;
+  onChange: (selected: string[]) => void;
+}
+
+export function ChipPicker({ label, options, selected, empty, onChange }: ChipPickerProps) {
+  const known = new Set(options.map((option) => option.id));
+  const orphans = selected.filter((id) => !known.has(id)).map((id) => ({ id, label: id }));
+  const all = [...options, ...orphans];
+  return (
+    <fieldset className="ops__list">
+      <legend>{label}</legend>
+      {all.length === 0 && <small className="hint">{empty}</small>}
+      <div className="ops__chips">
+        {all.map((option) => (
+          <label key={option.id} className={`ops__chipcheck ${selected.includes(option.id) ? "ops__chipcheck--on" : ""}`}>
+            <input type="checkbox" checked={selected.includes(option.id)} onChange={() => onChange(toggleItem(selected, option.id))} />
+            {option.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="ops__section" aria-label={title}>
+      <div className="ops__sectionhead">
+        <h2>{title}</h2>
+        <span className="spacer" />
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}

@@ -1,0 +1,126 @@
+import { useState } from "react";
+import type { WorkspaceRecord } from "../../delegation";
+import { buildSourcePayload, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
+import type { OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode } from "../../operations-types";
+import { ChipPicker, EnvEditor, ErrorLine, StringListEditor } from "./parts";
+
+interface Props {
+  initial: SourceFormState;
+  editing: boolean;
+  projects: OpsProject[];
+  workspaces: WorkspaceRecord[];
+  busy: boolean;
+  error: string | null;
+  onSubmit: (payload: OpsSourceInput) => void;
+  onCancel: () => void;
+}
+
+export function SourceForm({ initial, editing, projects, workspaces, busy, error, onSubmit, onCancel }: Props) {
+  const [form, setForm] = useState<SourceFormState>(initial);
+  const patch = (change: Partial<SourceFormState>) => setForm((current) => ({ ...current, ...change }));
+  const built = buildSourcePayload(form);
+  const problem = typeof built === "string" ? built : null;
+
+  return (
+    <section className="panel ops__form" aria-label={editing ? "Edit source" : "New source"}>
+      <h3>{editing ? "Edit source" : "New source"}</h3>
+      <div className="form">
+        <div className="rt__row">
+          <label className="field rt__grow">
+            <span>Kind</span>
+            <select className="select" value={form.kind} disabled={editing} onChange={(event) => patch({ kind: event.target.value as OpsSourceKind })}>
+              {SOURCE_KINDS.map((kind) => (
+                <option key={kind} value={kind}>
+                  {SOURCE_KIND_LABEL[kind]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field rt__grow">
+            <span>Mode</span>
+            <select className="select" value={form.mode} onChange={(event) => patch({ mode: event.target.value as OpsSourceMode })}>
+              {SOURCE_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {SOURCE_MODE_LABEL[mode]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="field">
+          <span>Name</span>
+          <input className="in" value={form.name} onChange={(event) => patch({ name: event.target.value })} />
+        </label>
+        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty="No projects yet. Add them in Settings." onChange={(next) => patch({ projects: next })} />
+
+        {form.kind === "mcp" && (
+          <>
+            <label className="field">
+              <span>Server name</span>
+              <input className="in" value={form.serverName} placeholder="my-server" onChange={(event) => patch({ serverName: event.target.value })} />
+              <small>Lowercase letters, numbers and dashes.</small>
+            </label>
+            <label className="field">
+              <span>Command</span>
+              <input className="in" value={form.command} placeholder="npx" onChange={(event) => patch({ command: event.target.value })} />
+            </label>
+            <StringListEditor label="Arguments" items={form.args} addLabel="Add argument" onChange={(args) => patch({ args })} />
+            <EnvEditor pairs={form.env} onChange={(env) => patch({ env })} />
+            <label className="field">
+              <span>Env file</span>
+              <input className="in" value={form.envFile} placeholder="Absolute path of a file with the secrets" onChange={(event) => patch({ envFile: event.target.value })} />
+              <small>Secrets go in the env file, never in the fields above.</small>
+            </label>
+          </>
+        )}
+
+        {form.kind === "path" && (
+          <>
+            <label className="field">
+              <span>Path</span>
+              <input className="in" value={form.path} placeholder="Absolute path of a folder" onChange={(event) => patch({ path: event.target.value })} />
+            </label>
+            <StringListEditor label="Excluded paths" items={form.excludePaths} addLabel="Add exclusion" placeholder="A folder or file to leave out" onChange={(excludePaths) => patch({ excludePaths })} />
+          </>
+        )}
+
+        {form.kind === "workspace" && (
+          <>
+            <label className="field">
+              <span>Workspace</span>
+              <select className="select" value={form.workspace} onChange={(event) => patch({ workspace: event.target.value })}>
+                {form.workspace === "" && <option value="">Pick a workspace</option>}
+                {workspaces.map((item) => (
+                  <option key={item.name} value={item.name}>
+                    {item.name}
+                  </option>
+                ))}
+                {form.workspace !== "" && !workspaces.some((item) => item.name === form.workspace) && <option value={form.workspace}>{form.workspace}</option>}
+              </select>
+            </label>
+            <StringListEditor label="MCP server names" items={form.mcpServers} addLabel="Add server" placeholder="Name of a server the workspace already has" onChange={(mcpServers) => patch({ mcpServers })} />
+            <StringListEditor label="Excluded paths" items={form.excludePaths} addLabel="Add exclusion" placeholder="A folder or file to leave out" onChange={(excludePaths) => patch({ excludePaths })} />
+          </>
+        )}
+
+        {problem !== null && <p className="hint">{problem}</p>}
+        <ErrorLine text={error} />
+        <div className="actions">
+          <button type="button" className="act act--ghost" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="act act--focus"
+            disabled={busy || problem !== null}
+            onClick={() => {
+              if (typeof built !== "string") onSubmit(built);
+            }}
+          >
+            {editing ? "Save source" : "Create source"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
