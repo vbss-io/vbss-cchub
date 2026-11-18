@@ -98,6 +98,9 @@ db.exec(`
   );
 `);
 
+const opsRunColumns = new Set((db.prepare(`PRAGMA table_info(ops_agent_runs)`).all() as { name: string }[]).map((column) => column.name));
+if (!opsRunColumns.has("counted_tokens")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN counted_tokens INTEGER`);
+
 const REPORT_LIMIT_DEFAULT = 50;
 const REPORT_LIMIT_MAX = 200;
 const RECENT_REPORTS = 5;
@@ -469,6 +472,7 @@ interface AgentRunRow {
   finished_at: number | null;
   report_id: string | null;
   error: string | null;
+  counted_tokens: number | null;
 }
 
 const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
@@ -484,9 +488,10 @@ const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
   finishedAt: row.finished_at,
   reportId: row.report_id,
   error: row.error,
+  countedTokens: row.counted_tokens,
 });
 
-const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error`;
+const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens`;
 const RUN_LIMIT_DEFAULT = 50;
 const RUN_LIMIT_MAX = 500;
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["waiting", "analyzing"];
@@ -524,19 +529,21 @@ export interface AgentRunPatch {
   finishedAt?: number | null;
   reportId?: string | null;
   error?: string | null;
+  countedTokens?: number | null;
 }
 
 export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord {
   const current = getAgentRun(id);
   if (!current) throw new NotFoundError("run not found");
   const next = { ...current, ...patch };
-  db.prepare(`UPDATE ops_agent_runs SET task_id = ?, status = ?, stop_reason = ?, finished_at = ?, report_id = ?, error = ? WHERE id = ?`).run(
+  db.prepare(`UPDATE ops_agent_runs SET task_id = ?, status = ?, stop_reason = ?, finished_at = ?, report_id = ?, error = ?, counted_tokens = ? WHERE id = ?`).run(
     next.taskId,
     next.status,
     next.stopReason,
     next.finishedAt,
     next.reportId,
     next.error,
+    next.countedTokens,
     id,
   );
   return getAgentRun(id) as AgentRunRecord;
@@ -568,13 +575,11 @@ export function countExecutedRunsSince(since: number, agentId: string | null = n
   return row.total;
 }
 
-export function tokensUsedSince(since: number): number {
-  const row = db
-    .prepare(
-      `SELECT COALESCE(SUM(COALESCE(h.tokens_in, 0) + COALESCE(h.tokens_out, 0)), 0) AS total
-       FROM ops_agent_runs r JOIN hub_runs h ON h.task_id = r.task_id
-       WHERE r.task_id IS NOT NULL AND r.started_at >= ?`,
-    )
-    .get(since) as { total: number };
+export function tokensUsedSince(since: number, agentId: string | null = null): number {
+  const row = (
+    agentId
+      ? db.prepare(`SELECT COALESCE(SUM(counted_tokens), 0) AS total FROM ops_agent_runs WHERE started_at >= ? AND agent_id = ?`).get(since, agentId)
+      : db.prepare(`SELECT COALESCE(SUM(counted_tokens), 0) AS total FROM ops_agent_runs WHERE started_at >= ?`).get(since)
+  ) as { total: number };
   return row.total;
 }

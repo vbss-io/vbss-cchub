@@ -134,6 +134,7 @@ export interface AgentRunRecord {
   finishedAt: number | null;
   reportId: string | null;
   error: string | null;
+  countedTokens: number | null;
 }
 
 export interface OpsReportPayload {

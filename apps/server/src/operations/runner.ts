@@ -334,8 +334,9 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
   const outcome = outcomeOf(info);
   pausedAborts.delete(info.task.id);
   const finishedAt = Date.now();
+  const countedTokens = info.countedTokens ?? null;
   if (outcome.status !== "completed") {
-    const finished = updateAgentRun(run.id, { status: outcome.status, stopReason: outcome.stopReason, error: info.error, finishedAt });
+    const finished = updateAgentRun(run.id, { status: outcome.status, stopReason: outcome.stopReason, error: info.error, finishedAt, countedTokens });
     notifyChanged();
     return finished;
   }
@@ -357,6 +358,7 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
     reportId: report.id,
     error: parsed.payload ? null : "the final message had no valid ops-report block",
     finishedAt,
+    countedTokens,
   });
   notifyChanged();
   return finished;

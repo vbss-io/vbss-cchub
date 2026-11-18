@@ -62,6 +62,7 @@ export interface ExecutorResult {
   costUsd: number | null;
   tokensIn: number | null;
   tokensOut: number | null;
+  countedTokens?: number | null;
   stopReason?: ExecutorStopReason | null;
 }
 
@@ -108,6 +109,7 @@ interface StreamState {
   tokensIn: number | null;
   tokensOut: number | null;
   usage: Map<string, UsageParts>;
+  resultUsage: UsageParts | null;
   currentMessage: string | null;
   emit: (event: RunEvent) => void;
 }
@@ -115,6 +117,7 @@ interface StreamState {
 interface UsageParts {
   input: number;
   cacheCreation: number;
+  cacheRead: number;
   output: number;
 }
 
@@ -306,6 +309,7 @@ function usageParts(value: unknown): UsageParts | null {
   return {
     input: finiteNumber(usage.input_tokens) ?? 0,
     cacheCreation: finiteNumber(usage.cache_creation_input_tokens) ?? 0,
+    cacheRead: finiteNumber(usage.cache_read_input_tokens) ?? 0,
     output: finiteNumber(usage.output_tokens) ?? 0,
   };
 }
@@ -317,15 +321,38 @@ function recordUsage(state: StreamState, messageId: string | null, value: unknow
   state.usage.set(
     messageId,
     known
-      ? { input: Math.max(known.input, parts.input), cacheCreation: Math.max(known.cacheCreation, parts.cacheCreation), output: Math.max(known.output, parts.output) }
+      ? {
+          input: Math.max(known.input, parts.input),
+          cacheCreation: Math.max(known.cacheCreation, parts.cacheCreation),
+          cacheRead: Math.max(known.cacheRead, parts.cacheRead),
+          output: Math.max(known.output, parts.output),
+        }
       : parts,
   );
 }
 
+const capTokens = (parts: UsageParts): number => parts.input + parts.cacheCreation + parts.output;
+
 function billableTokens(state: Pick<StreamState, "usage">): number {
   let total = 0;
-  for (const parts of state.usage.values()) total += parts.input + parts.cacheCreation + parts.output;
+  for (const parts of state.usage.values()) total += capTokens(parts);
   return total;
+}
+
+function countedTokensOf(state: Pick<StreamState, "usage" | "resultUsage">): number | null {
+  if (state.usage.size > 0) return billableTokens(state);
+  return state.resultUsage ? capTokens(state.resultUsage) : null;
+}
+
+function streamedTelemetry(state: Pick<StreamState, "usage" | "tokensIn" | "tokensOut">): { tokensIn: number | null; tokensOut: number | null } {
+  if (state.tokensIn !== null || state.tokensOut !== null || state.usage.size === 0) return { tokensIn: state.tokensIn, tokensOut: state.tokensOut };
+  let tokensIn = 0;
+  let tokensOut = 0;
+  for (const parts of state.usage.values()) {
+    tokensIn += parts.input + parts.cacheCreation + parts.cacheRead;
+    tokensOut += parts.output;
+  }
+  return { tokensIn, tokensOut };
 }
 
 function trackStreamUsage(inner: Json, state: StreamState): void {
@@ -342,6 +369,7 @@ function claudeUsage(event: Json, state: StreamState): void {
   if (cost !== null) state.costUsd = cost;
   const usage = asObject(event.usage);
   if (!usage) return;
+  state.resultUsage = usageParts(usage);
   const parts = [usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens].map(finiteNumber).filter((value): value is number => value !== null);
   if (parts.length > 0) state.tokensIn = parts.reduce((sum, value) => sum + value, 0);
   const output = finiteNumber(usage.output_tokens);
@@ -546,6 +574,7 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
       tokensIn: null,
       tokensOut: null,
       usage: new Map(),
+      resultUsage: null,
       currentMessage: null,
       emit: (event) => {
         try {
@@ -661,6 +690,7 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
       } else {
         status = "completed";
       }
+      const telemetry = streamedTelemetry(state);
       resolvePromise({
         status,
         result: state.result,
@@ -669,8 +699,9 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
         exitCode,
         error,
         costUsd: state.costUsd,
-        tokensIn: state.tokensIn,
-        tokensOut: state.tokensOut,
+        tokensIn: telemetry.tokensIn,
+        tokensOut: telemetry.tokensOut,
+        countedTokens: countedTokensOf(state),
         stopReason: tokenLimited ? "token-limit" : state.subtype === "error_max_turns" ? "turn-limit" : null,
       });
     };

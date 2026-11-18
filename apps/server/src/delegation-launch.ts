@@ -29,6 +29,7 @@ export interface RunFinishedInfo {
   result: string | null;
   error: string | null;
   costUsd: number | null;
+  countedTokens?: number | null;
   stopReason?: RunStopReason | null;
 }
 
@@ -393,7 +394,17 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
         broadcast("share-request", { taskId: task.id, status: ok ? "completed" : "failed" });
       }
       if (activeRuns.get(task.id) === controller) activeRuns.delete(task.id);
-      notifyRunFinished({ task, runId: run.id, kind, status: outcome.status, result: outcome.result, error: outcome.error, costUsd: outcome.costUsd, stopReason });
+      notifyRunFinished({
+        task,
+        runId: run.id,
+        kind,
+        status: outcome.status,
+        result: outcome.result,
+        error: outcome.error,
+        costUsd: outcome.costUsd,
+        countedTokens: outcome.countedTokens ?? null,
+        stopReason,
+      });
     })
     .catch((err: unknown) => {
       release();
