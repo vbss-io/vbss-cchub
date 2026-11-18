@@ -3,6 +3,7 @@ import type {
   OpsAgent,
   OpsAgentConfig,
   OpsAgentState,
+  OpsCredentialState,
   OpsHealthValue,
   OpsPlanBucket,
   OpsProject,
@@ -140,6 +141,13 @@ export const projectName = (projects: readonly OpsProject[], id: string): string
 export const sourceName = (sources: readonly OpsSource[], id: string): string => sources.find((source) => source.id === id)?.name ?? id;
 
 export const agentName = (agents: readonly OpsAgent[], id: string): string => agents.find((agent) => agent.id === id)?.name ?? "Unknown agent";
+
+export const CREDENTIAL_LABEL: Readonly<Record<OpsCredentialState, string>> = {
+  valid: "Signed in",
+  expiring: "Sign-in expiring",
+  expired: "Sign-in expired",
+  unknown: "Sign-in status unknown",
+};
 
 export const needsAttention = (source: OpsSource): boolean => source.state !== "ready";
 

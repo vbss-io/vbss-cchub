@@ -4,6 +4,8 @@ export type OpsSourceKind = "mcp" | "path" | "workspace";
 
 export type OpsSourceMode = "investigation" | "collect";
 
+export type OpsCredentialState = "valid" | "expiring" | "expired" | "unknown";
+
 export type OpsSourceState = "not-configured" | "waiting-file" | "ready" | "degraded" | "credential-expired" | "paused";
 
 export type OpsAgentState = "draft" | "active" | "paused" | "archived";
@@ -43,7 +45,7 @@ export type OpsHealthValue = string | number | boolean | null;
 export interface OpsSourceHealth {
   ok: boolean;
   checkedAt: string;
-  credential: { state: "valid" | "expiring" | "expired" | "unknown"; expiresAt: string | null };
+  credential: { state: OpsCredentialState; expiresAt: string | null };
   coverage: { from: string | null; to: string | null };
   latestDataAt: string | null;
   details: Record<string, OpsHealthValue>;

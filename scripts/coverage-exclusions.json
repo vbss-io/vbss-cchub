@@ -3,6 +3,7 @@
     "src/main.tsx": "bootstrap: imports the global stylesheets, calls prepareDocument (tested in boot.ts) for the window flags, wires bridgeNavigation (tested) to the Tauri event loader, and mounts Widget, Toaster or App into #root from those flags",
     "src/types.ts": "type-only: API payload types and interfaces, emits no JavaScript",
     "src/plugins/types.ts": "type-only: plugin contract types, emits no JavaScript",
+    "src/operations-types.ts": "type-only: Operations API payload types and interfaces, emits no JavaScript",
     "src/views/settings/types.ts": "type-only: settings tab prop types, emits no JavaScript"
   },
   "server": {

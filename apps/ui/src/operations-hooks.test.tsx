@@ -59,6 +59,7 @@ test("loads everything when enabled", async () => {
   expect(result.current.settings?.paused).toBe(false);
   expect(result.current.error).toBeNull();
   expect(result.current.version).toBe(1);
+  expect(api.fetchOpsAgents).toHaveBeenCalledWith(true);
 });
 
 test("does nothing while disabled", async () => {

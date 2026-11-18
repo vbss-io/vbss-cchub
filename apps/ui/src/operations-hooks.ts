@@ -36,7 +36,7 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
       const [nextOverview, nextSettings, nextAgents, nextSources, nextProjects, nextReports] = await Promise.all([
         fetchOpsOverview(),
         fetchOpsSettings(),
-        fetchOpsAgents(),
+        fetchOpsAgents(true),
         fetchOpsSources(),
         fetchOpsProjects(),
         fetchOpsReports(),

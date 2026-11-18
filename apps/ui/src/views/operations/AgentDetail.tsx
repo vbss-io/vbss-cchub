@@ -152,16 +152,21 @@ export function AgentDetail({ agent, sources, version, onBack, onEdit, onChanged
             Pause
           </button>
         )}
-        <button type="button" className="act" disabled={busy || archived} onClick={() => void act(() => runOpsAgent(agent.id), "Could not start the run.")}>
-          Run now
-        </button>
-        <button type="button" className="act" disabled={busy || archived} onClick={onEdit}>
-          Edit
-        </button>
-        <button type="button" className="act act--ghost" disabled={busy || archived} onClick={() => setArchiving(true)}>
-          Archive
-        </button>
+        {!archived && (
+          <>
+            <button type="button" className="act" disabled={busy} onClick={() => void act(() => runOpsAgent(agent.id), "Could not start the run.")}>
+              Run now
+            </button>
+            <button type="button" className="act" disabled={busy} onClick={onEdit}>
+              Edit
+            </button>
+            <button type="button" className="act act--ghost" disabled={busy} onClick={() => setArchiving(true)}>
+              Archive
+            </button>
+          </>
+        )}
       </div>
+      {archived && <p className="hint">This agent is archived and read-only. Its runs, stats and revisions are kept.</p>}
       <ErrorLine text={error} />
 
       <p className="ops__objective">{config.objective}</p>

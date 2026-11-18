@@ -22,6 +22,7 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const close = () => {
     setMode({ kind: "list" });
@@ -95,21 +96,27 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
     return <AgentDetail agent={selected} sources={sources} version={version} onBack={() => onSelect(null)} onEdit={() => setMode({ kind: "edit", agent: selected })} onChanged={reload} />;
   }
 
+  const archivedCount = agents.filter((agent) => agent.state === "archived").length;
+  const visible = showArchived ? agents : agents.filter((agent) => agent.state !== "archived");
+
   return (
     <div className="ops__stack">
       <div className="ops__cardhead">
         <h2 className="ops__title">Agents</h2>
         <span className="spacer" />
+        <label className="ops__chipcheck">
+          <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Show archived ({archivedCount})
+        </label>
         <button type="button" className="act act--focus" onClick={() => setMode({ kind: "pick" })}>
           New agent
         </button>
       </div>
       <ErrorLine text={error} />
-      {agents.length === 0 ? (
-        <p className="empty">No agents yet. An agent reads your sources on a schedule and leaves a report.</p>
+      {visible.length === 0 ? (
+        <p className="empty">{agents.length === 0 ? "No agents yet. An agent reads your sources on a schedule and leaves a report." : "No active agents. Turn on Show archived to see the archived ones."}</p>
       ) : (
         <ul className="ops__cards">
-          {agents.map((agent) => (
+          {visible.map((agent) => (
             <li key={agent.id} className="ops__card">
               <div className="ops__cardhead">
                 <strong className="ops__name">{agent.name}</strong>

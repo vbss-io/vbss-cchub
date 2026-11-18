@@ -39,7 +39,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
     return () => clearInterval(timer);
   }, []);
 
-  if (!enabled) return <p className="empty">Operations is off. Turn it on in Settings, Plugins.</p>;
+  if (!enabled) return <p className="empty">The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.</p>;
 
   const unread = state.overview?.counts.unreadReports ?? 0;
 

@@ -51,7 +51,7 @@ export const archiveOpsSource = (id: string): Promise<OpsSource> => hubRequest("
 
 export const testOpsSource = (id: string): Promise<OpsSourceTestResult> => hubRequest("POST", `${root}/sources/${enc(id)}/test`);
 
-export const fetchOpsAgents = (): Promise<OpsAgent[]> => hubRequest("GET", `${root}/agents`);
+export const fetchOpsAgents = (includeArchived = false): Promise<OpsAgent[]> => hubRequest("GET", `${root}/agents${includeArchived ? "?archived=1" : ""}`);
 
 export const fetchOpsAgent = (id: string): Promise<OpsAgentDetail> => hubRequest("GET", `${root}/agents/${enc(id)}`);
 

@@ -4,7 +4,7 @@ import type { WorkspaceRecord } from "../../delegation";
 import { errorText } from "../../hub-request";
 import { archiveOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
 import type { OperationsState } from "../../operations-hooks";
-import { emptySourceForm, formFromSource, healthValue, projectName, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { CREDENTIAL_LABEL, emptySourceForm, formFromSource, healthValue, projectName, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { ErrorLine, StateChip } from "./parts";
@@ -53,7 +53,7 @@ function CheckPanel({ check }: { check: OpsSourceCheck }) {
           <h4 className="ops__subhead">Health</h4>
           <dl className="details">
             <dt>Sign-in</dt>
-            <dd>{health.credential.state}</dd>
+            <dd>{CREDENTIAL_LABEL[health.credential.state]}</dd>
             <dt>Coverage</dt>
             <dd>
               {health.coverage.from ?? "-"} to {health.coverage.to ?? "-"}

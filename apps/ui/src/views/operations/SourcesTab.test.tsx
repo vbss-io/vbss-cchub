@@ -240,7 +240,7 @@ test("Test shows the summary, problems, tools and health details", async () => {
   expect(result.getByText(/Missing one tool/)).toBeTruthy();
   expect(result.getByText("source_health is not available")).toBeTruthy();
   expect(result.getByText("list_costs")).toBeTruthy();
-  expect(result.getByText("expired")).toBeTruthy();
+  expect(result.getByText("Sign-in expired")).toBeTruthy();
   expect(result.getByText("120")).toBeTruthy();
   expect(result.getByText("east")).toBeTruthy();
   expect(result.getByText("false")).toBeTruthy();

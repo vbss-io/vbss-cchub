@@ -54,9 +54,9 @@ afterEach(() => {
 
 const setup = (props: Partial<Parameters<typeof OperationsView>[0]> = {}) => render(<OperationsView workspaces={workspaces} subscribe={subscribe} enabled {...props} />);
 
-test("when the plugin is off the view explains how to turn it on", () => {
+test("when the hub is not running or in sample mode the view says so", () => {
   setup({ enabled: false });
-  expect(screen.getByText("Operations is off. Turn it on in Settings, Plugins.")).toBeTruthy();
+  expect(screen.getByText("The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.")).toBeTruthy();
   expect(api.fetchOpsOverview).not.toHaveBeenCalled();
 });
 

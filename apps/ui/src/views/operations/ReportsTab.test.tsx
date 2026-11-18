@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import type { OpsReportPayload } from "../../operations-types";
-import { NOW, operationsState, report, source } from "../../test-support/operations-fixtures";
+import { agent, NOW, operationsState, report, source } from "../../test-support/operations-fixtures";
 import { ReportsTab } from "./ReportsTab";
 
 const api = vi.hoisted(() => ({ markOpsReportRead: vi.fn<(id: string) => Promise<unknown>>() }));
@@ -87,6 +87,19 @@ test("the markdown renderer does not let scripts or script links through", () =>
   setup(operationsState({ reports: [report({ readAt: NOW, body: "Hello <script>window.hacked = 1</script>\n\n[click](javascript:window.hacked=1)" })] }), "rep1");
   expect(document.querySelector("script")).toBeNull();
   expect(document.querySelector('a[href^="javascript"]')).toBeNull();
+});
+
+test("a report of an archived agent still shows the agent name", () => {
+  setup(operationsState({ agents: [agent({ state: "archived" })], reports: [report()] }));
+  expect(screen.getByText("Cost watcher")).toBeTruthy();
+  expect(screen.queryByText("Unknown agent")).toBeNull();
+});
+
+test("the markdown renderer shows an img onerror payload as literal text", () => {
+  const payload = '<img src=x onerror="window.hacked=1">';
+  setup(operationsState({ reports: [report({ readAt: NOW, body: payload })] }), "rep1");
+  expect(document.querySelector("img")).toBeNull();
+  expect(screen.getByText(payload)).toBeTruthy();
 });
 
 test("a failed auto mark offers Mark read and shows the error", async () => {

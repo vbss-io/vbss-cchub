@@ -31,6 +31,7 @@ test("every call uses the right method, URL and body", async () => {
     [() => ops.archiveOpsSource("s1"), "DELETE", "/sources/s1", undefined],
     [() => ops.testOpsSource("s1"), "POST", "/sources/s1/test", undefined],
     [() => ops.fetchOpsAgents(), "GET", "/agents", undefined],
+    [() => ops.fetchOpsAgents(true), "GET", "/agents?archived=1", undefined],
     [() => ops.fetchOpsAgent("a1"), "GET", "/agents/a1", undefined],
     [() => ops.createOpsAgent("A", config), "POST", "/agents", { name: "A", config }],
     [() => ops.updateOpsAgent("a1", "A", config), "PUT", "/agents/a1", { name: "A", config }],
