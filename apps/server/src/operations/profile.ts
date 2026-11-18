@@ -185,9 +185,15 @@ type McpServerEntry = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const CONNECTION_PASSWORD = /(?:^|;)\s*(?:password|pwd)\s*=\s*([^;]+)/gi;
+const CONNECTION_PASSWORD = /(?:^|;)\s*(?:[^;=]*[\s:._-])?(?:password|pwd)\s*=\s*(?:'([^']*)'|"([^"]*)"|([^;]*))/gi;
 
-const connectionPasswords = (item: string): string[] => [...item.matchAll(CONNECTION_PASSWORD)].map((match) => (match[1] ?? "").trim()).filter((value) => value !== "");
+const connectionPasswords = (item: string): string[] =>
+  [...item.matchAll(CONNECTION_PASSWORD)].map((match) => (match[1] ?? match[2] ?? match[3] ?? "").trim()).filter((value) => value !== "");
+
+function argPasswords(arg: string): string[] {
+  const equals = arg.startsWith("-") ? arg.indexOf("=") : -1;
+  return [...new Set([...connectionPasswords(arg), ...(equals >= 0 ? connectionPasswords(arg.slice(equals + 1)) : [])])];
+}
 
 function secretEntryValues(value: unknown): string[] {
   if (!isRecord(value)) return [];
@@ -201,7 +207,8 @@ const stringList = (value: unknown): string[] => (Array.isArray(value) ? value.f
 
 export function serverSecrets(entry: Record<string, unknown>): string[] {
   const url = typeof entry.url === "string" && valueReason(entry.url) !== null ? [entry.url] : [];
-  return [...secretEntryValues(entry.env), ...secretEntryValues(entry.headers), ...credentialArgValues(stringList(entry.args)), ...url];
+  const args = stringList(entry.args);
+  return [...secretEntryValues(entry.env), ...secretEntryValues(entry.headers), ...credentialArgValues(args), ...args.flatMap(argPasswords), ...url];
 }
 
 function readEnvFile(path: string, sourceName: string): Record<string, string> {
