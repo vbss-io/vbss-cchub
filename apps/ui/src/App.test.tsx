@@ -21,6 +21,7 @@ import type { TodayView } from "./views/TodayView";
 import type { UsageView } from "./views/UsageView";
 import type { WorkspacesView } from "./views/WorkspacesView";
 import type { ReportsView } from "./views/ReportsView";
+import type { OperationsView } from "./views/OperationsView";
 
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 
@@ -108,6 +109,7 @@ vi.mock("./views/BoardView", async () => ({ BoardView: (await import("./test-sup
 vi.mock("./views/FlowView", async () => ({ FlowView: (await import("./test-support/u3-stubs")).stub("FlowView") }));
 vi.mock("./views/HistorySearchView", async () => ({ HistorySearchView: (await import("./test-support/u3-stubs")).stub("HistorySearchView") }));
 vi.mock("./views/ReportsView", async () => ({ ReportsView: (await import("./test-support/u3-stubs")).stub("ReportsView") }));
+vi.mock("./views/OperationsView", async () => ({ OperationsView: (await import("./test-support/u3-stubs")).stub("OperationsView") }));
 vi.mock("./views/RoutinesView", async () => ({ RoutinesView: (await import("./test-support/u3-stubs")).stub("RoutinesView") }));
 vi.mock("./views/SettingsView", async () => ({ SettingsView: (await import("./test-support/u3-stubs")).stub("SettingsView") }));
 vi.mock("./views/ShareView", async () => ({ ShareView: (await import("./test-support/u3-stubs")).stub("ShareView") }));
@@ -405,6 +407,34 @@ test("a failed routine run raises a task failed notice and every run reaches the
   stop();
   await run(() => handlers().onRoutines?.());
   expect(seen).toHaveLength(4);
+});
+
+test("the Operations view is gated by its feature flag and refreshes on operations and routines events", async () => {
+  await boot({ hash: "#/operations" });
+  expect(screen.queryByTestId("OperationsView")).toBeNull();
+  expect(heading()).toBe("Sessions");
+  cleanup();
+  resetCaptured();
+  const workspaces = [{ name: "main", file: "main.code-workspace", contextPath: null, repos: [], error: null }] as WorkspaceRecord[];
+  await boot({ hash: "#/operations", features: { operations: true }, workspaces });
+  expect(screen.getByTestId("OperationsView")).toBeTruthy();
+  expect(heading()).toBe("Operations");
+  const props = captured<Props<typeof OperationsView>>("OperationsView");
+  expect(props.workspaces).toEqual(workspaces);
+  expect(props.enabled).toBe(true);
+  const listener = vi.fn();
+  const stop = props.subscribe(listener);
+  await run(() => handlers().onOperations?.());
+  expect(listener).toHaveBeenCalledTimes(1);
+  await run(() => handlers().onRoutines?.());
+  expect(listener).toHaveBeenCalledTimes(2);
+  await run(() => handlers().onRoutinesInbox?.(2));
+  await run(() => handlers().onRoutineRun?.({ runId: "run-3", taskId: null, status: "done", routineName: "Nightly", error: null } as never));
+  expect(listener).toHaveBeenCalledTimes(2);
+  stop();
+  await run(() => handlers().onOperations?.());
+  await run(() => handlers().onRoutines?.());
+  expect(listener).toHaveBeenCalledTimes(2);
 });
 
 test("stream events reach the subscribers registered by the views", async () => {

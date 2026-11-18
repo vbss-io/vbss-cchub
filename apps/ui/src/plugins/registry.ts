@@ -2,6 +2,7 @@ import type { SidebarPrefs } from "../delegation";
 import { delegatedPlugin } from "./delegated";
 import { flowPlugin } from "./flow";
 import { limitsPlugin } from "./limits";
+import { operationsPlugin } from "./operations";
 import { reportsPlugin } from "./reports";
 import { sessionsPlugin } from "./sessions";
 import { sharePlugin } from "./share";
@@ -26,13 +27,14 @@ export const PLUGINS: readonly HubPlugin[] = [
   sharePlugin,
   trailPlugin,
   widgetPlugin,
+  operationsPlugin,
 ];
 
 const FALLBACK_PINNED: PluginViewKey = "sessions";
 
 export const DEFAULT_PINNED: readonly PluginViewKey[] = ["sessions", "daily", "board", "flow"];
 
-const OFF_WHEN_MISSING: ReadonlySet<FeatureKey> = new Set<FeatureKey>(["daily", "trail", "usage", "limits", "tasks"]);
+const OFF_WHEN_MISSING: ReadonlySet<FeatureKey> = new Set<FeatureKey>(["daily", "trail", "usage", "limits", "tasks", "operations"]);
 
 export interface SidebarModel {
   pinned: ViewItem[];

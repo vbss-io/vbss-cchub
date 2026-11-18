@@ -1,0 +1,297 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { WorkspaceRecord } from "../../delegation";
+import type { OperationsState } from "../../operations-hooks";
+import { check, NOW, operationsState, project, source } from "../../test-support/operations-fixtures";
+import { SourcesTab } from "./SourcesTab";
+
+const api = vi.hoisted(() => ({
+  createOpsSource: vi.fn<(input: unknown) => Promise<unknown>>(),
+  updateOpsSource: vi.fn<(id: string, input: unknown) => Promise<unknown>>(),
+  archiveOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
+  testOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
+}));
+
+vi.mock("../../operations-api", () => api);
+
+const workspaces = [
+  { name: "main", file: "main.code-workspace", contextPath: null, repos: [], error: null },
+  { name: "other", file: "other.code-workspace", contextPath: null, repos: [], error: null },
+] as WorkspaceRecord[];
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.createOpsSource.mockResolvedValue(source());
+  api.updateOpsSource.mockResolvedValue(source());
+  api.archiveOpsSource.mockResolvedValue(source());
+  api.testOpsSource.mockResolvedValue({ source: source(), check: check() });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const setup = (state: OperationsState = operationsState()) => {
+  render(<SourcesTab state={state} workspaces={workspaces} />);
+  return state;
+};
+
+test("lists sources with kind, projects, state, last check time and summary", () => {
+  setup(
+    operationsState({
+      sources: [
+        source({ lastCheck: check({ summary: "Server answered with 3 tools" }) }),
+        source({ id: "s2", name: "Docs", kind: "path", config: { kind: "path", path: "/data", excludePaths: [] }, projects: [], state: "waiting-file", lastCheckAt: null, mode: "collect" }),
+      ],
+    }),
+  );
+  expect(screen.getByText("Billing server")).toBeTruthy();
+  expect(screen.getByText("MCP server")).toBeTruthy();
+  expect(screen.getByText("Folder")).toBeTruthy();
+  expect(screen.getByText("Ready")).toBeTruthy();
+  expect(screen.getByText("Waiting for files")).toBeTruthy();
+  expect(screen.getByText(/Investigation · Platform/)).toBeTruthy();
+  expect(screen.getByText(/Checked 10m ago · Server answered with 3 tools/)).toBeTruthy();
+  expect(screen.getByText("Never checked")).toBeTruthy();
+});
+
+test("with no sources it explains what a source is", () => {
+  setup(operationsState({ sources: [] }));
+  expect(screen.getByText(/No sources yet/)).toBeTruthy();
+});
+
+test("creating an mcp source sends serverName, command, args, env and mode", async () => {
+  const user = userEvent.setup();
+  const state = setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  const form = within(screen.getByRole("region", { name: "New source" }));
+  expect(form.getByText("Secrets go in the env file, never in the fields above.")).toBeTruthy();
+  expect(form.getByText("Only values that are not secret. Secrets go in the env file.")).toBeTruthy();
+  await user.type(form.getByLabelText("Name"), "Metrics");
+  await user.type(form.getByLabelText(/^Server name/), "metrics");
+  await user.type(form.getByLabelText("Command"), "npx");
+  await user.click(form.getByRole("button", { name: "Add argument" }));
+  await user.type(form.getByLabelText("Arguments 1"), "-y");
+  await user.click(form.getByRole("button", { name: "Add variable" }));
+  await user.type(form.getByLabelText("Variable name 1"), "REGION");
+  await user.type(form.getByLabelText("Variable value 1"), "east");
+  await user.type(form.getByLabelText(/^Env file/), "C:/secrets/metrics.env");
+  await user.selectOptions(form.getByLabelText("Mode"), "collect");
+  await user.click(form.getByRole("checkbox", { name: "Platform" }));
+  await user.click(form.getByRole("button", { name: "Create source" }));
+  await waitFor(() => expect(api.createOpsSource).toHaveBeenCalledTimes(1));
+  expect(api.createOpsSource).toHaveBeenCalledWith({
+    name: "Metrics",
+    projects: ["p1"],
+    mode: "collect",
+    config: { kind: "mcp", serverName: "metrics", command: "npx", args: ["-y"], env: { REGION: "east" }, envFile: "C:/secrets/metrics.env" },
+  });
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+  expect(screen.queryByRole("region", { name: "New source" })).toBeNull();
+});
+
+test("removing an argument or variable drops its row", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  await user.click(screen.getByRole("button", { name: "Add argument" }));
+  await user.click(screen.getByRole("button", { name: "Add variable" }));
+  await user.click(screen.getByRole("button", { name: "Remove Arguments 1" }));
+  await user.click(screen.getByRole("button", { name: "Remove variable 1" }));
+  expect(screen.queryByLabelText("Arguments 1")).toBeNull();
+  expect(screen.queryByLabelText("Variable name 1")).toBeNull();
+});
+
+test("the form blocks an invalid mcp source and says why", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  const create = screen.getByRole("button", { name: "Create source" }) as HTMLButtonElement;
+  expect(create.disabled).toBe(true);
+  expect(screen.getByText("Give the source a name.")).toBeTruthy();
+  await user.type(screen.getByLabelText("Name"), "X");
+  expect(screen.getByText(/lowercase letters, numbers and dashes, and starts/)).toBeTruthy();
+  await user.type(screen.getByLabelText(/^Server name/), "x");
+  expect(screen.getByText(/command that starts the server/)).toBeTruthy();
+  await user.type(screen.getByLabelText("Command"), "run");
+  expect(create.disabled).toBe(false);
+});
+
+test("creating a path source sends the path and excluded paths", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  await user.selectOptions(screen.getByLabelText("Kind"), "path");
+  await user.type(screen.getByLabelText("Name"), "Reports folder");
+  await user.type(screen.getByLabelText("Path"), "C:/data/reports");
+  await user.click(screen.getByRole("button", { name: "Add exclusion" }));
+  await user.type(screen.getByLabelText("Excluded paths 1"), "C:/data/reports/tmp");
+  await user.click(screen.getByRole("button", { name: "Create source" }));
+  await waitFor(() =>
+    expect(api.createOpsSource).toHaveBeenCalledWith({
+      name: "Reports folder",
+      projects: [],
+      mode: "investigation",
+      config: { kind: "path", path: "C:/data/reports", excludePaths: ["C:/data/reports/tmp"] },
+    }),
+  );
+});
+
+test("creating a workspace source offers the hub workspaces and server names", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  await user.selectOptions(screen.getByLabelText("Kind"), "workspace");
+  await user.type(screen.getByLabelText("Name"), "Main workspace");
+  const select = screen.getByLabelText("Workspace") as HTMLSelectElement;
+  expect([...select.options].map((option) => option.textContent)).toEqual(["Pick a workspace", "main", "other"]);
+  await user.selectOptions(select, "other");
+  await user.click(screen.getByRole("button", { name: "Add server" }));
+  await user.type(screen.getByLabelText("MCP server names 1"), "analytics");
+  await user.click(screen.getByRole("button", { name: "Add exclusion" }));
+  await user.type(screen.getByLabelText("Excluded paths 1"), "dist");
+  await user.click(screen.getByRole("button", { name: "Create source" }));
+  await waitFor(() =>
+    expect(api.createOpsSource).toHaveBeenCalledWith({
+      name: "Main workspace",
+      projects: [],
+      mode: "investigation",
+      config: { kind: "workspace", workspace: "other", mcpServers: ["analytics"], excludePaths: ["dist"] },
+    }),
+  );
+});
+
+test("shows the server 400 error inline and keeps the form open", async () => {
+  const user = userEvent.setup();
+  api.createOpsSource.mockRejectedValueOnce(new Error("config.env.TOKEN looks like a secret: keep it empty and put the value in envFile"));
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  await user.type(screen.getByLabelText("Name"), "X");
+  await user.type(screen.getByLabelText(/^Server name/), "x");
+  await user.type(screen.getByLabelText("Command"), "run");
+  await user.click(screen.getByRole("button", { name: "Create source" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("looks like a secret");
+  expect(screen.getByRole("region", { name: "New source" })).toBeTruthy();
+  api.createOpsSource.mockRejectedValueOnce("x");
+  await user.click(screen.getByRole("button", { name: "Create source" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not save the source."));
+});
+
+test("editing keeps the kind fixed, prefilled and saves through update", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("region", { name: "Edit source" }));
+  expect((form.getByLabelText("Kind") as HTMLSelectElement).disabled).toBe(true);
+  expect((form.getByLabelText("Name") as HTMLInputElement).value).toBe("Billing server");
+  expect((form.getByLabelText(/^Server name/) as HTMLInputElement).value).toBe("billing");
+  expect((form.getByLabelText("Variable name 1") as HTMLInputElement).value).toBe("REGION");
+  await user.clear(form.getByLabelText("Name"));
+  await user.type(form.getByLabelText("Name"), "Billing v2");
+  await user.click(form.getByRole("button", { name: "Save source" }));
+  await waitFor(() => expect(api.updateOpsSource).toHaveBeenCalledTimes(1));
+  expect(api.updateOpsSource.mock.calls[0]?.[0]).toBe("s1");
+  expect(api.updateOpsSource.mock.calls[0]?.[1]).toMatchObject({ name: "Billing v2", config: { kind: "mcp", serverName: "billing", env: { REGION: "east" } } });
+});
+
+test("editing a workspace source whose workspace vanished keeps it selectable", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ sources: [source({ kind: "workspace", config: { kind: "workspace", workspace: "gone", mcpServers: [], excludePaths: [] } })] }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const select = screen.getByLabelText("Workspace") as HTMLSelectElement;
+  expect(select.value).toBe("gone");
+  expect([...select.options].map((option) => option.textContent)).toEqual(["main", "other", "gone"]);
+});
+
+test("cancel leaves the form", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "New source" })).toBeTruthy();
+});
+
+test("Test shows the summary, problems, tools and health details", async () => {
+  const user = userEvent.setup();
+  api.testOpsSource.mockResolvedValue({
+    source: source(),
+    check: check({
+      ok: false,
+      summary: "Missing one tool",
+      problems: ["source_health is not available"],
+      health: {
+        ok: false,
+        checkedAt: "2026-11-18T12:00:00Z",
+        credential: { state: "expired", expiresAt: "2026-11-01" },
+        coverage: { from: null, to: null },
+        latestDataAt: null,
+        details: { rows: 120, region: "east", stale: false, note: null },
+        problems: ["Token expired"],
+      },
+    }),
+  });
+  const state = setup();
+  await user.click(screen.getByRole("button", { name: "Test" }));
+  const result = within(await screen.findByRole("region", { name: "Test result" }));
+  expect(api.testOpsSource).toHaveBeenCalledWith("s1");
+  expect(result.getByText("Failed")).toBeTruthy();
+  expect(result.getByText(/Missing one tool/)).toBeTruthy();
+  expect(result.getByText("source_health is not available")).toBeTruthy();
+  expect(result.getByText("list_costs")).toBeTruthy();
+  expect(result.getByText("expired")).toBeTruthy();
+  expect(result.getByText("120")).toBeTruthy();
+  expect(result.getByText("east")).toBeTruthy();
+  expect(result.getByText("false")).toBeTruthy();
+  expect(result.getByText("Token expired")).toBeTruthy();
+  expect(result.getByText("- to -")).toBeTruthy();
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+});
+
+test("a passing test with no tools or health is still shown", async () => {
+  const user = userEvent.setup();
+  api.testOpsSource.mockResolvedValue({ source: source(), check: check({ tools: [], health: null }) });
+  setup();
+  await user.click(screen.getByRole("button", { name: "Test" }));
+  const result = within(await screen.findByRole("region", { name: "Test result" }));
+  expect(result.getByText("Passed")).toBeTruthy();
+  expect(result.getByText("No tools reported.")).toBeTruthy();
+  expect(result.queryByText("Health")).toBeNull();
+});
+
+test("a failing test request shows an error", async () => {
+  const user = userEvent.setup();
+  api.testOpsSource.mockRejectedValueOnce(new Error("source not found"));
+  setup();
+  await user.click(screen.getByRole("button", { name: "Test" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("source not found");
+  api.testOpsSource.mockRejectedValueOnce("x");
+  await user.click(screen.getByRole("button", { name: "Test" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not test the source."));
+});
+
+test("archiving asks for confirmation and reports failures", async () => {
+  const user = userEvent.setup();
+  const state = setup();
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(api.archiveOpsSource).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
+  await waitFor(() => expect(api.archiveOpsSource).toHaveBeenCalledWith("s1"));
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+  api.archiveOpsSource.mockRejectedValueOnce(new Error("in use"));
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("in use");
+  api.archiveOpsSource.mockRejectedValueOnce("x");
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not archive the source."));
+});
+
+test("projects that no longer exist show their id", () => {
+  setup(operationsState({ projects: [project({ id: "zzz", name: "Zed" })] }));
+  expect(screen.getByText(/Investigation · p1/)).toBeTruthy();
+});
