@@ -1,0 +1,44 @@
+{
+  "format": "cchub-operations-pack",
+  "version": 1,
+  "timezone": "UTC",
+  "projects": [{ "id": "acme-retail", "name": "Acme Retail" }],
+  "sources": [
+    {
+      "id": "demo-source",
+      "name": "Demo source",
+      "kind": "mcp",
+      "projects": ["acme-retail"],
+      "config": { "kind": "mcp", "serverName": "demo-source", "command": "node", "args": ["demo.js"], "env": { "REGION": "north", "API_TOKEN": "" }, "envFile": null },
+      "mode": "investigation"
+    },
+    {
+      "id": "demo-files",
+      "name": "Demo files",
+      "kind": "path",
+      "projects": [],
+      "config": { "kind": "path", "path": "/data/demo" },
+      "mode": "collect"
+    }
+  ],
+  "agents": [
+    {
+      "id": "weekly-review",
+      "name": "Weekly review",
+      "config": {
+        "objective": "Summarise the week",
+        "expectedOutcomes": ["one page summary"],
+        "projects": ["acme-retail"],
+        "sources": ["demo-source"],
+        "model": null,
+        "limits": { "maxTurns": 20, "maxDurationMin": 5, "maxTokensPerRun": null, "maxRunsPerDay": 2 },
+        "audience": "board",
+        "outputFormat": "markdown",
+        "stopConditions": ["no new data"],
+        "schedule": { "kind": "daily", "time": "08:00" },
+        "instructions": "Be brief"
+      }
+    }
+  ],
+  "audiences": [{ "id": "board", "name": "Board", "description": "Quarterly readers" }]
+}

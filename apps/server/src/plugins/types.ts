@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import type { DelegationFeatures } from "../delegation-types.js";
 
-export type ServerPluginId = "core" | "today" | "tasks" | "delegated" | "usage" | "limits" | "workspaces" | "reports" | "share" | "trail";
+export type ServerPluginId = "core" | "today" | "tasks" | "delegated" | "usage" | "limits" | "workspaces" | "reports" | "share" | "trail" | "operations";
 
 export type FeatureKey = keyof DelegationFeatures;
 

@@ -3,13 +3,15 @@ const NOT_SECRET_NAME = /(URL|PATH|DIR|SOCK|FILE|NAME|SCOPE|LABEL|PORT|TARGET|MO
 const MIN_LENGTH = 12;
 const REDACTED = "[redacted]";
 
+export const isSecretEnvName = (name: string): boolean => SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name);
+
 let cached: string[] | null = null;
 
 export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
   const values = new Set<string>();
   for (const [key, value] of Object.entries(env)) {
     if (!value || value.length < MIN_LENGTH) continue;
-    if (!SECRET_NAME.test(key) || NOT_SECRET_NAME.test(key)) continue;
+    if (!isSecretEnvName(key)) continue;
     values.add(value);
   }
   return [...values].sort((a, b) => b.length - a.length);

@@ -41,6 +41,7 @@ import {
   APPROVAL_WINDOW_MIN,
   CLAUDE_APPROVAL_WINDOW_DEFAULT,
   CODEX_APPROVAL_WINDOW_DEFAULT,
+  MIGRATED_PLUGIN_FEATURE_KEYS,
   PLUGIN_FEATURE_KEYS,
   FOCUS_SOURCES,
   parseAutonomy,
@@ -419,6 +420,7 @@ export function getSettings(): DelegationSettings {
       reports: stored.get("features.reports") === "1",
       share: stored.get("features.share") === "1",
       widget: stored.get("features.widget") === "1",
+      operations: stored.get("features.operations") === "1",
     },
     daily: {
       dir: stored.get("daily.dir") ?? null,
@@ -512,7 +514,7 @@ export function migratePluginFlags(): boolean {
     const settingRows = db.prepare(`SELECT key FROM hub_settings`).all() as { key: string }[];
     const hadData = hasSession || settingRows.some((row) => !ownKeys.includes(row.key));
     if (hadData) {
-      for (const key of PLUGIN_FEATURE_KEYS) upsertSettingStmt.run(`features.${key}`, "1");
+      for (const key of MIGRATED_PLUGIN_FEATURE_KEYS) upsertSettingStmt.run(`features.${key}`, "1");
     }
     upsertSettingStmt.run(PLUGINS_MIGRATED_KEY, "1");
     return hadData;

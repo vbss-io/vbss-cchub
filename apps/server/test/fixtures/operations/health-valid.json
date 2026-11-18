@@ -1,0 +1,10 @@
+{
+  "contractVersion": 1,
+  "ok": true,
+  "checkedAt": "2026-03-02T10:00:00Z",
+  "credential": { "state": "expiring", "expiresAt": "2026-04-01T00:00:00Z" },
+  "coverage": { "from": "2025-01-01", "to": "2026-03-01" },
+  "latestDataAt": "2026-03-01T23:59:59Z",
+  "details": { "region": "north", "rows": 1200, "live": true, "note": null },
+  "problems": []
+}
