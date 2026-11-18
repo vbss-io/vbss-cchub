@@ -72,16 +72,20 @@ export interface ImportResult {
 const withoutEnvFile = (config: SourceConfig): SourceConfig => (config.kind === "mcp" ? { ...config, envFile: null } : config);
 
 export function exportPack(): OperationsPack {
+  const agents = listAgents();
+  const referenced = new Set(agents.flatMap((agent) => agent.config.sources));
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     projects: listProjects().map((project) => ({ id: project.id, name: project.name })),
-    sources: listSources().map((source) => {
-      const parsed = parseSourceInput({ name: source.name, kind: source.kind, projects: source.projects, config: source.config, mode: source.mode }, `sources.${source.id}`);
-      return { id: source.id, name: parsed.name, kind: parsed.kind, projects: parsed.projects, config: withoutEnvFile(parsed.config), mode: parsed.mode };
-    }),
-    agents: listAgents().map((agent) => ({ id: agent.id, name: agent.name, config: agent.config })),
+    sources: listSources({ includeArchived: true })
+      .filter((source) => source.archivedAt === null || referenced.has(source.id))
+      .map((source) => {
+        const parsed = parseSourceInput({ name: source.name, kind: source.kind, projects: source.projects, config: source.config, mode: source.mode }, `sources.${source.id}`);
+        return { id: source.id, name: parsed.name, kind: parsed.kind, projects: parsed.projects, config: withoutEnvFile(parsed.config), mode: parsed.mode };
+      }),
+    agents: agents.map((agent) => ({ id: agent.id, name: agent.name, config: agent.config })),
     audiences: getAudiences(),
   };
 }

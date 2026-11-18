@@ -162,7 +162,23 @@ describe("importPack apply", () => {
     assert.deepEqual(store.getAgent("weekly-review")?.config.sources, ["local-source"]);
   });
 
-  it("applies nothing when a later step fails", () => {
+  it("rolls back every write when a step fails mid-transaction", () => {
+    store.upsertProject("existing", "Existing");
+    dbHandle.exec(`CREATE TEMP TRIGGER ops_test_fail BEFORE INSERT ON ops_agent_revisions BEGIN SELECT RAISE(ABORT, 'forced failure'); END`);
+    try {
+      assert.throws(() => pack.importPack(loadPack(), { dryRun: false }), /forced failure/);
+    } finally {
+      dbHandle.exec(`DROP TRIGGER ops_test_fail`);
+    }
+    assert.deepEqual(store.listProjects().map((project) => project.id), ["existing"]);
+    assert.equal(store.listSources({ includeArchived: true }).length, 0);
+    assert.equal(store.listAgents().length, 0);
+    assert.deepEqual(store.getAudiences(), []);
+    assert.doesNotThrow(() => pack.importPack(loadPack(), { dryRun: false }));
+    assert.equal(store.listAgents().length, 1);
+  });
+
+  it("applies nothing when a later entry fails validation", () => {
     const doc = edited((copy) => void sourcesOf(copy).push({ id: "x", name: "X", config: { kind: "path", path: "" } }));
     assert.throws(() => pack.importPack(doc, { dryRun: false }), /sources\[2\]/);
     assert.equal(store.listProjects().length, 0);
@@ -206,6 +222,20 @@ describe("importPack validation", () => {
     assert.doesNotThrow(() => pack.importPack(loadPack(), { dryRun: true }));
   });
 
+  it("rejects credentials hidden under other env names and in args, without echoing them", () => {
+    const patch = (config: Record<string, unknown>) => (doc: Record<string, unknown>): void => void Object.assign((sourcesOf(doc)[0] as { config: Record<string, unknown> }).config, config);
+    rejects("pat name", patch({ env: { GITHUB_PAT: "ghp_x" } }), /sources\[0\]: config\.env\.GITHUB_PAT/);
+    rejects("token value", patch({ env: { AUTH_URL: "ghp_abcdef" } }), /sources\[0\]: config\.env\.AUTH_URL holds a credential-looking value/);
+    rejects("jwt value", patch({ env: { X: "eyJhbGciOi.eyJzdWIiOi.c2ln" } }), /config\.env\.X holds/);
+    rejects("flag arg", patch({ args: ["--token=abc123"] }), /sources\[0\]: config\.args\[0\]/);
+    rejects("split flag arg", patch({ args: ["serve", "--password", "hunter2"] }), /config\.args\[2\]/);
+    assert.throws(
+      () => pack.importPack(edited(patch({ args: ["--token=abc123"] })), { dryRun: true }),
+      (err: Error) => !err.message.includes("abc123"),
+    );
+    assert.doesNotThrow(() => pack.importPack(edited(patch({ env: { AUTH_URL: "https://example.test" }, args: ["--url=https://example.test/x"] })), { dryRun: true }));
+  });
+
   it("rejects bad server names, kinds and agent config", () => {
     rejects("server name", (doc) => void ((sourcesOf(doc)[0] as { config: Record<string, unknown> }).config.serverName = "Bad Name"), /serverName/);
     rejects("kind mismatch", (doc) => void (sourcesOf(doc)[0] = { ...sourcesOf(doc)[0], kind: "path" }), /kind must match/);
@@ -245,6 +275,22 @@ describe("exportPack", () => {
     const again = pack.importPack(exported, { dryRun: false });
     assert.deepEqual(counts(again.plan.sources), [0, 0, 2]);
     assert.equal((store.getSource("demo-source")?.config as { envFile: string | null }).envFile, "/private/demo.env");
+  });
+
+  it("keeps an archived source that an exported agent still uses so the pack imports back", () => {
+    pack.importPack(loadPack(), { dryRun: false });
+    store.createSource(validation.parseSourceInput({ name: "Unused", config: { kind: "path", path: "/unused" } }), "unused-source");
+    store.archiveSource("unused-source");
+    store.archiveSource("demo-source");
+    const exported = pack.exportPack();
+    assert.deepEqual(exported.sources.map((source) => source.id).sort(), ["demo-files", "demo-source"]);
+    assert.doesNotThrow(() => pack.importPack(exported, { dryRun: false }));
+    assert.equal(store.getSource("demo-source")?.archivedAt, null);
+
+    dbHandle.exec(`DELETE FROM ops_projects; DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_settings;`);
+    pack.importPack(exported, { dryRun: false });
+    assert.deepEqual(store.getAgent("weekly-review")?.config.sources, ["demo-source"]);
+    assert.ok(store.getSource("demo-source"));
   });
 
   it("refuses to export a stored source whose env holds a secret", () => {

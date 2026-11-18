@@ -108,6 +108,28 @@ export function parseAgentConfig(value: unknown): AgentConfig {
   };
 }
 
+const CREDENTIAL_VALUE =
+  /(?:^|[\s=:"'])(?:(?:ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|sk-|sk_live_|rk_live_|xoxb-|xoxp-|AKIA|ASIA|AIza)[A-Za-z0-9_-]|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/;
+const SECRET_FLAG = /^--(?:[a-z0-9]+-)*(?:token|password|secret|api-key|apikey|client-secret|passphrase)(=|$)/i;
+
+const looksLikeCredential = (value: string): boolean => CREDENTIAL_VALUE.test(value);
+const isSecretVariable = (name: string): boolean => isSecretEnvName(name) || /_PAT$/i.test(name) || /PASSPHRASE/i.test(name);
+
+function parseArgs(value: unknown): string[] {
+  const args = stringList(value, "config.args");
+  args.forEach((arg, index) => {
+    const flag = SECRET_FLAG.exec(arg);
+    if (flag && flag[1] === "=" && arg.slice(arg.indexOf("=") + 1) !== "") {
+      bad(`config.args[${index}] passes a secret on the command line: put it in envFile`);
+    }
+    if (flag && flag[1] === "" && index + 1 < args.length && !(args[index + 1] as string).startsWith("-")) {
+      bad(`config.args[${index + 1}] is the value of a secret flag: put it in envFile`);
+    }
+    if (looksLikeCredential(arg)) bad(`config.args[${index}] looks like a credential: put it in envFile`);
+  });
+  return args;
+}
+
 function parseEnv(value: unknown): Record<string, string> {
   if (value === undefined) return {};
   const source = object(value, "config.env");
@@ -115,9 +137,10 @@ function parseEnv(value: unknown): Record<string, string> {
   for (const key of Object.keys(source).sort()) {
     const entry = source[key];
     if (typeof entry !== "string") return bad(`config.env.${key} must be a string`);
-    if (isSecretEnvName(key) && entry !== "") {
+    if (isSecretVariable(key) && entry !== "") {
       return bad(`config.env.${key} looks like a secret: keep it empty and put the value in envFile`);
     }
+    if (looksLikeCredential(entry)) return bad(`config.env.${key} holds a credential-looking value: keep it empty and put the value in envFile`);
     env[key] = entry;
   }
   return env;
@@ -129,7 +152,7 @@ function parseMcpConfig(source: Record<string, unknown>): McpSourceConfig {
     kind: "mcp",
     serverName,
     command: requiredText(source.command, "config.command", 1000),
-    args: stringList(source.args, "config.args"),
+    args: parseArgs(source.args),
     env: parseEnv(source.env),
     envFile: nullableText(source.envFile, "config.envFile"),
   };
