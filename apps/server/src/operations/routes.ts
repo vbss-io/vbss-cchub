@@ -4,6 +4,9 @@ import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { exportPack, importPack } from "./pack.js";
+import { runRouter } from "./run-routes.js";
+import { listNextAgentRuns, syncAgentRoutine } from "./runner.js";
+import { sourceTestRouter } from "./source-routes.js";
 import {
   archiveSource,
   createAgent,
@@ -171,6 +174,7 @@ function agentsRouter(): Router {
       const config = body.config === undefined ? undefined : parseAgentConfig(body.config);
       if (config) assertSourcesExist(config);
       updateAgent(id, { name: body.name === undefined ? undefined : parseName(body.name, "name"), config });
+      syncAgentRoutine(id);
       notifyChanged();
       res.json(agentView(id));
     }),
@@ -182,6 +186,7 @@ function agentsRouter(): Router {
       const id = idOf(req);
       if (!getAgent(id)) throw new NotFoundError("agent not found");
       updateAgent(id, { state: parseAgentState(bodyOf(req).state) });
+      syncAgentRoutine(id);
       notifyChanged();
       res.json(agentView(id));
     }),
@@ -226,7 +231,7 @@ function settingsRouter(): Router {
   const router = Router();
   const view = (): { paused: boolean; limits: ReturnType<typeof getGlobalLimits> } => ({ paused: isPaused(), limits: getGlobalLimits() });
 
-  router.get("/overview", handle((_req, res) => void res.json(getOverview())));
+  router.get("/overview", handle((_req, res) => void res.json({ ...getOverview(), nextRuns: listNextAgentRuns() })));
 
   router.get("/settings", handle((_req, res) => void res.json(view())));
 
@@ -282,5 +287,7 @@ export function operationsRouter(): Router {
   router.use(reportsRouter());
   router.use(settingsRouter());
   router.use(packRouter());
+  router.use(sourceTestRouter());
+  router.use(runRouter());
   return router;
 }
