@@ -7,25 +7,25 @@ import type { PaletteContext } from "./types";
 
 const legacyOn: HubFeatures = { daily: true, trail: true, usage: true, limits: true, tasks: true };
 
-const allOn: Required<HubFeatures> = { ...legacyOn, flow: true, delegated: true, workspaces: true, reports: true, share: true, widget: true };
+const allOn: Required<HubFeatures> = { ...legacyOn, flow: true, delegated: true, workspaces: true, reports: true, share: true, widget: true, operations: true };
 
 const keys = (items: { key: string }[]) => items.map((item) => item.key);
 
 describe("plugin catalog", () => {
   it("declares every plugin once, with Sessions as the only core plugin", () => {
     const ids = PLUGINS.map((plugin) => plugin.id);
-    assert.deepEqual(ids, ["sessions", "today", "tasks", "flow", "delegated", "usage", "limits", "workspaces", "reports", "share", "trail", "widget"]);
+    assert.deepEqual(ids, ["sessions", "today", "tasks", "flow", "delegated", "usage", "limits", "workspaces", "reports", "share", "trail", "widget", "operations"]);
     assert.equal(new Set(ids).size, ids.length);
     assert.deepEqual(PLUGINS.filter((plugin) => plugin.core).map((plugin) => plugin.id), ["sessions"]);
     assert.equal(PLUGINS.every((plugin) => plugin.core === (plugin.featureKey === null)), true);
   });
 
   it("keeps the existing route keys for every view", () => {
-    assert.deepEqual(keys(enabledViews(allOn)), ["sessions", "daily", "board", "flow", "tasks", "usage", "workspaces", "reports", "share"]);
+    assert.deepEqual(keys(enabledViews(allOn)), ["sessions", "daily", "board", "flow", "tasks", "usage", "workspaces", "reports", "share", "operations"]);
   });
 
   it("keeps the Delegated route but leaves it out of the navigable views", () => {
-    assert.deepEqual(keys(navViews(allOn)), ["sessions", "daily", "board", "flow", "usage", "workspaces", "reports", "share"]);
+    assert.deepEqual(keys(navViews(allOn)), ["sessions", "daily", "board", "flow", "usage", "workspaces", "reports", "share", "operations"]);
     assert.equal(parseView("tasks"), "tasks");
     assert.equal(isViewEnabled("tasks", allOn), true);
     assert.equal(isViewEnabled("tasks", { ...allOn, delegated: false }), false);
@@ -49,11 +49,11 @@ describe("featureOn", () => {
 
 describe("enabledPlugins", () => {
   it("shows everything an older hub had when the new flags are absent", () => {
-    assert.deepEqual(enabledPlugins(legacyOn).map((plugin) => plugin.id), PLUGINS.map((plugin) => plugin.id));
+    assert.deepEqual(enabledPlugins(legacyOn).map((plugin) => plugin.id), PLUGINS.map((plugin) => plugin.id).filter((id) => id !== "operations"));
   });
 
   it("keeps only Sessions when every flag is off", () => {
-    const off: Required<HubFeatures> = { daily: false, trail: false, usage: false, limits: false, tasks: false, flow: false, delegated: false, workspaces: false, reports: false, share: false, widget: false };
+    const off: Required<HubFeatures> = { daily: false, trail: false, usage: false, limits: false, tasks: false, flow: false, delegated: false, workspaces: false, reports: false, share: false, widget: false, operations: false };
     assert.deepEqual(enabledPlugins(off).map((plugin) => plugin.id), ["sessions"]);
     assert.deepEqual(keys(enabledViews(off)), ["sessions"]);
   });
@@ -65,6 +65,29 @@ describe("enabledPlugins", () => {
     assert.equal(isPluginEnabled("limits", { ...allOn, limits: false }), false);
     assert.equal(enabledPlugins(features).some((plugin) => plugin.id === "limits"), true);
     assert.equal(PLUGINS.some((plugin) => (plugin.dependsOn ?? []).length > 0), false);
+  });
+});
+
+describe("operations plugin", () => {
+  it("is off until its feature flag is on, then adds a sidebar view", () => {
+    assert.equal(featureOn(legacyOn, "operations"), false);
+    assert.equal(featureOn(null, "operations"), false);
+    assert.equal(featureOn({ ...legacyOn, operations: true }, "operations"), true);
+    assert.equal(isPluginEnabled("operations", legacyOn), false);
+    assert.equal(isPluginEnabled("operations", { ...legacyOn, operations: true }), true);
+    assert.equal(isViewEnabled("operations", legacyOn), false);
+    assert.equal(isViewEnabled("operations", { ...legacyOn, operations: true }), true);
+    assert.equal(keys(navViews(legacyOn)).includes("operations"), false);
+    assert.equal(keys(navViews({ ...legacyOn, operations: true })).includes("operations"), true);
+    assert.equal(parseView("operations"), "operations");
+  });
+
+  it("has a labelled view and no settings tab of its own", () => {
+    const plugin = PLUGINS.find((item) => item.id === "operations");
+    assert.equal(plugin?.core, false);
+    assert.equal(plugin?.featureKey, "operations");
+    assert.equal(plugin?.views[0]?.label, "Operations");
+    assert.equal(pluginSettingsTabs(allOn).some((tab) => tab.pluginIds.includes("operations")), false);
   });
 });
 
@@ -98,19 +121,19 @@ describe("sidebarModel", () => {
   it("drops disabled plugins from the default layout", () => {
     const model = sidebarModel({ ...allOn, daily: false, flow: false, share: false }, null);
     assert.deepEqual(keys(model.pinned), ["sessions", "board"]);
-    assert.deepEqual(keys(model.more), ["usage", "workspaces", "reports"]);
+    assert.deepEqual(keys(model.more), ["usage", "workspaces", "reports", "operations"]);
   });
 
   it("follows the saved order and pinned set", () => {
     const model = sidebarModel(allOn, { order: ["board", "sessions", "share", "tasks", "flow", "daily", "usage", "workspaces", "reports"], pinned: ["sessions", "share", "board"] });
     assert.deepEqual(keys(model.pinned), ["board", "sessions", "share"]);
-    assert.deepEqual(keys(model.more), ["flow", "daily", "usage", "workspaces", "reports"]);
+    assert.deepEqual(keys(model.more), ["flow", "daily", "usage", "workspaces", "reports", "operations"]);
   });
 
   it("ignores unknown and disabled keys and appends new views to More", () => {
     const model = sidebarModel({ ...allOn, flow: false }, { order: ["ghost", "flow", "share", "sessions", "share"], pinned: ["share", "flow", "ghost"] });
     assert.deepEqual(keys(model.pinned), ["share"]);
-    assert.deepEqual(keys(model.more), ["sessions", "daily", "board", "usage", "workspaces", "reports"]);
+    assert.deepEqual(keys(model.more), ["sessions", "daily", "board", "usage", "workspaces", "reports", "operations"]);
   });
 
   it("falls back to pinning Sessions when nothing resolved is pinned", () => {
@@ -121,7 +144,7 @@ describe("sidebarModel", () => {
     assert.equal(keys(onlyTasks.more).includes("flow"), true);
     const empty = sidebarModel(allOn, { order: ["flow", "daily"], pinned: [] });
     assert.deepEqual(keys(empty.pinned), ["sessions"]);
-    assert.deepEqual(keys(empty.more), ["flow", "daily", "board", "usage", "workspaces", "reports", "share"]);
+    assert.deepEqual(keys(empty.more), ["flow", "daily", "board", "usage", "workspaces", "reports", "share", "operations"]);
     const unplaced = sidebarModel(allOn, { order: ["daily"], pinned: ["ghost"] });
     assert.deepEqual(keys(unplaced.pinned), ["sessions"]);
     assert.equal(keys(unplaced.more)[0], "daily");

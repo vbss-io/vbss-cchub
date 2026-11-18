@@ -29,7 +29,7 @@ const row = (name: string): HTMLElement => {
 test("lists every plugin with its description, marking the core one", () => {
   setup();
   const names = [...document.querySelectorAll(".plugin-row__name")].map((node) => node.textContent);
-  expect(names).toEqual(["Sessions", "Today", "Tasks", "Flow", "Delegated", "Usage", "Limits", "Workspaces", "Reports", "Share", "Session trail", "Widget"]);
+  expect(names).toEqual(["Sessions", "Today", "Tasks", "Flow", "Delegated", "Usage", "Limits", "Workspaces", "Reports", "Share", "Session trail", "Widget", "Operations"]);
   expect(within(row("Sessions")).getByText("Core")).toBeTruthy();
   expect(within(row("Sessions")).queryByRole("switch")).toBeNull();
   expect(within(row("Today")).getByText(/Your daily note as a plan/)).toBeTruthy();
