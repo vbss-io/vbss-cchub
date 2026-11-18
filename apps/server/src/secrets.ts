@@ -36,3 +36,78 @@ export function redactBuffer(data: Buffer): Buffer {
   for (const value of known()) if (data.includes(value)) return Buffer.from(redactSecrets(data.toString("utf8")), "utf8");
   return data;
 }
+
+const RUN_SECRET_MIN_LENGTH = 6;
+const PARTIAL_TAIL_MIN = 4;
+
+export function runSecretValues(values: Iterable<string>): string[] {
+  const unique = new Set<string>();
+  for (const value of values) if (value.length >= RUN_SECRET_MIN_LENGTH) unique.add(value);
+  return [...unique].sort((a, b) => b.length - a.length);
+}
+
+function scrubPartialTail(text: string, values: readonly string[]): string {
+  for (const value of values) {
+    for (let size = Math.min(value.length - 1, text.length); size >= PARTIAL_TAIL_MIN; size -= 1) {
+      if (text.endsWith(value.slice(0, size))) return `${text.slice(0, text.length - size)}${REDACTED}`;
+    }
+  }
+  return text;
+}
+
+function replaceValues(text: string, values: readonly string[]): string {
+  let out = text;
+  for (const value of values) if (out.includes(value)) out = out.split(value).join(REDACTED);
+  return out;
+}
+
+export type TextRedactor = (text: string) => string;
+
+export function createRunRedactor(values: readonly string[]): TextRedactor {
+  const secrets = runSecretValues(values);
+  return (text) => redactSecrets(scrubPartialTail(replaceValues(text, secrets), secrets));
+}
+
+export interface StreamRedactor {
+  push: (text: string) => string;
+  end: () => string;
+}
+
+function safeCut(text: string, values: readonly string[], cut: number): number {
+  let at = cut;
+  for (let moved = true; moved; ) {
+    moved = false;
+    for (const value of values) {
+      let index = text.indexOf(value, Math.max(0, at - value.length + 1));
+      while (index >= 0 && index < at) {
+        if (index + value.length > at) {
+          at = index;
+          moved = true;
+          break;
+        }
+        index = text.indexOf(value, index + 1);
+      }
+    }
+  }
+  return at;
+}
+
+export function createStreamRedactor(values: readonly string[]): StreamRedactor {
+  const secrets = runSecretValues(values);
+  const hold = secrets.length > 0 ? (secrets[0] as string).length - 1 : 0;
+  let pending = "";
+  return {
+    push: (text) => {
+      pending += text;
+      const cut = safeCut(pending, secrets, Math.max(0, pending.length - hold));
+      const ready = pending.slice(0, cut);
+      pending = pending.slice(cut);
+      return redactSecrets(replaceValues(ready, secrets));
+    },
+    end: () => {
+      const rest = pending;
+      pending = "";
+      return redactSecrets(replaceValues(rest, secrets));
+    },
+  };
+}

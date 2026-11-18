@@ -12,6 +12,8 @@ const MAX_TOOL_TEXT = 200;
 
 export type RunOutcomeStatus = "completed" | "attention" | "failed" | "cancelled";
 
+export type ExecutorStopReason = "token-limit" | "turn-limit";
+
 export type RunEventKind = "text" | "tool" | "status";
 
 export interface RunEvent {
@@ -43,6 +45,9 @@ export interface RunRequest {
   tools?: string[];
   guard?: "readonly" | "shell";
   shareLabel?: string;
+  mcpConfigPath?: string;
+  maxTokens?: number;
+  isolatedEnv?: boolean;
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
 }
@@ -57,6 +62,7 @@ export interface ExecutorResult {
   costUsd: number | null;
   tokensIn: number | null;
   tokensOut: number | null;
+  stopReason?: ExecutorStopReason | null;
 }
 
 type Json = Record<string, unknown>;
@@ -101,7 +107,15 @@ interface StreamState {
   costUsd: number | null;
   tokensIn: number | null;
   tokensOut: number | null;
+  usage: Map<string, UsageParts>;
+  currentMessage: string | null;
   emit: (event: RunEvent) => void;
+}
+
+interface UsageParts {
+  input: number;
+  cacheCreation: number;
+  output: number;
 }
 
 interface ProcessSpec {
@@ -286,6 +300,43 @@ const finiteNumber = (value: unknown): number | null => (typeof value === "numbe
 
 const addTokens = (total: number | null, value: number | null): number | null => (value === null ? total : (total ?? 0) + value);
 
+function usageParts(value: unknown): UsageParts | null {
+  const usage = asObject(value);
+  if (!usage) return null;
+  return {
+    input: finiteNumber(usage.input_tokens) ?? 0,
+    cacheCreation: finiteNumber(usage.cache_creation_input_tokens) ?? 0,
+    output: finiteNumber(usage.output_tokens) ?? 0,
+  };
+}
+
+function recordUsage(state: StreamState, messageId: string | null, value: unknown): void {
+  const parts = usageParts(value);
+  if (!parts || messageId === null) return;
+  const known = state.usage.get(messageId);
+  state.usage.set(
+    messageId,
+    known
+      ? { input: Math.max(known.input, parts.input), cacheCreation: Math.max(known.cacheCreation, parts.cacheCreation), output: Math.max(known.output, parts.output) }
+      : parts,
+  );
+}
+
+function billableTokens(state: Pick<StreamState, "usage">): number {
+  let total = 0;
+  for (const parts of state.usage.values()) total += parts.input + parts.cacheCreation + parts.output;
+  return total;
+}
+
+function trackStreamUsage(inner: Json, state: StreamState): void {
+  if (inner.type === "message_start") {
+    const message = asObject(inner.message);
+    state.currentMessage = message && isString(message.id) ? message.id : state.currentMessage;
+    recordUsage(state, state.currentMessage, message?.usage);
+  }
+  if (inner.type === "message_delta") recordUsage(state, state.currentMessage, inner.usage);
+}
+
 function claudeUsage(event: Json, state: StreamState): void {
   const cost = finiteNumber(event.total_cost_usd);
   if (cost !== null) state.costUsd = cost;
@@ -315,12 +366,14 @@ function ingestClaude(event: Json, state: StreamState): void {
   if (event.type === "system" && event.subtype === "init") state.emit({ kind: "status", text: "session started" });
   if (event.type === "stream_event") {
     const inner = asObject(event.event);
+    if (inner) trackStreamUsage(inner, state);
     const delta = inner ? asObject(inner.delta) : null;
     if (inner?.type === "content_block_delta" && delta?.type === "text_delta" && isString(delta.text)) {
       state.emit({ kind: "text", text: delta.text });
     }
     return;
   }
+  if (event.type === "assistant" && message) recordUsage(state, isString(message.id) ? message.id : null, message.usage);
   if (event.type === "assistant" && message && Array.isArray(message.content)) {
     for (const part of message.content) {
       const block = asObject(part);
@@ -411,12 +464,13 @@ function claudeSpec(req: RunRequest): ProcessSpec {
   if (req.restricted) args.push("--restricted");
   if (req.strictMcpConfig) args.push("--strict-mcp-config");
   if (req.permissionPrompts) args.push("--permission-prompts", req.permissionPrompts);
-  if (req.tools && req.tools.length > 0) args.push("--tools", ...req.tools);
+  if (req.mcpConfigPath) args.push("--mcp-config", req.mcpConfigPath);
+  if (req.tools) args.push("--tools", ...(req.tools.length > 0 ? req.tools : [""]));
   if (req.guard) args.push("--settings", guardSettings());
   if (req.allowedTools && req.allowedTools.length > 0) args.push("--allowedTools", ...req.allowedTools);
   if (req.disallowedTools && req.disallowedTools.length > 0) args.push("--disallowedTools", ...req.disallowedTools);
   for (const dir of req.addDirs) args.push("--add-dir", dir);
-  const env = withRunIds(req.guard ? shareEnv(req.guard === "shell", req.shareLabel ?? "share") : hubEnv(), req);
+  const env = withRunIds(req.guard || req.isolatedEnv ? shareEnv(req.guard === "shell", req.shareLabel ?? "share") : hubEnv(), req);
   const expected = startupExpectations({
     cwd: req.cwd,
     env,
@@ -491,6 +545,8 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
       costUsd: null,
       tokensIn: null,
       tokensOut: null,
+      usage: new Map(),
+      currentMessage: null,
       emit: (event) => {
         try {
           req.onEvent?.(event);
@@ -505,6 +561,17 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
     let spawnError: string | null = null;
     let settled = false;
     let guardKilled = false;
+    let tokenLimited = false;
+    const maxTokens = spec.ingest === ingestClaude && req.maxTokens && req.maxTokens > 0 ? req.maxTokens : null;
+
+    const stopOnTokens = (): void => {
+      if (maxTokens === null || tokenLimited || state.sawResult) return;
+      const used = billableTokens(state);
+      if (used <= maxTokens) return;
+      tokenLimited = true;
+      state.emit({ kind: "status", text: `token limit reached: ${used} > ${maxTokens}` });
+      if (child.exitCode === null) child.kill();
+    };
 
     const stopOnGuard = (): void => {
       const error = state.guard?.error;
@@ -527,6 +594,7 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
       const warning = state.guard ? takeStartupWarning(state.guard) : null;
       if (warning) state.emit({ kind: "status", text: `warning: ${clip(warning, MAX_TOOL_TEXT)}` });
       stopOnGuard();
+      stopOnTokens();
     };
 
     child.stdout.setEncoding("utf8");
@@ -581,6 +649,9 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
       } else if (state.guard?.error) {
         status = "failed";
         error = state.guard.error;
+      } else if (tokenLimited) {
+        status = "failed";
+        error = `token-limit: the run used ${billableTokens(state)} tokens, above the limit of ${maxTokens ?? 0}`;
       } else if (spawnError !== null || !state.sawResult || state.failed || exitCode !== 0) {
         status = "failed";
         error = failure(exitCode);
@@ -600,6 +671,7 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
         costUsd: state.costUsd,
         tokensIn: state.tokensIn,
         tokensOut: state.tokensOut,
+        stopReason: tokenLimited ? "token-limit" : state.subtype === "error_max_turns" ? "turn-limit" : null,
       });
     };
 

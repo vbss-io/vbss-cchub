@@ -30,7 +30,7 @@ interface Capture {
   argv: string[];
   cwd: string;
   prompt: string;
-  env?: { HUB_TRACK_SDK: string | null; HUB_SKIP: string | null; HUB_PORT: string | null; HUB_TASK_ID: string | null; HUB_RUN_ID: string | null };
+  env?: { HUB_TRACK_SDK: string | null; HUB_SKIP: string | null; HUB_PORT: string | null; HUB_TASK_ID: string | null; HUB_RUN_ID: string | null; HUB_GUARD_SHELL?: string | null };
 }
 
 const readCapture = (path: string): Capture => JSON.parse(readFileSync(path, "utf8")) as Capture;
@@ -217,6 +217,42 @@ describe("codex runner", () => {
     const out = await withEnv({ FAKE_CODEX_MODE: "error" }, () => runTask(request({ runner: "codex", prompt: "x" })));
     assert.equal(out.status, "failed");
     assert.match(out.error ?? "", /usage limit reached/);
+  });
+});
+
+describe("operations run options", () => {
+  it("passes the per-run MCP config and closes every built-in with an empty tool list", async () => {
+    const out = await runTask(request({ prompt: "ops", mcpConfigPath: join(dataDir, "run.mcp.json"), tools: [], restricted: true, strictMcpConfig: true }));
+    assert.equal(out.status, "completed");
+    assert.equal(out.stopReason, null);
+    const { argv } = readCapture(claudeCapture);
+    assert.equal(pair(argv, "--mcp-config"), join(dataDir, "run.mcp.json"));
+    assert.equal(pair(argv, "--tools"), "");
+  });
+
+  it("never passes the MCP config to codex", async () => {
+    await runTask(request({ runner: "codex", prompt: "ops", mcpConfigPath: join(dataDir, "run.mcp.json") }));
+    assert.ok(!readCapture(codexCapture).argv.includes("--mcp-config"));
+  });
+
+  it("runs with the filtered share environment when isolated", async () => {
+    await withEnv({ HUB_SHARE_ENV_PASSTHROUGH: "FAKE_CLAUDE_CAPTURE" }, () => runTask(request({ prompt: "isolated", isolatedEnv: true, shareLabel: "operations" })));
+    assert.equal(readCapture(claudeCapture).env?.HUB_GUARD_SHELL, "0");
+    await runTask(request({ prompt: "plain" }));
+    assert.equal(readCapture(claudeCapture).env?.HUB_GUARD_SHELL, null);
+  });
+
+  it("flags a max turns stop as turn-limit", async () => {
+    const out = await withEnv({ FAKE_CLAUDE_MODE: "error" }, () => runTask(request({ prompt: "turns", maxTurns: 3 })));
+    assert.equal(out.stopReason, "turn-limit");
+  });
+
+  it("does not cut a finished run whose final usage passes the token cap and keeps tokensIn semantics", async () => {
+    const out = await withEnv({ FAKE_CLAUDE_COST: "0.1" }, () => runTask(request({ prompt: "final usage", maxTokens: 10 })));
+    assert.equal(out.status, "completed");
+    assert.equal(out.stopReason, null);
+    assert.equal(out.tokensIn, 150);
+    assert.equal(out.tokensOut, 40);
   });
 });
 
