@@ -108,59 +108,237 @@ export function parseAgentConfig(value: unknown): AgentConfig {
   };
 }
 
-const CREDENTIAL_VALUE =
-  /(?:^|[\s=:"'])(?:(?:ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|sk-|sk_live_|rk_live_|xoxb-|xoxp-|AKIA|ASIA|AIza)[A-Za-z0-9_-]|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/;
-const SECRET_FLAG = /^--(?:[a-z0-9]+-)*(?:token|password|secret|api-key|apikey|client-secret|passphrase)(=|$)/i;
-
-const looksLikeCredential = (value: string): boolean => CREDENTIAL_VALUE.test(value);
-const isSecretVariable = (name: string): boolean => isSecretEnvName(name) || /_PAT$/i.test(name) || /PASSPHRASE/i.test(name);
-
-function parseArgs(value: unknown): string[] {
-  const args = stringList(value, "config.args");
-  args.forEach((arg, index) => {
-    const flag = SECRET_FLAG.exec(arg);
-    if (flag && flag[1] === "=" && arg.slice(arg.indexOf("=") + 1) !== "") {
-      bad(`config.args[${index}] passes a secret on the command line: put it in envFile`);
-    }
-    if (flag && flag[1] === "" && index + 1 < args.length && !(args[index + 1] as string).startsWith("-")) {
-      bad(`config.args[${index + 1}] is the value of a secret flag: put it in envFile`);
-    }
-    if (looksLikeCredential(arg)) bad(`config.args[${index}] looks like a credential: put it in envFile`);
-  });
-  return args;
+export interface CredentialFinding {
+  location: string;
+  reason: string;
+  fix: string;
 }
 
-function parseEnv(value: unknown): Record<string, string> {
+interface EnvFinding extends CredentialFinding {
+  key: string;
+  field: "key" | "value";
+}
+
+interface TokenFinding extends CredentialFinding {
+  index: number;
+  kind: "inline" | "next" | "value";
+}
+
+const ENV_FIX = "keep it empty and put the value in envFile";
+const LINE_FIX = "put it in envFile";
+const KEY_FIX = "remove it";
+
+const tokenRule = (body: string): RegExp => new RegExp(`(?:^|[^A-Za-z0-9])(?:${body})`);
+
+const TOKEN_RULES: readonly (readonly [string, RegExp])[] = [
+  ["a GitHub token", tokenRule("(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}")],
+  ["a GitLab token", tokenRule("glpat-[A-Za-z0-9_-]{20,}")],
+  ["an API secret key", tokenRule("sk-[A-Za-z0-9_-]{20,}")],
+  ["a Stripe key", tokenRule("(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}")],
+  ["a Slack token", tokenRule("xox[abprs]-[A-Za-z0-9-]{10,}")],
+  ["an AWS access key id", tokenRule("(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])")],
+  ["a Google API key", tokenRule("AIza[0-9A-Za-z_-]{35}")],
+];
+
+const PERCENT_ESCAPE = /%[0-9A-Fa-f]{2}/g;
+const JWT_SEGMENT = /^eyJ[A-Za-z0-9_-]{8,}$/;
+const SCHEME_CHAR = /[A-Za-z0-9+.-]/;
+const AUTHORITY_END = /[/?#\s]/g;
+const AUTH_VALUE = /(?:^|[^A-Za-z])(?:bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{12,}/i;
+const SCHEME_AUTH_START = /^\s*(?:bearer|basic)\s/i;
+
+const CREDENTIAL_FLAGS: ReadonlySet<string> = new Set([
+  "token",
+  "access-token",
+  "auth-token",
+  "api-key",
+  "apikey",
+  "password",
+  "passwd",
+  "pass",
+  "secret",
+  "client-secret",
+  "passphrase",
+  "private-key",
+]);
+
+const isTokenChar = (char: string | undefined): boolean => char !== undefined && /[A-Za-z0-9_-]/.test(char);
+
+function endsWithJwtHeader(segment: string): boolean {
+  let start = segment.length;
+  while (start > 0 && isTokenChar(segment[start - 1])) start -= 1;
+  const run = segment.slice(start);
+  for (let at = run.indexOf("eyJ"); at >= 0; at = run.indexOf("eyJ", at + 1)) {
+    if (run.length - at >= 11 && (at === 0 || !/[A-Za-z0-9]/.test(run[at - 1] as string))) return true;
+  }
+  return false;
+}
+
+function hasJwt(value: string): boolean {
+  const segments = value.split(".");
+  for (let index = 0; index + 2 < segments.length; index += 1) {
+    if (JWT_SEGMENT.test(segments[index + 1] as string) && endsWithJwtHeader(segments[index] as string)) return true;
+  }
+  return false;
+}
+
+function hasUrlPassword(value: string): boolean {
+  for (let at = value.indexOf("://"); at >= 0; at = value.indexOf("://", at + 3)) {
+    if (at === 0 || !SCHEME_CHAR.test(value[at - 1] as string)) continue;
+    const start = at + 3;
+    AUTHORITY_END.lastIndex = start;
+    const end = AUTHORITY_END.exec(value)?.index ?? value.length;
+    const authority = value.slice(start, end);
+    const userinfo = authority.slice(0, Math.max(authority.lastIndexOf("@"), 0));
+    const colon = userinfo.indexOf(":");
+    if (authority.includes("@") && colon >= 0 && userinfo.length > colon + 1) return true;
+  }
+  return false;
+}
+
+function hasAuthorizationValue(value: string): boolean {
+  if (!value.toLowerCase().includes("authorization") && !SCHEME_AUTH_START.test(value)) return false;
+  return AUTH_VALUE.test(value);
+}
+
+function valueReason(value: string): string | null {
+  const variants = value.includes("%") ? [value, value.replace(PERCENT_ESCAPE, " ")] : [value];
+  for (const [label, rule] of TOKEN_RULES) {
+    if (variants.some((variant) => rule.test(variant))) return `looks like ${label}`;
+  }
+  if (hasJwt(value)) return "looks like a JWT";
+  if (hasUrlPassword(value)) return "carries a URL that contains a password";
+  if (hasAuthorizationValue(value)) return "looks like an authorization header value";
+  return null;
+}
+
+const isSecretVariable = (name: string): boolean => isSecretEnvName(name) || /_PAT$/i.test(name) || /PASSPHRASE/i.test(name);
+
+function scanEnv(env: Record<string, string>, baseline: Record<string, string> | undefined): EnvFinding[] {
+  const findings: EnvFinding[] = [];
+  Object.keys(env)
+    .sort()
+    .forEach((key, index) => {
+      const value = env[key] as string;
+      if (baseline !== undefined && baseline[key] === value) return;
+      const keyReason = valueReason(key);
+      if (keyReason !== null) {
+        findings.push({ key, field: "key", location: `config.env key[${index}]`, reason: keyReason, fix: KEY_FIX });
+        return;
+      }
+      const reason = value !== "" && isSecretVariable(key) ? "looks like a secret" : valueReason(value);
+      if (reason !== null) findings.push({ key, field: "value", location: `config.env.${key}`, reason, fix: ENV_FIX });
+    });
+  return findings;
+}
+
+function credentialFlag(token: string): { inline: boolean; value: string } | null {
+  if (!token.startsWith("-")) return null;
+  const equals = token.indexOf("=");
+  const name = (equals < 0 ? token : token.slice(0, equals)).replace(/^-+/, "").toLowerCase().replaceAll("_", "-");
+  if (!CREDENTIAL_FLAGS.has(name)) return null;
+  return { inline: equals >= 0, value: equals >= 0 ? token.slice(equals + 1) : "" };
+}
+
+function scanTokens(tokens: string[], locate: (index: number) => string): TokenFinding[] {
+  const findings: TokenFinding[] = [];
+  tokens.forEach((token, index) => {
+    const flag = credentialFlag(token);
+    const next = tokens[index + 1];
+    if (flag?.inline && flag.value !== "") {
+      findings.push({ index, kind: "inline", location: locate(index), reason: "uses a credential flag", fix: LINE_FIX });
+    } else if (flag && !flag.inline && next !== undefined && next !== "" && !next.startsWith("-")) {
+      findings.push({ index: index + 1, kind: "next", location: locate(index + 1), reason: "is the value of a credential flag", fix: LINE_FIX });
+    }
+    const reason = valueReason(token);
+    if (reason !== null) findings.push({ index, kind: "value", location: locate(index), reason, fix: LINE_FIX });
+  });
+  return findings;
+}
+
+const commandTokens = (command: string): string[] => command.split(/\s+/).filter((token) => token !== "");
+
+function scanCommand(command: string): TokenFinding[] {
+  const findings = scanTokens(commandTokens(command), () => "config.command");
+  if (findings.length > 0) return findings;
+  const reason = valueReason(command);
+  return reason === null ? [] : [{ index: 0, kind: "value", location: "config.command", reason, fix: LINE_FIX }];
+}
+
+const scanArgs = (args: string[]): TokenFinding[] => scanTokens(args, (index) => `config.args[${index}]`);
+
+function scrubTokens(tokens: string[], findings: TokenFinding[]): string[] {
+  const dropped = new Set<number>();
+  const trimmed = new Map<number, string>();
+  for (const finding of findings) {
+    const token = tokens[finding.index] ?? "";
+    if (finding.kind === "inline") trimmed.set(finding.index, token.slice(0, token.indexOf("=") + 1));
+    else {
+      dropped.add(finding.index);
+      if (finding.kind === "next") dropped.add(finding.index - 1);
+    }
+  }
+  return tokens.flatMap((token, index) => (dropped.has(index) ? [] : [trimmed.get(index) ?? token]));
+}
+
+function scrubCommand(command: string, findings: TokenFinding[]): string {
+  if (findings.length === 0) return command;
+  const tokens = commandTokens(command);
+  const rebuilt = scrubTokens(tokens, findings).join(" ");
+  if (rebuilt !== "" && scanCommand(rebuilt).length === 0) return rebuilt;
+  const first = tokens[0] ?? "";
+  return scanCommand(first).length === 0 ? first : "";
+}
+
+export function scrubMcpConfig(config: McpSourceConfig): { config: McpSourceConfig; findings: CredentialFinding[] } {
+  const commandFindings = scanCommand(config.command);
+  const argFindings = scanArgs(config.args);
+  const envFindings = scanEnv(config.env, undefined);
+  const dropped = new Set(envFindings.filter((finding) => finding.field === "key").map((finding) => finding.key));
+  const cleared = new Set(envFindings.filter((finding) => finding.field === "value").map((finding) => finding.key));
+  const env: Record<string, string> = {};
+  for (const key of Object.keys(config.env).sort()) {
+    if (!dropped.has(key)) env[key] = cleared.has(key) ? "" : (config.env[key] as string);
+  }
+  return {
+    config: { ...config, command: scrubCommand(config.command, commandFindings), args: scrubTokens(config.args, argFindings), env },
+    findings: [...commandFindings, ...argFindings, ...envFindings].map(({ location, reason, fix }) => ({ location, reason, fix })),
+  };
+}
+
+function rejectFirst(findings: CredentialFinding[]): void {
+  const first = findings[0];
+  if (first) bad(`${first.location} ${first.reason}: ${first.fix}`);
+}
+
+function parseEnvShape(value: unknown): Record<string, string> {
   if (value === undefined) return {};
   const source = object(value, "config.env");
   const env: Record<string, string> = {};
   for (const key of Object.keys(source).sort()) {
     const entry = source[key];
     if (typeof entry !== "string") return bad(`config.env.${key} must be a string`);
-    if (isSecretVariable(key) && entry !== "") {
-      return bad(`config.env.${key} looks like a secret: keep it empty and put the value in envFile`);
-    }
-    if (looksLikeCredential(entry)) return bad(`config.env.${key} holds a credential-looking value: keep it empty and put the value in envFile`);
     env[key] = entry;
   }
   return env;
 }
 
-function parseMcpConfig(source: Record<string, unknown>): McpSourceConfig {
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+function parseMcpConfig(source: Record<string, unknown>, baseline: McpSourceConfig | undefined): McpSourceConfig {
   const serverName = typeof source.serverName === "string" && SERVER_NAME_RE.test(source.serverName) ? source.serverName : bad(`config.serverName must match ${SERVER_NAME_RE.source}`);
-  return {
-    kind: "mcp",
-    serverName,
-    command: requiredText(source.command, "config.command", 1000),
-    args: parseArgs(source.args),
-    env: parseEnv(source.env),
-    envFile: nullableText(source.envFile, "config.envFile"),
-  };
+  const command = requiredText(source.command, "config.command", 1000);
+  const args = stringList(source.args, "config.args");
+  const env = parseEnvShape(source.env);
+  if (baseline?.command !== command) rejectFirst(scanCommand(command));
+  if (baseline === undefined || !sameJson(baseline.args, args)) rejectFirst(scanArgs(args));
+  rejectFirst(scanEnv(env, baseline?.env));
+  return { kind: "mcp", serverName, command, args, env, envFile: nullableText(source.envFile, "config.envFile") };
 }
 
-export function parseSourceConfig(value: unknown): SourceConfig {
+export function parseSourceConfig(value: unknown, baseline?: SourceConfig): SourceConfig {
   const source = object(value, "config");
-  if (source.kind === "mcp") return parseMcpConfig(source);
+  if (source.kind === "mcp") return parseMcpConfig(source, baseline?.kind === "mcp" ? baseline : undefined);
   if (source.kind === "path") return { kind: "path", path: requiredText(source.path, "config.path", 1000) };
   if (source.kind === "workspace") {
     return { kind: "workspace", workspace: requiredText(source.workspace, "config.workspace", 200), mcpServers: stringList(source.mcpServers, "config.mcpServers") };
@@ -185,9 +363,9 @@ export interface SourceInput {
   mode: SourceMode;
 }
 
-export function parseSourceInput(value: unknown, path = "source"): SourceInput {
+export function parseSourceInput(value: unknown, path = "source", baseline?: SourceConfig): SourceInput {
   const source = object(value, path);
-  const config = parseSourceConfig(source.config);
+  const config = parseSourceConfig(source.config, baseline);
   if (source.kind !== undefined && source.kind !== config.kind) return bad(`${path}.kind must match config.kind`);
   return {
     name: parseName(source.name, `${path}.name`),

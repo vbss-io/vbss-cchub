@@ -117,7 +117,7 @@ function sourcesRouter(): Router {
     handle((req, res) => {
       const current = getSource(idOf(req));
       if (!current) throw new NotFoundError("source not found");
-      const input = parseSourceInput({ name: current.name, projects: current.projects, config: current.config, mode: current.mode, ...bodyOf(req) });
+      const input = parseSourceInput({ name: current.name, projects: current.projects, config: current.config, mode: current.mode, ...bodyOf(req) }, "source", current.config);
       const source = updateSource(current.id, input);
       notifyChanged();
       res.json(source);

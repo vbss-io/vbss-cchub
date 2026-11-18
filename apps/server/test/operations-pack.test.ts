@@ -144,12 +144,30 @@ describe("importPack apply", () => {
     assert.equal(store.getAudiences()[0]?.description, "Changed");
   });
 
-  it("revives an archived source", () => {
+  it("never revives an archived source that is unchanged", () => {
     pack.importPack(loadPack(), { dryRun: false });
     store.archiveSource("demo-files");
+    const archivedAt = store.getSource("demo-files")?.archivedAt;
+    assert.notEqual(archivedAt, null);
     const result = pack.importPack(loadPack(), { dryRun: false });
+    assert.deepEqual(result.plan.sources.unchanged, ["demo-source", "demo-files"]);
+    assert.equal(store.getSource("demo-files")?.archivedAt, archivedAt);
+  });
+
+  it("updates an archived source without reviving it", () => {
+    pack.importPack(loadPack(), { dryRun: false });
+    store.archiveSource("demo-files");
+    const doc = edited((copy) => void (sourcesOf(copy)[1] = { ...sourcesOf(copy)[1], name: "Renamed files" }));
+    const result = pack.importPack(doc, { dryRun: false });
     assert.deepEqual(result.plan.sources.update, ["demo-files"]);
+    assert.equal(store.getSource("demo-files")?.name, "Renamed files");
+    assert.notEqual(store.getSource("demo-files")?.archivedAt, null);
+  });
+
+  it("creates sources that are new to the database as active", () => {
+    pack.importPack(loadPack(), { dryRun: false });
     assert.equal(store.getSource("demo-files")?.archivedAt, null);
+    assert.equal(store.getSource("demo-source")?.archivedAt, null);
   });
 
   it("accepts a pack that only references sources already in the database", () => {
@@ -225,8 +243,9 @@ describe("importPack validation", () => {
   it("rejects credentials hidden under other env names and in args, without echoing them", () => {
     const patch = (config: Record<string, unknown>) => (doc: Record<string, unknown>): void => void Object.assign((sourcesOf(doc)[0] as { config: Record<string, unknown> }).config, config);
     rejects("pat name", patch({ env: { GITHUB_PAT: "ghp_x" } }), /sources\[0\]: config\.env\.GITHUB_PAT/);
-    rejects("token value", patch({ env: { AUTH_URL: "ghp_abcdef" } }), /sources\[0\]: config\.env\.AUTH_URL holds a credential-looking value/);
-    rejects("jwt value", patch({ env: { X: "eyJhbGciOi.eyJzdWIiOi.c2ln" } }), /config\.env\.X holds/);
+    rejects("token value", patch({ env: { AUTH_URL: "ghp_abcdefABCDEF1234567890" } }), /sources\[0\]: config\.env\.AUTH_URL looks like a GitHub token/);
+    rejects("jwt value", patch({ env: { X: "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2ln" } }), /config\.env\.X looks like a JWT/);
+    rejects("url password", patch({ env: { X: "https://user:pw9@host.test" } }), /config\.env\.X carries a URL that contains a password/);
     rejects("flag arg", patch({ args: ["--token=abc123"] }), /sources\[0\]: config\.args\[0\]/);
     rejects("split flag arg", patch({ args: ["serve", "--password", "hunter2"] }), /config\.args\[2\]/);
     assert.throws(
@@ -285,19 +304,47 @@ describe("exportPack", () => {
     const exported = pack.exportPack();
     assert.deepEqual(exported.sources.map((source) => source.id).sort(), ["demo-files", "demo-source"]);
     assert.doesNotThrow(() => pack.importPack(exported, { dryRun: false }));
-    assert.equal(store.getSource("demo-source")?.archivedAt, null);
+    assert.notEqual(store.getSource("demo-source")?.archivedAt, null);
 
     dbHandle.exec(`DELETE FROM ops_projects; DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_settings;`);
     pack.importPack(exported, { dryRun: false });
     assert.deepEqual(store.getAgent("weekly-review")?.config.sources, ["demo-source"]);
-    assert.ok(store.getSource("demo-source"));
+    assert.equal(store.getSource("demo-source")?.archivedAt, null);
   });
 
-  it("refuses to export a stored source whose env holds a secret", () => {
+  it("has no warnings when nothing needs scrubbing", () => {
     pack.importPack(loadPack(), { dryRun: false });
+    assert.deepEqual(pack.exportPack().warnings, []);
+  });
+
+  it("exports a stored source with legacy secrets scrubbed and warns without echoing values", () => {
+    pack.importPack(loadPack(), { dryRun: false });
+    const leaked = "ghp_abcdefABCDEF1234567890";
     dbHandle.prepare(`UPDATE ops_sources SET config = ? WHERE id = 'demo-source'`).run(
-      JSON.stringify({ kind: "mcp", serverName: "demo-source", command: "node", args: [], env: { API_TOKEN: "leaked" }, envFile: null }),
+      JSON.stringify({
+        kind: "mcp",
+        serverName: "demo-source",
+        command: "node --password hunter2",
+        args: ["--token=abc999", "keep"],
+        env: { API_TOKEN: "leaked-value", AUTH_URL: "https://u:pw9@host.test", [leaked]: "", REGION: "north" },
+        envFile: null,
+      }),
     );
-    assert.throws(() => pack.exportPack(), /API_TOKEN looks like a secret/);
+    const exported = pack.exportPack();
+    const exportedSource = exported.sources.find((source) => source.id === "demo-source");
+    assert.deepEqual(exportedSource?.config, {
+      kind: "mcp",
+      serverName: "demo-source",
+      command: "node",
+      args: ["--token=", "keep"],
+      env: { API_TOKEN: "", AUTH_URL: "", REGION: "north" },
+      envFile: null,
+    });
+    assert.deepEqual([...new Set(exported.warnings.map((warning) => warning.source))], ["demo-source"]);
+    const locations = exported.warnings.map((warning) => warning.location).sort();
+    assert.deepEqual(locations, ["config.args[0]", "config.command", "config.env key[3]", "config.env.API_TOKEN", "config.env.AUTH_URL"]);
+    const text = JSON.stringify(exported);
+    for (const secret of ["leaked-value", "pw9", "hunter2", "abc999", leaked]) assert.equal(text.includes(secret), false, secret);
+    assert.doesNotThrow(() => pack.importPack(exported, { dryRun: true }));
   });
 });
