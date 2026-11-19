@@ -173,7 +173,9 @@ export async function collectSource(source: SourceRecord, options: CollectOption
     return unchanged;
   }
   const stored = insertSnapshot(source.id, snapshot, startedAt);
-  const changes = previous ? diffSnapshots(previous.series, stored.series, settings.changeThresholdPct, stored.periodFrom) : null;
+  const changes = previous
+    ? diffSnapshots(previous.series, stored.series, settings.changeThresholdPct, { previous: { from: previous.periodFrom, to: previous.periodTo }, current: { from: stored.periodFrom, to: stored.periodTo } })
+    : null;
   const run = insertCollectionRun({ sourceId: source.id, startedAt, finishedAt: Date.now(), status: "ok", snapshotId: stored.id, error: null, changes });
   recordSourceCollection(source.id, startedAt, "ok");
   broadcast("operations", { changedAt: Date.now() });
