@@ -51,6 +51,16 @@ export function optionalText(value: unknown, path: string, fallback: string): st
   return value.length > MAX_TEXT ? bad(`${path} must be at most ${MAX_TEXT} characters`) : value;
 }
 
+export function parseTimezone(value: unknown, path: string): string {
+  const zone = requiredText(value, path, MAX_NAME).trim();
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+  } catch {
+    return bad(`${path} must be a valid IANA time zone`);
+  }
+  return zone;
+}
+
 export const parseName = (value: unknown, path: string): string => requiredText(value, path, MAX_NAME).trim();
 
 export function parseId(value: unknown, path: string): string {

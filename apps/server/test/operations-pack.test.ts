@@ -222,6 +222,27 @@ describe("importPack validation", () => {
     rejects("audience", (doc) => void (doc.audiences = [{ id: "a" }]), /audiences\[0\]\.name/);
   });
 
+  it("rejects a time zone that is not an IANA zone", () => {
+    rejects("zone name", (doc) => void (doc.timezone = "Mars/Olympus"), /pack\.timezone must be a valid IANA time zone/);
+    rejects("zone text", (doc) => void (doc.timezone = "not a zone"), /pack\.timezone must be a valid IANA time zone/);
+    rejects("zone type", (doc) => void (doc.timezone = 3), /pack\.timezone/);
+    rejects("zone blank", (doc) => void (doc.timezone = "  "), /pack\.timezone/);
+    assert.equal(validation.parseTimezone(" America/Sao_Paulo ", "tz"), "America/Sao_Paulo");
+    assert.equal(validation.parseTimezone("UTC", "tz"), "UTC");
+  });
+
+  it("shows the time zone change in the plan and applies it only on import", () => {
+    store.setTimezone("UTC");
+    const dry = pack.importPack(edited((doc) => void (doc.timezone = "America/Sao_Paulo")), { dryRun: true });
+    assert.deepEqual(dry.plan.timezone, { current: "UTC", next: "America/Sao_Paulo", changed: true });
+    assert.equal(store.getTimezone(), "UTC");
+    const same = pack.importPack(edited((doc) => void (doc.timezone = "UTC")), { dryRun: true });
+    assert.deepEqual(same.plan.timezone, { current: "UTC", next: "UTC", changed: false });
+    pack.importPack(edited((doc) => void (doc.timezone = "America/Sao_Paulo")), { dryRun: false });
+    assert.equal(store.getTimezone(), "America/Sao_Paulo");
+    assert.equal(pack.importPack(edited((doc) => void (doc.timezone = "America/Sao_Paulo")), { dryRun: true }).plan.timezone.changed, false);
+  });
+
   it("accepts a pack without optional lists", () => {
     const result = pack.importPack({ format: "cchub-operations-pack", version: 1, timezone: "UTC" }, { dryRun: true });
     assert.deepEqual(counts(result.plan.agents), [0, 0, 0]);

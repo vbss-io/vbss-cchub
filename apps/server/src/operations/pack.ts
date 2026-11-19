@@ -18,7 +18,7 @@ import {
   upsertProject,
 } from "./store.js";
 import type { AgentConfig, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
-import { agentSourceIds, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, requiredText, scrubMcpConfig } from "./validation.js";
+import { agentSourceIds, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
 export const PACK_VERSION = 1;
@@ -74,6 +74,7 @@ export interface ImportPlan {
   sources: PlanBucket;
   agents: PlanBucket;
   audiences: PlanBucket;
+  timezone: { current: string; next: string; changed: boolean };
 }
 
 export interface ImportResult {
@@ -179,7 +180,7 @@ export function parsePack(raw: unknown): OperationsPack {
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
-    timezone: requiredText(source.timezone, "pack.timezone", 100),
+    timezone: parseTimezone(source.timezone, "pack.timezone"),
     projects,
     sources,
     agents,
@@ -197,7 +198,14 @@ function keepLocalEnvFile(incoming: SourceConfig, existing: SourceConfig | undef
 
 export function importPack(raw: unknown, options: { dryRun: boolean }): ImportResult {
   const pack = parsePack(raw);
-  const plan: ImportPlan = { projects: bucket(), sources: bucket(), agents: bucket(), audiences: bucket() };
+  const currentTimezone = getTimezone();
+  const plan: ImportPlan = {
+    projects: bucket(),
+    sources: bucket(),
+    agents: bucket(),
+    audiences: bucket(),
+    timezone: { current: currentTimezone, next: pack.timezone, changed: pack.timezone !== currentTimezone },
+  };
   const steps: (() => void)[] = [];
 
   for (const project of pack.projects) {
@@ -259,7 +267,7 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     });
   }
 
-  if (pack.timezone !== getTimezone()) steps.push(() => setTimezone(pack.timezone));
+  if (plan.timezone.changed) steps.push(() => setTimezone(pack.timezone));
   if (!options.dryRun) db.transaction(() => steps.forEach((step) => step()))();
   return { dryRun: options.dryRun, plan };
 }
