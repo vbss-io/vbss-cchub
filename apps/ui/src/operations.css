@@ -264,6 +264,33 @@
   border-color: var(--brand);
 }
 
+.ops__radios {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ops__radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.ops__radio span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ops__radio--on {
+  border-color: var(--brand);
+}
+
 .ops__templates {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -369,6 +396,104 @@
 
 .ops__error {
   overflow-wrap: anywhere;
+}
+
+.ops__metric {
+  gap: 4px 10px;
+}
+
+.ops__metricname {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ops__value {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ops__delta {
+  font-weight: 600;
+}
+
+.ops__delta--unknown,
+.ops__delta--flat {
+  color: var(--muted);
+}
+
+.ops__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ops__ask .area {
+  width: 100%;
+  min-height: 72px;
+}
+
+.ops__file {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ops__preline {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ops__messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ops__message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.ops__message p {
+  margin: 0;
+}
+
+.ops__details {
+  font-size: 13px;
+}
+
+.ops__details summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.ops__pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ops__activity {
+  align-items: center;
 }
 
 @media (max-width: 640px) {

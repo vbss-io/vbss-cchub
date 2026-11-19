@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import type { OpsImportPlan } from "../../operations-types";
-import { operationsState, project } from "../../test-support/operations-fixtures";
+import { failedOf, LOADING } from "../../operations-model";
+import { NOW, operationsState, project } from "../../test-support/operations-fixtures";
 import { SettingsTab } from "./SettingsTab";
 
 const api = vi.hoisted(() => ({
@@ -22,11 +23,13 @@ const plan = (): OpsImportPlan => ({
   sources: { create: [], update: ["s1"], unchanged: [] },
   agents: { create: ["a2"], update: ["a1"], unchanged: [] },
   audiences: { create: [], update: [], unchanged: [] },
+  timezone: { current: "UTC", next: "UTC", changed: false },
 });
 
 const PACK = '{"format":"cchub-operations-pack","version":1,"timezone":"UTC","projects":[],"sources":[],"agents":[],"audiences":[],"warnings":[{"x":1}]}';
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
   api.saveOpsLimits.mockResolvedValue({ paused: false, limits: { maxRunsPerDay: 5, maxTokensPerDay: 100000 } });
   api.exportOpsPack.mockResolvedValue({ format: "cchub-operations-pack", version: 1, timezone: "UTC", projects: [], sources: [], agents: [], audiences: [], warnings: [] });
@@ -37,6 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -88,9 +92,84 @@ test("invalid limits are refused locally and server errors are shown", async () 
   await waitFor(() => expect(limits.getByRole("alert").textContent).toBe("Could not save the limits."));
 });
 
-test("limits cannot be saved before the settings load", () => {
-  setup(operationsState({ settings: null }));
-  expect((section("Global limits").getByRole("button", { name: "Save limits" }) as HTMLButtonElement).disabled).toBe(true);
+const limitsBox = () => section("Global limits");
+
+test("limits while the settings load show a loading line and no fields", () => {
+  setup(operationsState({ settings: LOADING }));
+  expect(limitsBox().getByText("Loading the limits...")).toBeTruthy();
+  expect(limitsBox().queryByLabelText("Runs per day")).toBeNull();
+  expect(limitsBox().queryByRole("button", { name: "Save limits" })).toBeNull();
+});
+
+test("limits failed with nothing earlier show the error and no fields", () => {
+  setup(operationsState({ settings: failedOf("settings down") }));
+  expect(limitsBox().getByRole("alert").textContent).toBe("settings down");
+  expect(limitsBox().queryByLabelText("Runs per day")).toBeNull();
+  expect(limitsBox().queryByRole("button", { name: "Save limits" })).toBeNull();
+});
+
+test("limits failed with earlier settings keep the values under a stale banner", () => {
+  setup(operationsState({ settings: failedOf("settings down", { paused: false, limits: { maxRunsPerDay: 7, maxTokensPerDay: null } }) }));
+  expect(limitsBox().getByRole("status").textContent).toBe("Showing data from Today 11:00; refresh failed: settings down");
+  expect((limitsBox().getByLabelText("Runs per day") as HTMLInputElement).value).toBe("7");
+});
+
+test("limits loaded show the values", () => {
+  setup();
+  expect((limitsBox().getByLabelText("Runs per day") as HTMLInputElement).value).toBe("10");
+  expect(limitsBox().queryByText(/refresh failed/)).toBeNull();
+});
+
+test("an import check in flight shows a loading line and no plan buckets", async () => {
+  const user = userEvent.setup();
+  api.importOpsPack.mockReturnValue(new Promise(() => undefined));
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  expect(await pack.findByText("Checking the import...")).toBeTruthy();
+  expect(pack.queryByText("Nothing in the pack.")).toBeNull();
+  expect(pack.queryByRole("list", { name: "Import plan" })).toBeNull();
+});
+
+test("an import check that fails shows the error and no plan buckets", async () => {
+  const user = userEvent.setup();
+  api.importOpsPack.mockRejectedValue(new Error("pack refused"));
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  expect((await pack.findByRole("alert")).textContent).toBe("pack refused");
+  expect(pack.queryByText("Nothing in the pack.")).toBeNull();
+  expect(pack.queryByRole("list", { name: "Import plan" })).toBeNull();
+  expect(pack.queryByText("Checking the import...")).toBeNull();
+});
+
+test("an apply that fails after a good check keeps the plan under a stale banner", async () => {
+  const user = userEvent.setup();
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  await screen.findByRole("list", { name: "Import plan" });
+  api.importOpsPack.mockRejectedValue(new Error("apply blip"));
+  await user.click(pack.getByRole("button", { name: "Apply import" }));
+  await waitFor(() => expect(pack.getByText(/refresh failed: apply blip$/)).toBeTruthy());
+  expect(pack.getByRole("list", { name: "Import plan" })).toBeTruthy();
+  expect(pack.getByText("Create: p2")).toBeTruthy();
+});
+
+test("a plan bucket with nothing says so only when the plan loaded", async () => {
+  const user = userEvent.setup();
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  expect(await pack.findByText("Nothing in the pack.")).toBeTruthy();
 });
 
 test("export downloads the pack as a json file without the warnings and lists them", async () => {
@@ -157,6 +236,7 @@ test("import checks first with a dry run, shows the plan, then applies", async (
   expect(planList.getByText("Nothing in the pack.")).toBeTruthy();
   expect(planList.getByText("Create: p2")).toBeTruthy();
   expect(planList.getByText("Update: a1")).toBeTruthy();
+  expect(planList.queryByText(/^Timezone:/)).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("Nothing is changed yet");
   expect(state.reload).not.toHaveBeenCalled();
   api.importOpsPack.mockResolvedValue({ dryRun: false, plan: plan() });
@@ -166,6 +246,18 @@ test("import checks first with a dry run, shows the plan, then applies", async (
   await waitFor(() => expect(state.reload).toHaveBeenCalled());
   expect(screen.getByRole("status").textContent).toBe("Import applied.");
   expect(pack.queryByRole("button", { name: "Apply import" })).toBeNull();
+});
+
+test("a pack that changes the time zone shows the current and the new one in the plan", async () => {
+  const user = userEvent.setup();
+  api.importOpsPack.mockResolvedValue({ dryRun: true, plan: { ...plan(), timezone: { current: "UTC", next: "America/Sao_Paulo", changed: true } } });
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  const planList = within(await screen.findByRole("list", { name: "Import plan" }));
+  expect(planList.getByText("Timezone: UTC -> America/Sao_Paulo")).toBeTruthy();
 });
 
 test("editing the pack text after a check drops the plan", async () => {
@@ -264,7 +356,38 @@ test("project errors are shown inline and an empty list says so", async () => {
   await waitFor(() => expect(projects.getByRole("alert").textContent).toBe("Could not add the project."));
 });
 
-test("with no projects the list is empty", () => {
+const projectsBox = () => section("Projects");
+
+test("projects loaded and empty says so", () => {
   setup(operationsState({ projects: [] }));
-  expect(screen.getByText("No projects yet.")).toBeTruthy();
+  expect(projectsBox().getByText("No projects yet.")).toBeTruthy();
+});
+
+test("projects loading shows a loading line and no empty text", () => {
+  setup(operationsState({ projects: LOADING }));
+  expect(projectsBox().getByText("Loading the projects...")).toBeTruthy();
+  expect(projectsBox().queryByText("No projects yet.")).toBeNull();
+});
+
+test("projects failed with nothing earlier show the error and no empty text", () => {
+  setup(operationsState({ projects: failedOf("projects down") }));
+  expect(projectsBox().getByRole("alert").textContent).toBe("projects down");
+  expect(projectsBox().queryByText("No projects yet.")).toBeNull();
+});
+
+test("projects failed with earlier data keep the list under a stale banner", () => {
+  setup(operationsState({ projects: failedOf("projects down", [project()]) }));
+  expect(projectsBox().getByRole("status").textContent).toBe("Showing data from Today 11:00; refresh failed: projects down");
+  expect(projectsBox().getByText("Platform")).toBeTruthy();
+});
+
+test("projects failed after an empty load keep the empty text under a stale banner", () => {
+  setup(operationsState({ projects: failedOf("projects down", []) }));
+  expect(projectsBox().getByRole("status").textContent).toContain("refresh failed: projects down");
+  expect(projectsBox().getByText("No projects yet.")).toBeTruthy();
+});
+
+test("projects loaded with data list them", () => {
+  setup();
+  expect(projectsBox().getByText("Platform")).toBeTruthy();
 });

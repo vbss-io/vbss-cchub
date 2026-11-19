@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceRecord } from "../../delegation";
 import type { OperationsState } from "../../operations-hooks";
+import { failedOf, LOADING } from "../../operations-model";
 import { check, NOW, operationsState, project, source } from "../../test-support/operations-fixtures";
 import { SourcesTab } from "./SourcesTab";
 
@@ -57,9 +58,58 @@ test("lists sources with kind, projects, state, last check time and summary", ()
   expect(screen.getByText("Never checked")).toBeTruthy();
 });
 
-test("with no sources it explains what a source is", () => {
+test("sources loaded and empty explains what a source is", () => {
   setup(operationsState({ sources: [] }));
   expect(screen.getByText(/No sources yet/)).toBeTruthy();
+});
+
+test("sources loading shows a loading line and no empty text", () => {
+  setup(operationsState({ sources: LOADING }));
+  expect(screen.getByText("Loading the sources...")).toBeTruthy();
+  expect(screen.queryByText(/No sources yet/)).toBeNull();
+});
+
+test("sources failed with nothing earlier shows the error and no empty text", () => {
+  setup(operationsState({ sources: failedOf("sources down") }));
+  expect(screen.getByRole("alert").textContent).toBe("sources down");
+  expect(screen.queryByText(/No sources yet/)).toBeNull();
+  expect(screen.queryByText("Loading the sources...")).toBeNull();
+});
+
+test("sources failed with earlier data keeps the cards under a stale banner", () => {
+  setup(operationsState({ sources: failedOf("sources down", [source()]) }));
+  expect(screen.getByRole("status").textContent).toBe("Showing data from Today 11:00; refresh failed: sources down");
+  expect(screen.getByText("Billing server")).toBeTruthy();
+});
+
+test("sources failed after an empty load keeps the empty text under a stale banner", () => {
+  setup(operationsState({ sources: failedOf("sources down", []) }));
+  expect(screen.getByRole("status").textContent).toContain("refresh failed: sources down");
+  expect(screen.getByText(/No sources yet/)).toBeTruthy();
+});
+
+test("the source form says the projects are loading or failed, not that none exist", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ projects: LOADING }));
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  expect(screen.getByText("Loading the projects...")).toBeTruthy();
+  expect(screen.queryByText(/No projects yet/)).toBeNull();
+});
+
+test("the source form shows a stale banner when the projects behind its picker are stale", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ projects: failedOf("projects down", [project()]) }));
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  const form = within(screen.getByRole("region", { name: "New source" }));
+  expect(form.getByRole("status").textContent).toBe("Showing the projects from Today 11:00; refresh failed: projects down");
+  expect(form.getByRole("checkbox", { name: "Platform" })).toBeTruthy();
+});
+
+test("the source form has no stale banner when the projects are fresh", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  expect(within(screen.getByRole("region", { name: "New source" })).queryByRole("status")).toBeNull();
 });
 
 test("creating an mcp source sends serverName, command, args, env and mode", async () => {
@@ -86,7 +136,7 @@ test("creating an mcp source sends serverName, command, args, env and mode", asy
     name: "Metrics",
     projects: ["p1"],
     mode: "collect",
-    config: { kind: "mcp", serverName: "metrics", command: "npx", args: ["-y"], env: { REGION: "east" }, envFile: "C:/secrets/metrics.env" },
+    config: { kind: "mcp", serverName: "metrics", command: "npx", args: ["-y"], env: { REGION: "east" }, envFile: "C:/secrets/metrics.env", collect: { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 } },
   });
   await waitFor(() => expect(state.reload).toHaveBeenCalled());
   expect(screen.queryByRole("region", { name: "New source" })).toBeNull();

@@ -2,12 +2,14 @@ import { useState } from "react";
 import type { WorkspaceRecord } from "../../delegation";
 import { buildSourcePayload, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
 import type { OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode } from "../../operations-types";
-import { ChipPicker, EnvEditor, ErrorLine, StringListEditor } from "./parts";
+import { ChipPicker, EnvEditor, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 
 interface Props {
   initial: SourceFormState;
   editing: boolean;
   projects: OpsProject[];
+  projectsNote: string | null;
+  stale: StaleItem[];
   workspaces: WorkspaceRecord[];
   busy: boolean;
   error: string | null;
@@ -15,7 +17,7 @@ interface Props {
   onCancel: () => void;
 }
 
-export function SourceForm({ initial, editing, projects, workspaces, busy, error, onSubmit, onCancel }: Props) {
+export function SourceForm({ initial, editing, projects, projectsNote, stale, workspaces, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<SourceFormState>(initial);
   const patch = (change: Partial<SourceFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildSourcePayload(form);
@@ -24,6 +26,7 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
   return (
     <section className="panel ops__form" aria-label={editing ? "Edit source" : "New source"}>
       <h3>{editing ? "Edit source" : "New source"}</h3>
+      <StaleBanners items={stale} />
       <div className="form">
         <div className="rt__row">
           <label className="field rt__grow">
@@ -51,7 +54,7 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
           <span>Name</span>
           <input className="in" value={form.name} onChange={(event) => patch({ name: event.target.value })} />
         </label>
-        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty="No projects yet. Add them in Settings." onChange={(next) => patch({ projects: next })} />
+        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty={projectsNote ?? "No projects yet. Add them in Settings."} onChange={(next) => patch({ projects: next })} />
 
         {form.kind === "mcp" && (
           <>
@@ -71,6 +74,29 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
               <input className="in" value={form.envFile} placeholder="Absolute path of a file with the secrets" onChange={(event) => patch({ envFile: event.target.value })} />
               <small>Secrets go in the env file, never in the fields above.</small>
             </label>
+            {form.mode === "collect" && (
+              <fieldset className="ops__list">
+                <legend>Collection</legend>
+                <small className="hint">The hub reads this server on a schedule and keeps the numbers, without using an agent.</small>
+                <div className="rt__row">
+                  <label className="field rt__grow">
+                    <span>Collect every (hours)</span>
+                    <input className="in" inputMode="decimal" value={form.collectEveryHours} onChange={(event) => patch({ collectEveryHours: event.target.value })} />
+                    <small>From 1 to 168.</small>
+                  </label>
+                  <label className="field rt__grow">
+                    <span>Look back (days)</span>
+                    <input className="in" inputMode="numeric" value={form.collectLookbackDays} onChange={(event) => patch({ collectLookbackDays: event.target.value })} />
+                    <small>From 1 to 400.</small>
+                  </label>
+                  <label className="field rt__grow">
+                    <span>Change threshold (%)</span>
+                    <input className="in" inputMode="decimal" value={form.collectThresholdPct} onChange={(event) => patch({ collectThresholdPct: event.target.value })} />
+                    <small>A value that moves more than this counts as a change.</small>
+                  </label>
+                </div>
+              </fieldset>
+            )}
           </>
         )}
 

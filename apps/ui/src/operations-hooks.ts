@@ -1,61 +1,139 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "./hub-request";
-import { fetchOpsAgents, fetchOpsOverview, fetchOpsProjects, fetchOpsReports, fetchOpsSettings, fetchOpsSources } from "./operations-api";
-import type { OpsAgent, OpsOverview, OpsProject, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
+import {
+  fetchOpsAgents,
+  fetchOpsDecisions,
+  fetchOpsNotifications,
+  fetchOpsOverview,
+  fetchOpsProjects,
+  fetchOpsProjectsOverview,
+  fetchOpsProposals,
+  fetchOpsReports,
+  fetchOpsSettings,
+  fetchOpsSources,
+} from "./operations-api";
+import { dataOf, failedOf, LOADING, loadedOf, settle } from "./operations-model";
+import type { Loadable, OpsAgent, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
 
 const COALESCE_MS = 150;
 
-export interface OperationsState {
-  overview: OpsOverview | null;
-  settings: OpsSettings | null;
-  agents: OpsAgent[];
-  sources: OpsSource[];
-  projects: OpsProject[];
-  reports: OpsReport[];
-  error: string | null;
-  loaded: boolean;
+const PROPOSALS_LIMIT = 100;
+
+const NOTIFICATIONS_LIMIT = 100;
+
+export interface OperationsSections {
+  overview: Loadable<OpsOverview>;
+  settings: Loadable<OpsSettings>;
+  agents: Loadable<OpsAgent[]>;
+  sources: Loadable<OpsSource[]>;
+  projects: Loadable<OpsProject[]>;
+  reports: Loadable<OpsReport[]>;
+  projectOverviews: Loadable<OpsProjectOverview[]>;
+  decisions: Loadable<OpsDecision[]>;
+  proposals: Loadable<OpsProposal[]>;
+  notifications: Loadable<OpsNotification[]>;
+}
+
+export type OperationsSection = keyof OperationsSections;
+
+export type OperationsSince = Record<OperationsSection, number | null>;
+
+export interface OperationsState extends OperationsSections {
+  since: OperationsSince;
   version: number;
   reload: () => Promise<void>;
 }
 
+export interface Remote<T> {
+  value: Loadable<T>;
+  since: number | null;
+}
+
+type Section<T> = { ok: true; value: T } | { ok: false; error: string };
+
+async function section<T>(load: () => Promise<T>, message: string): Promise<Section<T>> {
+  try {
+    return { ok: true, value: await load() };
+  } catch (err) {
+    return { ok: false, error: errorText(err, message) };
+  }
+}
+
+const INITIAL_SECTIONS: OperationsSections = {
+  overview: LOADING,
+  settings: LOADING,
+  agents: LOADING,
+  sources: LOADING,
+  projects: LOADING,
+  reports: LOADING,
+  projectOverviews: LOADING,
+  decisions: LOADING,
+  proposals: LOADING,
+  notifications: LOADING,
+};
+
+const INITIAL_SINCE: OperationsSince = {
+  overview: null,
+  settings: null,
+  agents: null,
+  sources: null,
+  projects: null,
+  reports: null,
+  projectOverviews: null,
+  decisions: null,
+  proposals: null,
+  notifications: null,
+};
+
+const stamp = <T>(result: Section<T>, previous: number | null, at: number): number | null => (result.ok ? at : previous);
+
 export function useOperations(subscribe: OpsSubscribe, enabled: boolean): OperationsState {
-  const [overview, setOverview] = useState<OpsOverview | null>(null);
-  const [settings, setSettings] = useState<OpsSettings | null>(null);
-  const [agents, setAgents] = useState<OpsAgent[]>([]);
-  const [sources, setSources] = useState<OpsSource[]>([]);
-  const [projects, setProjects] = useState<OpsProject[]>([]);
-  const [reports, setReports] = useState<OpsReport[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [sections, setSections] = useState<OperationsSections>(INITIAL_SECTIONS);
+  const [since, setSince] = useState<OperationsSince>(INITIAL_SINCE);
   const [version, setVersion] = useState(0);
   const seq = useRef(0);
 
   const reload = useCallback(async () => {
     const mine = (seq.current += 1);
-    try {
-      const [nextOverview, nextSettings, nextAgents, nextSources, nextProjects, nextReports] = await Promise.all([
-        fetchOpsOverview(),
-        fetchOpsSettings(),
-        fetchOpsAgents(true),
-        fetchOpsSources(),
-        fetchOpsProjects(),
-        fetchOpsReports(),
-      ]);
-      if (mine !== seq.current) return;
-      setOverview(nextOverview);
-      setSettings(nextSettings);
-      setAgents(nextAgents);
-      setSources(nextSources);
-      setProjects(nextProjects);
-      setReports(nextReports);
-      setError(null);
-      setLoaded(true);
-      setVersion((current) => current + 1);
-    } catch (err) {
-      if (mine !== seq.current) return;
-      setError(errorText(err, "Could not load Operations."));
-      setLoaded(true);
-    }
+    const [overview, settings, agents, sources, projects, reports, projectOverviews, decisions, proposals, notifications] = await Promise.all([
+      section(() => fetchOpsOverview(), "Could not load Operations."),
+      section(() => fetchOpsSettings(), "Could not load the settings."),
+      section(() => fetchOpsAgents(true), "Could not load the agents."),
+      section(() => fetchOpsSources(), "Could not load the sources."),
+      section(() => fetchOpsProjects(), "Could not load the projects."),
+      section(() => fetchOpsReports(), "Could not load the reports."),
+      section(() => fetchOpsProjectsOverview(), "Could not load the project overview."),
+      section(() => fetchOpsDecisions({ status: "open" }), "Could not load the decisions."),
+      section(() => fetchOpsProposals({ limit: PROPOSALS_LIMIT }), "Could not load the proposals."),
+      section(() => fetchOpsNotifications({ unread: true, limit: NOTIFICATIONS_LIMIT }), "Could not load the notifications."),
+    ]);
+    if (mine !== seq.current) return;
+    const at = Date.now();
+    setSections((current) => ({
+      overview: settle(current.overview, overview),
+      settings: settle(current.settings, settings),
+      agents: settle(current.agents, agents),
+      sources: settle(current.sources, sources),
+      projects: settle(current.projects, projects),
+      reports: settle(current.reports, reports),
+      projectOverviews: settle(current.projectOverviews, projectOverviews),
+      decisions: settle(current.decisions, decisions),
+      proposals: settle(current.proposals, proposals),
+      notifications: settle(current.notifications, notifications),
+    }));
+    setSince((current) => ({
+      overview: stamp(overview, current.overview, at),
+      settings: stamp(settings, current.settings, at),
+      agents: stamp(agents, current.agents, at),
+      sources: stamp(sources, current.sources, at),
+      projects: stamp(projects, current.projects, at),
+      reports: stamp(reports, current.reports, at),
+      projectOverviews: stamp(projectOverviews, current.projectOverviews, at),
+      decisions: stamp(decisions, current.decisions, at),
+      proposals: stamp(proposals, current.proposals, at),
+      notifications: stamp(notifications, current.notifications, at),
+    }));
+    setVersion((current) => current + 1);
   }, []);
 
   useEffect(() => {
@@ -75,5 +153,32 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
     };
   }, [enabled, subscribe, reload]);
 
-  return { overview, settings, agents, sources, projects, reports, error, loaded, version, reload };
+  return { ...sections, since, version, reload };
+}
+
+interface RemoteState<T> extends Remote<T> {
+  key: string;
+}
+
+export function useRemote<T>(load: () => Promise<T>, key: string, refresh: number | string, message: string): Remote<T> {
+  const [state, setState] = useState<RemoteState<T>>({ key, value: LOADING, since: null });
+
+  useEffect(() => {
+    let alive = true;
+    load().then(
+      (data) => {
+        if (alive) setState({ key, value: loadedOf(data), since: Date.now() });
+      },
+      (err: unknown) => {
+        if (!alive) return;
+        const error = errorText(err, message);
+        setState((current) => (current.key === key ? { key, value: failedOf(error, dataOf(current.value)), since: current.since } : { key, value: failedOf(error), since: null }));
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [key, refresh]);
+
+  return state.key === key ? { value: state.value, since: state.since } : { value: LOADING, since: null };
 }

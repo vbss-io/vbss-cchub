@@ -1,14 +1,22 @@
 import { useState } from "react";
 import { buildAgentPayload, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
-import type { OpsProject, OpsSource } from "../../operations-types";
+import type { OpsAgent, OpsProject, OpsSource } from "../../operations-types";
 import { EVERY_HOURS_MAX, EVERY_HOURS_MIN, SCHEDULE_KINDS, toggleDay, WEEKDAY_SHORT, type ScheduleKind } from "../../routine-model";
-import { ChipPicker, ErrorLine, StringListEditor } from "./parts";
+import { isCollectSource } from "../../operations-format";
+import { consultOptions, PERMISSION_EXPLANATION, PERMISSION_LABEL, PERMISSION_LEVELS } from "../../operations-collab";
+import { ChipPicker, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 
 interface Props {
   initial: AgentFormState;
   editing: boolean;
   sources: OpsSource[];
   projects: OpsProject[];
+  agents: OpsAgent[];
+  selfId: string | null;
+  sourcesNote: string | null;
+  projectsNote: string | null;
+  agentsNote: string | null;
+  stale: StaleItem[];
   busy: boolean;
   error: string | null;
   onSubmit: (payload: AgentPayload) => void;
@@ -17,7 +25,7 @@ interface Props {
 
 const DAY_ORDER: readonly number[] = [1, 2, 3, 4, 5, 6, 0];
 
-export function AgentForm({ initial, editing, sources, projects, busy, error, onSubmit, onCancel }: Props) {
+export function AgentForm({ initial, editing, sources, projects, agents, selfId, sourcesNote, projectsNote, agentsNote, stale, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<AgentFormState>(initial);
   const patch = (change: Partial<AgentFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildAgentPayload(form);
@@ -26,6 +34,7 @@ export function AgentForm({ initial, editing, sources, projects, busy, error, on
   return (
     <section className="panel ops__form" aria-label={editing ? "Edit agent" : "New agent"}>
       <h3>{editing ? "Edit agent" : "New agent"}</h3>
+      <StaleBanners items={stale} />
       <div className="form">
         <label className="field">
           <span>Name</span>
@@ -48,8 +57,8 @@ export function AgentForm({ initial, editing, sources, projects, busy, error, on
           placeholder="Something the report must answer"
           onChange={(expectedOutcomes) => patch({ expectedOutcomes })}
         />
-        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty="No projects yet. Add them in Settings." onChange={(next) => patch({ projects: next })} />
-        <ChipPicker label="Sources" options={sources.map((source) => ({ id: source.id, label: source.name }))} selected={form.sources} empty="No sources yet. Add one in the Sources tab." onChange={(next) => patch({ sources: next })} />
+        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty={projectsNote ?? "No projects yet. Add them in Settings."} onChange={(next) => patch({ projects: next })} />
+        <ChipPicker label="Sources" options={sources.map((source) => ({ id: source.id, label: source.name }))} selected={form.sources} empty={sourcesNote ?? "No sources yet. Add one in the Sources tab."} onChange={(next) => patch({ sources: next })} />
         <label className="field">
           <span>Model (optional)</span>
           <input className="in" value={form.model} placeholder="Default model" onChange={(event) => patch({ model: event.target.value })} />
@@ -126,6 +135,47 @@ export function AgentForm({ initial, editing, sources, projects, busy, error, on
             </>
           )}
           <small className="hint">Schedules run through Routines; they fire only while the Delegated plugin is on.</small>
+        </fieldset>
+
+        <fieldset className="ops__list">
+          <legend>Triggers</legend>
+          <ChipPicker
+            label="Run when a source changes"
+            options={sources.filter(isCollectSource).map((source) => ({ id: source.id, label: source.name }))}
+            selected={form.triggerSources}
+            empty={sourcesNote ?? "No collect sources yet. Add an MCP source in Collect mode in the Sources tab."}
+            onChange={(next) => patch({ triggerSources: next })}
+          />
+          {form.triggerSources.length > 0 && (
+            <label className="field">
+              <span>Wait between runs (hours)</span>
+              <input className="in rt__time" inputMode="decimal" value={form.debounceHours} onChange={(event) => patch({ debounceHours: event.target.value })} />
+              <small>After a change starts a run, further changes within this time do not start another. From 0 to 720.</small>
+            </label>
+          )}
+        </fieldset>
+
+        <fieldset className="ops__list">
+          <legend>Permissions</legend>
+          <div role="radiogroup" aria-label="Permission level" className="ops__radios">
+            {PERMISSION_LEVELS.map((level) => (
+              <label key={level} className={`ops__radio ${form.permissionLevel === level ? "ops__radio--on" : ""}`}>
+                <input type="radio" name="permission-level" value={level} checked={form.permissionLevel === level} onChange={() => patch({ permissionLevel: level })} />
+                <span>
+                  <strong>{PERMISSION_LABEL[level]}</strong>
+                  <small className="hint">{PERMISSION_EXPLANATION[level]}</small>
+                </span>
+              </label>
+            ))}
+          </div>
+          <ChipPicker
+            label="Agents it may ask"
+            options={consultOptions(agents, selfId, form.consults)}
+            selected={form.consults}
+            empty={agentsNote ?? "No other agents yet. Create another agent to let this one ask it."}
+            onChange={(next) => patch({ consults: next })}
+          />
+          <small className="hint">An agent can only ask the agents listed here. Questions are answered from the other agent's own sources.</small>
         </fieldset>
 
         <label className="field">

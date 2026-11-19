@@ -58,3 +58,68 @@ test("a server error surfaces its message", async () => {
   stub = stubFetch(() => json({ error: "config.sources references unknown source" }, 400));
   await expect(ops.createOpsAgent("A", {} as OpsAgentConfig)).rejects.toThrow("config.sources references unknown source");
 });
+
+test("the F2 calls use the contract methods, URLs and bodies", async () => {
+  stub = stubFetch(() => json({ ok: true }));
+  const cases: [() => Promise<unknown>, string, string, unknown][] = [
+    [() => ops.fetchOpsProjectsOverview(), "GET", "/projects/overview", undefined],
+    [() => ops.fetchOpsProjectDetail("p/1"), "GET", "/projects/p%2F1/overview", undefined],
+    [() => ops.collectOpsSource("s1"), "POST", "/sources/s1/collect", undefined],
+    [() => ops.fetchOpsCollections("s1"), "GET", "/sources/s1/collections?limit=20", undefined],
+    [() => ops.fetchOpsCollections("s1", 5), "GET", "/sources/s1/collections?limit=5", undefined],
+    [() => ops.uploadOpsSourceFile("s1", { fileName: "a.csv", contentBase64: "QQ==" }), "POST", "/sources/s1/upload", { fileName: "a.csv", contentBase64: "QQ==" }],
+    [() => ops.uploadOpsSourceFile("s1", { fileName: "a.csv", contentBase64: "QQ==", replace: true }), "POST", "/sources/s1/upload", { fileName: "a.csv", contentBase64: "QQ==", replace: true }],
+    [() => ops.fetchOpsDecisions(), "GET", "/decisions", undefined],
+    [() => ops.fetchOpsDecisions({ status: "open" }), "GET", "/decisions?status=open", undefined],
+    [() => ops.fetchOpsDecisions({ status: "snoozed", projectId: "p 1" }), "GET", "/decisions?status=snoozed&projectId=p+1", undefined],
+    [() => ops.fetchOpsDecisions({ projectId: "p1" }), "GET", "/decisions?projectId=p1", undefined],
+    [() => ops.updateOpsDecision("d/1", { status: "snoozed", snoozedUntil: 5 }), "PATCH", "/decisions/d%2F1", { status: "snoozed", snoozedUntil: 5 }],
+    [() => ops.followUpOpsReport("rep1", "Why?"), "POST", "/reports/rep1/follow-up", { question: "Why?" }],
+    [() => ops.askOpsAgent("a1", "How?"), "POST", "/agents/a1/ask", { question: "How?" }],
+    [() => ops.askOpsAgent("a1", "How?", "p1"), "POST", "/agents/a1/ask", { question: "How?", projectId: "p1" }],
+  ];
+  for (const [call, method, path, body] of cases) {
+    await expect(call()).resolves.toEqual({ ok: true });
+    const sent = stub.last();
+    expect(sent.url).toBe(`${root}${path}`);
+    expect(sent.method).toBe(method);
+    expect(sent.body).toEqual(body);
+  }
+});
+
+test("the F3 calls use the contract methods, URLs and bodies", async () => {
+  stub = stubFetch(() => json({ ok: true }));
+  const cases: [() => Promise<unknown>, string, string, unknown][] = [
+    [() => ops.fetchOpsActivity(), "GET", "/activity", undefined],
+    [() => ops.fetchOpsActivity({ agentId: "a/1", projectId: "p1", limit: 30 }), "GET", "/activity?agentId=a%2F1&projectId=p1&limit=30", undefined],
+    [() => ops.fetchOpsActivity({ projectId: "p1" }), "GET", "/activity?projectId=p1", undefined],
+    [() => ops.fetchOpsInvestigations(), "GET", "/investigations", undefined],
+    [() => ops.fetchOpsInvestigations({ status: "open", agentId: "a1", limit: 10 }), "GET", "/investigations?status=open&agentId=a1&limit=10", undefined],
+    [() => ops.fetchOpsInvestigation("i/1"), "GET", "/investigations/i%2F1", undefined],
+    [() => ops.fetchOpsProposals(), "GET", "/proposals", undefined],
+    [() => ops.fetchOpsProposals({ status: "pending", limit: 50 }), "GET", "/proposals?status=pending&limit=50", undefined],
+    [() => ops.approveOpsProposal("pr/1"), "POST", "/proposals/pr%2F1/approve", undefined],
+    [() => ops.rejectOpsProposal("pr1"), "POST", "/proposals/pr1/reject", undefined],
+    [() => ops.fetchOpsNotifications(), "GET", "/notifications", undefined],
+    [() => ops.fetchOpsNotifications({ unread: true, limit: 20 }), "GET", "/notifications?unread=1&limit=20", undefined],
+    [() => ops.fetchOpsNotifications({ unread: false }), "GET", "/notifications", undefined],
+    [() => ops.markOpsNotificationRead("n/1"), "POST", "/notifications/n%2F1/read", undefined],
+  ];
+  for (const [call, method, path, body] of cases) {
+    await expect(call()).resolves.toEqual({ ok: true });
+    const sent = stub.last();
+    expect(sent.url).toBe(`${root}${path}`);
+    expect(sent.method).toBe(method);
+    expect(sent.body).toEqual(body);
+  }
+});
+
+test("a proposal that was already decided surfaces the server message", async () => {
+  stub = stubFetch(() => json({ error: "proposal is not pending", code: "conflict" }, 409));
+  await expect(ops.approveOpsProposal("pr1")).rejects.toThrow("proposal is not pending");
+});
+
+test("a blocked collection surfaces the server message", async () => {
+  stub = stubFetch(() => json({ error: "operations are paused", code: "blocked" }, 409));
+  await expect(ops.collectOpsSource("s1")).rejects.toThrow("operations are paused");
+});
