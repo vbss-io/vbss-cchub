@@ -107,6 +107,10 @@ export function markNotificationRead(id: string, now: number = Date.now()): Noti
   return getNotification(id) as NotificationRecord;
 }
 
+export function countAgentNotificationsSince(agentId: string, since: number): number {
+  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ?`).get(agentId, since) as { total: number }).total;
+}
+
 export function countRunNotifications(runId: string): number {
   return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE run_id = ?`).get(runId) as { total: number }).total;
 }

@@ -145,6 +145,27 @@ describe("run profile and prompt", () => {
     }
   });
 
+  it("gives request runs of a hub-actions agent only the read tools", () => {
+    const agent = store.createAgent("Agent", config({ permissions: { level: "hub-actions", consults: [] } }));
+    const run = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "request", status: "analyzing" });
+    const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: run.id }, "task-request");
+    try {
+      for (const tool of ACTION_TOOLS) {
+        assert.ok(!built.allowedTools?.includes(tool), tool);
+        assert.ok(built.disallowedTools?.includes(tool), tool);
+      }
+      const written = JSON.parse(readFileSync(built.mcpConfigPath ?? "", "utf8")) as { mcpServers: Record<string, { env: Record<string, string> }> };
+      assert.equal(written.mcpServers["ops-hub"]?.env.OPS_HUB_TOOLS, "read");
+    } finally {
+      built.cleanup();
+    }
+    assert.equal(runner.hubAccess(agent.config, "request").level, "read");
+    assert.equal(runner.hubAccess(agent.config, "manual").level, "hub-actions");
+    const prompt = runner.buildAgentPrompt(agent, agent.config, profile.planSources(agent.config), Date.now(), [], { hub: runner.hubAccess(agent.config, "request") });
+    assert.match(prompt, /Permission level: read/);
+    assert.doesNotMatch(prompt, /ops_notify/);
+  });
+
   it("keeps the ops-hub server name for the Hub", () => {
     const taken = store.createSource({ name: "Taken", kind: "mcp", projects: [], config: { kind: "mcp", serverName: "ops-hub", command: "node", args: [], env: {}, envFile: null }, mode: "investigation" }).id;
     const workspace = store.createSource({ name: "Pilot", kind: "workspace", projects: [], config: { kind: "workspace", workspace: "pilot", mcpServers: ["ops-hub"] }, mode: "investigation" }).id;

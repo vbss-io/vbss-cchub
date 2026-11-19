@@ -156,7 +156,7 @@ describe("read endpoints", () => {
     const stranger = store.createAgent("Stranger", config({ projects: ["beta"] }));
     const agent = store.createAgent("Chief", config({ permissions: { level: "read", consults: [helper.id] } }));
     const { token: valid } = analyzing(agent.id);
-    const agents = (await call("GET", "/agents", valid)).json as { id: string; role: string; self: boolean; consultable: boolean }[];
+    const agents = (await call("GET", "/agents", valid)).json as { id: string; name: string; role?: string; projects?: string[]; state?: string; self: boolean; consultable: boolean }[];
     assert.deepEqual(
       agents.map((item) => [item.id, item.self, item.consultable]).sort(),
       [
@@ -165,7 +165,12 @@ describe("read endpoints", () => {
         [stranger.id, false, false],
       ].sort(),
     );
-    assert.ok(agents.every((item) => item.role.length > 0));
+    for (const visible of agents.filter((item) => item.id !== stranger.id)) {
+      assert.ok((visible.role ?? "").length > 0, visible.id);
+      assert.deepEqual(visible.projects, ["alpha"]);
+    }
+    assert.deepEqual(agents.find((item) => item.id === stranger.id), { id: stranger.id, name: "Stranger", self: false, consultable: false });
+    assert.doesNotMatch(JSON.stringify(agents), /beta/);
     store.createReport({ agentId: helper.id, title: "Helper weekly", body: "helper body" });
     store.createReport({ agentId: stranger.id, title: "Stranger weekly", body: "secret body" });
     const latest = (await call("GET", `/reports/latest?agentId=${helper.id}`, valid)).json as { title: string }[];
@@ -328,6 +333,73 @@ describe("proposals", () => {
   });
 });
 
+describe("permissions read on every call", () => {
+  it("applies the agent's current level and consults instead of the run's revision", async () => {
+    const helper = store.createAgent("Helper", config());
+    const agent = store.createAgent("Chief", config({ permissions: { level: "hub-actions", consults: [helper.id] } }));
+    const { token: valid } = analyzing(agent.id);
+    assert.equal((await call("POST", "/notify", valid, { title: "Before", body: "allowed" })).status, 201);
+    store.updateAgent(agent.id, { config: config({ permissions: { level: "read", consults: [] } }) });
+    assert.equal(store.getAgent(agent.id)?.currentRevision, 2);
+    const refused = await call("POST", "/notify", valid, { title: "After", body: "refused" });
+    assert.equal(refused.status, 403);
+    assert.match(refused.text, /hub-actions/);
+    assert.equal((await call("POST", "/ask", valid, { agentId: helper.id, question: "Still?" })).status, 403);
+    const agents = (await call("GET", "/agents", valid)).json as { id: string; consultable: boolean; role?: string }[];
+    assert.deepEqual(agents.find((item) => item.id === helper.id), { id: helper.id, name: "Helper", self: false, consultable: false });
+    assert.equal((await call("GET", `/reports/latest?agentId=${helper.id}`, valid)).status, 403);
+    store.setAgentState(agent.id, "archived");
+    assert.equal((await call("GET", "/agents", valid)).status, 200);
+    db.prepare(`DELETE FROM ops_agents WHERE id = ?`).run(agent.id);
+    assert.equal((await call("GET", "/agents", valid)).status, 401);
+  });
+
+  it("keeps request runs read-only even for a hub-actions agent", async () => {
+    const asker = store.createAgent("Asker", config());
+    const agent = store.createAgent("Chief", config({ permissions: { level: "hub-actions", consults: [asker.id] } }));
+    const { token: valid } = analyzing(agent.id, { trigger: "request" });
+    for (const [path, body] of [
+      ["/decisions", { question: "Renew?", options: ["yes"], projects: ["alpha"] }],
+      ["/notify", { title: "Hi", body: "there" }],
+      ["/investigations", { question: "Why?", agents: [asker.id] }],
+      ["/proposals", { workspace: "pilot", title: "T", prompt: "P" }],
+    ] as const) {
+      const res = await call("POST", path, valid, body);
+      assert.equal(res.status, 403, path);
+      assert.match(res.text, /answers another agent/);
+    }
+    assert.equal((await call("GET", "/agents", valid)).status, 200);
+    assert.equal((await call("GET", "/projects", valid)).status, 200);
+    assert.equal(decisions.listDecisions().length, 0);
+    assert.equal(actions.listNotifications().length, 0);
+    assert.equal(actions.listProposals().length, 0);
+    assert.equal(collab.listOpenInvestigations().length, 0);
+  });
+});
+
+describe("daily notification cap", () => {
+  it("allows at most 10 notifications per agent per local day across runs", async () => {
+    const agent = store.createAgent("Chief", config({ permissions: { level: "hub-actions", consults: [] } }));
+    const other = store.createAgent("Other", config({ permissions: { level: "hub-actions", consults: [] } }));
+    const yesterday = new Date();
+    yesterday.setHours(0, 0, 0, 0);
+    await actions.createNotification({ agentId: agent.id, runId: "old", title: "Yesterday", body: "b", severity: "info", now: yesterday.getTime() - 1 }).delivery;
+    for (let index = 0; index < 3; index += 1) {
+      const { token: valid } = analyzing(agent.id);
+      for (let sent = 0; sent < 3; sent += 1) assert.equal((await call("POST", "/notify", valid, { title: `N${index}-${sent}`, body: "b" })).status, 201);
+    }
+    const tenth = analyzing(agent.id);
+    assert.equal((await call("POST", "/notify", tenth.token, { title: "Tenth", body: "b" })).status, 201);
+    const eleventh = await call("POST", "/notify", tenth.token, { title: "Eleventh", body: "b" });
+    assert.equal(eleventh.status, 429);
+    assert.match(eleventh.text, /already sent 10 notifications today/);
+    assert.equal((await call("POST", "/notify", analyzing(agent.id).token, { title: "Fresh run", body: "b" })).status, 429);
+    assert.equal((await call("POST", "/notify", analyzing(other.id).token, { title: "Other agent", body: "b" })).status, 201);
+    assert.equal(actions.countAgentNotificationsSince(agent.id, yesterday.getTime()), 10);
+    await s2Until(() => (actions.listNotifications({ limit: 50 }).every((item) => item.desktop !== "pending") ? true : null), 5000);
+  });
+});
+
 describe("ask and investigations", () => {
   it("records a request only for consulted, runnable agents and keeps the investigation limits", async () => {
     const helper = store.createAgent("Helper", config());
@@ -339,7 +411,11 @@ describe("ask and investigations", () => {
     const { run, token: valid } = analyzing(agent.id);
     assert.equal((await call("POST", "/ask", valid, { agentId: "stranger", question: "Q?" })).status, 403);
     assert.equal((await call("POST", "/ask", valid, { agentId: paused.id, question: "Q?" })).status, 409);
-    assert.equal((await call("POST", "/ask", valid, { agentId: helper.id, question: "Q?", projectId: "ghost" })).status, 404);
+    assert.equal((await call("POST", "/ask", valid, { agentId: helper.id, question: "Q?", projectId: "ghost" })).status, 403);
+    const outside = await call("POST", "/ask", valid, { agentId: helper.id, question: "Q?", projectId: "beta" });
+    assert.equal(outside.status, 403);
+    assert.match((outside.json as { error: string }).error, /project "beta" is not one of this agent.s projects/);
+    assert.equal(collab.listOpenInvestigations().length, 0);
     assert.equal((await call("POST", "/ask", valid, { agentId: helper.id, question: "Q?", projectId: "" })).status, 400);
     const asked = await call("POST", "/ask", valid, { agentId: helper.id, question: "How many visits?", projectId: "alpha" });
     assert.equal(asked.status, 202);
