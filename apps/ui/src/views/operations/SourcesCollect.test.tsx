@@ -240,6 +240,19 @@ test("a snapshots-only source cannot leave collect mode until its access is chan
   expect("agentAccess" in sent.config).toBe(false);
 });
 
+test("changing the kind of a new source resets a snapshots-only choice", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ sources: [] }));
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  const form = within(screen.getByRole("region", { name: "New source" }));
+  await user.selectOptions(form.getByLabelText("Mode"), "collect");
+  await user.selectOptions(form.getByLabelText(/^Agent access/), "snapshots");
+  await user.selectOptions(form.getByLabelText("Kind"), "path");
+  const mode = form.getByLabelText("Mode") as HTMLSelectElement;
+  expect([...mode.options].every((option) => !option.disabled)).toBe(true);
+  expect(form.queryByText("Set agent access to tools and snapshots before leaving collect mode.")).toBeNull();
+});
+
 test("an invalid collect setting blocks saving and says why", async () => {
   const user = userEvent.setup();
   setup(operationsState({ sources: [collectSource()] }));
