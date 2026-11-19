@@ -2,7 +2,9 @@ import { BadRequestError } from "../delegation-launch.js";
 import { parseSchedule } from "../routine-schedule.js";
 import { isSecretEnvName, NOT_SECRET_NAME } from "../secrets.js";
 import {
+  AGENT_ACCESS_MODES,
   AGENT_STATES,
+  DEFAULT_AGENT_ACCESS,
   DEFAULT_AGENT_LIMITS,
   DEFAULT_AGENT_PERMISSIONS,
   DEFAULT_AGENT_TRIGGERS,
@@ -11,6 +13,7 @@ import {
   SERVER_NAME_RE,
   SOURCE_KINDS,
   SOURCE_MODES,
+  type AgentAccess,
   type AgentConfig,
   type AgentLimits,
   type AgentPermissions,
@@ -444,10 +447,20 @@ function parseMcpConfig(source: Record<string, unknown>, baseline: McpSourceConf
   if (baseline === undefined || !sameJson(baseline.args, args)) rejectFirst(scanArgs(args));
   rejectFirst(scanEnv(env, baseline?.env));
   const collect = source.collect === undefined || source.collect === null ? {} : { collect: parseCollectSettings(source.collect) };
-  return { kind: "mcp", serverName, command, args, env, envFile: nullableText(source.envFile, "config.envFile"), ...collect };
+  const agentAccess = parseAgentAccess(source.agentAccess);
+  return { kind: "mcp", serverName, command, args, env, envFile: nullableText(source.envFile, "config.envFile"), ...collect, ...(agentAccess === DEFAULT_AGENT_ACCESS ? {} : { agentAccess }) };
 }
 
+export function parseAgentAccess(value: unknown): AgentAccess {
+  if (value === undefined || value === null) return DEFAULT_AGENT_ACCESS;
+  return AGENT_ACCESS_MODES.find((mode) => mode === value) ?? bad(`config.agentAccess must be one of: ${AGENT_ACCESS_MODES.join(", ")}`);
+}
+
+export const isSnapshotsOnly = (config: SourceConfig): boolean => config.kind === "mcp" && config.agentAccess === "snapshots";
+
 const COLLECT_MCP_ONLY = "config.collect is only supported for mcp sources";
+const AGENT_ACCESS_MCP_ONLY = "config.agentAccess is only supported for mcp sources";
+export const SNAPSHOTS_NEED_COLLECT = 'config.agentAccess "snapshots" requires mode "collect"';
 
 const MAX_EXCLUDE = 300;
 const DRIVE_PATH = /^[A-Za-z]:/;
@@ -472,6 +485,7 @@ export function parseSourceConfig(value: unknown, baseline?: SourceConfig): Sour
   const source = object(value, "config");
   if (source.kind === "mcp") return parseMcpConfig(source, baseline?.kind === "mcp" ? baseline : undefined);
   if (source.collect !== undefined && source.collect !== null) return bad(COLLECT_MCP_ONLY);
+  if (source.agentAccess !== undefined && source.agentAccess !== null) return bad(AGENT_ACCESS_MCP_ONLY);
   if (source.kind === "path") return { kind: "path", path: requiredText(source.path, "config.path", 1000), excludePaths: parseExcludePaths(source.excludePaths) };
   if (source.kind === "workspace") {
     return {
@@ -505,12 +519,14 @@ export function parseSourceInput(value: unknown, path = "source", baseline?: Sou
   const source = object(value, path);
   const config = parseSourceConfig(source.config, baseline);
   if (source.kind !== undefined && source.kind !== config.kind) return bad(`${path}.kind must match config.kind`);
+  const mode = parseMode(source.mode);
+  if (isSnapshotsOnly(config) && mode !== "collect") return bad(SNAPSHOTS_NEED_COLLECT);
   return {
     name: parseName(source.name, `${path}.name`),
     kind: config.kind,
     projects: stringList(source.projects, `${path}.projects`),
     config,
-    mode: parseMode(source.mode),
+    mode,
   };
 }
 
