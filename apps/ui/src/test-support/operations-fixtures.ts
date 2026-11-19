@@ -7,12 +7,18 @@ import type {
   OpsAgentConfig,
   OpsAgentDetail,
   OpsCollectionRun,
+  OpsActivityItem,
   OpsDecision,
+  OpsInvestigation,
+  OpsInvestigationDetail,
+  OpsMessage,
+  OpsNotification,
   OpsOverview,
   OpsOverviewMetric,
   OpsProject,
   OpsProjectDetail,
   OpsProjectOverview,
+  OpsProposal,
   OpsReport,
   OpsRun,
   OpsSource,
@@ -131,6 +137,7 @@ export const stats = (overrides: Partial<OpsStats> = {}): OpsStats => ({
   avgTokensOut: 2_000,
   avgDurationMs: 90_000,
   sourcesUsed: [{ sourceId: "s1", runs: 4 }],
+  talkedWith: [],
   ...overrides,
 });
 
@@ -170,7 +177,7 @@ const LOADABLE_STATUSES: readonly unknown[] = ["loading", "failed", "loaded"];
 
 const isLoadable = (value: unknown): value is Loadable<unknown> => typeof value === "object" && value !== null && !Array.isArray(value) && "status" in value && LOADABLE_STATUSES.includes(value.status);
 
-const SECTIONS: readonly OperationsSection[] = ["overview", "settings", "agents", "sources", "projects", "reports", "projectOverviews", "decisions"];
+const SECTIONS: readonly OperationsSection[] = ["overview", "settings", "agents", "sources", "projects", "reports", "projectOverviews", "decisions", "proposals", "notifications"];
 
 export const SINCE = NOW - 3_600_000;
 
@@ -184,6 +191,8 @@ export const operationsState = (overrides: StateOverrides = {}): OperationsState
     reports: [report()],
     projectOverviews: [],
     decisions: [],
+    proposals: [],
+    notifications: [],
   };
   const resolved: Record<string, Loadable<unknown>> = {};
   for (const key of SECTIONS) {
@@ -192,7 +201,7 @@ export const operationsState = (overrides: StateOverrides = {}): OperationsState
   }
   return {
     ...(resolved as unknown as OperationsSections),
-    since: overrides.since ?? { overview: SINCE, settings: SINCE, agents: SINCE, sources: SINCE, projects: SINCE, reports: SINCE, projectOverviews: SINCE, decisions: SINCE },
+    since: overrides.since ?? { overview: SINCE, settings: SINCE, agents: SINCE, sources: SINCE, projects: SINCE, reports: SINCE, projectOverviews: SINCE, decisions: SINCE, proposals: SINCE, notifications: SINCE },
     version: overrides.version ?? 1,
     reload: overrides.reload ?? vi.fn(async () => undefined),
   };
@@ -304,5 +313,87 @@ export const collectionRun = (overrides: Partial<OpsCollectionRun> = {}): OpsCol
       { kind: "changed", metric: "visits", unit: "", dimensions: {}, from: "2026-10-01", to: "2026-10-31", previous: 100, current: 120, deltaPct: 20 },
     ],
   },
+  ...overrides,
+});
+
+export const activityItem = (overrides: Partial<OpsActivityItem> = {}): OpsActivityItem => ({
+  kind: "run",
+  id: "r1",
+  at: NOW - 3_600_000,
+  agentId: "a1",
+  title: "Cost watcher: manual run",
+  status: "completed",
+  investigationId: null,
+  refs: { reportId: "rep1" },
+  ...overrides,
+});
+
+export const investigation = (overrides: Partial<OpsInvestigation> = {}): OpsInvestigation => ({
+  id: "inv1",
+  rootRunId: "r1",
+  agentId: "a1",
+  question: "Why did spend grow?",
+  status: "answered",
+  depth: 1,
+  requests: 1,
+  reason: null,
+  createdAt: NOW - 7_200_000,
+  closedAt: NOW - 3_600_000,
+  ...overrides,
+});
+
+export const message = (overrides: Partial<OpsMessage> = {}): OpsMessage => ({
+  id: "m1",
+  investigationId: "inv1",
+  runId: "r1",
+  fromAgent: "a1",
+  toAgent: "a2",
+  kind: "request",
+  body: "Can you confirm the traffic numbers?",
+  refs: {},
+  status: "answered",
+  replyTo: null,
+  projectId: null,
+  error: null,
+  createdAt: NOW - 7_000_000,
+  updatedAt: NOW - 6_900_000,
+  ...overrides,
+});
+
+export const investigationDetail = (overrides: Partial<OpsInvestigationDetail> = {}): OpsInvestigationDetail => ({
+  ...investigation(),
+  messages: [
+    message(),
+    message({ id: "m2", runId: "r2", fromAgent: "a2", toAgent: "a1", kind: "answer", body: "Traffic grew 12% in the period.", refs: { reportId: "rep2" }, status: null, replyTo: "m1", createdAt: NOW - 6_000_000 }),
+  ],
+  ...overrides,
+});
+
+export const notification = (overrides: Partial<OpsNotification> = {}): OpsNotification => ({
+  id: "n1",
+  agentId: "a1",
+  runId: "r1",
+  title: "Spend doubled",
+  body: "Daily spend doubled against the week before.",
+  severity: "warning",
+  desktop: "sent",
+  desktopReason: null,
+  createdAt: NOW - 1_800_000,
+  readAt: null,
+  ...overrides,
+});
+
+export const proposal = (overrides: Partial<OpsProposal> = {}): OpsProposal => ({
+  id: "pr1",
+  agentId: "a1",
+  runId: "r1",
+  workspace: "main",
+  repo: null,
+  title: "Cap the batch size",
+  prompt: "Lower the batch size to 50 in the export job and add a test.",
+  status: "pending",
+  createdAt: NOW - 2_400_000,
+  decidedAt: null,
+  taskId: null,
   ...overrides,
 });

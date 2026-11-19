@@ -32,9 +32,12 @@ import {
   parseLimitField,
   parsePackText,
   projectName,
+  RUN_STATUS_LABEL,
   SOURCE_STATE_LABEL,
   sourceName,
   STOP_REASON_LABEL,
+  staleInfo,
+  staleList,
   stopReasonLabel,
   toggleItem,
   TRIGGER_LABEL,
@@ -130,8 +133,8 @@ describe("lookups and lists", () => {
 });
 
 describe("agent form", () => {
-  test("three neutral templates prefill objective, outcomes and output format", () => {
-    expect(AGENT_TEMPLATES.map((template) => template.label)).toEqual(["Cost monitor", "Product health", "Content insights"]);
+  test("four neutral templates prefill objective, outcomes and output format", () => {
+    expect(AGENT_TEMPLATES.map((template) => template.label)).toEqual(["Cost monitor", "Product health", "Content insights", "Briefing"]);
     for (const template of AGENT_TEMPLATES) {
       const form = formFromTemplate(template);
       expect(form.objective.length).toBeGreaterThan(10);
@@ -316,7 +319,47 @@ describe("F2 forms", () => {
   });
 
   test("run triggers have friendly labels", () => {
-    expect(TRIGGER_LABEL).toEqual({ manual: "Manual", schedule: "Schedule", "catch-up": "Catch-up", "source-change": "Source change", "follow-up": "Follow-up", ask: "Question" });
+    expect(TRIGGER_LABEL).toEqual({ manual: "Manual", schedule: "Schedule", "catch-up": "Catch-up", "source-change": "Source change", "follow-up": "Follow-up", ask: "Question", request: "Request", answers: "Answers" });
+  });
+
+  test("a waiting run reads as queued", () => {
+    expect(RUN_STATUS_LABEL.waiting).toBe("Queued");
+  });
+
+  test("the Briefing template is neutral, asks for hub actions and leaves the consulted agents to the user", () => {
+    const template = AGENT_TEMPLATES.find((item) => item.key === "briefing");
+    const form = formFromTemplate(template ?? null);
+    expect(form).toMatchObject({ name: "Briefing", permissionLevel: "hub-actions", consults: [] });
+    expect(form.objective).toMatch(/overview and the latest reports of the agents you consult/);
+    for (const topic of ["what changed", "usage and paying users", "problems", "gaps", "opportunities", "up to 3 decisions"]) expect(form.objective.toLowerCase()).toContain(topic);
+    expect(form.expectedOutcomes).toHaveLength(5);
+    const payload = buildAgentPayload(form) as { config: { permissions: unknown } };
+    expect(payload.config.permissions).toEqual({ level: "hub-actions", consults: [] });
+  });
+
+  test("permissions are sent only when they differ from the default or the agent already had them", () => {
+    const base = { ...emptyAgentForm(), name: "A", objective: "B" };
+    const plain = buildAgentPayload(base) as { config: object };
+    expect(Object.keys(plain.config)).not.toContain("permissions");
+    expect(buildAgentPayload({ ...base, permissionLevel: "hub-actions" })).toMatchObject({ config: { permissions: { level: "hub-actions", consults: [] } } });
+    expect(buildAgentPayload({ ...base, consults: ["a2"] })).toMatchObject({ config: { permissions: { level: "read", consults: ["a2"] } } });
+  });
+
+  test("an agent with permissions round-trips and a reset to the default keeps the explicit default", () => {
+    const loaded = agent({ config: agentConfig({ permissions: { level: "hub-actions", consults: ["a2", "a3"] } }) });
+    const form = formFromAgent(loaded);
+    expect(form).toMatchObject({ permissionLevel: "hub-actions", consults: ["a2", "a3"] });
+    expect(buildAgentPayload(form)).toEqual({ name: "Cost watcher", config: loaded.config });
+    expect(buildAgentPayload({ ...form, permissionLevel: "read", consults: [] })).toMatchObject({ config: { permissions: { level: "read", consults: [] } } });
+    expect(formFromAgent(agent())).toMatchObject({ permissionLevel: "read", consults: [] });
+  });
+
+  test("stale info exists only for a failed section that still has data", () => {
+    expect(staleInfo(failedOf("down", [1]), 5)).toEqual({ since: 5, error: "down" });
+    expect(staleInfo(failedOf("down"), 5)).toBeNull();
+    expect(staleInfo(LOADING, 5)).toBeNull();
+    expect(staleInfo(loadedOf(1), 5)).toBeNull();
+    expect(staleList(staleInfo(loadedOf(1), 1), { since: null, error: "x" })).toEqual([{ since: null, error: "x" }]);
   });
 });
 

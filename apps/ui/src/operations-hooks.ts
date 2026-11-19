@@ -3,17 +3,23 @@ import { errorText } from "./hub-request";
 import {
   fetchOpsAgents,
   fetchOpsDecisions,
+  fetchOpsNotifications,
   fetchOpsOverview,
   fetchOpsProjects,
   fetchOpsProjectsOverview,
+  fetchOpsProposals,
   fetchOpsReports,
   fetchOpsSettings,
   fetchOpsSources,
 } from "./operations-api";
 import { dataOf, failedOf, LOADING, loadedOf, settle } from "./operations-model";
-import type { Loadable, OpsAgent, OpsDecision, OpsOverview, OpsProject, OpsProjectOverview, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
+import type { Loadable, OpsAgent, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
 
 const COALESCE_MS = 150;
+
+const PROPOSALS_LIMIT = 100;
+
+const NOTIFICATIONS_LIMIT = 100;
 
 export interface OperationsSections {
   overview: Loadable<OpsOverview>;
@@ -24,6 +30,8 @@ export interface OperationsSections {
   reports: Loadable<OpsReport[]>;
   projectOverviews: Loadable<OpsProjectOverview[]>;
   decisions: Loadable<OpsDecision[]>;
+  proposals: Loadable<OpsProposal[]>;
+  notifications: Loadable<OpsNotification[]>;
 }
 
 export type OperationsSection = keyof OperationsSections;
@@ -60,6 +68,8 @@ const INITIAL_SECTIONS: OperationsSections = {
   reports: LOADING,
   projectOverviews: LOADING,
   decisions: LOADING,
+  proposals: LOADING,
+  notifications: LOADING,
 };
 
 const INITIAL_SINCE: OperationsSince = {
@@ -71,6 +81,8 @@ const INITIAL_SINCE: OperationsSince = {
   reports: null,
   projectOverviews: null,
   decisions: null,
+  proposals: null,
+  notifications: null,
 };
 
 const stamp = <T>(result: Section<T>, previous: number | null, at: number): number | null => (result.ok ? at : previous);
@@ -83,7 +95,7 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
 
   const reload = useCallback(async () => {
     const mine = (seq.current += 1);
-    const [overview, settings, agents, sources, projects, reports, projectOverviews, decisions] = await Promise.all([
+    const [overview, settings, agents, sources, projects, reports, projectOverviews, decisions, proposals, notifications] = await Promise.all([
       section(() => fetchOpsOverview(), "Could not load Operations."),
       section(() => fetchOpsSettings(), "Could not load the settings."),
       section(() => fetchOpsAgents(true), "Could not load the agents."),
@@ -92,6 +104,8 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
       section(() => fetchOpsReports(), "Could not load the reports."),
       section(() => fetchOpsProjectsOverview(), "Could not load the project overview."),
       section(() => fetchOpsDecisions({ status: "open" }), "Could not load the decisions."),
+      section(() => fetchOpsProposals({ limit: PROPOSALS_LIMIT }), "Could not load the proposals."),
+      section(() => fetchOpsNotifications({ unread: true, limit: NOTIFICATIONS_LIMIT }), "Could not load the notifications."),
     ]);
     if (mine !== seq.current) return;
     const at = Date.now();
@@ -104,6 +118,8 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
       reports: settle(current.reports, reports),
       projectOverviews: settle(current.projectOverviews, projectOverviews),
       decisions: settle(current.decisions, decisions),
+      proposals: settle(current.proposals, proposals),
+      notifications: settle(current.notifications, notifications),
     }));
     setSince((current) => ({
       overview: stamp(overview, current.overview, at),
@@ -114,6 +130,8 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
       reports: stamp(reports, current.reports, at),
       projectOverviews: stamp(projectOverviews, current.projectOverviews, at),
       decisions: stamp(decisions, current.decisions, at),
+      proposals: stamp(proposals, current.proposals, at),
+      notifications: stamp(notifications, current.notifications, at),
     }));
     setVersion((current) => current + 1);
   }, []);
