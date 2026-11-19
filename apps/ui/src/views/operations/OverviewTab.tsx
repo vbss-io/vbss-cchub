@@ -6,7 +6,9 @@ import { pauseOperations, resumeOperations } from "../../operations-api";
 import { agentName, dataOf, isStale, needsAttention, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
+import { pendingProposals, unreadNotifications } from "../../operations-collab";
 import { DecisionsPreview } from "./DecisionsInbox";
+import { PendingProposalsPreview, UnreadNotifications } from "./NeedsYou";
 import { ErrorLine, Figure, LoadableBlock, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
@@ -15,10 +17,11 @@ interface Props {
   onOpenAgent: (id: string) => void;
   onOpenReport: (id: string) => void;
   onOpenSources: () => void;
+  onOpenProposals: () => void;
 }
 
-export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSources }: Props) {
-  const { overview, agents, sources, projects, decisions, since, reload } = state;
+export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSources, onOpenProposals }: Props) {
+  const { overview, agents, sources, projects, decisions, proposals, notifications, since, reload } = state;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +44,8 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
   const overviewStale = isStale(overview);
   const counts = overviewData?.counts ?? null;
   const decisionList = dataOf(decisions);
+  const proposalList = dataOf(proposals);
+  const notificationList = dataOf(notifications);
   const tiles: { label: string; value: number | null; stale: boolean }[] = [
     { label: "Agents", value: counts?.agents ?? null, stale: overviewStale },
     { label: "Active", value: counts?.activeAgents ?? null, stale: overviewStale },
@@ -48,6 +53,8 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
     { label: "Ready", value: counts?.readySources ?? null, stale: overviewStale },
     { label: "Unread reports", value: counts?.unreadReports ?? null, stale: overviewStale },
     { label: "Open decisions", value: decisionList === null ? null : decisionList.length, stale: isStale(decisions) },
+    { label: "Pending proposals", value: proposalList === null ? null : pendingProposals(proposalList).length, stale: isStale(proposals) },
+    { label: "Unread notifications", value: notificationList === null ? null : unreadNotifications(notificationList).length, stale: isStale(notifications) },
   ];
 
   return (
@@ -84,8 +91,19 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
         ))}
       </ul>
 
-      <Section title="Decisions waiting for you">
-        <DecisionsPreview decisions={decisions} since={since.decisions} agents={agentList} projects={dataOf(projects) ?? []} now={now} onChanged={reload} onOpenReport={onOpenReport} />
+      <Section title="Needs you">
+        <div>
+          <h3 className="ops__subhead">Decisions</h3>
+          <DecisionsPreview decisions={decisions} since={since.decisions} agents={agentList} projects={dataOf(projects) ?? []} now={now} onChanged={reload} onOpenReport={onOpenReport} />
+        </div>
+        <div>
+          <h3 className="ops__subhead">Proposals to approve</h3>
+          <PendingProposalsPreview proposals={proposals} since={since.proposals} agents={agentList} onOpenProposals={onOpenProposals} />
+        </div>
+        <div>
+          <h3 className="ops__subhead">Notifications</h3>
+          <UnreadNotifications notifications={notifications} since={since.notifications} agents={agentList} onChanged={reload} />
+        </div>
       </Section>
 
       <Section title="Next runs">

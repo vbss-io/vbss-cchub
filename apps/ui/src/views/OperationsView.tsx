@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import type { WorkspaceRecord } from "../delegation";
+import { pendingProposals } from "../operations-collab";
 import { useOperations } from "../operations-hooks";
 import { dataOf, isStale } from "../operations-model";
 import type { OpsSubscribe } from "../operations-types";
 import { Figure } from "./operations/parts";
+import { ActivityTab } from "./operations/ActivityTab";
 import { AgentsTab } from "./operations/AgentsTab";
 import { OverviewTab } from "./operations/OverviewTab";
 import { ProjectsTab } from "./operations/ProjectsTab";
+import { ProposalsTab } from "./operations/ProposalsTab";
 import { ReportsTab } from "./operations/ReportsTab";
 import { SettingsTab } from "./operations/SettingsTab";
 import { SourcesTab } from "./operations/SourcesTab";
@@ -18,7 +21,7 @@ interface Props {
   enabled: boolean;
 }
 
-type TabKey = "overview" | "projects" | "agents" | "sources" | "reports" | "settings";
+type TabKey = "overview" | "projects" | "agents" | "sources" | "reports" | "activity" | "proposals" | "settings";
 
 const TABS: readonly { key: TabKey; label: string }[] = [
   { key: "overview", label: "Overview" },
@@ -26,6 +29,8 @@ const TABS: readonly { key: TabKey; label: string }[] = [
   { key: "agents", label: "Agents" },
   { key: "sources", label: "Sources" },
   { key: "reports", label: "Reports" },
+  { key: "activity", label: "Activity" },
+  { key: "proposals", label: "Proposals" },
   { key: "settings", label: "Settings" },
 ];
 
@@ -37,6 +42,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [reportId, setReportId] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [investigationId, setInvestigationId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -48,6 +54,17 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
 
   const unread = dataOf(state.overview)?.counts.unreadReports ?? null;
   const unreadShown = unread === null || unread > 0;
+  const proposalList = dataOf(state.proposals);
+  const pending = proposalList === null ? null : pendingProposals(proposalList).length;
+  const pendingShown = pending === null || pending > 0;
+  const openReport = (id: string) => {
+    setReportId(id);
+    setTab("reports");
+  };
+  const openAgent = (id: string) => {
+    setAgentId(id);
+    setTab("agents");
+  };
 
   return (
     <div className="view ops">
@@ -60,6 +77,11 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
                 <Figure count={unread} stale={isStale(state.overview)} />
               </span>
             )}
+            {item.key === "proposals" && pendingShown && (
+              <span className="pill__count">
+                <Figure count={pending} stale={isStale(state.proposals)} />
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -68,15 +90,10 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
           <OverviewTab
             state={state}
             now={now}
-            onOpenAgent={(id) => {
-              setAgentId(id);
-              setTab("agents");
-            }}
-            onOpenReport={(id) => {
-              setReportId(id);
-              setTab("reports");
-            }}
+            onOpenAgent={openAgent}
+            onOpenReport={openReport}
             onOpenSources={() => setTab("sources")}
+            onOpenProposals={() => setTab("proposals")}
           />
         )}
         {tab === "projects" && (
@@ -85,15 +102,14 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             now={now}
             selectedId={projectId}
             onSelect={setProjectId}
-            onOpenReport={(id) => {
-              setReportId(id);
-              setTab("reports");
-            }}
+            onOpenReport={openReport}
           />
         )}
         {tab === "agents" && <AgentsTab state={state} selectedId={agentId} onSelect={setAgentId} />}
         {tab === "sources" && <SourcesTab state={state} workspaces={workspaces} />}
         {tab === "reports" && <ReportsTab state={state} now={now} selectedId={reportId} onSelect={setReportId} />}
+        {tab === "activity" && <ActivityTab state={state} selectedId={investigationId} onSelect={setInvestigationId} onOpenReport={openReport} onOpenProposals={() => setTab("proposals")} />}
+        {tab === "proposals" && <ProposalsTab state={state} onOpenAgent={openAgent} />}
         {tab === "settings" && <SettingsTab state={state} />}
       </div>
     </div>
