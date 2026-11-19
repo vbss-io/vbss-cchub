@@ -7,6 +7,7 @@ const DEFAULT_PROTOCOL = "2025-11-25";
 const MAX_TEXT_CHARS = 80_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const TOKEN_HEADER = "X-Ops-Run-Token";
+export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const text = (description) => ({ type: "string", description });
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
@@ -26,6 +27,7 @@ export const TOOLS = [
     name: "ops_project_overview",
     description: "Overview of one project of this agent, including the series of the latest snapshots of its sources.",
     inputSchema: schema({ projectId: text("Project id") }, ["projectId"]),
+    ids: ["projectId"],
     request: (args) => ({ method: "GET", path: `/projects/${segment(args.projectId)}/overview` }),
   },
   {
@@ -38,12 +40,14 @@ export const TOOLS = [
     name: "ops_latest_report",
     description: "Latest reports of this agent or of an agent it may consult, optionally for one project.",
     inputSchema: schema({ agentId: text("Agent id"), projectId: text("Project id"), limit: { type: "integer", minimum: 1, maximum: 5 } }),
+    ids: ["agentId", "projectId"],
     request: (args) => ({ method: "GET", path: "/reports/latest", query: { agentId: args.agentId, projectId: args.projectId, limit: args.limit } }),
   },
   {
     name: "ops_snapshots",
     description: "Latest collected snapshots of this agent's sources, optionally filtered by source and metric.",
     inputSchema: schema({ sourceId: text("Source id"), metric: text("Metric name"), limit: { type: "integer", minimum: 1, maximum: 20 } }),
+    ids: ["sourceId"],
     request: (args) => ({ method: "GET", path: "/snapshots", query: { sourceId: args.sourceId, metric: args.metric, limit: args.limit } }),
   },
   {
@@ -56,6 +60,7 @@ export const TOOLS = [
     name: "ops_ask",
     description: "Ask another agent this agent may consult. The request is queued; the answer arrives in a later run of this agent.",
     inputSchema: schema({ agentId: text("Agent to ask"), question: text("The question"), projectId: text("Optional project id") }, ["agentId", "question"]),
+    ids: ["agentId", "projectId"],
     request: (args) => ({ method: "POST", path: "/ask", body: { agentId: args.agentId, question: args.question, projectId: args.projectId } }),
   },
   {
@@ -71,6 +76,7 @@ export const TOOLS = [
       },
       ["question", "options", "projects"],
     ),
+    idLists: ["projects"],
     request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due } }),
   },
   {
@@ -83,6 +89,7 @@ export const TOOLS = [
     name: "ops_open_investigation",
     description: "Open an investigation that asks up to two consulted agents the same question (hub-actions agents only).",
     inputSchema: schema({ question: text("The question"), agents: { type: "array", items: { type: "string" } } }, ["question", "agents"]),
+    idLists: ["agents"],
     request: (args) => ({ method: "POST", path: "/investigations", body: { question: args.question, agents: args.agents } }),
   },
   {
@@ -96,6 +103,20 @@ export const TOOLS = [
 export function toolsFor(level) {
   const names = level === "hub-actions" ? [...READ_TOOLS, ...ACTION_TOOLS] : READ_TOOLS;
   return TOOLS.filter((tool) => names.includes(tool.name));
+}
+
+const validId = (value) => typeof value === "string" && ID_RE.test(value);
+
+export function invalidIds(tool, args) {
+  for (const field of tool.ids ?? []) {
+    const value = args[field];
+    if (value !== undefined && value !== null && !validId(value)) return `${field} must match ${ID_RE.source}`;
+  }
+  for (const field of tool.idLists ?? []) {
+    const value = args[field];
+    if (value !== undefined && value !== null && (!Array.isArray(value) || !value.every(validId))) return `every item of ${field} must match ${ID_RE.source}`;
+  }
+  return null;
 }
 
 export function buildUrl(base, path, query = {}) {
@@ -163,10 +184,12 @@ export function createOpsHubServer(config) {
     if (method === "prompts/list") return respond(id, { prompts: [] });
     if (method !== "tools/call") return fail(id, -32601, `method not found: ${method}`);
     const name = isRecord(params) && typeof params.name === "string" ? params.name : null;
-    const tool = TOOLS.find((item) => item.name === name);
+    const tool = tools.find((item) => item.name === name);
     if (!tool) return fail(id, -32602, `unknown tool: ${name ?? "(none)"}`);
     if (!config.url || !config.token) return respond(id, { content: [{ type: "text", text: "this server was started without a Hub address or run token" }], isError: true });
     const args = isRecord(params.arguments) ? params.arguments : {};
+    const invalid = invalidIds(tool, args);
+    if (invalid) return respond(id, { content: [{ type: "text", text: `invalid arguments: ${invalid}` }], isError: true });
     const result = await callHub(config, tool, args);
     respond(id, { content: [{ type: "text", text: result.text }], isError: result.isError });
   };

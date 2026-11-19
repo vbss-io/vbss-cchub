@@ -185,7 +185,7 @@ describe("JSON-RPC handling", () => {
       const next = replies.shift() as Response | Error;
       if (next instanceof Error) throw next;
       return next;
-    });
+    }, "hub-actions");
     const server = hub.createOpsHubServer(cfg);
     for (let id = 1; id <= 6; id += 1) await server.handle({ jsonrpc: "2.0", id, method: "tools/call", params: { name: id === 2 ? "ops_create_decision" : "ops_list_agents", arguments: id === 2 ? { question: "q", options: [], projects: [] } : {} } });
     await server.handle({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "ops_unknown" } });
@@ -205,6 +205,51 @@ describe("JSON-RPC handling", () => {
     assert.equal((calls[0]?.init.headers as Record<string, string>)["X-Ops-Run-Token"], "tok");
     assert.equal(calls[1]?.init.method, "POST");
     assert.equal((calls[1]?.init.headers as Record<string, string>)["content-type"], "application/json");
+  });
+
+  it("accepts only the tools of the run's level", async () => {
+    const { config: cfg, out, calls } = fakeConfig(() => json(200, {}));
+    const server = hub.createOpsHubServer(cfg);
+    for (const [id, name] of hubTools.ACTION_HUB_TOOLS.entries()) {
+      await server.handle({ jsonrpc: "2.0", id: id + 1, method: "tools/call", params: { name, arguments: { question: "q", options: [], projects: [], title: "t", body: "b", agents: ["a"], workspace: "w", prompt: "p" } } });
+    }
+    assert.equal(out.length, hubTools.ACTION_HUB_TOOLS.length);
+    for (const message of out) {
+      assert.equal((message.error as Json).code, -32602);
+      assert.match((message.error as Json).message as string, /unknown tool: ops_/);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("validates ids with the operations id rule before building any path", async () => {
+    const { config: cfg, out, calls } = fakeConfig(() => json(200, { ok: true }), "hub-actions");
+    const server = hub.createOpsHubServer(cfg);
+    const bad: [string, Json][] = [
+      ["ops_project_overview", { projectId: ".." }],
+      ["ops_project_overview", { projectId: "a/../b" }],
+      ["ops_project_overview", { projectId: "." }],
+      ["ops_latest_report", { agentId: "../x" }],
+      ["ops_latest_report", { projectId: "a b" }],
+      ["ops_snapshots", { sourceId: "x?y=1" }],
+      ["ops_ask", { agentId: "..", question: "q" }],
+      ["ops_ask", { agentId: "helper", question: "q", projectId: "%2e%2e" }],
+      ["ops_create_decision", { question: "q", options: [], projects: ["alpha", "../x"] }],
+      ["ops_open_investigation", { question: "q", agents: ["ok", 7] }],
+      ["ops_open_investigation", { question: "q", agents: "ok" }],
+    ];
+    for (const [index, [name, args]] of bad.entries()) await server.handle({ jsonrpc: "2.0", id: index + 1, method: "tools/call", params: { name, arguments: args } });
+    assert.equal(calls.length, 0);
+    for (const message of out) {
+      const result = message.result as { isError: boolean; content: { text: string }[] };
+      assert.equal(result.isError, true);
+      assert.match(result.content[0]?.text ?? "", /^invalid arguments: .*must match/);
+    }
+    await server.handle({ jsonrpc: "2.0", id: 99, method: "tools/call", params: { name: "ops_project_overview", arguments: { projectId: "alpha.v2" } } });
+    await server.handle({ jsonrpc: "2.0", id: 100, method: "tools/call", params: { name: "ops_latest_report", arguments: { agentId: "a-1", projectId: "alpha" } } });
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      ["http://127.0.0.1:9/delegation/operations/agent-api/projects/alpha.v2/overview", "http://127.0.0.1:9/delegation/operations/agent-api/reports/latest?agentId=a-1&projectId=alpha"],
+    );
   });
 
   it("refuses tool calls when started without a Hub address or token", async () => {
@@ -266,7 +311,7 @@ describe("stdio server against a running Hub", () => {
       assert.deepEqual(projects.map((item) => item.project.id), ["alpha"]);
       const asked = JSON.parse(await client.callTool("ops_ask", { agentId: helper.id, question: "How are visits?" })) as { status: string; requestId: string };
       assert.equal(asked.status, "queued");
-      await assert.rejects(client.callTool("ops_create_decision", { question: "Renew?", options: ["yes"], projects: ["alpha"] }), /refused the call \(403\)/);
+      await assert.rejects(client.callTool("ops_create_decision", { question: "Renew?", options: ["yes"], projects: ["alpha"] }), /unknown tool: ops_create_decision/);
       await assert.rejects(client.callTool("ops_ask", { agentId: "stranger", question: "Q?" }), /refused the call \(403\)/);
     } finally {
       await client.close();
