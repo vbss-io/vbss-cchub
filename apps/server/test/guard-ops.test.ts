@@ -78,7 +78,7 @@ describe("operations guard policy", () => {
     assert.equal(decide("LS", { path: join(ws, "src") }), null);
     assert.equal(decide("Grep", { pattern: "TODO", path: join(ws, "src") }), null);
     assert.equal(decide("Grep", { pattern: "TODO", path: join(ws, "src", "a.ts"), glob: "*.ts" }), null);
-    assert.equal(decide("Glob", { pattern: "**/*.ts" }), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }), null);
     assert.equal(decide("Glob", { pattern: `${ws.split("\\").join("/")}/src/**/*.ts` }), null);
   });
 
@@ -243,7 +243,7 @@ describe("operations guard run config and pattern checks", () => {
     assert.equal(decide("Glob", { pattern: "privat?" }, excluded), null);
     assert.equal(decide("Glob", { pattern: "docs/*" }, excluded), null);
     assert.equal(decide("Glob", { pattern: "src/*/a.ts" }, { ...policy, roots: [{ path: ws, file: false, exclude: ["/docs/sub/**"] }] }), null);
-    assert.equal(decide("Glob", { pattern: "**/*.ts" }, excluded), null);
+    assert.match(decide("Glob", { pattern: "**/*.ts" }, excluded) ?? "", /\*\* pattern would list names/);
   });
 
   it("refuses relative patterns that would list the hub data folder", () => {
@@ -333,5 +333,56 @@ describe("operations guard trailing dots and spaces", { skip: process.platform !
     assert.match(decide("Read", { file_path: join(ws, "src", ".env.example") }, hidden) ?? "", /secret file/);
     assert.match(decide("Read", { file_path: `${ws}\\src.\\.env.example` }, hidden) ?? "", /secret file/);
     assert.match(decide("Glob", { pattern: "src./.env.*" }, hidden) ?? "", /secret/);
+  });
+});
+
+describe("operations guard ** listings over excluded folders", () => {
+  const concrete = { ...policy, roots: [{ path: ws, file: false, exclude: ["/private/**", "docs/sub/**"] }], deny: [data] };
+  const anywhere = { ...policy, roots: [{ path: ws, file: false, exclude: ["private"] }], deny: [data] };
+  const wildcardOnly = { ...policy, roots: [{ path: ws, file: false, exclude: ["docs/*.md", "docs/s*/**"] }], deny: [data] };
+  const reason = /\*\* pattern would list names inside a folder excluded/;
+
+  it("denies a Glob with ** whose root is an ancestor of an excluded folder", () => {
+    assert.match(decide("Glob", { pattern: "**/*.md" }, concrete) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**" }, concrete) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "docs/**/*.md" }, concrete) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**/*.md", path: join(ws, "docs") }, concrete) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "{src,docs}/**/*.md" }, concrete) ?? "", reason);
+    assert.match(decide("Glob", { pattern: `${ws.split("\\").join("/")}/**/*.txt` }, concrete) ?? "", reason);
+  });
+
+  it("denies a Glob with ** under a root that holds a folder with an excluded name anywhere", () => {
+    assert.match(decide("Glob", { pattern: "**/*.md" }, anywhere) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**/notes.md" }, anywhere) ?? "", reason);
+  });
+
+  it("allows a Glob with ** that cannot reach an excluded folder", () => {
+    assert.equal(decide("Glob", { pattern: "src/**/*.ts" }, concrete), null);
+    assert.equal(decide("Glob", { pattern: "**/*.md", path: join(ws, "docs", "sub") }, { ...concrete, roots: [{ path: ws, file: false, exclude: ["/private/**"] }] }), null);
+    assert.equal(decide("Glob", { pattern: "src/**/*.ts" }, anywhere), null);
+    assert.equal(decide("Glob", { pattern: "**/*.md", path: join(ws, "docs") }, anywhere), null);
+    assert.equal(decide("Glob", { pattern: "*.ts", path: join(ws, "src") }, concrete), null);
+    assert.equal(decide("Glob", { pattern: "docs/*" }, concrete), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts" }, { ...policy, roots: [{ path: ws, file: false, exclude: [] }], deny: [data] }), null);
+  });
+
+  it("treats a listing root that cannot be read as holding no excluded folder", () => {
+    assert.equal(decide("Glob", { pattern: "**/*.md", path: join(ws, "missing-folder") }, anywhere), null);
+  });
+
+  it("ignores excludes that name files or wildcards instead of a folder", () => {
+    assert.equal(decide("Glob", { pattern: "src/**/*.ts" }, wildcardOnly), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, wildcardOnly), null);
+  });
+
+  it("keeps Grep globs and non-Glob tools on the previous rules", () => {
+    assert.equal(decide("Grep", { pattern: "x", path: join(ws, "src"), glob: "**/*.ts" }, concrete), null);
+    assert.equal(decide("LS", { path: ws }, concrete), null);
+    assert.equal(decide("Read", { file_path: join(ws, "src", "a.ts") }, concrete), null);
+  });
+
+  it("does not touch the share guard", () => {
+    assert.equal(decide("Glob", { pattern: "**/*.md" }, null), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts", path: ws }, null), null);
   });
 });
