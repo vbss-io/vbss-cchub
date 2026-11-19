@@ -19,6 +19,7 @@ const envFile = join(box.tmp, "demo.env");
 const SECRET = "sk-demo-secret-0123456789";
 const WS_SECRET = "ws-alpha-secret-abcdef";
 const RUN_ID = "0f0e0d0c-1111-4222-8333-444455556666";
+const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask"].map((tool) => `mcp__ops-hub__${tool}`);
 
 const config = (extra: Partial<AgentConfig> = {}): AgentConfig => ({
   objective: "Summarise the week",
@@ -176,14 +177,18 @@ PLAIN_SETTING='${fileSecrets[1]}'
     const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: run.id }, "task-secret-free");
     try {
       const text = readFileSync(built.mcpConfigPath ?? "", "utf8");
+      const written = JSON.parse(text) as { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> };
+      const hubToken = written.mcpServers["ops-hub"]?.env.OPS_RUN_TOKEN ?? "";
+      assert.ok(built.secrets.includes(hubToken));
       for (const value of [...fileSecrets, WS_SECRET, "Bearer header-secret-xyz", "header-secret-xyz"]) assert.ok(built.secrets.includes(value) || value === "header-secret-xyz", value);
-      for (const value of [...built.secrets, "header-secret-xyz"]) {
+      for (const value of [...built.secrets.filter((secret) => secret !== hubToken), "header-secret-xyz"]) {
         assert.equal(text.includes(value), false, `config file leaks ${value}`);
         assert.equal(text.includes(JSON.stringify(value).slice(1, -1)), false, `config file leaks ${value}`);
       }
-      const written = JSON.parse(text) as { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> };
-      assert.deepEqual(Object.keys(written.mcpServers).sort(), ["alpha", "beta_srv", "demo-source", "plain-source"]);
-      for (const entry of Object.values(written.mcpServers)) {
+      assert.deepEqual(Object.keys(written.mcpServers).sort(), ["alpha", "beta_srv", "demo-source", "ops-hub", "plain-source"]);
+      assert.deepEqual(written.mcpServers["ops-hub"]?.args, [profile.opsHubScript()]);
+      for (const [name, entry] of Object.entries(written.mcpServers)) {
+        if (name === "ops-hub") continue;
         assert.equal(entry.command, process.execPath);
         assert.equal(entry.args[0], profile.opsLauncherScript());
       }
@@ -250,9 +255,9 @@ describe("operations run profile", () => {
     const built = profile.buildOpsProfile({ agentId: agent.id, revision: 1, opsRunId: runId }, "task-empty");
     try {
       assert.deepEqual(built.tools, []);
-      assert.deepEqual(built.allowedTools, []);
+      assert.deepEqual(built.allowedTools, HUB_READ_TOOLS);
       assert.equal(built.guard, "readonly");
-      assert.deepEqual(built.guardPolicy, { mcp: [], roots: [], deny: [box.dataDir, profile.opsMcpConfigPath(runId)] });
+      assert.deepEqual(built.guardPolicy, { mcp: ["ops-hub"], roots: [], deny: [box.dataDir, profile.opsMcpConfigPath(runId)] });
       assert.equal(built.permissionMode, "dontAsk");
       assert.equal(built.permissionPrompts, "none");
       assert.equal(built.restricted, true);
@@ -264,7 +269,7 @@ describe("operations run profile", () => {
       assert.ok(built.disallowedTools?.includes("PowerShell"));
       assert.ok(built.disallowedTools?.includes("Read(**/.env)"));
       assert.equal(built.mcpConfigPath, profile.opsMcpConfigPath(runId));
-      assert.deepEqual(JSON.parse(readFileSync(built.mcpConfigPath ?? "", "utf8")), { mcpServers: {} });
+      assert.deepEqual(Object.keys((JSON.parse(readFileSync(built.mcpConfigPath ?? "", "utf8")) as { mcpServers: Record<string, unknown> }).mcpServers), ["ops-hub"]);
       assert.doesNotMatch(built.systemContext, /unavailable/);
     } finally {
       built.cleanup();
@@ -277,7 +282,7 @@ describe("operations run profile", () => {
     const fileOnly = store.createAgent("Files", config({ sources: [repo, "unknown-id"] }));
     const files = profile.buildOpsProfile({ agentId: fileOnly.id, revision: 1, opsRunId: store.createAgentRun({ agentId: fileOnly.id, revision: 1, trigger: "manual", status: "waiting" }).id }, "task-files");
     assert.deepEqual(files.tools, ["Read", "Grep", "Glob", "LS"]);
-    assert.deepEqual(files.allowedTools, ["Read", "Grep", "Glob", "LS"]);
+    assert.deepEqual(files.allowedTools, ["Read", "Grep", "Glob", "LS", ...HUB_READ_TOOLS]);
     assert.equal(files.guard, "readonly");
     assert.match(files.systemContext, /Sources unavailable in this run[\s\S]*unknown-id: the source was removed/);
     files.cleanup();
@@ -285,9 +290,9 @@ describe("operations run profile", () => {
     const mixed = store.createAgent("Mixed", config({ sources: [repo, mcp] }));
     const both = profile.buildOpsProfile({ agentId: mixed.id, revision: 1, opsRunId: store.createAgentRun({ agentId: mixed.id, revision: 1, trigger: "manual", status: "waiting" }).id }, "task-mixed");
     assert.equal(both.guard, "readonly");
-    assert.deepEqual(both.guardPolicy.mcp, ["demo-source"]);
+    assert.deepEqual(both.guardPolicy.mcp, ["demo-source", "ops-hub"]);
     assert.deepEqual(both.guardPolicy.roots, [{ path: box.repoA, file: false, exclude: [] }]);
-    assert.deepEqual(both.allowedTools, ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*"]);
+    assert.deepEqual(both.allowedTools, ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*", ...HUB_READ_TOOLS]);
     assert.ok(both.secrets.includes(SECRET));
     if (process.platform !== "win32") assert.equal(statSync(both.mcpConfigPath ?? "").mode & 0o777, 0o600);
     both.cleanup();

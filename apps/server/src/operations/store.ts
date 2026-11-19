@@ -103,6 +103,8 @@ const opsRunColumns = new Set((db.prepare(`PRAGMA table_info(ops_agent_runs)`).a
 if (!opsRunColumns.has("counted_tokens")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN counted_tokens INTEGER`);
 if (!opsRunColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN parent_report_id TEXT`);
 if (!opsRunColumns.has("question")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN question TEXT`);
+if (!opsRunColumns.has("investigation_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN investigation_id TEXT`);
+if (!opsRunColumns.has("token_hash")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN token_hash TEXT`);
 
 const opsReportColumns = new Set((db.prepare(`PRAGMA table_info(ops_reports)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsReportColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_reports ADD COLUMN parent_report_id TEXT`);
@@ -514,6 +516,7 @@ interface AgentRunRow {
   counted_tokens: number | null;
   parent_report_id: string | null;
   question: string | null;
+  investigation_id: string | null;
 }
 
 const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
@@ -532,9 +535,10 @@ const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
   countedTokens: row.counted_tokens,
   parentReportId: row.parent_report_id,
   question: row.question,
+  investigationId: row.investigation_id,
 });
 
-const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens, parent_report_id, question`;
+const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens, parent_report_id, question, investigation_id`;
 const RUN_LIMIT_DEFAULT = 50;
 const RUN_LIMIT_MAX = 500;
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["waiting", "analyzing"];
@@ -550,14 +554,15 @@ export interface NewAgentRun {
   startedAt?: number;
   parentReportId?: string | null;
   question?: string | null;
+  investigationId?: string | null;
 }
 
 export function createAgentRun(input: NewAgentRun, id: string = randomUUID()): AgentRunRecord {
   const startedAt = input.startedAt ?? Date.now();
   const final = !(ACTIVE_RUN_STATUSES as readonly string[]).includes(input.status);
   db.prepare(
-    `INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, parent_report_id, question)
-     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+    `INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, parent_report_id, question, investigation_id)
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
   ).run(
     id,
     input.agentId,
@@ -571,6 +576,7 @@ export function createAgentRun(input: NewAgentRun, id: string = randomUUID()): A
     input.error ?? null,
     input.parentReportId ?? null,
     input.question ?? null,
+    input.investigationId ?? null,
   );
   return getAgentRun(id) as AgentRunRecord;
 }
@@ -605,6 +611,26 @@ export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord
     id,
   );
   return getAgentRun(id) as AgentRunRecord;
+}
+
+export function setRunInvestigation(id: string, investigationId: string): void {
+  db.prepare(`UPDATE ops_agent_runs SET investigation_id = ? WHERE id = ?`).run(investigationId, id);
+}
+
+export function setRunTokenHash(id: string, hash: string | null): void {
+  db.prepare(`UPDATE ops_agent_runs SET token_hash = ? WHERE id = ?`).run(hash, id);
+}
+
+export function listTokenRuns(): { id: string; tokenHash: string }[] {
+  const rows = db.prepare(`SELECT id, token_hash FROM ops_agent_runs WHERE status = 'analyzing' AND token_hash IS NOT NULL`).all() as { id: string; token_hash: string }[];
+  return rows.map((row) => ({ id: row.id, tokenHash: row.token_hash }));
+}
+
+export function tokensOfInvestigation(investigationId: string, excludeRunId: string): number {
+  const row = db
+    .prepare(`SELECT COALESCE(SUM(counted_tokens), 0) AS total FROM ops_agent_runs WHERE investigation_id = ? AND id != ?`)
+    .get(investigationId, excludeRunId) as { total: number };
+  return row.total;
 }
 
 export function listAgentRuns(agentId: string, options: { limit?: number; since?: number } = {}): AgentRunRecord[] {

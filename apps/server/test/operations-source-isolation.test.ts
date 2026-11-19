@@ -114,7 +114,7 @@ describe("the operations guard policy of a run", () => {
     try {
       assert.equal(built.guard, "readonly");
       assert.deepEqual(built.guardPolicy, {
-        mcp: ["alpha"],
+        mcp: ["alpha", "ops-hub"],
         roots: [
           { path: filePath, file: true, exclude: [] },
           { path: box.repoA, file: false, exclude: ["private/**"] },
@@ -137,9 +137,9 @@ describe("the operations guard policy of a run", () => {
     try {
       assert.deepEqual(built.guardPolicy.roots, []);
       assert.deepEqual(built.tools, []);
-      assert.deepEqual(built.guardPolicy.mcp, []);
+      assert.deepEqual(built.guardPolicy.mcp, ["ops-hub"]);
       assert.match(built.systemContext, /could not be parsed/);
-      assert.deepEqual(JSON.parse(readFileSync(built.mcpConfigPath ?? "", "utf8")), { mcpServers: {} });
+      assert.deepEqual(Object.keys((JSON.parse(readFileSync(built.mcpConfigPath ?? "", "utf8")) as { mcpServers: Record<string, unknown> }).mcpServers), ["ops-hub"]);
     } finally {
       built.cleanup();
     }
