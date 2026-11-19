@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -50,7 +51,7 @@ const send = (id: string, body: unknown) => s1Request(web.base, "POST", `/ops/so
 
 describe("upload names", () => {
   it("accepts plain names with an allowed extension in any case", () => {
-    for (const name of ["report.csv", "Q1 report.JSON", "bank.ofx", "notes.txt", "readme.md", "book.xlsx", "old.xls", "scan.pdf", "a.b.csv", "é.csv"]) {
+    for (const name of ["report.csv", "Q1 report.JSON", "bank.ofx", "notes.txt", "readme.md", "book.xlsx", "old.xls", "scan.pdf", "a.b.csv", "é.csv", "a~b.csv", "CONIN.csv", "COM10.csv"]) {
       assert.equal(upload.parseUploadName(name), name);
     }
   });
@@ -85,6 +86,19 @@ describe("upload names", () => {
       "Aux.json",
       "com1.csv",
       "LPT9.pdf",
+      "CONIN$.txt",
+      "conout$.csv",
+      "CONOUT$.csv",
+      "CONIN$ .txt",
+      "COM¹.csv",
+      "COM².csv",
+      "COM³.csv",
+      "LPT¹.txt",
+      "LPT².txt",
+      "lpt³.md",
+      "LONGFI~1.CSV",
+      "a~1.csv",
+      "report~2.json",
       "con .csv",
       "report.csv.",
       "report.csv ",
@@ -144,6 +158,36 @@ describe("upload route", () => {
     assert.deepEqual(readdirSync(folder), ["sales.csv"]);
     const fresh = await send(source.id, { fileName: "other.csv", contentBase64: b64("x"), replace: true });
     assert.equal((fresh.json as { file: { replaced: boolean } }).file.replaced, false);
+  });
+
+  it("refuses to replace a file through its Windows short name", { skip: process.platform !== "win32" }, async () => {
+    const source = folderSource();
+    const longName = "quarterly-sales-report.csv";
+    await send(source.id, { fileName: longName, contentBase64: b64("one") });
+    let shortName = "";
+    try {
+      shortName = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `(New-Object -ComObject Scripting.FileSystemObject).GetFile('${join(folder, longName)}').ShortName`], { encoding: "utf8", timeout: 20_000 }).trim();
+    } catch {
+      shortName = "";
+    }
+    if (!shortName.includes("~")) return;
+    const viaRoute = await send(source.id, { fileName: shortName, contentBase64: b64("two"), replace: true });
+    assert.equal(viaRoute.status, 400);
+    const source2 = store.getSource(source.id) as SourceRecord;
+    assert.throws(
+      () => upload.writeUpload(source2, shortName, Buffer.from("two"), true),
+      (err: unknown) => err instanceof upload.UploadRefused && err.status === 409 && err.code === "exists",
+    );
+    assert.equal(readFileSync(join(folder, longName), "utf8"), "one");
+    assert.deepEqual(readdirSync(folder), [longName]);
+  });
+
+  it("accepts a replace whose name differs only in case from the stored file", async () => {
+    const source = folderSource();
+    await send(source.id, { fileName: "Sales.csv", contentBase64: b64("one") });
+    const res = await send(source.id, { fileName: "sales.csv", contentBase64: b64("two"), replace: true });
+    assert.equal(res.status, 201, res.text);
+    assert.equal(readFileSync(join(folder, "Sales.csv"), "utf8"), process.platform === "linux" ? "one" : "two");
   });
 
   it("refuses a name that is already a folder, even with replace", async () => {
