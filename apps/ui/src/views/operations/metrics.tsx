@@ -49,7 +49,13 @@ export function MetricRow({ metric, stale }: MetricRowProps) {
       <span className="muted small">{periodText(metric.latest?.from ?? null, metric.latest?.to ?? null)}</span>
       {metric.latest !== null && <CompletenessBadge completeness={metric.latest.completeness} />}
       <span className="muted small ops__previous">
-        Previous <strong>{formatMetricValue(metric.previous?.value ?? null, metric.unit)}</strong> {periodText(metric.previous?.from ?? null, metric.previous?.to ?? null)}
+        {metric.previous === null ? (
+          "Previous: unknown"
+        ) : (
+          <>
+            Previous <strong>{formatMetricValue(metric.previous.value, metric.unit)}</strong> {periodText(metric.previous.from, metric.previous.to)}
+          </>
+        )}
       </span>
       {metric.previous !== null && <CompletenessBadge completeness={metric.previous.completeness} />}
       <span className="muted small">

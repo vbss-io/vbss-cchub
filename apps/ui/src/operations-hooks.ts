@@ -22,7 +22,7 @@ export interface OperationsState {
   projects: OpsProject[];
   reports: OpsReport[];
   projectOverviews: OpsProjectOverview[];
-  decisions: OpsDecision[];
+  decisions: OpsDecision[] | null;
   projectsError: string | null;
   decisionsError: string | null;
   error: string | null;
@@ -49,7 +49,7 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
   const [projects, setProjects] = useState<OpsProject[]>([]);
   const [reports, setReports] = useState<OpsReport[]>([]);
   const [projectOverviews, setProjectOverviews] = useState<OpsProjectOverview[]>([]);
-  const [decisions, setDecisions] = useState<OpsDecision[]>([]);
+  const [decisions, setDecisions] = useState<OpsDecision[] | null>(null);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [decisionsError, setDecisionsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +79,7 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
       setReports(nextReports);
       if (nextProjectOverviews.ok) setProjectOverviews(nextProjectOverviews.value);
       setProjectsError(nextProjectOverviews.ok ? null : nextProjectOverviews.error);
-      if (nextDecisions.ok) setDecisions(nextDecisions.value);
+      setDecisions(nextDecisions.ok ? nextDecisions.value : null);
       setDecisionsError(nextDecisions.ok ? null : nextDecisions.error);
       setError(null);
       setLoaded(true);

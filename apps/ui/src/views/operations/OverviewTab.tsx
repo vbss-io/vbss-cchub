@@ -40,13 +40,13 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
 
   const attention = sources.filter(needsAttention);
   const counts = overview.counts;
-  const tiles: { label: string; value: number }[] = [
+  const tiles: { label: string; value: number | string }[] = [
     { label: "Agents", value: counts.agents },
     { label: "Active", value: counts.activeAgents },
     { label: "Sources", value: counts.sources },
     { label: "Ready", value: counts.readySources },
     { label: "Unread reports", value: counts.unreadReports },
-    { label: "Open decisions", value: decisions.length },
+    { label: "Open decisions", value: decisions === null ? "unknown" : decisions.length },
   ];
 
   return (

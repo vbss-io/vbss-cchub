@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { errorText } from "../../hub-request";
 import { collectOpsSource, fetchOpsProjectDetail } from "../../operations-api";
-
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
 import { agentName, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";

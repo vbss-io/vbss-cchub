@@ -35,7 +35,7 @@ export function SourceUpload({ source, onUploaded }: Props) {
     try {
       const contentBase64 = await readFileBase64(file);
       const result = await uploadOpsSourceFile(source.id, { fileName: file.name, contentBase64, ...(replace ? { replace: true } : {}) });
-      setDone(`Uploaded ${result.file.fileName} (${formatBytes(result.file.size)}).`);
+      setDone(`${result.file.replaced ? "Replaced" : "Uploaded"} ${result.file.fileName} (${formatBytes(result.file.size)}).`);
       setFile(null);
       setReplace(false);
       setInputKey((current) => current + 1);
