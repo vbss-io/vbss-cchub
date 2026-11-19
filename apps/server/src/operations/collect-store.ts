@@ -203,3 +203,16 @@ export function lastSourceChangeRunAt(agentId: string): number | null {
     .get(agentId) as { at: number | null };
   return row.at;
 }
+
+export function countOpenDecisions(projectId: string, now: number): number {
+  const table = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ops_decisions'`).get();
+  if (!table) return 0;
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS total FROM ops_decisions d
+       WHERE EXISTS (SELECT 1 FROM json_each(d.projects) j WHERE j.value = ?)
+         AND (d.status = 'open' OR (d.status = 'snoozed' AND d.snoozed_until IS NOT NULL AND d.snoozed_until <= ?))`,
+    )
+    .get(projectId, now) as { total: number };
+  return row.total;
+}
