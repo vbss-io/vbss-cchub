@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useOperations, useRemote } from "./operations-hooks";
 import { dataOf, isLoaded } from "./operations-model";
-import { agent, decision, overview, project, projectOverview, report, source } from "./test-support/operations-fixtures";
+import { agent, decision, notification, overview, project, projectOverview, proposal, report, source } from "./test-support/operations-fixtures";
 
 const api = vi.hoisted(() => ({
   fetchOpsOverview: vi.fn<() => Promise<unknown>>(),
@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
   fetchOpsReports: vi.fn<() => Promise<unknown>>(),
   fetchOpsProjectsOverview: vi.fn<() => Promise<unknown>>(),
   fetchOpsDecisions: vi.fn<(filter?: { status?: string }) => Promise<unknown>>(),
+  fetchOpsProposals: vi.fn<(filter?: { limit?: number }) => Promise<unknown>>(),
+  fetchOpsNotifications: vi.fn<(filter?: { unread?: boolean; limit?: number }) => Promise<unknown>>(),
 }));
 
 vi.mock("./operations-api", () => api);
@@ -46,13 +48,15 @@ beforeEach(() => {
   api.fetchOpsReports.mockResolvedValue([report()]);
   api.fetchOpsProjectsOverview.mockResolvedValue([projectOverview()]);
   api.fetchOpsDecisions.mockResolvedValue([decision()]);
+  api.fetchOpsProposals.mockResolvedValue([proposal()]);
+  api.fetchOpsNotifications.mockResolvedValue([notification()]);
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-const SECTION_KEYS = ["overview", "settings", "agents", "sources", "projects", "reports", "projectOverviews", "decisions"] as const;
+const SECTION_KEYS = ["overview", "settings", "agents", "sources", "projects", "reports", "projectOverviews", "decisions", "proposals", "notifications"] as const;
 
 test("everything is loading before the first answer and nothing is requested while disabled", async () => {
   const { result } = renderHook(() => useOperations(stable.subscribe, false));
@@ -73,6 +77,10 @@ test("loads every section when enabled", async () => {
   expect(dataOf(result.current.reports)).toHaveLength(1);
   expect(dataOf(result.current.projectOverviews)).toHaveLength(1);
   expect(dataOf(result.current.decisions)).toHaveLength(1);
+  expect(dataOf(result.current.proposals)).toHaveLength(1);
+  expect(dataOf(result.current.notifications)).toHaveLength(1);
+  expect(api.fetchOpsProposals).toHaveBeenCalledWith({ limit: 100 });
+  expect(api.fetchOpsNotifications).toHaveBeenCalledWith({ unread: true, limit: 100 });
   expect(dataOf(result.current.overview)?.counts.agents).toBe(2);
   expect(dataOf(result.current.settings)?.paused).toBe(false);
   expect(result.current.since.overview).not.toBeNull();
@@ -109,6 +117,8 @@ test("every section has its own fallback message", async () => {
     "Could not load the reports.",
     "Could not load the project overview.",
     "Could not load the decisions.",
+    "Could not load the proposals.",
+    "Could not load the notifications.",
   ]);
 });
 

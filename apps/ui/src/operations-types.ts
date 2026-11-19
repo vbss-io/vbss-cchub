@@ -10,7 +10,7 @@ export type OpsSourceState = "not-configured" | "waiting-file" | "ready" | "degr
 
 export type OpsAgentState = "draft" | "active" | "paused" | "archived";
 
-export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask";
+export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask" | "request" | "answers";
 
 export type OpsCollectionStatus = "ok" | "unchanged" | "failed";
 
@@ -117,6 +117,13 @@ export interface OpsAgentTriggers {
   debounceHours: number;
 }
 
+export type OpsPermissionLevel = "read" | "hub-actions";
+
+export interface OpsAgentPermissions {
+  level: OpsPermissionLevel;
+  consults: string[];
+}
+
 export interface OpsAgentConfig {
   objective: string;
   expectedOutcomes: string[];
@@ -130,6 +137,7 @@ export interface OpsAgentConfig {
   schedule: RoutineSchedule | null;
   instructions: string;
   triggers?: OpsAgentTriggers;
+  permissions?: OpsAgentPermissions;
 }
 
 export interface OpsAgent {
@@ -174,6 +182,12 @@ export interface OpsRun {
   sourcesUsed: string[];
 }
 
+export interface OpsTalkedWith {
+  agentId: string;
+  asked: number;
+  answered: number;
+}
+
 export interface OpsStats {
   agentId: string;
   days: number;
@@ -188,6 +202,7 @@ export interface OpsStats {
   avgTokensOut: number | null;
   avgDurationMs: number | null;
   sourcesUsed: { sourceId: string; runs: number }[];
+  talkedWith?: OpsTalkedWith[];
 }
 
 export type OpsConfidence = "low" | "medium" | "high";
@@ -369,6 +384,97 @@ export interface OpsProjectDetail extends OpsProjectOverview {
 
 export interface OpsAskResult {
   run: OpsRun;
+  queued?: boolean;
+}
+
+export type OpsActivityKind = "run" | "collection" | "message" | "decision" | "notification" | "proposal";
+
+export interface OpsActivityItem {
+  kind: OpsActivityKind;
+  id: string;
+  at: number;
+  agentId: string | null;
+  title: string;
+  status: string | null;
+  investigationId: string | null;
+  refs: Record<string, string | null>;
+}
+
+export interface OpsActivityFilter {
+  agentId?: string;
+  projectId?: string;
+  limit?: number;
+}
+
+export type OpsInvestigationStatus = "open" | "answered" | "partial" | "closed";
+
+export interface OpsInvestigation {
+  id: string;
+  rootRunId: string | null;
+  agentId: string;
+  question: string;
+  status: OpsInvestigationStatus;
+  depth: number;
+  requests: number;
+  reason: string | null;
+  createdAt: number;
+  closedAt: number | null;
+}
+
+export type OpsMessageKind = "request" | "answer" | "finding" | "decision-request" | "resolution" | "notify";
+
+export type OpsMessageStatus = "pending" | "queued" | "running" | "answered" | "failed" | "limited";
+
+export interface OpsMessage {
+  id: string;
+  investigationId: string;
+  runId: string | null;
+  fromAgent: string | null;
+  toAgent: string | null;
+  kind: OpsMessageKind;
+  body: string;
+  refs: Record<string, string | null>;
+  status: OpsMessageStatus | null;
+  replyTo: string | null;
+  projectId: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OpsInvestigationDetail extends OpsInvestigation {
+  messages: OpsMessage[];
+}
+
+export type OpsNotifySeverity = "info" | "warning" | "critical";
+
+export interface OpsNotification {
+  id: string;
+  agentId: string;
+  runId: string | null;
+  title: string;
+  body: string;
+  severity: OpsNotifySeverity;
+  desktop: "pending" | "sent" | "skipped" | "failed";
+  desktopReason: string | null;
+  createdAt: number;
+  readAt: number | null;
+}
+
+export type OpsProposalStatus = "pending" | "approved" | "rejected";
+
+export interface OpsProposal {
+  id: string;
+  agentId: string;
+  runId: string | null;
+  workspace: string;
+  repo: string | null;
+  title: string;
+  prompt: string;
+  status: OpsProposalStatus;
+  createdAt: number;
+  decidedAt: number | null;
+  taskId: string | null;
 }
 
 export interface OpsGlobalLimits {

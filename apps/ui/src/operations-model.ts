@@ -7,6 +7,7 @@ import type {
   OpsCredentialState,
   OpsMcpConfig,
   Loadable,
+  OpsPermissionLevel,
   OpsHealthValue,
   OpsPlanBucket,
   OpsProject,
@@ -57,7 +58,7 @@ export const AGENT_STATE_TONE: Readonly<Record<OpsAgentState, Tone>> = {
 };
 
 export const RUN_STATUS_LABEL: Readonly<Record<OpsRunStatus, string>> = {
-  waiting: "Waiting",
+  waiting: "Queued",
   analyzing: "Analyzing",
   completed: "Completed",
   partial: "Partial",
@@ -91,6 +92,8 @@ export const TRIGGER_LABEL: Readonly<Record<OpsRunTrigger, string>> = {
   "source-change": "Source change",
   "follow-up": "Follow-up",
   ask: "Question",
+  request: "Request",
+  answers: "Answers",
 };
 
 export const SOURCE_KIND_LABEL: Readonly<Record<OpsSourceKind, string>> = {
@@ -196,6 +199,8 @@ export interface AgentForm {
   stopConditions: string[];
   triggerSources: string[];
   debounceHours: string;
+  permissionLevel: OpsPermissionLevel;
+  consults: string[];
   base: OpsAgentConfig | null;
 }
 
@@ -221,6 +226,8 @@ export const emptyAgentForm = (): AgentForm => ({
   stopConditions: [],
   triggerSources: [],
   debounceHours: DEFAULT_DEBOUNCE_HOURS,
+  permissionLevel: "read",
+  consults: [],
   base: null,
 });
 
@@ -268,6 +275,22 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
       outputFormat: "markdown",
     },
   },
+  {
+    key: "briefing",
+    label: "Briefing",
+    description: "Reads what the other agents found and writes one summary with the decisions that need you.",
+    fields: {
+      name: "Briefing",
+      objective:
+        "Read the overview and the latest reports of the agents you consult and deliver one briefing: what changed, usage and paying users, problems, gaps, opportunities, and up to 3 decisions that need the reader.",
+      instructions:
+        "Start from the overview, then read the latest report of each consulted agent. Ask a consulted agent only when a gap blocks a conclusion. Separate facts from hypotheses, cite the source and period of every figure, and say what is missing instead of guessing. Raise at most 3 decisions, each with its options.",
+      expectedOutcomes: ["What changed since the last briefing", "Usage and paying users", "Problems and gaps", "Opportunities", "Up to 3 decisions that need the reader"],
+      outputFormat: "markdown",
+      permissionLevel: "hub-actions",
+      consults: [],
+    },
+  },
 ];
 
 export const formFromTemplate = (template: AgentTemplate | null): AgentForm => ({ ...emptyAgentForm(), ...(template?.fields ?? {}) });
@@ -299,6 +322,8 @@ export function formFromAgent(agent: OpsAgent): AgentForm {
     stopConditions: [...config.stopConditions],
     triggerSources: [...(config.triggers?.onSourceChange ?? [])],
     debounceHours: config.triggers === undefined ? base.debounceHours : String(config.triggers.debounceHours),
+    permissionLevel: config.permissions?.level ?? base.permissionLevel,
+    consults: [...(config.permissions?.consults ?? [])],
     base: structuredClone(config),
   };
 }
@@ -359,6 +384,8 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
   const audience = form.audience.trim();
   const kept: Partial<OpsAgentConfig> = { ...(form.base ?? {}) };
   delete kept.triggers;
+  const hadPermissions = form.base?.permissions !== undefined;
+  delete kept.permissions;
   return {
     name,
     config: {
@@ -375,6 +402,7 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
       schedule,
       instructions: form.instructions.trim(),
       ...(form.triggerSources.length > 0 ? { triggers: { onSourceChange: form.triggerSources, debounceHours: debounce } } : {}),
+      ...(hadPermissions || form.permissionLevel !== "read" || form.consults.length > 0 ? { permissions: { level: form.permissionLevel, consults: form.consults } } : {}),
     },
   };
 }

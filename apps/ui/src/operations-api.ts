@@ -1,5 +1,7 @@
 import { hubRequest } from "./hub-request";
 import type {
+  OpsActivityFilter,
+  OpsActivityItem,
   OpsAgent,
   OpsAgentConfig,
   OpsAgentDetail,
@@ -13,11 +15,17 @@ import type {
   OpsExportResult,
   OpsGlobalLimits,
   OpsImportResult,
+  OpsInvestigation,
+  OpsInvestigationDetail,
+  OpsInvestigationStatus,
+  OpsNotification,
   OpsOverview,
   OpsPauseResult,
   OpsProject,
   OpsProjectDetail,
   OpsProjectOverview,
+  OpsProposal,
+  OpsProposalStatus,
   OpsReport,
   OpsRun,
   OpsSettings,
@@ -71,7 +79,7 @@ export const updateOpsAgent = (id: string, name: string, config: OpsAgentConfig)
 
 export const setOpsAgentState = (id: string, state: OpsAgentState): Promise<OpsAgentDetail> => hubRequest("POST", `${root}/agents/${enc(id)}/state`, { state });
 
-export const runOpsAgent = (id: string): Promise<{ run: OpsRun }> => hubRequest("POST", `${root}/agents/${enc(id)}/run`);
+export const runOpsAgent = (id: string): Promise<OpsAskResult> => hubRequest("POST", `${root}/agents/${enc(id)}/run`);
 
 export const fetchOpsRuns = (id: string, limit = 50): Promise<OpsRun[]> => hubRequest("GET", `${root}/agents/${enc(id)}/runs?limit=${limit}`);
 
@@ -109,3 +117,29 @@ export const followUpOpsReport = (id: string, question: string): Promise<OpsAskR
 
 export const askOpsAgent = (id: string, question: string, projectId?: string): Promise<OpsAskResult> =>
   hubRequest("POST", `${root}/agents/${enc(id)}/ask`, projectId === undefined ? { question } : { question, projectId });
+
+const queryOf = (params: Record<string, string | number | undefined>): string => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, String(value));
+  const text = query.toString();
+  return text.length > 0 ? `?${text}` : "";
+};
+
+export const fetchOpsActivity = (filter: OpsActivityFilter = {}): Promise<OpsActivityItem[]> =>
+  hubRequest("GET", `${root}/activity${queryOf({ agentId: filter.agentId, projectId: filter.projectId, limit: filter.limit })}`);
+
+export const fetchOpsInvestigations = (filter: { status?: OpsInvestigationStatus; agentId?: string; limit?: number } = {}): Promise<OpsInvestigation[]> =>
+  hubRequest("GET", `${root}/investigations${queryOf(filter)}`);
+
+export const fetchOpsInvestigation = (id: string): Promise<OpsInvestigationDetail> => hubRequest("GET", `${root}/investigations/${enc(id)}`);
+
+export const fetchOpsProposals = (filter: { status?: OpsProposalStatus; limit?: number } = {}): Promise<OpsProposal[]> => hubRequest("GET", `${root}/proposals${queryOf(filter)}`);
+
+export const approveOpsProposal = (id: string): Promise<OpsProposal> => hubRequest("POST", `${root}/proposals/${enc(id)}/approve`);
+
+export const rejectOpsProposal = (id: string): Promise<OpsProposal> => hubRequest("POST", `${root}/proposals/${enc(id)}/reject`);
+
+export const fetchOpsNotifications = (filter: { unread?: boolean; limit?: number } = {}): Promise<OpsNotification[]> =>
+  hubRequest("GET", `${root}/notifications${queryOf({ unread: filter.unread === true ? 1 : undefined, limit: filter.limit })}`);
+
+export const markOpsNotificationRead = (id: string): Promise<OpsNotification> => hubRequest("POST", `${root}/notifications/${enc(id)}/read`);
