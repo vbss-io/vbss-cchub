@@ -27,7 +27,7 @@ interface Session {
   closeInput: () => Promise<number | null>;
 }
 
-const CLEAN = ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "HUB_TASK_ID", "HUB_URL"];
+const CLEAN = ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "HUB_TASK_ID", "HUB_RUN_ID", "HUB_URL"];
 const sessions = new Set<ChildProcess>();
 
 function startMcp(env: Record<string, string | undefined> = {}, url?: string): Session {
@@ -318,9 +318,11 @@ describe("tool calls", () => {
 describe("origin of delegated work", () => {
   it("tags a Claude Code caller with its session and a Codex caller with its sandbox", async () => {
     hub.routes = (request) => (request.path === "/delegation/plugins" ? { body: [] } : { body: {} });
-    const claude = startMcp({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "claude-session-1", HUB_TASK_ID: "task-from-env" });
+    const claude = startMcp({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "claude-session-1", HUB_TASK_ID: "task-from-env", HUB_RUN_ID: "run-from-env" });
     await claude.call("hub_delegate", { workspace: "w", prompt: "p" });
     const fromClaude = hub.of("/delegation/tasks").filter((request) => request.method === "POST").pop()?.body;
+    assert.equal(fromClaude?.parentTaskId, "task-from-env");
+    assert.equal(fromClaude?.parentRunId, "run-from-env");
     assert.equal(fromClaude?.originClient, "claude-code");
     assert.equal(fromClaude?.originEnvSessionId, "claude-session-1");
     assert.equal(fromClaude?.source, "mcp");
@@ -333,6 +335,10 @@ describe("origin of delegated work", () => {
     const entry = startMcp({ CLAUDE_CODE_ENTRYPOINT: "cli" });
     await entry.call("hub_continue", { taskId: "t1", prompt: "p" });
     const fromEntry = lastOf("/delegation/tasks/t1/continue")?.body;
+    await entry.call("hub_delegate", { workspace: "w", prompt: "p", parentTaskId: "forged", parentRunId: "forged" });
+    const outsideRun = hub.of("/delegation/tasks").filter((request) => request.method === "POST").pop()?.body;
+    assert.equal(outsideRun?.parentTaskId, undefined);
+    assert.equal(outsideRun?.parentRunId, undefined);
     assert.equal(fromEntry?.originClient, "claude-code");
     assert.equal(fromEntry?.originEnvSessionId, undefined);
 

@@ -4,7 +4,7 @@ import { runTask, type ExecutorStopReason, type RunEvent } from "./executor.js";
 import { markCodexRolloutAfterRun } from "./codex-rollout-mark.js";
 import { broadcast } from "./sse.js";
 import { appendHubSource } from "./second-brain.js";
-import { appendRunEvent, beginRun, createTask, finishRun, getSettings, getTaskDetail, listTasks, TaskBusyError } from "./delegation-store.js";
+import { appendRunEvent, beginRun, createTask, finishRun, getSettings, getTask, getTaskDetail, listTasks, TaskBusyError, taskIdOfRunSession } from "./delegation-store.js";
 import { allocatePortBase, portRangeOf } from "./task-ports.js";
 import type { Autonomy, CodexSandbox, Isolation, IsolationReason, OriginClient, PermissionMode, RunKind, Runner, TaskDetail, TaskRecord, TaskStatus } from "./delegation-types.js";
 import { headCommit, taskGitDir } from "./review-diff.js";
@@ -75,6 +75,38 @@ export function isOperationsOwned(createdBy: string | null): boolean {
   const normalized = normalizedCreatedBy(createdBy);
   return normalized.startsWith(OPS_CREATED_BY_PREFIX) || normalized.startsWith(OPS_PROPOSAL_CREATED_BY_PREFIX);
 }
+
+const OPS_CHILD_SUFFIX = ":child";
+
+export function operationsChildMarker(createdBy: string | null): string | null {
+  if (createdBy === null || !isOperationsOwned(createdBy)) return null;
+  const marker = createdBy.trim();
+  return marker.toLowerCase().endsWith(OPS_CHILD_SUFFIX) ? marker : `${marker}${OPS_CHILD_SUFFIX}`;
+}
+
+export interface TaskCaller {
+  parentTaskId: string | null;
+  parentRunId: string | null;
+  sessionId: string | null;
+}
+
+function callerTaskByIds(caller: TaskCaller): TaskRecord | null {
+  if (!caller.parentTaskId) return null;
+  const detail = getTaskDetail(caller.parentTaskId);
+  if (!detail) return null;
+  return caller.parentRunId === null || detail.runs.some((run) => run.id === caller.parentRunId) ? detail.task : null;
+}
+
+function callerTaskBySession(caller: TaskCaller): TaskRecord | null {
+  const taskId = caller.sessionId ? taskIdOfRunSession(caller.sessionId) : null;
+  return taskId ? getTask(taskId) : null;
+}
+
+export function operationsMarkerOfCaller(caller: TaskCaller): string | null {
+  return operationsChildMarker(callerTaskByIds(caller)?.createdBy ?? null) ?? operationsChildMarker(callerTaskBySession(caller)?.createdBy ?? null);
+}
+
+export const OPS_CHILD_RUNNER_ERROR = "a task delegated from an Operations task runs on Claude only";
 
 export function titleFrom(prompt: string): string {
   const firstLine = prompt.split(/\r?\n/).find((line) => line.trim().length > 0) ?? prompt;
@@ -288,6 +320,7 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
     }
   }
   const runner: Runner = ops ? "claude" : task.runner;
+  const withoutHubMcp = !ops && isOperationsOwned(task.createdBy);
   const resumeSessionId = kind === "continue" ? task.sessionId : null;
   const plannedSession = runner === "claude" && !resumeSessionId ? randomUUID() : null;
   const trust = ops ? null : shareTrustFromCreatedBy(task.createdBy);
@@ -357,6 +390,7 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
     portBase: task.portBase,
     restricted: profile?.restricted,
     strictMcpConfig: profile?.strictMcpConfig,
+    withoutHubMcp: withoutHubMcp || undefined,
     permissionPrompts: profile ? profile.permissionPrompts : (permissions?.permissionPrompts ?? undefined),
     tools: profile?.tools,
     allowedTools: profile?.allowedTools,

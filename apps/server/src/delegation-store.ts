@@ -771,6 +771,7 @@ const activeDailyAnyStmt = db.prepare(
 );
 const listRunsStmt = db.prepare(`SELECT * FROM hub_runs WHERE task_id = ? ORDER BY seq`);
 const getRunStmt = db.prepare(`SELECT * FROM hub_runs WHERE id = ?`);
+const taskOfRunSessionStmt = db.prepare(`SELECT task_id FROM hub_runs WHERE session_id = ? ORDER BY started_at DESC, seq DESC LIMIT 1`);
 const runningRunStmt = db.prepare(`SELECT id FROM hub_runs WHERE task_id = ? AND status = 'running' LIMIT 1`);
 const nextSeqStmt = db.prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM hub_runs WHERE task_id = ?`);
 const insertRunStmt = db.prepare(`
@@ -951,6 +952,11 @@ export function getTaskDetail(id: string): TaskDetail | null {
   const runs = (listRunsStmt.all(id) as RunRow[]).map(toRun);
   const reports = (listReportsByTaskStmt.all(id) as ReportRow[]).map(toReport);
   return { task, runs, reports };
+}
+
+export function taskIdOfRunSession(sessionId: string): string | null {
+  const row = taskOfRunSessionStmt.get(sessionId) as { task_id: string } | undefined;
+  return row ? row.task_id : null;
 }
 
 export function beginRun(input: {

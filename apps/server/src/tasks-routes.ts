@@ -3,7 +3,7 @@ import { getSession, sessionByPid } from "./db.js";
 import { broadcast } from "./sse.js";
 import { runtimeSnapshot } from "./runtimes.js";
 import { taskCost, listCodexRunLinks, archiveTask, clearTaskWorktreePath, getTask, getTaskDetail, listTaskEvents, listTasks, markTaskMerged, TaskBusyError, unarchiveTask, setTaskOrigin, listTasksByOrigin, resolveTaskId } from "./delegation-store.js";
-import { abortRun, delegateTask, isOpsTask, isReservedCreatedBy, OPS_RERUN_ERROR, reservedCreatedByPrefixes, startRun, repoPathOf } from "./delegation-launch.js";
+import { abortRun, BadRequestError, delegateTask, isOpsTask, isReservedCreatedBy, OPS_CHILD_RUNNER_ERROR, OPS_RERUN_ERROR, operationsMarkerOfCaller, reservedCreatedByPrefixes, startRun, repoPathOf } from "./delegation-launch.js";
 import { discardTaskWorktree, mergeTaskWorktree, worktreeStatus } from "./worktrees.js";
 import { CODEX_SANDBOXES, ISOLATION_MODES, ORIGIN_CLIENTS, PERMISSION_MODES, RUNNERS, TASK_STATUSES, type CodexSandbox, type Isolation, type OriginClient, type PermissionMode, type RunKind, type Runner, type TaskStatus } from "./delegation-types.js";
 import { isDirectory } from "./workspaces.js";
@@ -157,16 +157,23 @@ export function tasksRouter(): Router {
         const origin = explicitOrigin
           ? { originSessionId: explicitOrigin.sessionId, originClient: (explicitOrigin.client === "share" ? "share" : "claude-code") as OriginClient }
           : await resolveOrigin(originPid, originHint, typeof body.originEnvSessionId === "string" ? body.originEnvSessionId : null);
+        const runner = oneOf<Runner>(body.runner, RUNNERS, "runner");
+        const operationsMarker = operationsMarkerOfCaller({
+          parentTaskId: asString(body.parentTaskId),
+          parentRunId: asString(body.parentRunId),
+          sessionId: origin.originSessionId,
+        });
+        if (operationsMarker && runner === "codex") throw new BadRequestError(OPS_CHILD_RUNNER_ERROR);
         const detail = delegateTask({
           prompt: asString(body.prompt),
           workspace: asString(body.workspace),
           repo: asString(body.repo),
-          runner: oneOf<Runner>(body.runner, RUNNERS, "runner"),
+          runner,
           model: asString(body.model),
           permissionMode: oneOf<PermissionMode>(body.permissionMode, PERMISSION_MODES, "permissionMode"),
           sandbox: oneOf<CodexSandbox>(body.sandbox, CODEX_SANDBOXES, "sandbox"),
           title: asString(body.title),
-          source,
+          source: operationsMarker ?? source,
           isolation: oneOf<Isolation>(body.isolation, ISOLATION_MODES, "isolation"),
           originSessionId: origin.originSessionId,
           originClient: origin.originClient,
