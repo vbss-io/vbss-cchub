@@ -3,7 +3,7 @@ import { buildAgentPayload, type AgentForm as AgentFormState, type AgentPayload 
 import type { OpsProject, OpsSource } from "../../operations-types";
 import { EVERY_HOURS_MAX, EVERY_HOURS_MIN, SCHEDULE_KINDS, toggleDay, WEEKDAY_SHORT, type ScheduleKind } from "../../routine-model";
 import { isCollectSource } from "../../operations-format";
-import { ChipPicker, ErrorLine, StringListEditor } from "./parts";
+import { ChipPicker, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 
 interface Props {
   initial: AgentFormState;
@@ -12,6 +12,7 @@ interface Props {
   projects: OpsProject[];
   sourcesNote: string | null;
   projectsNote: string | null;
+  stale: StaleItem[];
   busy: boolean;
   error: string | null;
   onSubmit: (payload: AgentPayload) => void;
@@ -20,7 +21,7 @@ interface Props {
 
 const DAY_ORDER: readonly number[] = [1, 2, 3, 4, 5, 6, 0];
 
-export function AgentForm({ initial, editing, sources, projects, sourcesNote, projectsNote, busy, error, onSubmit, onCancel }: Props) {
+export function AgentForm({ initial, editing, sources, projects, sourcesNote, projectsNote, stale, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<AgentFormState>(initial);
   const patch = (change: Partial<AgentFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildAgentPayload(form);
@@ -29,6 +30,7 @@ export function AgentForm({ initial, editing, sources, projects, sourcesNote, pr
   return (
     <section className="panel ops__form" aria-label={editing ? "Edit agent" : "New agent"}>
       <h3>{editing ? "Edit agent" : "New agent"}</h3>
+      <StaleBanners items={stale} />
       <div className="form">
         <label className="field">
           <span>Name</span>

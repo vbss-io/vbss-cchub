@@ -43,6 +43,7 @@ interface ListProps extends Shared {
   items: OpsDecision[];
   shown: OpsDecisionStatus;
   limit?: number;
+  stale?: boolean;
 }
 
 interface CardProps {
@@ -142,7 +143,7 @@ function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenRe
   );
 }
 
-function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenReport, limit }: ListProps) {
+function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenReport, limit, stale = false }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const all = decisionsWithStatus(items, shown);
@@ -173,7 +174,11 @@ function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenRe
           ))}
         </ul>
       )}
-      {limit !== undefined && all.length > limit && <p className="hint">{all.length - limit} more in Reports.</p>}
+      {limit !== undefined && all.length > limit && (
+        <p className="hint">
+          <Figure count={all.length - limit} stale={stale} /> more in Reports.
+        </p>
+      )}
     </>
   );
 }
@@ -182,7 +187,7 @@ export function DecisionsPreview({ decisions, since, ...shared }: PreviewProps) 
   return (
     <div className="ops__stack">
       <LoadableBlock value={decisions} since={since} loading="Loading decisions...">
-        {(items) => <DecisionList items={items} shown="open" limit={OPEN_LIMIT} {...shared} />}
+        {(items, stale) => <DecisionList items={items} shown="open" limit={OPEN_LIMIT} stale={stale} {...shared} />}
       </LoadableBlock>
     </div>
   );

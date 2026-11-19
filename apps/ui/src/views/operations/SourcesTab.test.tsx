@@ -96,6 +96,22 @@ test("the source form says the projects are loading or failed, not that none exi
   expect(screen.queryByText(/No projects yet/)).toBeNull();
 });
 
+test("the source form shows a stale banner when the projects behind its picker are stale", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ projects: failedOf("projects down", [project()]) }));
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  const form = within(screen.getByRole("region", { name: "New source" }));
+  expect(form.getByRole("status").textContent).toBe("Showing the projects from Today 11:00; refresh failed: projects down");
+  expect(form.getByRole("checkbox", { name: "Platform" })).toBeTruthy();
+});
+
+test("the source form has no stale banner when the projects are fresh", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(screen.getByRole("button", { name: "New source" }));
+  expect(within(screen.getByRole("region", { name: "New source" })).queryByRole("status")).toBeNull();
+});
+
 test("creating an mcp source sends serverName, command, args, env and mode", async () => {
   const user = userEvent.setup();
   const state = setup();

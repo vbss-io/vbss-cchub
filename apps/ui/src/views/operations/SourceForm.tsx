@@ -2,13 +2,14 @@ import { useState } from "react";
 import type { WorkspaceRecord } from "../../delegation";
 import { buildSourcePayload, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
 import type { OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode } from "../../operations-types";
-import { ChipPicker, EnvEditor, ErrorLine, StringListEditor } from "./parts";
+import { ChipPicker, EnvEditor, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 
 interface Props {
   initial: SourceFormState;
   editing: boolean;
   projects: OpsProject[];
   projectsNote: string | null;
+  stale: StaleItem[];
   workspaces: WorkspaceRecord[];
   busy: boolean;
   error: string | null;
@@ -16,7 +17,7 @@ interface Props {
   onCancel: () => void;
 }
 
-export function SourceForm({ initial, editing, projects, projectsNote, workspaces, busy, error, onSubmit, onCancel }: Props) {
+export function SourceForm({ initial, editing, projects, projectsNote, stale, workspaces, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<SourceFormState>(initial);
   const patch = (change: Partial<SourceFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildSourcePayload(form);
@@ -25,6 +26,7 @@ export function SourceForm({ initial, editing, projects, projectsNote, workspace
   return (
     <section className="panel ops__form" aria-label={editing ? "Edit source" : "New source"}>
       <h3>{editing ? "Edit source" : "New source"}</h3>
+      <StaleBanners items={stale} />
       <div className="form">
         <div className="rt__row">
           <label className="field rt__grow">

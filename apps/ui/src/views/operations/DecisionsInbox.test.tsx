@@ -275,6 +275,12 @@ test("the preview lists only open decisions, no filter, no request, at most five
   expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
 });
 
+test("the pointer to the rest of the decisions is stale when the list is", () => {
+  const many = Array.from({ length: 7 }, (_, index) => decision({ id: `o${index}`, question: `Question ${index}`, updatedAt: index }));
+  render(<DecisionsPreview decisions={failedOf("hub down", many)} {...previewProps()} />);
+  expect(screen.getByText(/more in Reports\./).textContent).toBe("2 stale more in Reports.");
+});
+
 test("the preview loaded and empty says nothing is open", () => {
   render(<DecisionsPreview decisions={loadedOf([decision({ status: "resolved" })])} {...previewProps()} />);
   expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();

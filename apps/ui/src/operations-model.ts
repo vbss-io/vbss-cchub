@@ -568,6 +568,15 @@ export const settle = <T>(previous: Loadable<T>, result: { ok: true; value: T } 
 
 export const countOf = (value: Loadable<readonly unknown[]>): number | null => dataOf(value)?.length ?? null;
 
+export interface StaleInfo {
+  since: number | null;
+  error: string;
+}
+
+export const staleInfo = <T>(value: Loadable<T>, since: number | null): StaleInfo | null => (value.status === "failed" && value.last !== null ? { since, error: value.error } : null);
+
+export const staleList = (...infos: (StaleInfo | null)[]): StaleInfo[] => infos.filter((info): info is StaleInfo => info !== null);
+
 export const loadNote = (value: Loadable<unknown>, what: string): string | null => {
   if (value.status === "loading") return `Loading the ${what}...`;
   if (value.status === "failed" && value.last === null) return value.error;

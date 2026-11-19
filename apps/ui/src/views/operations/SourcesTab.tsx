@@ -5,7 +5,7 @@ import { errorText } from "../../hub-request";
 import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
-import { CREDENTIAL_LABEL, dataOf, emptySourceForm, formFromSource, healthValue, loadNote, projectName, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { CREDENTIAL_LABEL, dataOf, emptySourceForm, formFromSource, healthValue, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
@@ -173,6 +173,7 @@ export function SourcesTab({ state, workspaces }: Props) {
         editing={mode.kind === "edit"}
         projects={projectList}
         projectsNote={loadNote(projects, "projects")}
+        stale={[{ what: "the projects", info: staleInfo(projects, since.projects) }]}
         workspaces={workspaces}
         busy={busy === "form"}
         error={formError}

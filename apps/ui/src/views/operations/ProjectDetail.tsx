@@ -3,12 +3,12 @@ import { errorText } from "../../hub-request";
 import { collectOpsSource, fetchOpsProjectDetail } from "../../operations-api";
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
-import { agentName, dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
+import { agentName, dataOf, isStale, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
 import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
 import { CompletenessBadge, MetricRow, StaleBadge } from "./metrics";
-import { ErrorLine, LoadableBlock, Section, StaleBanner, StateChip } from "./parts";
+import { ErrorLine, LoadableBlock, Section, StaleBanner, StaleTag, StateChip } from "./parts";
 
 interface Props {
   overview: OpsProjectOverview;
@@ -114,6 +114,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
   const detailData = dataOf(detail.value);
   const current = detailData ?? overview;
   const staleIds = new Set(current.sources.filter((source) => source.stale).map((source) => source.id));
+  const countStale = detailData === null ? isStale(state.projectOverviews) : isStale(detail.value);
 
   return (
     <div className="ops__stack">
@@ -125,6 +126,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
       <div className="ops__cardhead">
         <h2 className="ops__title">{current.project.name}</h2>
         <StateChip label={current.openDecisions === 0 ? "No open decisions" : `${current.openDecisions} open decisions`} tone={current.openDecisions === 0 ? "muted" : "hold"} />
+        {countStale && <StaleTag />}
         <span className="spacer" />
         <button type="button" className="act" onClick={() => setRefresh((value) => value + 1)}>
           Refresh

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { EnvPair, Tone } from "../../operations-model";
+import type { EnvPair, StaleInfo, Tone } from "../../operations-model";
 import { toggleItem } from "../../operations-model";
 import type { Loadable } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
@@ -127,12 +127,25 @@ export function StaleTag() {
   );
 }
 
-export function StaleBanner({ since, error }: { since: number | null; error: string }) {
+export function StaleBanner({ since, error, what = "data" }: { since: number | null; error: string; what?: string }) {
   const when = since === null ? "an earlier load" : formatLocalTime(since, Date.now());
   return (
     <p className="callout callout--warn ops__stale" role="status">
-      Showing data from {when}; refresh failed: {error}
+      Showing {what} from {when}; refresh failed: {error}
     </p>
+  );
+}
+
+export interface StaleItem {
+  what: string;
+  info: StaleInfo | null;
+}
+
+export function StaleBanners({ items }: { items: StaleItem[] }) {
+  return (
+    <>
+      {items.map((item) => (item.info === null ? null : <StaleBanner key={item.what} what={item.what} since={item.info.since} error={item.info.error} />))}
+    </>
   );
 }
 
@@ -141,13 +154,14 @@ interface LoadableBlockProps<T> {
   since: number | null;
   loading: string;
   banner?: boolean;
+  quiet?: boolean;
   children: (data: T, stale: boolean) => ReactNode;
 }
 
-export function LoadableBlock<T>({ value, since, loading, banner = true, children }: LoadableBlockProps<T>) {
+export function LoadableBlock<T>({ value, since, loading, banner = true, quiet = false, children }: LoadableBlockProps<T>) {
   if (value.status === "loading") return <p className="hint">{loading}</p>;
   if (value.status === "loaded") return <>{children(value.data, false)}</>;
-  if (value.last === null) return <ErrorLine text={value.error} />;
+  if (value.last === null) return quiet ? <p className="hint">Unavailable until Operations loads.</p> : <ErrorLine text={value.error} />;
   return (
     <>
       {banner && <StaleBanner since={since} error={value.error} />}
