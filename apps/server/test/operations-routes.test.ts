@@ -408,6 +408,13 @@ describe("pack routes", () => {
     assert.equal(store.listAgents().length, 0);
     assert.equal(operationsEvents(), 0);
 
+    const zone = (dry.json as { plan: { timezone: { current: string; next: string; changed: boolean } } }).plan.timezone;
+    assert.equal(zone.next, "UTC");
+    assert.equal(zone.changed, zone.current !== "UTC");
+    const badZone = await hub.http("POST", `${BASE}/pack/import`, { pack: { ...loadPack(), timezone: "Mars/Olympus" } });
+    assert.equal(badZone.status, 400);
+    assert.match((badZone.json as { error: string }).error, /valid IANA time zone/);
+
     const applied = await hub.http("POST", `${BASE}/pack/import`, { pack: loadPack(), dryRun: false });
     assert.equal(applied.status, 200, applied.text);
     assert.equal((applied.json as { dryRun: boolean }).dryRun, false);
