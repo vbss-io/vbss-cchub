@@ -1,6 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { NotFoundError } from "../delegation-launch.js";
 import { sendError } from "../route-helpers.js";
+import { PAUSED_REASON, stopInvestigations } from "./coordinator.js";
 import { askAgent, followUpReport, OpsRunRefused, pauseAll, QUESTION_MAX, resumeAll, runAgent } from "./runner.js";
 import { agentRunView, agentRunViews, agentStats } from "./stats.js";
 import { getAgent } from "./store.js";
@@ -92,7 +93,9 @@ export function runRouter(): Router {
     handle((req, res) => {
       const body = object(req.body ?? {}, "body");
       if (body.cancelActive !== undefined && typeof body.cancelActive !== "boolean") bad("cancelActive must be a boolean");
-      res.json(pauseAll(body.cancelActive === true));
+      const result = pauseAll(body.cancelActive === true);
+      stopInvestigations(PAUSED_REASON);
+      res.json(result);
     }),
   );
 
