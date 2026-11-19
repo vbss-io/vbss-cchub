@@ -12,6 +12,7 @@ import type { AgentConfig, AgentRunRecord, SourceRecord } from "./types.js";
 import { credentialArgValues, credentialCommandValues, ID_RE, isRemoteMcpEntry, isSecretVariable, permissionsOf, REMOTE_MCP_PROBLEM, valueReason } from "./validation.js";
 
 export const OPS_CREATED_BY_PREFIX = "ops:";
+export const OPS_PROPOSAL_CREATED_BY_PREFIX = "ops-proposal:";
 export const OPS_SHARE_LABEL = "operations";
 export const NOT_OPS_RUN = "not an operations run";
 export const OPS_RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -27,6 +28,8 @@ export interface OpsTaskRef {
 }
 
 export const opsCreatedBy = (ref: OpsTaskRef): string => `${OPS_CREATED_BY_PREFIX}${ref.agentId}:${ref.revision}:${ref.opsRunId}`;
+
+export const opsProposalCreatedBy = (proposalId: string): string => `${OPS_PROPOSAL_CREATED_BY_PREFIX}${proposalId}`;
 
 export function parseOpsCreatedBy(createdBy: string | null): OpsTaskRef | null {
   if (!createdBy || !createdBy.startsWith(OPS_CREATED_BY_PREFIX)) return null;

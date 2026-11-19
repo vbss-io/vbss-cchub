@@ -6,8 +6,8 @@ import { promisify } from "node:util";
 import { listCodexSessions } from "./codex-store.js";
 import { readDaily, writeDaily, type DailyReadResult, type DailyWriteResult } from "./daily.js";
 import { listSessions } from "./db.js";
-import { BadRequestError, NotFoundError } from "./delegation-launch.js";
-import { listReports } from "./delegation-store.js";
+import { BadRequestError, isOperationsOwned, NotFoundError } from "./delegation-launch.js";
+import { getTask, listReports } from "./delegation-store.js";
 import type { DelegationSettings, WorkspaceRecord } from "./delegation-types.js";
 import { localDate, localTime, trailFilePath } from "./second-brain.js";
 import { collectBoard, normalizeText, tasksRoot } from "./tasks-board.js";
@@ -245,7 +245,7 @@ function doneTasks(settings: DelegationSettings, date: string, preread: DailyRea
 
 function dayReports(date: string): DaySummaryReport[] {
   return listReports({ limit: 500 })
-    .filter((report) => localDate(new Date(report.createdAt)) === date)
+    .filter((report) => localDate(new Date(report.createdAt)) === date && !(report.taskId !== null && isOperationsOwned(getTask(report.taskId)?.createdBy ?? null)))
     .sort((a, b) => a.createdAt - b.createdAt)
     .slice(0, REPORTS_MAX)
     .map((report) => ({
