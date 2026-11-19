@@ -444,7 +444,7 @@ function waitGate(agent: AgentRecord | null, trigger: RunTrigger, now: number): 
   if (isPaused()) return { stopReason: "paused", message: "Operations are paused" };
   const stateRefusal = stateGate(agent, trigger);
   if (stateRefusal) return { stopReason: "error", message: STATE_MESSAGES[stateRefusal] ?? "the agent cannot run" };
-  const breach = tokenBreach(now);
+  const breach = limitBreach(agent, now);
   return breach ? { stopReason: "run-limit", message: breach } : null;
 }
 
