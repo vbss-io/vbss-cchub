@@ -4,7 +4,10 @@ import {
   AGENT_TEMPLATES,
   bucketTotal,
   buildAgentPayload,
+  AGENT_ACCESS_LABEL,
+  AGENT_ACCESS_MODES,
   buildSourcePayload,
+  isSnapshotsOnly,
   cleanList,
   countOf,
   CREDENTIAL_LABEL,
@@ -244,6 +247,31 @@ describe("source form", () => {
     expect(formFromSource(legacy).excludePaths).toEqual([]);
     const withFile = source({ config: { kind: "mcp", serverName: "x", command: "c", args: [], env: {}, envFile: "/f.env" } });
     expect(formFromSource(withFile).envFile).toBe("/f.env");
+  });
+
+  test("agent access defaults to tools and only snapshots in collect mode is sent", () => {
+    const ok = { ...emptySourceForm("mcp"), name: "Pay", serverName: "pay", command: "run" };
+    expect(ok.agentAccess).toBe("tools");
+    const collectTools = buildSourcePayload({ ...ok, mode: "collect" }) as { config: Record<string, unknown> };
+    expect("agentAccess" in collectTools.config).toBe(false);
+    expect(buildSourcePayload({ ...ok, mode: "collect", agentAccess: "snapshots" })).toMatchObject({ mode: "collect", config: { agentAccess: "snapshots" } });
+    const investigation = buildSourcePayload({ ...ok, mode: "investigation", agentAccess: "snapshots" }) as { config: Record<string, unknown> };
+    expect("agentAccess" in investigation.config).toBe(false);
+  });
+
+  test("agent access round-trips and unknown mcp fields survive a save", () => {
+    const loaded = source({ mode: "collect", config: { kind: "mcp", serverName: "pay", command: "c", args: [], env: {}, envFile: null, collect: { everyHours: 6, lookbackDays: 30, changeThresholdPct: 5 }, agentAccess: "snapshots", futureField: 1 } as never });
+    expect(isSnapshotsOnly(loaded)).toBe(true);
+    const form = formFromSource(loaded);
+    expect(form.agentAccess).toBe("snapshots");
+    expect(buildSourcePayload(form)).toMatchObject({ config: { agentAccess: "snapshots", futureField: 1 } });
+    const widened = buildSourcePayload({ ...form, agentAccess: "tools" }) as { config: Record<string, unknown> };
+    expect("agentAccess" in widened.config).toBe(false);
+    expect(widened.config.futureField).toBe(1);
+    expect(isSnapshotsOnly(source())).toBe(false);
+    expect(isSnapshotsOnly(source({ kind: "path", config: { kind: "path", path: "/data", excludePaths: [] } }))).toBe(false);
+    expect(formFromSource(source({ config: { kind: "mcp", serverName: "x", command: "c", args: [], env: {}, envFile: null, agentAccess: "tools" } })).agentAccess).toBe("tools");
+    expect(AGENT_ACCESS_MODES.map((mode) => AGENT_ACCESS_LABEL[mode])).toEqual(["Tools and snapshots", "Snapshots only (recommended for personal or payment data)"]);
   });
 });
 

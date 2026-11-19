@@ -195,6 +195,44 @@ test("the source form shows the collect settings only in collect mode and sends 
   expect(screen.queryByLabelText(/^Collect every/)).toBeNull();
 });
 
+test("a snapshots-only source shows a chip that other sources do not", () => {
+  const payments = collectSource({ id: "s9", name: "Payments server", config: { ...collectSource().config, agentAccess: "snapshots" } as never });
+  setup(operationsState({ sources: [payments, collectSource(), folderSource()] }));
+  expect(card("Payments server").getByText("Snapshots only")).toBeTruthy();
+  expect(card("Metrics server").queryByText("Snapshots only")).toBeNull();
+  expect(card("Exports folder").queryByText("Snapshots only")).toBeNull();
+});
+
+test("the agent access select shows in collect mode, keeps unknown fields and sends snapshots only", async () => {
+  const user = userEvent.setup();
+  const loaded = collectSource({ config: { ...collectSource().config, futureField: { keep: true } } as never });
+  setup(operationsState({ sources: [loaded] }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("region", { name: "Edit source" }));
+  const select = form.getByLabelText(/^Agent access/) as HTMLSelectElement;
+  expect(select.value).toBe("tools");
+  expect([...select.options].map((option) => option.textContent)).toEqual(["Tools and snapshots", "Snapshots only (recommended for personal or payment data)"]);
+  await user.selectOptions(select, "snapshots");
+  await user.click(form.getByRole("button", { name: "Save source" }));
+  await waitFor(() => expect(api.updateOpsSource).toHaveBeenCalledTimes(1));
+  expect(api.updateOpsSource.mock.calls[0]?.[1]).toMatchObject({ mode: "collect", config: { agentAccess: "snapshots", futureField: { keep: true }, collect: { everyHours: 12 } } });
+});
+
+test("a snapshots-only source opens with its access selected and loses it when moved to investigation", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ sources: [collectSource({ config: { ...collectSource().config, agentAccess: "snapshots" } as never })] }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("region", { name: "Edit source" }));
+  expect((form.getByLabelText(/^Agent access/) as HTMLSelectElement).value).toBe("snapshots");
+  await user.selectOptions(form.getByLabelText("Mode"), "investigation");
+  expect(form.queryByLabelText(/^Agent access/)).toBeNull();
+  await user.click(form.getByRole("button", { name: "Save source" }));
+  await waitFor(() => expect(api.updateOpsSource).toHaveBeenCalledTimes(1));
+  const sent = api.updateOpsSource.mock.calls[0]?.[1] as { mode: string; config: Record<string, unknown> };
+  expect(sent.mode).toBe("investigation");
+  expect("agentAccess" in sent.config).toBe(false);
+});
+
 test("an invalid collect setting blocks saving and says why", async () => {
   const user = userEvent.setup();
   setup(operationsState({ sources: [collectSource()] }));

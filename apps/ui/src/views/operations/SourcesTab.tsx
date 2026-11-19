@@ -5,7 +5,7 @@ import { errorText } from "../../hub-request";
 import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
-import { CREDENTIAL_LABEL, dataOf, emptySourceForm, formFromSource, healthValue, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { CREDENTIAL_LABEL, dataOf, emptySourceForm, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
@@ -213,6 +213,7 @@ export function SourcesTab({ state, workspaces }: Props) {
                       <div className="ops__cardhead">
                         <strong className="ops__name">{source.name}</strong>
                         <span className="chip">{SOURCE_KIND_LABEL[source.kind]}</span>
+                        {isSnapshotsOnly(source) && <span className="chip">Snapshots only</span>}
                         <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
                         <span className="spacer" />
                         {isCollectSource(source) && (

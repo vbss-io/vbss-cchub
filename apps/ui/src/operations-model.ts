@@ -1,6 +1,7 @@
 import { formatTokenCount, formatUsd } from "./cost-model";
 import type {
   OpsAgent,
+  OpsAgentAccess,
   OpsAgentConfig,
   OpsAgentState,
   OpsCollectSettings,
@@ -108,6 +109,15 @@ export const SOURCE_MODE_LABEL: Readonly<Record<OpsSourceMode, string>> = {
 };
 
 export const SOURCE_KINDS: readonly OpsSourceKind[] = ["mcp", "path", "workspace"];
+
+export const AGENT_ACCESS_LABEL: Readonly<Record<OpsAgentAccess, string>> = {
+  tools: "Tools and snapshots",
+  snapshots: "Snapshots only (recommended for personal or payment data)",
+};
+
+export const AGENT_ACCESS_MODES: readonly OpsAgentAccess[] = ["tools", "snapshots"];
+
+export const isSnapshotsOnly = (source: OpsSource): boolean => source.config.kind === "mcp" && source.config.agentAccess === "snapshots";
 
 export const SOURCE_MODES: readonly OpsSourceMode[] = ["investigation", "collect"];
 
@@ -429,6 +439,7 @@ export interface SourceForm {
   collectEveryHours: string;
   collectLookbackDays: string;
   collectThresholdPct: string;
+  agentAccess: OpsAgentAccess;
   base: OpsSourceConfig | null;
 }
 
@@ -449,6 +460,7 @@ export const emptySourceForm = (kind: OpsSourceKind = "mcp"): SourceForm => ({
   collectEveryHours: DEFAULT_COLLECT_FORM.everyHours,
   collectLookbackDays: DEFAULT_COLLECT_FORM.lookbackDays,
   collectThresholdPct: DEFAULT_COLLECT_FORM.changeThresholdPct,
+  agentAccess: "tools",
   base: null,
 });
 
@@ -465,6 +477,7 @@ export function formFromSource(source: OpsSource): SourceForm {
       args: [...config.args],
       env: Object.entries(config.env).map(([key, value]) => ({ key, value })),
       envFile: config.envFile ?? "",
+      agentAccess: config.agentAccess === "snapshots" ? "snapshots" : "tools",
       ...(config.collect === undefined
         ? {}
         : {
@@ -528,9 +541,21 @@ export function buildSourcePayload(form: SourceForm): OpsSourceInput | string {
   if (typeof collect === "string") return collect;
   const keptMcp: Partial<OpsMcpConfig> = form.base?.kind === "mcp" ? { ...form.base } : {};
   if (collect !== null) delete keptMcp.collect;
+  delete keptMcp.agentAccess;
+  const snapshotsOnly = collect !== null && form.agentAccess === "snapshots";
   return {
     ...common,
-    config: { ...keptMcp, kind: "mcp", serverName, command, args: cleanList(form.args), env, envFile: envFile.length > 0 ? envFile : null, ...(collect === null ? {} : { collect }) },
+    config: {
+      ...keptMcp,
+      kind: "mcp",
+      serverName,
+      command,
+      args: cleanList(form.args),
+      env,
+      envFile: envFile.length > 0 ? envFile : null,
+      ...(collect === null ? {} : { collect }),
+      ...(snapshotsOnly ? { agentAccess: "snapshots" as const } : {}),
+    },
   };
 }
 
