@@ -1,0 +1,242 @@
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+const DEFAULT_PROTOCOL = "2025-11-25";
+const MAX_TEXT_CHARS = 80_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const TOKEN_HEADER = "X-Ops-Run-Token";
+
+const text = (description) => ({ type: "string", description });
+const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+const segment = (value) => encodeURIComponent(String(value));
+
+export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask"];
+export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"];
+
+export const TOOLS = [
+  {
+    name: "ops_list_projects",
+    description: "List the projects of this agent with sources state, key metrics, latest reports and open decisions.",
+    inputSchema: schema({}),
+    request: () => ({ method: "GET", path: "/projects" }),
+  },
+  {
+    name: "ops_project_overview",
+    description: "Overview of one project of this agent, including the series of the latest snapshots of its sources.",
+    inputSchema: schema({ projectId: text("Project id") }, ["projectId"]),
+    request: (args) => ({ method: "GET", path: `/projects/${segment(args.projectId)}/overview` }),
+  },
+  {
+    name: "ops_list_agents",
+    description: "List the Operations agents (id, name, role summary) and which ones this agent may consult.",
+    inputSchema: schema({}),
+    request: () => ({ method: "GET", path: "/agents" }),
+  },
+  {
+    name: "ops_latest_report",
+    description: "Latest reports of this agent or of an agent it may consult, optionally for one project.",
+    inputSchema: schema({ agentId: text("Agent id"), projectId: text("Project id"), limit: { type: "integer", minimum: 1, maximum: 5 } }),
+    request: (args) => ({ method: "GET", path: "/reports/latest", query: { agentId: args.agentId, projectId: args.projectId, limit: args.limit } }),
+  },
+  {
+    name: "ops_snapshots",
+    description: "Latest collected snapshots of this agent's sources, optionally filtered by source and metric.",
+    inputSchema: schema({ sourceId: text("Source id"), metric: text("Metric name"), limit: { type: "integer", minimum: 1, maximum: 20 } }),
+    request: (args) => ({ method: "GET", path: "/snapshots", query: { sourceId: args.sourceId, metric: args.metric, limit: args.limit } }),
+  },
+  {
+    name: "ops_decisions",
+    description: "Decisions visible to this agent, optionally filtered by status (open, acknowledged, snoozed, resolved).",
+    inputSchema: schema({ status: { type: "string", enum: ["open", "acknowledged", "snoozed", "resolved"] } }),
+    request: (args) => ({ method: "GET", path: "/decisions", query: { status: args.status } }),
+  },
+  {
+    name: "ops_ask",
+    description: "Ask another agent this agent may consult. The request is queued; the answer arrives in a later run of this agent.",
+    inputSchema: schema({ agentId: text("Agent to ask"), question: text("The question"), projectId: text("Optional project id") }, ["agentId", "question"]),
+    request: (args) => ({ method: "POST", path: "/ask", body: { agentId: args.agentId, question: args.question, projectId: args.projectId } }),
+  },
+  {
+    name: "ops_create_decision",
+    description: "Record a decision for a human in the Hub (hub-actions agents only).",
+    inputSchema: schema(
+      {
+        question: text("The decision to take"),
+        options: { type: "array", items: { type: "string" } },
+        projects: { type: "array", items: { type: "string" } },
+        owner: text("Optional owner"),
+        due: text("Optional due date"),
+      },
+      ["question", "options", "projects"],
+    ),
+    request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due } }),
+  },
+  {
+    name: "ops_notify",
+    description: "Send a desktop notification and store it in the Operations inbox (hub-actions agents only).",
+    inputSchema: schema({ title: text("Short title"), body: text("Message"), severity: { type: "string", enum: ["info", "warning", "critical"] } }, ["title", "body"]),
+    request: (args) => ({ method: "POST", path: "/notify", body: { title: args.title, body: args.body, severity: args.severity } }),
+  },
+  {
+    name: "ops_open_investigation",
+    description: "Open an investigation that asks up to two consulted agents the same question (hub-actions agents only).",
+    inputSchema: schema({ question: text("The question"), agents: { type: "array", items: { type: "string" } } }, ["question", "agents"]),
+    request: (args) => ({ method: "POST", path: "/investigations", body: { question: args.question, agents: args.agents } }),
+  },
+  {
+    name: "ops_propose_delegation",
+    description: "Propose a delegated task in a workspace. A human must approve it in the Hub before anything runs (hub-actions agents only).",
+    inputSchema: schema({ workspace: text("Workspace name"), repo: text("Optional repo of the workspace"), title: text("Task title"), prompt: text("Task prompt") }, ["workspace", "title", "prompt"]),
+    request: (args) => ({ method: "POST", path: "/proposals", body: { workspace: args.workspace, repo: args.repo, title: args.title, prompt: args.prompt } }),
+  },
+];
+
+export function toolsFor(level) {
+  const names = level === "hub-actions" ? [...READ_TOOLS, ...ACTION_TOOLS] : READ_TOOLS;
+  return TOOLS.filter((tool) => names.includes(tool.name));
+}
+
+export function buildUrl(base, path, query = {}) {
+  const url = new URL(`${base.replace(/\/+$/, "")}${path}`);
+  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
+  return url.toString();
+}
+
+const asText = (value) => {
+  const out = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  return out.length > MAX_TEXT_CHARS ? `${out.slice(0, MAX_TEXT_CHARS)}\n(truncated)` : out;
+};
+
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export async function callHub(config, tool, args) {
+  const { method, path, query, body } = tool.request(args);
+  let response;
+  try {
+    response = await config.fetch(buildUrl(config.url, path, query), {
+      method,
+      headers: { [TOKEN_HEADER]: config.token, ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(config.timeoutMs ?? REQUEST_TIMEOUT_MS),
+    });
+  } catch (err) {
+    return { isError: true, text: `the Hub could not be reached: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const raw = await response.text();
+  let parsed = raw;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    parsed = raw;
+  }
+  if (!response.ok) {
+    const message = isRecord(parsed) && typeof parsed.error === "string" ? parsed.error : `HTTP ${response.status}`;
+    return { isError: true, text: `the Hub refused the call (${response.status}): ${message}` };
+  }
+  return { isError: false, text: asText(parsed) };
+}
+
+export function createOpsHubServer(config) {
+  let protocol = DEFAULT_PROTOCOL;
+  const tools = toolsFor(config.level);
+  const respond = (id, result) => config.write({ jsonrpc: "2.0", id, result });
+  const fail = (id, code, message) => config.write({ jsonrpc: "2.0", id, error: { code, message } });
+
+  const handle = async (message) => {
+    if (!isRecord(message)) {
+      fail(null, -32600, "invalid request");
+      return;
+    }
+    const { id, method, params } = message;
+    if (typeof method !== "string" || id === undefined || id === null) return;
+    if (method === "initialize") {
+      const requested = isRecord(params) && typeof params.protocolVersion === "string" ? params.protocolVersion : null;
+      protocol = requested && PROTOCOL_VERSIONS.includes(requested) ? requested : DEFAULT_PROTOCOL;
+      respond(id, { protocolVersion: protocol, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "ops-hub", version: "1" }, instructions: "Hub data and actions for this Operations run; the Hub enforces this agent's permissions." });
+      return;
+    }
+    if (method === "ping") return respond(id, {});
+    if (method === "tools/list") return respond(id, { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+    if (method === "resources/list") return respond(id, { resources: [] });
+    if (method === "prompts/list") return respond(id, { prompts: [] });
+    if (method !== "tools/call") return fail(id, -32601, `method not found: ${method}`);
+    const name = isRecord(params) && typeof params.name === "string" ? params.name : null;
+    const tool = TOOLS.find((item) => item.name === name);
+    if (!tool) return fail(id, -32602, `unknown tool: ${name ?? "(none)"}`);
+    if (!config.url || !config.token) return respond(id, { content: [{ type: "text", text: "this server was started without a Hub address or run token" }], isError: true });
+    const args = isRecord(params.arguments) ? params.arguments : {};
+    const result = await callHub(config, tool, args);
+    respond(id, { content: [{ type: "text", text: result.text }], isError: result.isError });
+  };
+
+  return { handle, protocol: () => protocol };
+}
+
+export function serveStdio(input, config, onDone = () => process.exit(0)) {
+  const server = createOpsHubServer(config);
+  let buffer = "";
+  let inFlight = 0;
+  let closed = false;
+  const settle = () => {
+    if (closed && inFlight === 0) onDone();
+  };
+  const dispatch = (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      config.write({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
+      return;
+    }
+    inFlight += 1;
+    void server
+      .handle(message)
+      .catch((err) => config.write({ jsonrpc: "2.0", id: isRecord(message) ? (message.id ?? null) : null, error: { code: -32603, message: err instanceof Error ? err.message : String(err) } }))
+      .finally(() => {
+        inFlight -= 1;
+        settle();
+      });
+  };
+  input.setEncoding("utf8");
+  input.on("data", (chunk) => {
+    buffer += chunk;
+    for (let index = buffer.indexOf("\n"); index >= 0; index = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (line.length > 0) dispatch(line);
+    }
+  });
+  input.on("end", () => {
+    if (buffer.trim().length > 0) dispatch(buffer.trim());
+    buffer = "";
+    closed = true;
+    settle();
+  });
+  return server;
+}
+
+export function configFromEnv(env = process.env) {
+  return {
+    url: env.OPS_HUB_URL ?? "",
+    token: env.OPS_RUN_TOKEN ?? "",
+    level: env.OPS_HUB_TOOLS === "hub-actions" ? "hub-actions" : "read",
+    fetch: globalThis.fetch,
+    write: (message) => process.stdout.write(`${JSON.stringify(message)}\n`),
+  };
+}
+
+function invokedDirectly() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    const self = realpathSync(fileURLToPath(import.meta.url));
+    const target = realpathSync(resolve(entry));
+    return process.platform === "win32" ? self.toLowerCase() === target.toLowerCase() : self === target;
+  } catch {
+    return false;
+  }
+}
+
+if (invokedDirectly()) serveStdio(process.stdin, configFromEnv());

@@ -88,6 +88,7 @@ const sse = await import("../src/sse.js");
 const { db } = await import("../src/db.js");
 
 const SECRET = "sk-runner-secret-9876543210";
+const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask"].map((tool) => `mcp__ops-hub__${tool}`);
 const WS_SECRET = "ws-runner-secret-abcdef";
 const envFile = join(box.tmp, "runner.env");
 const events: { event: string; data: unknown }[] = [];
@@ -199,11 +200,11 @@ describe("isolated operations runs", () => {
     assert.equal(values(seen.argv, "--max-turns")[0], "9");
     assert.equal(values(seen.argv, "--model")[0], "sonnet");
     assert.deepEqual(values(seen.argv, "--tools"), ["Read", "Grep", "Glob", "LS"]);
-    assert.deepEqual(values(seen.argv, "--allowedTools"), ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*", "mcp__alpha__*"]);
+    assert.deepEqual(values(seen.argv, "--allowedTools"), ["Read", "Grep", "Glob", "LS", "mcp__demo-source__*", "mcp__alpha__*", ...HUB_READ_TOOLS]);
     const disallowed = values(seen.argv, "--disallowedTools");
     for (const tool of ["Bash", "PowerShell", "Edit", "Write", "WebFetch", "Agent", "Read(**/.env)", "Read(**/.mcp.json)"]) assert.ok(disallowed.includes(tool), tool);
     assert.equal(values(seen.argv, "--mcp-config")[0], profile.opsMcpConfigPath(run.id));
-    assert.deepEqual(Object.keys(seen.mcp?.mcpServers ?? {}).sort(), ["alpha", "demo-source"]);
+    assert.deepEqual(Object.keys(seen.mcp?.mcpServers ?? {}).sort(), ["alpha", "demo-source", "ops-hub"]);
     const configText = JSON.stringify(seen.mcp);
     assert.ok(!configText.includes(SECRET), "env file secret in the run config");
     assert.ok(!configText.includes(WS_SECRET), "workspace secret in the run config");
@@ -247,8 +248,8 @@ describe("isolated operations runs", () => {
     const seen = capture();
     assert.equal(seen.cwd, profile.opsWorkDir());
     assert.equal(values(seen.argv, "--tools")[0], "");
-    assert.ok(!seen.argv.includes("--allowedTools"));
-    assert.deepEqual(seen.mcp, { mcpServers: {} });
+    assert.deepEqual(values(seen.argv, "--allowedTools"), HUB_READ_TOOLS);
+    assert.deepEqual(Object.keys(seen.mcp?.mcpServers ?? {}), ["ops-hub"]);
   });
 
   it("fails cleanly and removes the MCP config when the CLI exits with an error", async () => {
@@ -643,7 +644,7 @@ describe("decisions, follow-up and ask runs", () => {
     assert.match(seen.prompt, /Follow-up question:\nWhy did spend stay flat\?/);
     assert.match(seen.prompt, /Output contract/);
     assert.ok(seen.argv.includes("--restricted"));
-    assert.deepEqual(values(seen.argv, "--allowedTools"), ["mcp__demo-source__*"]);
+    assert.deepEqual(values(seen.argv, "--allowedTools"), ["mcp__demo-source__*", ...HUB_READ_TOOLS]);
     const report = store.getReport(done.reportId as string);
     assert.equal(report?.parentReportId, reportId);
     assert.equal(report?.title, "Weekly costs");
