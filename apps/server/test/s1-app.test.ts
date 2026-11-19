@@ -174,6 +174,16 @@ describe("jsonErrors", () => {
   });
 });
 
+describe("operations upload body limit", () => {
+  it("accepts a large JSON body only on the folder upload route", async () => {
+    const big = { fileName: "export.csv", contentBase64: "A".repeat(5 * 1024 * 1024) };
+    const upload = await http("POST", "/delegation/operations/sources/demo/upload", big);
+    assert.notEqual(upload.status, 413);
+    const other = await http("POST", "/delegation/operations/agents", big);
+    assert.equal(other.status, 413);
+  });
+});
+
 describe("mount order and middleware", () => {
   it("answers API routes before the static folder and serves the UI after them", async () => {
     const health = await http("GET", "/api/health");

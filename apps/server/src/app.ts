@@ -248,6 +248,7 @@ export const jsonErrors: ErrorRequestHandler = (err: unknown, _req, res, _next) 
 export function createApp(options: AppOptions, deps: AppDeps = defaultAppDeps): Express {
   const app = express();
   app.use(cors());
+  app.use("/delegation/operations/sources/:id/upload", express.json({ limit: "16mb" }));
   app.use(express.json({ limit: "2mb" }));
 
   app.post("/hook", (req, res) => {
