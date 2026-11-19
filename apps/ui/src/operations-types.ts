@@ -299,9 +299,16 @@ export interface OpsUploadInput {
   replace?: boolean;
 }
 
-export interface OpsUploadResult {
+export interface OpsUploadedFile {
   fileName: string;
-  size?: number;
+  size: number;
+  replaced: boolean;
+}
+
+export interface OpsUploadResult {
+  file: OpsUploadedFile;
+  source: OpsSource;
+  check: OpsSourceCheck;
 }
 
 export interface OpsOverviewSource {
@@ -406,11 +413,18 @@ export interface OpsPlanBucket {
   unchanged: string[];
 }
 
+export interface OpsPlanTimezone {
+  current: string;
+  next: string;
+  changed: boolean;
+}
+
 export interface OpsImportPlan {
   projects: OpsPlanBucket;
   sources: OpsPlanBucket;
   agents: OpsPlanBucket;
   audiences: OpsPlanBucket;
+  timezone: OpsPlanTimezone;
 }
 
 export interface OpsImportResult {

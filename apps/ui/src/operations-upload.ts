@@ -9,9 +9,32 @@ const extensionOf = (name: string): string => {
   return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
 };
 
+export const UPLOAD_NAME_MAX = 200;
+
+const FORBIDDEN_NAME_CHARS = /[\u0000-\u001f<>:"/\\|?*]/;
+
+const RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)$/i;
+
+const SHORT_NAME = /~[0-9]/;
+
+export const UPLOAD_TOO_LARGE = "That file is too large for the hub upload limit.";
+
+export function validateUploadName(name: string): string | null {
+  if (name.length > UPLOAD_NAME_MAX) return `The file name can have up to ${UPLOAD_NAME_MAX} characters.`;
+  if (FORBIDDEN_NAME_CHARS.test(name)) return "The file name cannot contain folders or the characters < > : / | ? * and quotes.";
+  if (name.includes("..")) return "The file name cannot contain two dots in a row.";
+  if (/^\s/.test(name) || /[. ]$/.test(name)) return "The file name cannot start with a space or end with a dot or a space.";
+  if (RESERVED_NAME.test((name.split(".")[0] ?? "").trim())) return "That file name is reserved by Windows. Rename the file.";
+  if (SHORT_NAME.test(name)) return "The file name cannot contain a tilde followed by a digit.";
+  return null;
+}
+
 export function validateUpload(name: string, size: number): string | null {
   if (name.trim().length === 0) return "Pick a file to upload.";
-  if (!UPLOAD_EXTENSIONS.includes(extensionOf(name))) return `Only ${UPLOAD_EXTENSIONS.join(", ")} files can be uploaded.`;
+  const nameProblem = validateUploadName(name);
+  if (nameProblem !== null) return nameProblem;
+  const extension = extensionOf(name);
+  if (name.slice(0, name.lastIndexOf(".")).length === 0 || !UPLOAD_EXTENSIONS.includes(extension)) return `Only ${UPLOAD_EXTENSIONS.join(", ")} files can be uploaded.`;
   if (size <= 0) return "That file is empty.";
   if (size > UPLOAD_MAX_BYTES) return "That file is larger than 10 MB.";
   return null;

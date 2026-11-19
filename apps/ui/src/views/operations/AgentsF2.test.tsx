@@ -93,7 +93,7 @@ test("an invalid wait blocks saving and says why", async () => {
   await user.click(within(form.getByText("Run when a source changes").closest("fieldset") as HTMLElement).getByRole("checkbox", { name: "Metrics server" }));
   await user.clear(form.getByLabelText(/^Wait between runs/));
   await user.type(form.getByLabelText(/^Wait between runs/), "9999");
-  expect(form.getByText("Wait between runs must be a whole number from 0 to 720.")).toBeTruthy();
+  expect(form.getByText("Wait between runs must be a number from 0 to 720.")).toBeTruthy();
   expect((form.getByRole("button", { name: "Create agent" }) as HTMLButtonElement).disabled).toBe(true);
 });
 

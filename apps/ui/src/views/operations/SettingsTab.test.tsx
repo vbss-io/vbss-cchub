@@ -22,6 +22,7 @@ const plan = (): OpsImportPlan => ({
   sources: { create: [], update: ["s1"], unchanged: [] },
   agents: { create: ["a2"], update: ["a1"], unchanged: [] },
   audiences: { create: [], update: [], unchanged: [] },
+  timezone: { current: "UTC", next: "UTC", changed: false },
 });
 
 const PACK = '{"format":"cchub-operations-pack","version":1,"timezone":"UTC","projects":[],"sources":[],"agents":[],"audiences":[],"warnings":[{"x":1}]}';
@@ -157,6 +158,7 @@ test("import checks first with a dry run, shows the plan, then applies", async (
   expect(planList.getByText("Nothing in the pack.")).toBeTruthy();
   expect(planList.getByText("Create: p2")).toBeTruthy();
   expect(planList.getByText("Update: a1")).toBeTruthy();
+  expect(planList.queryByText(/^Timezone:/)).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("Nothing is changed yet");
   expect(state.reload).not.toHaveBeenCalled();
   api.importOpsPack.mockResolvedValue({ dryRun: false, plan: plan() });
@@ -166,6 +168,18 @@ test("import checks first with a dry run, shows the plan, then applies", async (
   await waitFor(() => expect(state.reload).toHaveBeenCalled());
   expect(screen.getByRole("status").textContent).toBe("Import applied.");
   expect(pack.queryByRole("button", { name: "Apply import" })).toBeNull();
+});
+
+test("a pack that changes the time zone shows the current and the new one in the plan", async () => {
+  const user = userEvent.setup();
+  api.importOpsPack.mockResolvedValue({ dryRun: true, plan: { ...plan(), timezone: { current: "UTC", next: "America/Sao_Paulo", changed: true } } });
+  setup();
+  const pack = section("Pack");
+  await user.click(pack.getByLabelText("Or paste the pack"));
+  await user.paste(PACK);
+  await user.click(pack.getByRole("button", { name: "Check import" }));
+  const planList = within(await screen.findByRole("list", { name: "Import plan" }));
+  expect(planList.getByText("Timezone: UTC -> America/Sao_Paulo")).toBeTruthy();
 });
 
 test("editing the pack text after a check drops the plan", async () => {

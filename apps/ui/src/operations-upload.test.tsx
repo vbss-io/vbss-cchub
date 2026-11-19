@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatBytes, readFileBase64, UPLOAD_ACCEPT, UPLOAD_MAX_BYTES, validateUpload } from "./operations-upload";
+import { formatBytes, readFileBase64, UPLOAD_ACCEPT, UPLOAD_MAX_BYTES, UPLOAD_NAME_MAX, validateUpload, validateUploadName } from "./operations-upload";
 
 describe("validateUpload", () => {
   test("accepts the allowed extensions in any case", () => {
@@ -20,6 +20,46 @@ describe("validateUpload", () => {
 
   test("the accept attribute lists the same extensions", () => {
     expect(UPLOAD_ACCEPT).toBe(".csv,.json,.xlsx,.xls,.ofx,.txt,.md,.pdf");
+  });
+});
+
+describe("validateUploadName", () => {
+  test("accepts plain names, including dots and spaces inside", () => {
+    for (const name of ["data.csv", "Q3 report.final.pdf", "a-b_c.md", "x".repeat(UPLOAD_NAME_MAX - 4) + ".csv"]) expect(validateUploadName(name)).toBeNull();
+  });
+
+  test("refuses names over the length limit", () => {
+    expect(validateUploadName("x".repeat(UPLOAD_NAME_MAX + 1))).toBe("The file name can have up to 200 characters.");
+  });
+
+  test.each(["a/b.csv", "a\\b.csv", "a:b.csv", "a<b.csv", "a>b.csv", 'a"b.csv', "a|b.csv", "a?b.csv", "a*b.csv", "a\u0001b.csv"])("refuses the separator or special character in %j", (name) => {
+    expect(validateUploadName(name)).toMatch(/cannot contain folders/);
+  });
+
+  test("refuses two dots, a leading space and a trailing dot or space", () => {
+    expect(validateUploadName("a..csv")).toMatch(/two dots/);
+    expect(validateUploadName(" a.csv")).toMatch(/start with a space/);
+    expect(validateUploadName("a.csv.")).toMatch(/end with a dot or a space/);
+    expect(validateUploadName("a.csv ")).toMatch(/end with a dot or a space/);
+  });
+
+  test.each(["CON", "con.txt", "PRN.csv", "aux.md", "NUL.txt", "COM0.csv", "com9.csv", "LPT0.txt", "lpt9.txt", "CONIN$.txt", "conout$.csv", "nul .txt"])("refuses the reserved name %s", (name) => {
+    expect(validateUploadName(name)).toBe("That file name is reserved by Windows. Rename the file.");
+  });
+
+  test("does not refuse names that only start like a reserved one", () => {
+    for (const name of ["console.csv", "com10.csv", "auxiliary.txt", "lpt.txt"]) expect(validateUploadName(name)).toBeNull();
+  });
+
+  test("refuses short-name tildes followed by a digit but not a lone tilde", () => {
+    expect(validateUploadName("REPORT~1.csv")).toMatch(/tilde/);
+    expect(validateUploadName("a~b.csv")).toBeNull();
+  });
+
+  test("validateUpload runs the name rules before the extension and size", () => {
+    expect(validateUpload("CON.csv", 10)).toMatch(/reserved/);
+    expect(validateUpload(".csv", 10)).toMatch(/Only csv/);
+    expect(validateUpload("a~1.csv", 0)).toMatch(/tilde/);
   });
 });
 

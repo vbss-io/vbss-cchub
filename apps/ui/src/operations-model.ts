@@ -314,6 +314,12 @@ const rangeField = (raw: string, label: string, min: number, max: number): numbe
   return value !== null && value >= min && value <= max ? value : `${label} must be a whole number from ${min} to ${max}.`;
 };
 
+const hoursField = (raw: string, label: string, min: number, max: number): number | string => {
+  const text = raw.trim();
+  const value = /^\d+(\.\d+)?$/.test(text) ? Number(text) : null;
+  return value !== null && value >= min && value <= max ? value : `${label} must be a number from ${min} to ${max}.`;
+};
+
 const decimalField = (raw: string, label: string, max: number): number | string => {
   const text = raw.trim();
   const value = /^\d+(\.\d+)?$/.test(text) ? Number(text) : null;
@@ -346,7 +352,7 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
   if (typeof maxRunsPerDay === "string") return maxRunsPerDay;
   const schedule = form.scheduled ? scheduleFromForm({ ...emptyRoutineForm(), scheduleKind: form.scheduleKind, time: form.time, days: form.days, everyHours: form.everyHours }) : null;
   if (typeof schedule === "string") return schedule;
-  const debounce = form.triggerSources.length > 0 ? rangeField(form.debounceHours, "Wait between runs", 0, DEBOUNCE_MAX) : 0;
+  const debounce = form.triggerSources.length > 0 ? hoursField(form.debounceHours, "Wait between runs", 0, DEBOUNCE_MAX) : 0;
   if (typeof debounce === "string") return debounce;
   const model = form.model.trim();
   const audience = form.audience.trim();
@@ -458,7 +464,7 @@ function envRecord(pairs: readonly EnvPair[]): Record<string, string> | string {
 }
 
 function collectSettings(form: SourceForm): OpsCollectSettings | string {
-  const everyHours = rangeField(form.collectEveryHours, "Collect every (hours)", 1, COLLECT_EVERY_MAX);
+  const everyHours = hoursField(form.collectEveryHours, "Collect every (hours)", 1, COLLECT_EVERY_MAX);
   if (typeof everyHours === "string") return everyHours;
   const lookbackDays = rangeField(form.collectLookbackDays, "Look back (days)", 1, COLLECT_LOOKBACK_MAX);
   if (typeof lookbackDays === "string") return lookbackDays;
@@ -492,7 +498,7 @@ export function buildSourcePayload(form: SourceForm): OpsSourceInput | string {
   const collect = form.mode === "collect" ? collectSettings(form) : null;
   if (typeof collect === "string") return collect;
   const keptMcp: Partial<OpsMcpConfig> = form.base?.kind === "mcp" ? { ...form.base } : {};
-  delete keptMcp.collect;
+  if (collect !== null) delete keptMcp.collect;
   return {
     ...common,
     config: { ...keptMcp, kind: "mcp", serverName, command, args: cleanList(form.args), env, envFile: envFile.length > 0 ? envFile : null, ...(collect === null ? {} : { collect }) },

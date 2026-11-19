@@ -88,6 +88,14 @@ function PlanView({ plan }: { plan: OpsImportPlan }) {
           </li>
         );
       })}
+      {plan.timezone.changed && (
+        <li className="ops__row ops__row--col">
+          <strong>Timezone</strong>
+          <span className="small">
+            Timezone: {plan.timezone.current} -&gt; {plan.timezone.next}
+          </span>
+        </li>
+      )}
     </ul>
   );
 }

@@ -1,15 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { errorText } from "../../hub-request";
-import { updateOpsDecision } from "../../operations-api";
+import { fetchOpsDecisions, updateOpsDecision } from "../../operations-api";
 import {
   acknowledgePatch,
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
   DECISION_STATUSES,
-  decisionCounts,
   decisionsWithStatus,
   DEFAULT_SNOOZE_KEY,
   reopenPatch,
+  resolutionProblem,
   resolvePatch,
   SNOOZE_OPTIONS,
   snoozePatch,
@@ -20,15 +20,28 @@ import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { ErrorLine, StateChip } from "./parts";
 
-interface Props {
-  decisions: OpsDecision[];
+interface Shared {
   agents: OpsAgent[];
   projects: OpsProject[];
   now: number;
-  mode: "inbox" | "open";
-  loadError: string | null;
   onChanged: () => Promise<void>;
   onOpenReport: (id: string) => void;
+}
+
+interface PreviewProps extends Shared {
+  decisions: OpsDecision[];
+  loadError: string | null;
+}
+
+interface InboxProps extends Shared {
+  version: number;
+  projectId?: string;
+}
+
+interface ListProps extends Shared {
+  items: OpsDecision[];
+  shown: OpsDecisionStatus;
+  limit?: number;
 }
 
 interface CardProps {
@@ -49,6 +62,7 @@ function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenRe
   const [snoozeKey, setSnoozeKey] = useState(DEFAULT_SNOOZE_KEY);
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
+  const noteProblem = resolutionProblem(note);
 
   return (
     <li className="ops__card" aria-label={decision.question}>
@@ -80,11 +94,12 @@ function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenRe
             <span>Resolution note (optional)</span>
             <textarea className="in area" value={note} onChange={(event) => setNote(event.target.value)} />
           </label>
+          <ErrorLine text={noteProblem} />
           <div className="actions">
             <button type="button" className="act act--ghost" onClick={() => setResolving(false)}>
               Cancel
             </button>
-            <button type="button" className="act act--focus" disabled={busy} onClick={() => onPatch(resolvePatch(note))}>
+            <button type="button" className="act act--focus" disabled={busy || noteProblem !== null} onClick={() => onPatch(resolvePatch(note))}>
               Confirm resolved
             </button>
           </div>
@@ -126,14 +141,11 @@ function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenRe
   );
 }
 
-export function DecisionsInbox({ decisions, agents, projects, now, mode, loadError, onChanged, onOpenReport }: Props) {
-  const [status, setStatus] = useState<OpsDecisionStatus>("open");
+function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenReport, limit }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const counts = decisionCounts(decisions);
-  const shown = mode === "open" ? "open" : status;
-  const all = decisionsWithStatus(decisions, shown);
-  const visible = mode === "open" ? all.slice(0, OPEN_LIMIT) : all;
+  const all = decisionsWithStatus(items, shown);
+  const visible = limit === undefined ? all : all.slice(0, limit);
 
   const patch = async (decision: OpsDecision, change: OpsDecisionPatch) => {
     setBusy(decision.id);
@@ -149,18 +161,7 @@ export function DecisionsInbox({ decisions, agents, projects, now, mode, loadErr
   };
 
   return (
-    <div className="ops__stack">
-      {mode === "inbox" && (
-        <div className="ops__tabs" role="group" aria-label="Decision status">
-          {DECISION_STATUSES.map((item) => (
-            <button key={item} type="button" className={`pill ${status === item ? "pill--on" : ""}`} aria-pressed={status === item} onClick={() => setStatus(item)}>
-              {DECISION_STATUS_LABEL[item]}
-              <span className="pill__count">{counts[item]}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <ErrorLine text={loadError} />
+    <>
       <ErrorLine text={error} />
       {visible.length === 0 ? (
         <p className="hint">{shown === "open" ? "No open decisions. Agents raise them in their reports." : `No ${DECISION_STATUS_LABEL[shown].toLowerCase()} decisions.`}</p>
@@ -171,7 +172,56 @@ export function DecisionsInbox({ decisions, agents, projects, now, mode, loadErr
           ))}
         </ul>
       )}
-      {mode === "open" && all.length > OPEN_LIMIT && <p className="hint">{all.length - OPEN_LIMIT} more in Reports.</p>}
+      {limit !== undefined && all.length > limit && <p className="hint">{all.length - limit} more in Reports.</p>}
+    </>
+  );
+}
+
+export function DecisionsPreview({ decisions, loadError, ...shared }: PreviewProps) {
+  return (
+    <div className="ops__stack">
+      <ErrorLine text={loadError} />
+      <DecisionList items={decisions} shown="open" limit={OPEN_LIMIT} {...shared} />
+    </div>
+  );
+}
+
+export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
+  const [status, setStatus] = useState<OpsDecisionStatus>("open");
+  const [loaded, setLoaded] = useState<{ key: string; items: OpsDecision[] } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const key = `${status}|${projectId ?? ""}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchOpsDecisions({ status, ...(projectId === undefined ? {} : { projectId }) })
+      .then((items) => {
+        if (cancelled) return;
+        setLoaded({ key, items });
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setLoadError(errorText(err, "Could not load the decisions."));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [status, projectId, version, key]);
+
+  const items = loaded?.key === key ? loaded.items : null;
+
+  return (
+    <div className="ops__stack">
+      <div className="ops__tabs" role="group" aria-label="Decision status">
+        {DECISION_STATUSES.map((item) => (
+          <button key={item} type="button" className={`pill ${status === item ? "pill--on" : ""}`} aria-pressed={status === item} onClick={() => setStatus(item)}>
+            {DECISION_STATUS_LABEL[item]}
+            {status === item && items !== null && <span className="pill__count">{items.length}</span>}
+          </button>
+        ))}
+      </div>
+      <ErrorLine text={loadError} />
+      {items === null ? loadError === null && <p className="hint">Loading decisions...</p> : <DecisionList items={items} shown={status} {...shared} />}
     </div>
   );
 }

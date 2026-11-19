@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceRecord } from "../../delegation";
 import type { OperationsState } from "../../operations-hooks";
 import { UPLOAD_MAX_BYTES } from "../../operations-upload";
-import { collectionRun, collectSource, folderSource, NOW, operationsState, project, source } from "../../test-support/operations-fixtures";
+import { HubRequestError } from "../../hub-request";
+import { check, collectionRun, collectSource, folderSource, NOW, operationsState, project, source } from "../../test-support/operations-fixtures";
 import { SourcesTab } from "./SourcesTab";
 
 const api = vi.hoisted(() => ({
@@ -21,13 +22,19 @@ vi.mock("../../operations-api", () => api);
 
 const workspaces = [] as WorkspaceRecord[];
 
+const uploaded = (overrides: { fileName?: string; size?: number; replaced?: boolean; source?: unknown; check?: unknown } = {}) => ({
+  file: { fileName: overrides.fileName ?? "data.csv", size: overrides.size ?? 8, replaced: overrides.replaced ?? false },
+  source: overrides.source ?? folderSource(),
+  check: overrides.check ?? check(),
+});
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
   api.updateOpsSource.mockResolvedValue(source());
   api.collectOpsSource.mockResolvedValue({ sourceId: "s2", status: "running" });
   api.fetchOpsCollections.mockResolvedValue([collectionRun()]);
-  api.uploadOpsSourceFile.mockResolvedValue({ fileName: "data.csv" });
+  api.uploadOpsSourceFile.mockResolvedValue(uploaded());
 });
 
 afterEach(() => {
@@ -173,7 +180,7 @@ test("an invalid collect setting blocks saving and says why", async () => {
   const form = within(screen.getByRole("region", { name: "Edit source" }));
   await user.clear(form.getByLabelText(/^Collect every/));
   await user.type(form.getByLabelText(/^Collect every/), "500");
-  expect(form.getByText("Collect every (hours) must be a whole number from 1 to 168.")).toBeTruthy();
+  expect(form.getByText("Collect every (hours) must be a number from 1 to 168.")).toBeTruthy();
   expect((form.getByRole("button", { name: "Save source" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -196,6 +203,60 @@ test("uploading reads the file in the browser and sends it as base64", async () 
   expect(await screen.findByText("Uploaded data.csv (8 B).")).toBeTruthy();
   expect(state.reload).toHaveBeenCalled();
   expect((upload.getByRole("button", { name: "Send file" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("the upload confirmation comes from the server answer and the returned check is shown", async () => {
+  const user = userEvent.setup();
+  api.uploadOpsSourceFile.mockResolvedValueOnce(uploaded({ fileName: "data.csv", size: 2048, replaced: true, check: check({ summary: "Folder holds 4 files" }) }));
+  setup();
+  const upload = await openUpload(user);
+  pick(upload.getByLabelText("File for Exports folder"), new File(["a,b\n1,2\n"], "data.csv", { type: "text/csv" }));
+  await user.click(upload.getByRole("button", { name: "Send file" }));
+  expect(await screen.findByText("Uploaded data.csv (2.0 KB).")).toBeTruthy();
+  const result = within(await screen.findByRole("region", { name: "Test result" }));
+  expect(result.getByText(/Folder holds 4 files/)).toBeTruthy();
+});
+
+test("the source state comes from the returned source until the list catches up", async () => {
+  const user = userEvent.setup();
+  const stale = folderSource({ state: "waiting-file", updatedAt: NOW - 1000 });
+  api.uploadOpsSourceFile.mockResolvedValueOnce(uploaded({ source: folderSource({ state: "ready", updatedAt: NOW }) }));
+  setup(operationsState({ sources: [stale], projects: [project()] }));
+  expect(card("Exports folder").getByText("Waiting for files")).toBeTruthy();
+  const upload = await openUpload(user);
+  pick(upload.getByLabelText("File for Exports folder"), new File(["x"], "data.csv"));
+  await user.click(upload.getByRole("button", { name: "Send file" }));
+  await waitFor(() => expect(card("Exports folder").getByText("Ready")).toBeTruthy());
+});
+
+test("a 413 from the hub says the file is too large for the hub upload limit", async () => {
+  const user = userEvent.setup();
+  api.uploadOpsSourceFile.mockRejectedValueOnce(new HubRequestError("the file is larger than 2 MB", 413, null));
+  setup();
+  const upload = await openUpload(user);
+  pick(upload.getByLabelText("File for Exports folder"), new File(["x"], "data.csv"));
+  await user.click(upload.getByRole("button", { name: "Send file" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("That file is too large for the hub upload limit.");
+});
+
+test.each([
+  ["CON.csv", /reserved/],
+  ["lpt3.txt", /reserved/],
+  ["CONIN$.txt", /reserved/],
+  ["report..csv", /two dots/],
+  ["report.csv.", /end with a dot/],
+  ["report .csv ", /end with a dot or a space/],
+  ["REPORT~1.csv", /tilde/],
+  ["a:b.csv", /cannot contain folders/],
+  [".csv", /Only csv/],
+])("the file name %s is refused before anything is sent", async (name, message) => {
+  const user = userEvent.setup();
+  setup();
+  const upload = await openUpload(user);
+  pick(upload.getByLabelText("File for Exports folder"), new File(["x"], name));
+  expect((await screen.findByRole("alert")).textContent).toMatch(message);
+  expect((upload.getByRole("button", { name: "Send file" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(api.uploadOpsSourceFile).not.toHaveBeenCalled();
 });
 
 test("replace is sent only when asked for", async () => {

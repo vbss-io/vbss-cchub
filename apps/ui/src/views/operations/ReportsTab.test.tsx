@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   markOpsReportRead: vi.fn<(id: string) => Promise<unknown>>(),
   followUpOpsReport: vi.fn<(id: string, question: string) => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: { status?: string; projectId?: string }) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -19,6 +20,7 @@ beforeEach(() => {
   api.markOpsReportRead.mockReset().mockResolvedValue(report({ readAt: NOW }));
   api.followUpOpsReport.mockReset().mockResolvedValue({ run: {} });
   api.updateOpsDecision.mockReset().mockResolvedValue({});
+  api.fetchOpsDecisions.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -171,32 +173,43 @@ test("Back returns to the list and an unknown report falls back to it", async ()
   expect(screen.getByRole("list", { name: "Report list" })).toBeTruthy();
 });
 
-test("the list starts with the decisions inbox and shows the open decisions", () => {
-  setup(operationsState({ decisions: [decision(), decision({ id: "d2", question: "Archive it?", status: "resolved", resolution: "Done" })], projects: [project()] }));
+test("the list starts with the decisions inbox and asks the hub only for the open decisions", async () => {
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
+  setup(operationsState({ projects: [project()] }));
   const inbox = within(screen.getByRole("region", { name: "Decisions" }));
-  expect(inbox.getByText("Keep the item?")).toBeTruthy();
-  expect(inbox.queryByText("Archive it?")).toBeNull();
-  expect(inbox.getByRole("button", { name: /^Resolved/ }).textContent).toBe("Resolved1");
+  expect(await inbox.findByText("Keep the item?")).toBeTruthy();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open" });
+  expect(inbox.getByRole("button", { name: /^Open\d/ }).textContent).toBe("Open1");
+});
+
+test("switching the inbox to Resolved asks the hub for the resolved decisions", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ projects: [project()] }));
+  await user.click(screen.getByRole("button", { name: /^Resolved/ }));
+  await waitFor(() => expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "resolved" }));
 });
 
 test("acting on a decision from the inbox sends the PATCH and reloads", async () => {
   const user = userEvent.setup();
-  const { state } = setup(operationsState({ decisions: [decision()] }));
-  await user.click(screen.getByRole("button", { name: "Acknowledge" }));
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
+  const { state } = setup(operationsState());
+  await user.click(await screen.findByRole("button", { name: "Acknowledge" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "acknowledged" }));
   expect(state.reload).toHaveBeenCalled();
 });
 
 test("Open report on a decision selects that report", async () => {
   const user = userEvent.setup();
-  const { onSelect } = setup(operationsState({ decisions: [decision()] }));
-  await user.click(screen.getByRole("button", { name: "Open report" }));
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
+  const { onSelect } = setup(operationsState());
+  await user.click(await screen.findByRole("button", { name: "Open report" }));
   expect(onSelect).toHaveBeenCalledWith("rep1");
 });
 
-test("the inbox shows a decisions load error", () => {
-  setup(operationsState({ decisionsError: "Could not load the decisions." }));
-  expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
+test("the inbox shows a decisions load error", async () => {
+  api.fetchOpsDecisions.mockRejectedValue(new Error("Could not load the decisions."));
+  setup(operationsState());
+  expect((await screen.findByRole("alert")).textContent).toBe("Could not load the decisions.");
 });
 
 test("Ask a follow-up sends the question, confirms and reloads", async () => {

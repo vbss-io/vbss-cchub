@@ -149,16 +149,16 @@ test("without an overview it shows a loading or an empty note", () => {
   expect(screen.getByText("Nothing to show yet.")).toBeTruthy();
 });
 
-test("the overview counts the open decisions and lists them with actions", async () => {
+test("the overview counts the open decisions the hub returned and lists them with actions", async () => {
   const user = userEvent.setup();
-  const { state, onOpenReport } = setup(operationsState({ decisions: [decision(), decision({ id: "d2", question: "Archive it?", status: "resolved" })] }));
-  expect(within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions").previousElementSibling?.textContent).toBe("1");
+  const { state, onOpenReport } = setup(operationsState({ decisions: [decision(), decision({ id: "d2", question: "Raise the limit?" })] }));
+  expect(within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions").previousElementSibling?.textContent).toBe("2");
   const section = within(screen.getByRole("region", { name: "Decisions waiting for you" }));
   expect(section.getByText("Keep the item?")).toBeTruthy();
-  expect(section.queryByText("Archive it?")).toBeNull();
-  await user.click(section.getByRole("button", { name: "Open report" }));
+  expect(section.getByText("Raise the limit?")).toBeTruthy();
+  await user.click(section.getAllByRole("button", { name: "Open report" })[0] as HTMLElement);
   expect(onOpenReport).toHaveBeenCalledWith("rep1");
-  await user.click(section.getByRole("button", { name: "Acknowledge" }));
+  await user.click(section.getAllByRole("button", { name: "Acknowledge" })[0] as HTMLElement);
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "acknowledged" }));
   expect(state.reload).toHaveBeenCalled();
 });

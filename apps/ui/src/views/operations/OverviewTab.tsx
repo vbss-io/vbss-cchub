@@ -6,8 +6,7 @@ import { pauseOperations, resumeOperations } from "../../operations-api";
 import { agentName, needsAttention, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
-import { decisionCounts } from "../../operations-decisions";
-import { DecisionsInbox } from "./DecisionsInbox";
+import { DecisionsPreview } from "./DecisionsInbox";
 import { ErrorLine, Section, StateChip } from "./parts";
 
 interface Props {
@@ -47,7 +46,7 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
     { label: "Sources", value: counts.sources },
     { label: "Ready", value: counts.readySources },
     { label: "Unread reports", value: counts.unreadReports },
-    { label: "Open decisions", value: decisionCounts(decisions).open },
+    { label: "Open decisions", value: decisions.length },
   ];
 
   return (
@@ -81,7 +80,7 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
       </ul>
 
       <Section title="Decisions waiting for you">
-        <DecisionsInbox decisions={decisions} agents={agents} projects={projects} now={now} mode="open" loadError={decisionsError} onChanged={reload} onOpenReport={onOpenReport} />
+        <DecisionsPreview decisions={decisions} agents={agents} projects={projects} now={now} loadError={decisionsError} onChanged={reload} onOpenReport={onOpenReport} />
       </Section>
 
       <Section title="Next runs">

@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   fetchOpsProjectDetail: vi.fn<(id: string) => Promise<unknown>>(),
   collectOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: { status?: string; projectId?: string }) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -19,6 +20,7 @@ beforeEach(() => {
   api.fetchOpsProjectDetail.mockResolvedValue(projectDetail());
   api.collectOpsSource.mockResolvedValue({ sourceId: "s2", status: "running" });
   api.updateOpsDecision.mockResolvedValue(decision());
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
 });
 
 afterEach(() => {
@@ -57,12 +59,31 @@ test("a key number shows currency, period, signed change and completeness, and h
   expect(card().queryByText(/Project:/)).toBeNull();
 });
 
+test("a key number shows the previous value with its period and completeness next to the latest and the change", () => {
+  setup();
+  const row = within(card().getByText("Net revenue").closest("li") as HTMLElement);
+  const previous = row.getByText(/^Previous/);
+  expect(previous.textContent).toBe("Previous $1,000.00 2026-10-01 to 2026-10-31");
+  expect(row.getByText("Complete")).toBeTruthy();
+  expect(row.getByText("Partial")).toBeTruthy();
+  expect(row.getByText("+25.1%")).toBeTruthy();
+});
+
+test("a number with no previous period says the previous value is unknown", () => {
+  const first = metric({ previous: null, deltaPct: null });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [first] })] }));
+  const row = within(card().getByText("Net revenue").closest("li") as HTMLElement);
+  expect(row.getByText(/^Previous/).textContent).toBe("Previous unknown unknown");
+  expect(row.queryByText("Complete")).toBeNull();
+  expect(row.getByText("Partial")).toBeTruthy();
+});
+
 test("a negative change keeps its sign and a unit that is not a currency follows the number", () => {
   const negative = metric({ metric: "page_views", unit: "views", deltaPct: -12.34, latest: { from: "2026-11-01", to: "2026-11-17", value: 980, completeness: "complete" }, dimensions: {} });
   setup(baseState({ projectOverviews: [projectOverview({ metrics: [negative] })] }));
   expect(card().getByText("-12.3%")).toBeTruthy();
   expect(card().getByText("980 views")).toBeTruthy();
-  expect(card().getByText("Complete")).toBeTruthy();
+  expect(card().getAllByText("Complete")).toHaveLength(2);
 });
 
 test("unknown numbers read as unknown, never zero", () => {
@@ -70,7 +91,7 @@ test("unknown numbers read as unknown, never zero", () => {
   const missing = metric({ metric: "refunds", latest: null, previous: null, deltaPct: null });
   setup(baseState({ projectOverviews: [projectOverview({ metrics: [unknown, missing] })] }));
   const rows = within(card().getAllByRole("list")[1] as HTMLElement);
-  expect(rows.getAllByText("unknown")).toHaveLength(5);
+  expect(rows.getAllByText("unknown")).toHaveLength(7);
   expect(rows.getByText("Completeness unknown")).toBeTruthy();
   expect(rows.queryByText("$0.00")).toBeNull();
   expect(rows.queryByText("0")).toBeNull();
@@ -258,11 +279,10 @@ test("the detail shows a stale source and its stale numbers", async () => {
 test("the detail lists only this project's decisions and acts on them", async () => {
   const user = userEvent.setup();
   api.updateOpsDecision.mockResolvedValue(decision());
-  const other = decision({ id: "d9", question: "Other project question", projects: ["p9"] });
-  const state = openDetail(baseState({ decisions: [decision(), other] })).state;
+  const state = openDetail().state;
   await screen.findByText("Refunds are not included");
-  expect(screen.getByText("Keep the item?")).toBeTruthy();
-  expect(screen.queryByText("Other project question")).toBeNull();
+  expect(await screen.findByText("Keep the item?")).toBeTruthy();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open", projectId: "p1" });
   await user.click(screen.getByRole("button", { name: "Acknowledge" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "acknowledged" }));
   expect(state.reload).toHaveBeenCalled();

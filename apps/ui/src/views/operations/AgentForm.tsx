@@ -141,7 +141,7 @@ export function AgentForm({ initial, editing, sources, projects, busy, error, on
           {form.triggerSources.length > 0 && (
             <label className="field">
               <span>Wait between runs (hours)</span>
-              <input className="in rt__time" inputMode="numeric" value={form.debounceHours} onChange={(event) => patch({ debounceHours: event.target.value })} />
+              <input className="in rt__time" inputMode="decimal" value={form.debounceHours} onChange={(event) => patch({ debounceHours: event.target.value })} />
               <small>After a change starts a run, further changes within this time do not start another. From 0 to 720.</small>
             </label>
           )}

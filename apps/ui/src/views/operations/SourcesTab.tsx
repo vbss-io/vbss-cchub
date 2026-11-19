@@ -6,7 +6,7 @@ import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, upd
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
 import { CREDENTIAL_LABEL, emptySourceForm, formFromSource, healthValue, projectName, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
-import type { OpsSource, OpsSourceCheck, OpsSourceInput } from "../../operations-types";
+import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
 import { ErrorLine, StateChip } from "./parts";
@@ -94,6 +94,7 @@ export function SourcesTab({ state, workspaces }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [history, setHistory] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<Record<string, OpsSource>>({});
 
   const close = () => {
     setMode({ kind: "list" });
@@ -144,6 +145,12 @@ export function SourcesTab({ state, workspaces }: Props) {
     }
   };
 
+  const uploaded = async (result: OpsUploadResult) => {
+    setChecks((current) => ({ ...current, [result.source.id]: result.check }));
+    setFresh((current) => ({ ...current, [result.source.id]: result.source }));
+    await reload();
+  };
+
   const archive = async (source: OpsSource) => {
     setBusy(`archive:${source.id}`);
     setError(null);
@@ -192,7 +199,9 @@ export function SourcesTab({ state, workspaces }: Props) {
         <p className="empty">No sources yet. A source is where an agent reads its data: an MCP server, a folder or a workspace.</p>
       ) : (
         <ul className="ops__cards">
-          {sources.map((source) => {
+          {sources.map((listed) => {
+            const newer = fresh[listed.id];
+            const source = newer !== undefined && newer.updatedAt > listed.updatedAt ? newer : listed;
             const check = checks[source.id];
             return (
               <li key={source.id} className="ops__card">
@@ -243,7 +252,7 @@ export function SourcesTab({ state, workspaces }: Props) {
                 )}
                 {check !== undefined && <CheckPanel check={check} />}
                 {history === source.id && <CollectionHistory sourceId={source.id} version={version} />}
-                {uploading === source.id && <SourceUpload source={source} onUploaded={reload} />}
+                {uploading === source.id && <SourceUpload source={source} onUploaded={uploaded} />}
               </li>
             );
           })}

@@ -78,7 +78,7 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
                 <div className="rt__row">
                   <label className="field rt__grow">
                     <span>Collect every (hours)</span>
-                    <input className="in" inputMode="numeric" value={form.collectEveryHours} onChange={(event) => patch({ collectEveryHours: event.target.value })} />
+                    <input className="in" inputMode="decimal" value={form.collectEveryHours} onChange={(event) => patch({ collectEveryHours: event.target.value })} />
                     <small>From 1 to 168.</small>
                   </label>
                   <label className="field rt__grow">

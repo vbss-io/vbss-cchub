@@ -1,22 +1,18 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { OpsDecision } from "../../operations-types";
+import type { OpsDecision, OpsDecisionStatus } from "../../operations-types";
 import { agent, decision, NOW, project } from "../../test-support/operations-fixtures";
-import { DecisionsInbox } from "./DecisionsInbox";
+import { DecisionsInbox, DecisionsPreview } from "./DecisionsInbox";
 
-const api = vi.hoisted(() => ({ updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>() }));
+type Filter = { status?: OpsDecisionStatus; projectId?: string };
+
+const api = vi.hoisted(() => ({
+  updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: Filter) => Promise<OpsDecision[]>>(),
+}));
 
 vi.mock("../../operations-api", () => api);
-
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-  api.updateOpsDecision.mockReset().mockResolvedValue(decision());
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 const all: OpsDecision[] = [
   decision({ id: "d1", question: "Keep the item?", status: "open" }),
@@ -28,59 +24,135 @@ const all: OpsDecision[] = [
   decision({ id: "d7", question: "Wake me later?", status: "snoozed", snoozedUntil: null }),
 ];
 
-const setup = (props: Partial<Parameters<typeof DecisionsInbox>[0]> = {}) => {
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  api.updateOpsDecision.mockReset().mockResolvedValue(decision());
+  api.fetchOpsDecisions.mockReset().mockImplementation(async (filter = {}) => all.filter((item) => (filter.status === undefined || item.status === filter.status) && (filter.projectId === undefined || item.projects.includes(filter.projectId))));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const setup = async (props: Partial<Parameters<typeof DecisionsInbox>[0]> = {}) => {
   const onChanged = vi.fn(async () => undefined);
   const onOpenReport = vi.fn();
-  render(<DecisionsInbox decisions={all} agents={[agent()]} projects={[project()]} now={NOW} mode="inbox" loadError={null} onChanged={onChanged} onOpenReport={onOpenReport} {...props} />);
-  return { onChanged, onOpenReport };
+  const view = render(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={1} onChanged={onChanged} onOpenReport={onOpenReport} {...props} />);
+  await screen.findByRole("list", { name: /decisions$/ }).catch(() => undefined);
+  return { onChanged, onOpenReport, view };
 };
 
 const card = (question: string) => within(screen.getByRole("listitem", { name: question }));
 
-test("the inbox opens on the open decisions and every status shows its count", () => {
-  setup();
+const openTab = async (user: ReturnType<typeof userEvent.setup>, name: RegExp, listLabel: string) => {
+  await user.click(screen.getByRole("button", { name }));
+  await screen.findByRole("list", { name: listLabel });
+};
+
+test("the inbox asks the hub for one status at a time, starting on open, and counts the tab on screen", async () => {
+  await setup();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(1);
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open" });
   const filter = within(screen.getByRole("group", { name: "Decision status" }));
   expect(filter.getByRole("button", { name: /^Open/ }).textContent).toBe("Open2");
-  expect(filter.getByRole("button", { name: /^Acknowledged/ }).textContent).toBe("Acknowledged1");
-  expect(filter.getByRole("button", { name: /^Snoozed/ }).textContent).toBe("Snoozed2");
-  expect(filter.getByRole("button", { name: /^Resolved/ }).textContent).toBe("Resolved2");
+  expect(filter.getByRole("button", { name: /^Acknowledged/ }).textContent).toBe("Acknowledged");
   expect(screen.getByText("Keep the item?")).toBeTruthy();
   expect(screen.getByText("Raise the limit?")).toBeTruthy();
   expect(screen.queryByText("Switch vendor?")).toBeNull();
 });
 
-test("a decision shows its options, agent, project, owner, due date and the age", () => {
-  setup();
+test("each tab fetches its own status and shows a loading line until it answers", async () => {
+  const user = userEvent.setup();
+  await setup();
+  await openTab(user, /^Acknowledged/, "Acknowledged decisions");
+  expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "acknowledged" });
+  await openTab(user, /^Snoozed/, "Snoozed decisions");
+  expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "snoozed" });
+  await openTab(user, /^Resolved/, "Resolved decisions");
+  expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "resolved" });
+  expect(screen.getByRole("button", { name: /^Resolved/ }).textContent).toBe("Resolved2");
+});
+
+test("a tab shows a loading line while its request is in flight", async () => {
+  const user = userEvent.setup();
+  await setup();
+  let release: (items: OpsDecision[]) => void = () => undefined;
+  api.fetchOpsDecisions.mockImplementationOnce(() => new Promise<OpsDecision[]>((resolve) => (release = resolve)));
+  await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+  expect(screen.getByText("Loading decisions...")).toBeTruthy();
+  release([all[3] as OpsDecision]);
+  expect(await screen.findByText("Pause the campaign?")).toBeTruthy();
+});
+
+test("a project inbox sends the project filter with every status", async () => {
+  const user = userEvent.setup();
+  await setup({ projectId: "p1" });
+  expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "open", projectId: "p1" });
+  expect(screen.queryByText("Raise the limit?")).toBeNull();
+  await openTab(user, /^Acknowledged/, "Acknowledged decisions");
+  expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "acknowledged", projectId: "p1" });
+});
+
+test("a new version refetches the active tab", async () => {
+  const { view, onChanged, onOpenReport } = await setup();
+  api.fetchOpsDecisions.mockResolvedValue([decision({ id: "fresh", question: "Fresh one?" })]);
+  view.rerender(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={2} onChanged={onChanged} onOpenReport={onOpenReport} />);
+  expect(await screen.findByText("Fresh one?")).toBeTruthy();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(2);
+});
+
+test("a failed fetch shows the message and keeps the tabs usable", async () => {
+  api.fetchOpsDecisions.mockRejectedValueOnce(new Error("hub down")).mockRejectedValueOnce("nope");
+  const user = userEvent.setup();
+  await setup();
+  expect((await screen.findByRole("alert")).textContent).toBe("hub down");
+  expect(screen.queryByText("Loading decisions...")).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions."));
+});
+
+test("an answer that arrives after the tab changed is ignored", async () => {
+  const user = userEvent.setup();
+  let release: (items: OpsDecision[]) => void = () => undefined;
+  api.fetchOpsDecisions.mockImplementationOnce(() => new Promise<OpsDecision[]>((resolve) => (release = resolve)));
+  const onChanged = vi.fn(async () => undefined);
+  render(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={1} onChanged={onChanged} onOpenReport={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: /^Resolved/ }));
+  await screen.findByRole("list", { name: "Resolved decisions" });
+  release([decision({ id: "late", question: "Late open one?" })]);
+  await Promise.resolve();
+  expect(screen.queryByText("Late open one?")).toBeNull();
+});
+
+test("a decision shows its options, agent, project, owner, due date and the age", async () => {
+  await setup();
   const first = card("Keep the item?");
   expect(first.getByText("Keep")).toBeTruthy();
   expect(first.getByText("Remove")).toBeTruthy();
   expect(first.getByText(/Cost watcher · Platform · Owner: Alex · Due: 2026-12-01 · Asked 1h ago/)).toBeTruthy();
 });
 
-test("missing owner and due date read as not set, and no options means no list", () => {
-  setup();
+test("missing owner and due date read as not set, and no options means no list", async () => {
+  await setup();
   const second = card("Raise the limit?");
   expect(second.getByText(/Owner: not set · Due: not set/)).toBeTruthy();
   expect(second.queryByRole("list")).toBeNull();
 });
 
-test("each status has its own list, label and empty message", async () => {
+test("each status has its own empty message", async () => {
   const user = userEvent.setup();
-  setup({ decisions: [decision({ id: "x", status: "open" })] });
+  api.fetchOpsDecisions.mockResolvedValue([]);
+  await setup();
+  expect(await screen.findByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^Acknowledged/ }));
-  expect(screen.getByText("No acknowledged decisions.")).toBeTruthy();
+  expect(await screen.findByText("No acknowledged decisions.")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^Resolved/ }));
-  expect(screen.getByText("No resolved decisions.")).toBeTruthy();
-});
-
-test("an empty inbox on Open explains where decisions come from", () => {
-  setup({ decisions: [] });
-  expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
+  expect(await screen.findByText("No resolved decisions.")).toBeTruthy();
 });
 
 test("Acknowledge sends only the status and reloads", async () => {
   const user = userEvent.setup();
-  const { onChanged } = setup();
+  const { onChanged } = await setup();
   await user.click(card("Keep the item?").getByRole("button", { name: "Acknowledge" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "acknowledged" }));
   expect(onChanged).toHaveBeenCalled();
@@ -88,7 +160,7 @@ test("Acknowledge sends only the status and reloads", async () => {
 
 test("Snooze sends the chosen duration from now", async () => {
   const user = userEvent.setup();
-  setup();
+  await setup();
   const first = card("Keep the item?");
   await user.click(first.getByRole("button", { name: "Snooze" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", { status: "snoozed", snoozedUntil: NOW + 86_400_000 }));
@@ -99,7 +171,7 @@ test("Snooze sends the chosen duration from now", async () => {
 
 test("Resolve asks for an optional note and sends it trimmed", async () => {
   const user = userEvent.setup();
-  setup();
+  await setup();
   const first = card("Keep the item?");
   await user.click(first.getByRole("button", { name: "Resolve" }));
   await user.type(first.getByLabelText("Resolution note (optional)"), "  Kept for now ");
@@ -107,9 +179,25 @@ test("Resolve asks for an optional note and sends it trimmed", async () => {
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Kept for now" }));
 });
 
+test("a resolution note over 2000 characters is refused before sending, 2000 is accepted", async () => {
+  const user = userEvent.setup();
+  await setup();
+  const first = card("Keep the item?");
+  await user.click(first.getByRole("button", { name: "Resolve" }));
+  const note = first.getByLabelText("Resolution note (optional)");
+  await user.click(note);
+  await user.paste("x".repeat(2001));
+  expect(first.getByRole("alert").textContent).toBe("The resolution note can have up to 2000 characters. It has 2001.");
+  expect((first.getByRole("button", { name: "Confirm resolved" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.type(note, "{Backspace}");
+  expect(first.queryByRole("alert")).toBeNull();
+  await user.click(first.getByRole("button", { name: "Confirm resolved" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "x".repeat(2000) }));
+});
+
 test("Resolve without a note sends no resolution, and Cancel backs out", async () => {
   const user = userEvent.setup();
-  setup();
+  await setup();
   const first = card("Keep the item?");
   await user.click(first.getByRole("button", { name: "Resolve" }));
   await user.click(first.getByRole("button", { name: "Cancel" }));
@@ -121,8 +209,8 @@ test("Resolve without a note sends no resolution, and Cancel backs out", async (
 
 test("an acknowledged decision can be snoozed, resolved or reopened but not acknowledged again", async () => {
   const user = userEvent.setup();
-  setup();
-  await user.click(screen.getByRole("button", { name: /^Acknowledged/ }));
+  await setup();
+  await openTab(user, /^Acknowledged/, "Acknowledged decisions");
   const item = card("Switch vendor?");
   expect(item.queryByRole("button", { name: "Acknowledge" })).toBeNull();
   expect(item.getByRole("button", { name: "Snooze" })).toBeTruthy();
@@ -133,8 +221,8 @@ test("an acknowledged decision can be snoozed, resolved or reopened but not ackn
 
 test("a snoozed decision shows until when, and can be resolved or reopened", async () => {
   const user = userEvent.setup();
-  setup();
-  await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+  await setup();
+  await openTab(user, /^Snoozed/, "Snoozed decisions");
   const item = card("Pause the campaign?");
   expect(item.getByText(/Snoozed until/)).toBeTruthy();
   expect(item.queryByRole("button", { name: "Snooze" })).toBeNull();
@@ -145,8 +233,8 @@ test("a snoozed decision shows until when, and can be resolved or reopened", asy
 
 test("a resolved decision shows its note or says there is none, and can only be reopened", async () => {
   const user = userEvent.setup();
-  setup();
-  await user.click(screen.getByRole("button", { name: /^Resolved/ }));
+  await setup();
+  await openTab(user, /^Resolved/, "Resolved decisions");
   expect(card("Drop the report?").getByText("Dropped it")).toBeTruthy();
   expect(card("Archive the folder?").getByText("No resolution note.")).toBeTruthy();
   const item = card("Drop the report?");
@@ -158,7 +246,7 @@ test("a resolved decision shows its note or says there is none, and can only be 
 
 test("Open report hands over the report id", async () => {
   const user = userEvent.setup();
-  const { onOpenReport } = setup();
+  const { onOpenReport } = await setup();
   await user.click(card("Keep the item?").getByRole("button", { name: "Open report" }));
   expect(onOpenReport).toHaveBeenCalledWith("rep1");
 });
@@ -166,7 +254,7 @@ test("Open report hands over the report id", async () => {
 test("a refused update shows the server message, then a fallback, and does not reload", async () => {
   const user = userEvent.setup();
   api.updateOpsDecision.mockRejectedValueOnce(new Error("decision not found")).mockRejectedValueOnce("nope");
-  const { onChanged } = setup();
+  const { onChanged } = await setup();
   await user.click(card("Keep the item?").getByRole("button", { name: "Acknowledge" }));
   expect((await screen.findByRole("alert")).textContent).toBe("decision not found");
   await user.click(card("Keep the item?").getByRole("button", { name: "Acknowledge" }));
@@ -174,26 +262,30 @@ test("a refused update shows the server message, then a fallback, and does not r
   expect(onChanged).not.toHaveBeenCalled();
 });
 
-test("a load error is shown above the list", () => {
-  setup({ loadError: "Could not load the decisions." });
-  expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
-});
+const previewProps = () => ({ agents: [agent()], projects: [project()], now: NOW, loadError: null, onChanged: vi.fn(async () => undefined), onOpenReport: vi.fn() });
 
-test("the compact mode lists only open decisions, no filter, at most five with a pointer to the rest", () => {
+test("the preview lists only open decisions, no filter, no request, at most five with a pointer to the rest", () => {
   const many = Array.from({ length: 7 }, (_, index) => decision({ id: `o${index}`, question: `Question ${index}`, updatedAt: index }));
-  setup({ decisions: [...many, decision({ id: "z", question: "Resolved one", status: "resolved" })], mode: "open" });
+  render(<DecisionsPreview decisions={[...many, decision({ id: "z", question: "Resolved one", status: "resolved" })]} {...previewProps()} />);
   expect(screen.queryByRole("group", { name: "Decision status" })).toBeNull();
   expect(screen.getAllByRole("listitem", { name: /^Question/ })).toHaveLength(5);
   expect(screen.queryByText("Resolved one")).toBeNull();
   expect(screen.getByText("2 more in Reports.")).toBeTruthy();
+  expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
 });
 
-test("the compact mode with nothing open says so", () => {
-  setup({ decisions: [decision({ status: "resolved" })], mode: "open" });
+test("the preview with nothing open says so", () => {
+  render(<DecisionsPreview decisions={[decision({ status: "resolved" })]} {...previewProps()} />);
   expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
 });
 
-test("an unknown agent and project fall back to neutral wording", () => {
-  setup({ decisions: [decision({ agentId: "gone", projects: ["lost"] })], agents: [], projects: [] });
-  expect(screen.getByText(/Unknown agent · lost · Owner/)).toBeTruthy();
+test("the preview shows a load error above the list", () => {
+  render(<DecisionsPreview decisions={[]} {...previewProps()} loadError="Could not load the decisions." />);
+  expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
+});
+
+test("an unknown agent and project fall back to neutral wording", async () => {
+  api.fetchOpsDecisions.mockResolvedValue([decision({ agentId: "gone", projects: ["lost"] })]);
+  await setup({ agents: [], projects: [] });
+  expect(await screen.findByText(/Unknown agent · lost · Owner/)).toBeTruthy();
 });

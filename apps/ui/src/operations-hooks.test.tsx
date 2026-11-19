@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   fetchOpsProjects: vi.fn<() => Promise<unknown>>(),
   fetchOpsReports: vi.fn<() => Promise<unknown>>(),
   fetchOpsProjectsOverview: vi.fn<() => Promise<unknown>>(),
-  fetchOpsDecisions: vi.fn<() => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: { status?: string }) => Promise<unknown>>(),
 }));
 
 vi.mock("./operations-api", () => api);
@@ -145,7 +145,8 @@ test("loads the project overviews and the decisions", async () => {
   expect(result.current.decisions).toHaveLength(1);
   expect(result.current.projectsError).toBeNull();
   expect(result.current.decisionsError).toBeNull();
-  expect(api.fetchOpsDecisions).toHaveBeenCalledWith();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open" });
+  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(1);
 });
 
 test("a failing decisions or projects call reports its own error and leaves the rest working", async () => {

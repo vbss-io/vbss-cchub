@@ -266,7 +266,7 @@ describe("F2 forms", () => {
 
   test("collect settings are range checked", () => {
     const ok = { ...emptySourceForm("mcp"), name: "M", serverName: "metrics", command: "run", mode: "collect" as const };
-    expect(buildSourcePayload({ ...ok, collectEveryHours: "0" })).toBe("Collect every (hours) must be a whole number from 1 to 168.");
+    expect(buildSourcePayload({ ...ok, collectEveryHours: "0" })).toBe("Collect every (hours) must be a number from 1 to 168.");
     expect(buildSourcePayload({ ...ok, collectEveryHours: "169" })).toMatch(/1 to 168/);
     expect(buildSourcePayload({ ...ok, collectLookbackDays: "401" })).toBe("Look back (days) must be a whole number from 1 to 400.");
     expect(buildSourcePayload({ ...ok, collectLookbackDays: "x" })).toMatch(/Look back/);
@@ -293,7 +293,7 @@ describe("F2 forms", () => {
   test("the debounce is range checked only while triggers are on", () => {
     const base = { ...emptyAgentForm(), name: "A", objective: "B", debounceHours: "bad" };
     expect(typeof buildAgentPayload(base)).toBe("object");
-    expect(buildAgentPayload({ ...base, triggerSources: ["s2"] })).toBe("Wait between runs must be a whole number from 0 to 720.");
+    expect(buildAgentPayload({ ...base, triggerSources: ["s2"] })).toBe("Wait between runs must be a number from 0 to 720.");
     expect(buildAgentPayload({ ...base, triggerSources: ["s2"], debounceHours: "721" })).toMatch(/0 to 720/);
   });
 
@@ -338,9 +338,29 @@ describe("saving keeps config the form does not render", () => {
     expect(buildSourcePayload(form)).toMatchObject({ mode: "collect", config: { collect: { everyHours: 6, lookbackDays: 60, changeThresholdPct: 5 } } });
   });
 
-  test("switching a collect source to investigation drops its collect settings", () => {
-    const built = buildSourcePayload({ ...formFromSource(collectSource()), mode: "investigation" }) as { config: object };
+  test("switching a collect source to investigation keeps its loaded collect settings untouched", () => {
+    const built = buildSourcePayload({ ...formFromSource(collectSource()), mode: "investigation", collectEveryHours: "bad" }) as { mode: string; config: { collect?: unknown } };
+    expect(built.mode).toBe("investigation");
+    expect(built.config.collect).toEqual({ everyHours: 12, lookbackDays: 60, changeThresholdPct: 5 });
+  });
+
+  test("a brand-new investigation source never gets collect settings", () => {
+    const built = buildSourcePayload({ ...emptySourceForm("mcp"), name: "M", serverName: "metrics", command: "run" }) as { config: object };
     expect(Object.keys(built.config)).not.toContain("collect");
+  });
+
+  test("collect interval and debounce accept decimals inside the server ranges", () => {
+    const collect = { ...emptySourceForm("mcp"), name: "M", serverName: "metrics", command: "run", mode: "collect" as const };
+    expect(buildSourcePayload({ ...collect, collectEveryHours: "1.5" })).toMatchObject({ config: { collect: { everyHours: 1.5 } } });
+    expect(buildSourcePayload({ ...collect, collectEveryHours: "168" })).toMatchObject({ config: { collect: { everyHours: 168 } } });
+    expect(buildSourcePayload({ ...collect, collectEveryHours: "0.5" })).toBe("Collect every (hours) must be a number from 1 to 168.");
+    expect(buildSourcePayload({ ...collect, collectEveryHours: "168.5" })).toBe("Collect every (hours) must be a number from 1 to 168.");
+    expect(buildSourcePayload({ ...collect, collectEveryHours: "1,5" })).toMatch(/must be a number/);
+    expect(buildSourcePayload({ ...collect, collectLookbackDays: "1.5" })).toBe("Look back (days) must be a whole number from 1 to 400.");
+    const agentBase = { ...emptyAgentForm(), name: "A", objective: "B", triggerSources: ["s2"] };
+    expect(buildAgentPayload({ ...agentBase, debounceHours: "0.5" })).toMatchObject({ config: { triggers: { debounceHours: 0.5 } } });
+    expect(buildAgentPayload({ ...agentBase, debounceHours: "720" })).toMatchObject({ config: { triggers: { debounceHours: 720 } } });
+    expect(buildAgentPayload({ ...agentBase, debounceHours: "720.5" })).toBe("Wait between runs must be a number from 0 to 720.");
   });
 
   test("an unknown field on any source config kind survives a save", () => {
