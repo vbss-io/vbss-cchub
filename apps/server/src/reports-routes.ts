@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { broadcast } from "./sse.js";
 import { createReport, getTask, listReports } from "./delegation-store.js";
-import { brainNote } from "./delegation-launch.js";
+import { brainNote, isOperationsOwned } from "./delegation-launch.js";
 import { REPORT_KINDS, type ReportKind } from "./delegation-types.js";
 import { asString, oneOf, sendError } from "./route-helpers.js";
 
@@ -24,7 +24,8 @@ export function reportsRouter(): Router {
     try {
       const kind = oneOf<ReportKind>(body.kind, REPORT_KINDS, "kind") ?? "note";
       const taskId = asString(body.taskId);
-      if (taskId && !getTask(taskId)) {
+      const task = taskId ? getTask(taskId) : null;
+      if (taskId && !task) {
         res.status(404).json({ error: "task not found" });
         return;
       }
@@ -37,7 +38,7 @@ export function reportsRouter(): Router {
         source: asString(body.source),
       });
       broadcast("report", report);
-      brainNote(`report ${report.kind}${report.workspace ? ` · ${report.workspace}` : ""}${report.source ? ` · ${report.source}` : ""} — ${report.text.slice(0, 200)}`);
+      if (!isOperationsOwned(task?.createdBy ?? null)) brainNote(`report ${report.kind}${report.workspace ? ` · ${report.workspace}` : ""}${report.source ? ` · ${report.source}` : ""} — ${report.text.slice(0, 200)}`);
       res.status(201).json(report);
     } catch (err) {
       sendError(res, err);

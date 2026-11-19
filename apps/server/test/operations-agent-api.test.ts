@@ -305,7 +305,7 @@ describe("proposals", () => {
     assert.equal(record.status, "approved");
     assert.notEqual(record.taskId, null);
     const task = delegation.getTask(record.taskId as string);
-    assert.equal(task?.createdBy, actions.PROPOSAL_SOURCE);
+    assert.equal(task?.createdBy, `ops-proposal:${pending.id}`);
     assert.equal(task?.workspace, "pilot");
     assert.equal(task?.isolation, "shared");
     assert.equal((await s1Request(web.base, "POST", `/ops/proposals/${pending.id}/approve`, {})).status, 409);

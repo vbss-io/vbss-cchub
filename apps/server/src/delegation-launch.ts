@@ -14,7 +14,7 @@ import { endSession, getSession, listClaims, releaseClaimsOfSession } from "./db
 import { SHARE_CREATED_BY_PREFIX, implementGuardrail, implementProfile, type RunProfile, type TrustLevel } from "./share-types.js";
 import { discoverWorkspaces, findRepo, findWorkspace, isDirectory, samePath } from "./workspaces.js";
 import { createRunRedactor, createStreamRedactor, type StreamRedactor, type TextRedactor } from "./secrets.js";
-import { buildOpsProfile, NOT_OPS_RUN, OPS_CREATED_BY_PREFIX, OPS_SHARE_LABEL, parseOpsCreatedBy, type OpsRunProfile } from "./operations/profile.js";
+import { buildOpsProfile, NOT_OPS_RUN, OPS_CREATED_BY_PREFIX, OPS_PROPOSAL_CREATED_BY_PREFIX, OPS_SHARE_LABEL, parseOpsCreatedBy, type OpsRunProfile } from "./operations/profile.js";
 
 const activeRuns = new Map<string, AbortController>();
 const FLUSH_MS = 400;
@@ -59,7 +59,7 @@ export class BadRequestError extends Error {}
 export class NotFoundError extends Error {}
 
 const ROUTINE_CREATED_BY_PREFIX = "routine:";
-export const reservedCreatedByPrefixes = (): string[] => [OPS_CREATED_BY_PREFIX, SHARE_CREATED_BY_PREFIX, ROUTINE_CREATED_BY_PREFIX];
+export const reservedCreatedByPrefixes = (): string[] => [OPS_CREATED_BY_PREFIX, OPS_PROPOSAL_CREATED_BY_PREFIX, SHARE_CREATED_BY_PREFIX, ROUTINE_CREATED_BY_PREFIX];
 export const OPS_RERUN_ERROR = "operations runs continue through the Operations plugin";
 
 const normalizedCreatedBy = (value: string | null): string => (value ?? "").trim().toLowerCase();
@@ -70,6 +70,11 @@ export function isReservedCreatedBy(value: string | null): boolean {
 }
 
 export const isOpsTask = (task: Pick<TaskRecord, "createdBy">): boolean => normalizedCreatedBy(task.createdBy).startsWith(OPS_CREATED_BY_PREFIX);
+
+export function isOperationsOwned(createdBy: string | null): boolean {
+  const normalized = normalizedCreatedBy(createdBy);
+  return normalized.startsWith(OPS_CREATED_BY_PREFIX) || normalized.startsWith(OPS_PROPOSAL_CREATED_BY_PREFIX);
+}
 
 export function titleFrom(prompt: string): string {
   const firstLine = prompt.split(/\r?\n/).find((line) => line.trim().length > 0) ?? prompt;
@@ -386,7 +391,7 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
       });
       if (runner === "codex") markCodexRolloutAfterRun(outcome.sessionId ?? run.sessionId);
       const summary = outcome.status === "completed" ? (outcome.result ?? "").slice(0, 160) : (outcome.error ?? "");
-      brainNote(`task ${outcome.status} · ${task.workspace} · ${task.title} (${task.runner}) — ${summary}`);
+      if (!isOperationsOwned(task.createdBy)) brainNote(`task ${outcome.status} · ${task.workspace} · ${task.title} (${task.runner}) — ${summary}`);
       if (task.dailyDate) broadcast("daily", { date: task.dailyDate, updatedAt: Date.now(), source: "hub", writeId: null });
       endRunSession(outcome.sessionId ?? run.sessionId, `run ${outcome.status}`);
       if (fromShare) {
@@ -613,8 +618,10 @@ export function delegateTask(input: DelegateInput): TaskDetail {
   });
   startRun(task, "launch", input.prompt, input.model, input.permissionMode);
   broadcastOrigin(task);
-  brainNote(
-    `task delegated · ${task.workspace}${task.repo ? `/${task.repo}` : ""} · ${task.title} (${task.runner}${task.createdBy ? `, via ${task.createdBy}` : ""}) · id ${task.id}`,
-  );
+  if (!isOperationsOwned(task.createdBy)) {
+    brainNote(
+      `task delegated · ${task.workspace}${task.repo ? `/${task.repo}` : ""} · ${task.title} (${task.runner}${task.createdBy ? `, via ${task.createdBy}` : ""}) · id ${task.id}`,
+    );
+  }
   return getTaskDetail(task.id) as TaskDetail;
 }

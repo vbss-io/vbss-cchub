@@ -4,6 +4,7 @@ import { delegateTask, NotFoundError } from "../delegation-launch.js";
 import { desktopNotifier, type DesktopNotifyResult, type DesktopNotifyStatus } from "../desktop-notify.js";
 import { broadcast } from "../sse.js";
 import { recordDecisions } from "./decision-store.js";
+import { opsProposalCreatedBy } from "./profile.js";
 import type { DecisionRecord, NotificationRecord, NotifySeverity, ProposalRecord, ProposalStatus } from "./types.js";
 
 db.exec(`
@@ -36,7 +37,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ops_proposals_status ON ops_proposals(status, created_at);
 `);
 
-export const PROPOSAL_SOURCE = "operations-proposal";
 const LIST_DEFAULT = 50;
 const LIST_MAX = 500;
 
@@ -295,7 +295,7 @@ export function approveProposal(id: string, options: { repo?: string | null; now
     permissionMode: null,
     sandbox: null,
     title: proposal.title,
-    source: PROPOSAL_SOURCE,
+    source: opsProposalCreatedBy(proposal.id),
     isolation: repo ? "worktree" : null,
   });
   db.prepare(`UPDATE ops_proposals SET status = 'approved', repo = ?, decided_at = ?, task_id = ? WHERE id = ?`).run(repo, options.now ?? Date.now(), detail.task.id, id);
