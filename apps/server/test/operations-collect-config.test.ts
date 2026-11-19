@@ -200,6 +200,21 @@ describe("snapshot diff", () => {
     assert.equal(diff.seriesKey(series([])[0] as SnapshotSeries), JSON.stringify(["m", [["a", "1"], ["b", "2"]]]));
   });
 
+  it("ignores removed points that end at or before the start of the new window", () => {
+    const days = (count: number): SnapshotSeries[] => [
+      { metric: "m", unit: "u", dimensions: {}, points: Array.from({ length: count }, (_, index) => ({ from: `2026-01-0${index + 1}`, to: `2026-01-0${index + 2}`, value: index, completeness: "complete" as const })) },
+    ];
+    const previous = days(5);
+    const current = days(5).map((entry) => ({ ...entry, points: entry.points.slice(3) }));
+    assert.equal(diff.diffSnapshots(previous, current, 10).removedPoints, 3);
+    assert.equal(diff.diffSnapshots(previous, current, 10, null).removedPoints, 3);
+    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-04").removedPoints, 0);
+    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-04T00:00:00Z").removedPoints, 0);
+    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-03").removedPoints, 1);
+    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-01").removedPoints, 3);
+    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-04").total, 0);
+  });
+
   it("describes each kind of change", () => {
     const [changed] = diff.diffSnapshots(series([100]), series([40]), 10).items;
     assert.equal(diff.describeChange(changed as ChangeItem), "changed m {a=1, b=2} 2026-01-01..2026-01-02: 100 -> 40 u (-60%)");
