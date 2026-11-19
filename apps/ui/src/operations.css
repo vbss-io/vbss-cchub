@@ -264,6 +264,33 @@
   border-color: var(--brand);
 }
 
+.ops__radios {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ops__radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.ops__radio span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ops__radio--on {
+  border-color: var(--brand);
+}
+
 .ops__templates {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));

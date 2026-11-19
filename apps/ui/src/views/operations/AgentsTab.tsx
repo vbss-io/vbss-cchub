@@ -86,11 +86,15 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
         editing={mode.kind === "edit"}
         sources={sourceList.filter((source) => source.archivedAt === null)}
         projects={projectList}
+        agents={agentList ?? []}
+        selfId={mode.kind === "edit" ? mode.agent.id : null}
         sourcesNote={loadNote(sources, "sources")}
         projectsNote={loadNote(projects, "projects")}
+        agentsNote={loadNote(agents, "agents")}
         stale={[
           { what: "the sources", info: staleInfo(sources, since.sources) },
           { what: "the projects", info: staleInfo(projects, since.projects) },
+          { what: "the agents", info: staleInfo(agents, since.agents) },
         ]}
         busy={busy}
         error={error}
@@ -105,7 +109,7 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
     return (
       <div className="ops__stack">
         {agents.status === "failed" && <StaleBanner since={since.agents} error={agents.error} />}
-        <AgentDetail agent={selected} sources={sourceList} projects={projectList} version={version} onBack={() => onSelect(null)} onEdit={() => setMode({ kind: "edit", agent: selected })} onChanged={reload} />
+        <AgentDetail agent={selected} agents={agentList ?? []} sources={sourceList} projects={projectList} version={version} onBack={() => onSelect(null)} onEdit={() => setMode({ kind: "edit", agent: selected })} onChanged={reload} />
       </div>
     );
   }

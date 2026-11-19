@@ -4,6 +4,7 @@ import { errorText } from "../../hub-request";
 import { askOpsAgent, fetchOpsAgent, fetchOpsRuns, fetchOpsStats, runOpsAgent, setOpsAgentState } from "../../operations-api";
 import { useRemote } from "../../operations-hooks";
 import {
+  agentName,
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
   formatCost,
@@ -17,6 +18,7 @@ import {
   stopReasonLabel,
   TRIGGER_LABEL,
 } from "../../operations-model";
+import { isQueued, PERMISSION_LABEL, talkedRows } from "../../operations-collab";
 import type { OpsAgent, OpsAgentState, OpsProject, OpsSource, OpsStats } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
@@ -25,6 +27,7 @@ import { QuestionBox } from "./QuestionBox";
 
 interface Props {
   agent: OpsAgent;
+  agents: OpsAgent[];
   sources: OpsSource[];
   projects: OpsProject[];
   version: number;
@@ -35,7 +38,8 @@ interface Props {
 
 const DEFAULT_WINDOW = 30;
 
-function StatsPanel({ stats, sources, stale }: { stats: OpsStats; sources: OpsSource[]; stale: boolean }) {
+function StatsPanel({ stats, sources, agents, stale }: { stats: OpsStats; sources: OpsSource[]; agents: OpsAgent[]; stale: boolean }) {
+  const talked = talkedRows(stats.talkedWith);
   return (
     <div className="ops__stats">
       <dl className="details">
@@ -78,16 +82,35 @@ function StatsPanel({ stats, sources, stale }: { stats: OpsStats; sources: OpsSo
           </ul>
         )}
       </div>
+      <div>
+        <h4 className="ops__subhead">Talked with</h4>
+        {talked.length === 0 ? (
+          <p className="hint">This agent did not talk with other agents in this window.</p>
+        ) : (
+          <ul className="ops__plain" aria-label="Talked with">
+            {talked.map((row) => (
+              <li key={row.agentId}>
+                {agentName(agents, row.agentId)}{" "}
+                <span className="muted small">
+                  asked <Figure count={row.asked} stale={stale} />, answered <Figure count={row.answered} stale={stale} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <small className="hint">Asked is what this agent asked them. Answered is what it answered for them.</small>
+      </div>
     </div>
   );
 }
 
-export function AgentDetail({ agent, sources, projects, version, onBack, onEdit, onChanged }: Props) {
+export function AgentDetail({ agent, agents, sources, projects, version, onBack, onEdit, onChanged }: Props) {
   const [askProject, setAskProject] = useState("");
   const [days, setDays] = useState(DEFAULT_WINDOW);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const detail = useRemote(() => fetchOpsAgent(agent.id), agent.id, version, "Could not load the revisions.");
   const runs = useRemote(() => fetchOpsRuns(agent.id), agent.id, version, "Could not load the runs.");
@@ -106,9 +129,25 @@ export function AgentDetail({ agent, sources, projects, version, onBack, onEdit,
     }
   };
 
+  const runNow = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const started = await runOpsAgent(agent.id);
+      setNotice(isQueued(started.queued, started.run.status) ? "Queued behind another run. It starts when the hub is free." : "Run started.");
+      await onChanged();
+    } catch (err) {
+      setError(errorText(err, "Could not start the run."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const changeState = (state: OpsAgentState) => void act(() => setOpsAgentState(agent.id, state), "Could not change the agent.");
 
   const config = agent.config;
+  const permissions = config.permissions ?? { level: "read" as const, consults: [] };
   const archived = agent.state === "archived";
 
   return (
@@ -135,7 +174,7 @@ export function AgentDetail({ agent, sources, projects, version, onBack, onEdit,
         )}
         {!archived && (
           <>
-            <button type="button" className="act" disabled={busy} onClick={() => void act(() => runOpsAgent(agent.id), "Could not start the run.")}>
+            <button type="button" className="act" disabled={busy} onClick={() => void runNow()}>
               Run now
             </button>
             <button type="button" className="act" disabled={busy} onClick={onEdit}>
@@ -149,6 +188,11 @@ export function AgentDetail({ agent, sources, projects, version, onBack, onEdit,
       </div>
       {archived && <p className="hint">This agent is archived and read-only. Its runs, stats and revisions are kept.</p>}
       <ErrorLine text={error} />
+      {notice !== null && (
+        <p className="hint" role="status">
+          {notice}
+        </p>
+      )}
 
       <p className="ops__objective">{config.objective}</p>
       <p className="ops__meta">
@@ -161,6 +205,10 @@ export function AgentDetail({ agent, sources, projects, version, onBack, onEdit,
           {config.triggers.debounceHours > 0 ? `, at most once every ${config.triggers.debounceHours} h.` : ", with no wait between runs."}
         </p>
       )}
+      <p className="ops__meta">
+        Permissions: <strong>{PERMISSION_LABEL[permissions.level]}</strong>
+        {permissions.consults.length === 0 ? " · Asks no other agent" : ` · May ask ${permissions.consults.map((id) => agentName(agents, id)).join(", ")}`}
+      </p>
       <p className="hint">Schedules run through Routines; they fire only while the Delegated plugin is on.</p>
 
       {!archived && (
@@ -207,7 +255,7 @@ export function AgentDetail({ agent, sources, projects, version, onBack, onEdit,
         }
       >
         <LoadableBlock value={stats.value} since={stats.since} loading="Loading the stats...">
-          {(data, stale) => <StatsPanel stats={data} sources={sources} stale={stale} />}
+          {(data, stale) => <StatsPanel stats={data} sources={sources} agents={agents} stale={stale} />}
         </LoadableBlock>
       </Section>
 
