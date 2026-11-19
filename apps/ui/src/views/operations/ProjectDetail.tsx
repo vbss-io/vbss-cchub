@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { errorText } from "../../hub-request";
 import { collectOpsSource, fetchOpsProjectDetail } from "../../operations-api";
-import { decisionsForProject } from "../../operations-decisions";
+
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
 import { agentName, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
@@ -85,7 +85,7 @@ function SnapshotTable({ snapshot, name, stale }: { snapshot: OpsProjectSnapshot
 }
 
 export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Props) {
-  const { sources, agents, projects, decisions, decisionsError, reload, version } = state;
+  const { sources, agents, projects, reload, version } = state;
   const id = overview.project.id;
   const [detail, setDetail] = useState<OpsProjectDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -199,7 +199,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
       </Section>
 
       <Section title="Decisions">
-        <DecisionsInbox decisions={decisionsForProject(decisions, id)} agents={agents} projects={projects} now={now} mode="inbox" loadError={decisionsError} onChanged={reload} onOpenReport={onOpenReport} />
+        <DecisionsInbox agents={agents} projects={projects} now={now} version={version} projectId={id} onChanged={reload} onOpenReport={onOpenReport} />
       </Section>
 
       <Section title="Latest reports">

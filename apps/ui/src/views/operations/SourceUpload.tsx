@@ -1,13 +1,13 @@
 import { useState } from "react";
-import { errorText } from "../../hub-request";
+import { errorText, HubRequestError } from "../../hub-request";
 import { uploadOpsSourceFile } from "../../operations-api";
-import type { OpsSource } from "../../operations-types";
-import { formatBytes, readFileBase64, UPLOAD_ACCEPT, validateUpload } from "../../operations-upload";
+import type { OpsSource, OpsUploadResult } from "../../operations-types";
+import { formatBytes, readFileBase64, UPLOAD_ACCEPT, UPLOAD_TOO_LARGE, validateUpload } from "../../operations-upload";
 import { ErrorLine } from "./parts";
 
 interface Props {
   source: OpsSource;
-  onUploaded: () => Promise<void>;
+  onUploaded: (result: OpsUploadResult) => Promise<void>;
 }
 
 export function SourceUpload({ source, onUploaded }: Props) {
@@ -34,14 +34,14 @@ export function SourceUpload({ source, onUploaded }: Props) {
     setDone(null);
     try {
       const contentBase64 = await readFileBase64(file);
-      await uploadOpsSourceFile(source.id, { fileName: file.name, contentBase64, ...(replace ? { replace: true } : {}) });
-      setDone(`Uploaded ${file.name} (${formatBytes(file.size)}).`);
+      const result = await uploadOpsSourceFile(source.id, { fileName: file.name, contentBase64, ...(replace ? { replace: true } : {}) });
+      setDone(`Uploaded ${result.file.fileName} (${formatBytes(result.file.size)}).`);
       setFile(null);
       setReplace(false);
       setInputKey((current) => current + 1);
-      await onUploaded();
+      await onUploaded(result);
     } catch (err) {
-      setError(errorText(err, "Could not upload the file."));
+      setError(err instanceof HubRequestError && err.status === 413 ? UPLOAD_TOO_LARGE : errorText(err, "Could not upload the file."));
     } finally {
       setBusy(false);
     }

@@ -47,10 +47,14 @@ export function MetricRow({ metric, stale }: MetricRowProps) {
       <span className="spacer" />
       <strong className="ops__value">{formatMetricValue(metric.latest?.value ?? null, metric.unit)}</strong>
       <span className="muted small">{periodText(metric.latest?.from ?? null, metric.latest?.to ?? null)}</span>
+      {metric.latest !== null && <CompletenessBadge completeness={metric.latest.completeness} />}
+      <span className="muted small ops__previous">
+        Previous <strong>{formatMetricValue(metric.previous?.value ?? null, metric.unit)}</strong> {periodText(metric.previous?.from ?? null, metric.previous?.to ?? null)}
+      </span>
+      {metric.previous !== null && <CompletenessBadge completeness={metric.previous.completeness} />}
       <span className="muted small">
         Change <DeltaText pct={metric.deltaPct} />
       </span>
-      {metric.latest !== null && <CompletenessBadge completeness={metric.latest.completeness} />}
       {stale && <StaleBadge />}
     </li>
   );

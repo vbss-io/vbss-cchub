@@ -68,7 +68,7 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
         fetchOpsProjects(),
         fetchOpsReports(),
         section(() => fetchOpsProjectsOverview(), "Could not load the project overview."),
-        section(() => fetchOpsDecisions(), "Could not load the decisions."),
+        section(() => fetchOpsDecisions({ status: "open" }), "Could not load the decisions."),
       ]);
       if (mine !== seq.current) return;
       setOverview(nextOverview);

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { errorText } from "../../hub-request";
+import { questionProblem } from "../../operations-decisions";
 import { ErrorLine } from "./parts";
 
 interface Props {
@@ -19,6 +20,7 @@ export function QuestionBox({ label, placeholder, submitLabel, failure, success,
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
   const text = question.trim();
+  const problem = questionProblem(text);
 
   const submit = async () => {
     if (text.length === 0) return;
@@ -45,11 +47,11 @@ export function QuestionBox({ label, placeholder, submitLabel, failure, success,
       <div className="ops__cardhead">
         {extra}
         <span className="spacer" />
-        <button type="button" className="act act--focus" disabled={disabled || busy || text.length === 0} onClick={() => void submit()}>
+        <button type="button" className="act act--focus" disabled={disabled || busy || text.length === 0 || problem !== null} onClick={() => void submit()}>
           {submitLabel}
         </button>
       </div>
-      <ErrorLine text={error} />
+      <ErrorLine text={problem ?? error} />
       {sent && (
         <p className="hint" role="status">
           {success}

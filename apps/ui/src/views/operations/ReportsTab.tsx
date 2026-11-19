@@ -192,13 +192,13 @@ function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; st
 }
 
 export function ReportsTab({ state, now, selectedId, onSelect }: Props) {
-  const { reports, agents, decisions, projects, decisionsError, reload } = state;
+  const { reports, agents, projects, reload, version } = state;
   const selected = selectedId === null ? null : (reports.find((report) => report.id === selectedId) ?? null);
   if (selected !== null) return <ReportDetail key={selected.id} report={selected} state={state} onBack={() => onSelect(null)} onOpen={onSelect} />;
   return (
     <div className="ops__stack">
       <Section title="Decisions">
-        <DecisionsInbox decisions={decisions} agents={agents} projects={projects} now={now} mode="inbox" loadError={decisionsError} onChanged={reload} onOpenReport={onSelect} />
+        <DecisionsInbox agents={agents} projects={projects} now={now} version={version} onChanged={reload} onOpenReport={onSelect} />
       </Section>
       <h2 className="ops__title">Reports</h2>
       {reports.length === 0 ? (

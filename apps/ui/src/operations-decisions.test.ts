@@ -4,8 +4,11 @@ import {
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
   DECISION_STATUSES,
-  decisionCounts,
-  decisionsForProject,
+  lengthProblem,
+  QUESTION_MAX,
+  questionProblem,
+  RESOLUTION_MAX,
+  resolutionProblem,
   decisionsWithStatus,
   reopenPatch,
   resolvePatch,
@@ -27,15 +30,20 @@ test("every status has a label and a tone", () => {
   expect(DECISION_STATUS_TONE.resolved).toBe("go");
 });
 
-test("counts every status, including empty ones", () => {
-  expect(decisionCounts(sample)).toEqual({ open: 2, acknowledged: 0, snoozed: 1, resolved: 1 });
-  expect(decisionCounts([])).toEqual({ open: 0, acknowledged: 0, snoozed: 0, resolved: 0 });
+test("the question and the resolution note mirror the server limits", () => {
+  expect(QUESTION_MAX).toBe(1000);
+  expect(RESOLUTION_MAX).toBe(2000);
+  expect(questionProblem("x".repeat(1000))).toBeNull();
+  expect(questionProblem(`  ${"x".repeat(1000)}  `)).toBeNull();
+  expect(questionProblem("x".repeat(1001))).toBe("The question can have up to 1000 characters. It has 1001.");
+  expect(resolutionProblem("x".repeat(2000))).toBeNull();
+  expect(resolutionProblem("x".repeat(2001))).toBe("The resolution note can have up to 2000 characters. It has 2001.");
+  expect(lengthProblem("abc", "Text", 2)).toBe("Text can have up to 2 characters. It has 3.");
 });
 
-test("filters by status, newest update first, and by project", () => {
+test("filters by status, newest update first", () => {
   expect(decisionsWithStatus(sample, "open").map((item) => item.id)).toEqual(["d2", "d1"]);
   expect(decisionsWithStatus(sample, "acknowledged")).toEqual([]);
-  expect(decisionsForProject(sample, "p2").map((item) => item.id)).toEqual(["d2"]);
 });
 
 test("builds the PATCH bodies for each action", () => {

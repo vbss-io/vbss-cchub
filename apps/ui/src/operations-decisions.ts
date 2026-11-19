@@ -24,23 +24,25 @@ export const SNOOZE_OPTIONS: readonly { key: string; label: string; days: number
   { key: "30", label: "1 month", days: 30 },
 ];
 
+export const QUESTION_MAX = 1000;
+
+export const RESOLUTION_MAX = 2000;
+
+export const lengthProblem = (text: string, label: string, max: number): string | null =>
+  text.length > max ? `${label} can have up to ${max} characters. It has ${text.length}.` : null;
+
+export const questionProblem = (text: string): string | null => lengthProblem(text.trim(), "The question", QUESTION_MAX);
+
+export const resolutionProblem = (text: string): string | null => lengthProblem(text.trim(), "The resolution note", RESOLUTION_MAX);
+
 export const DEFAULT_SNOOZE_KEY = "1";
 
 const DAY_MS = 86_400_000;
 
 export const snoozeUntil = (now: number, days: number): number => now + days * DAY_MS;
 
-export function decisionCounts(decisions: readonly OpsDecision[]): Record<OpsDecisionStatus, number> {
-  const counts: Record<OpsDecisionStatus, number> = { open: 0, acknowledged: 0, snoozed: 0, resolved: 0 };
-  for (const decision of decisions) counts[decision.status] += 1;
-  return counts;
-}
-
 export const decisionsWithStatus = (decisions: readonly OpsDecision[], status: OpsDecisionStatus): OpsDecision[] =>
   decisions.filter((decision) => decision.status === status).sort((a, b) => b.updatedAt - a.updatedAt);
-
-export const decisionsForProject = (decisions: readonly OpsDecision[], projectId: string): OpsDecision[] =>
-  decisions.filter((decision) => decision.projects.includes(projectId));
 
 export const acknowledgePatch = (): OpsDecisionPatch => ({ status: "acknowledged" });
 
