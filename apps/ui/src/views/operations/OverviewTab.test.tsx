@@ -179,7 +179,8 @@ test("overview loading: loading lines, unknown counts, no empty text and no paus
 
 test("overview failed with nothing earlier: the error line, unknown counts, no empty text", () => {
   setup(operationsState({ overview: failedOf("hub down"), sources: failedOf("sources down"), decisions: failedOf("decisions down") }));
-  expect(screen.getAllByText("hub down")).toHaveLength(2);
+  expect(screen.getAllByText("hub down")).toHaveLength(1);
+  expect(screen.getAllByText("Unavailable until Operations loads.")).toHaveLength(2);
   expect(screen.getByText("sources down")).toBeTruthy();
   expect(screen.getByText("decisions down")).toBeTruthy();
   for (const label of TILES) expect(tile(label)).toBe("unknown");

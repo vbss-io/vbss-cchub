@@ -47,7 +47,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   if (!enabled) return <p className="empty">The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.</p>;
 
   const unread = dataOf(state.overview)?.counts.unreadReports ?? null;
-  const unreadShown = state.overview.status === "failed" ? true : unread !== null && unread > 0;
+  const unreadShown = unread === null || unread > 0;
 
   return (
     <div className="view ops">

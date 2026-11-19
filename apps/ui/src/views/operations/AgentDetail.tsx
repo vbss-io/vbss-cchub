@@ -45,13 +45,16 @@ function StatsPanel({ stats, sources, stale }: { stats: OpsStats; sources: OpsSo
         </dd>
         <dt>Average cost</dt>
         <dd>
-          {formatCost(stats.avgCostUsd)} <span className="muted small">over {stats.pricedRuns} priced runs</span>
+          {formatCost(stats.avgCostUsd)}{" "}
+          <span className="muted small">
+            over <Figure count={stats.pricedRuns} stale={stale} /> priced runs
+          </span>
         </dd>
         <dt>Total cost</dt>
         <dd>{formatCost(stats.totalCostUsd)}</dd>
         <dt>Priced runs</dt>
         <dd>
-          {stats.pricedRuns} priced, {stats.unpricedRuns} unpriced
+          <Figure count={stats.pricedRuns} stale={stale} /> priced, <Figure count={stats.unpricedRuns} stale={stale} /> unpriced
         </dd>
         <dt>Average tokens</dt>
         <dd>{formatTokens(stats.avgTokensIn, stats.avgTokensOut)}</dd>
@@ -66,7 +69,10 @@ function StatsPanel({ stats, sources, stale }: { stats: OpsStats; sources: OpsSo
           <ul className="ops__plain">
             {stats.sourcesUsed.map((used) => (
               <li key={used.sourceId}>
-                {sourceName(sources, used.sourceId)} <span className="muted small">in {used.runs} runs</span>
+                {sourceName(sources, used.sourceId)}{" "}
+                <span className="muted small">
+                  in <Figure count={used.runs} stale={stale} /> runs
+                </span>
               </li>
             ))}
           </ul>

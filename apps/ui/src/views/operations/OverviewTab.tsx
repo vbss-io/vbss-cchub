@@ -52,7 +52,7 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
 
   return (
     <div className="ops__stack">
-      {overview.status === "failed" && overview.last !== null && <StaleBanner since={since.overview} error={overview.error} />}
+      {overview.status === "failed" && (overview.last === null ? <ErrorLine text={overview.error} /> : <StaleBanner since={since.overview} error={overview.error} />)}
       {overviewData !== null &&
         (overviewData.paused ? (
           <div className="callout callout--warn ops__banner" role="status">
@@ -89,7 +89,7 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
       </Section>
 
       <Section title="Next runs">
-        <LoadableBlock value={overview} since={since.overview} loading="Loading the next runs..." banner={false}>
+        <LoadableBlock value={overview} since={since.overview} loading="Loading the next runs..." banner={false} quiet>
           {(data) =>
             data.nextRuns.length === 0 ? (
               <p className="hint">Nothing is scheduled. Give an active agent a schedule to see its next run here.</p>
@@ -111,7 +111,7 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
       </Section>
 
       <Section title="Recent reports">
-        <LoadableBlock value={overview} since={since.overview} loading="Loading the recent reports..." banner={false}>
+        <LoadableBlock value={overview} since={since.overview} loading="Loading the recent reports..." banner={false} quiet>
           {(data) =>
             data.recentReports.length === 0 ? (
               <p className="hint">No reports yet. Run an agent to get the first one.</p>

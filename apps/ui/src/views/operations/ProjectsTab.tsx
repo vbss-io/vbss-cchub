@@ -3,7 +3,7 @@ import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-
 import type { OpsProjectOverview } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { MetricRow, StaleBadge } from "./metrics";
-import { LoadableBlock, StaleBanner, StateChip } from "./parts";
+import { Figure, LoadableBlock, StaleBanner, StaleTag, StateChip } from "./parts";
 import { ProjectDetail } from "./ProjectDetail";
 
 interface Props {
@@ -20,7 +20,7 @@ const CARD_REPORTS = 3;
 
 export const staleSourceIds = (overview: OpsProjectOverview): Set<string> => new Set(overview.sources.filter((source) => source.stale).map((source) => source.id));
 
-function ProjectCard({ overview, onOpen, onOpenReport }: { overview: OpsProjectOverview; onOpen: () => void; onOpenReport: (id: string) => void }) {
+function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { overview: OpsProjectOverview; stale: boolean; onOpen: () => void; onOpenReport: (id: string) => void }) {
   const stale = staleSourceIds(overview);
   const metrics = overview.metrics.slice(0, CARD_METRICS);
   return (
@@ -28,6 +28,7 @@ function ProjectCard({ overview, onOpen, onOpenReport }: { overview: OpsProjectO
       <div className="ops__cardhead">
         <h3 className="ops__name">{overview.project.name}</h3>
         <StateChip label={overview.openDecisions === 0 ? "No open decisions" : `${overview.openDecisions} open decisions`} tone={overview.openDecisions === 0 ? "muted" : "hold"} />
+        {dataStale && <StaleTag />}
         <span className="spacer" />
         <button type="button" className="act" onClick={onOpen}>
           Open project
@@ -64,7 +65,11 @@ function ProjectCard({ overview, onOpen, onOpenReport }: { overview: OpsProjectO
             ))}
           </ul>
         )}
-        {overview.metrics.length > CARD_METRICS && <p className="hint">{overview.metrics.length - CARD_METRICS} more in the project view.</p>}
+        {overview.metrics.length > CARD_METRICS && (
+          <p className="hint">
+            <Figure count={overview.metrics.length - CARD_METRICS} stale={dataStale} /> more in the project view.
+          </p>
+        )}
       </div>
 
       <div>
@@ -105,13 +110,13 @@ export function ProjectsTab({ state, now, selectedId, onSelect, onOpenReport }: 
     <div className="ops__stack">
       <h2 className="ops__title">Projects</h2>
       <LoadableBlock value={projectOverviews} since={since.projectOverviews} loading="Loading projects...">
-        {(list) =>
+        {(list, stale) =>
           list.length === 0 ? (
             <p className="empty">No projects yet. Add projects in Settings, then link sources and agents to them.</p>
           ) : (
             <ul className="ops__cards" aria-label="Projects">
               {list.map((overview) => (
-                <ProjectCard key={overview.project.id} overview={overview} onOpen={() => onSelect(overview.project.id)} onOpenReport={onOpenReport} />
+                <ProjectCard key={overview.project.id} overview={overview} stale={stale} onOpen={() => onSelect(overview.project.id)} onOpenReport={onOpenReport} />
               ))}
             </ul>
           )

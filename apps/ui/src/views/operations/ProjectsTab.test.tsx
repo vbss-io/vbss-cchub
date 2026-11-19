@@ -181,6 +181,41 @@ test("an open project whose overview went stale shows the banner above the detai
   expect(await screen.findByText("Refunds are not included")).toBeTruthy();
 });
 
+test("counts from stale project data carry the stale badge on the card", () => {
+  const many = Array.from({ length: 8 }, (_, index) => metric({ metric: `m${index}` }));
+  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview({ metrics: many })]) }));
+  expect(within(card().getByText("2 open decisions").parentElement as HTMLElement).getByText("stale")).toBeTruthy();
+  expect(card().getByText("2 more in the project view.", { exact: false }).textContent).toContain("stale");
+});
+
+test("counts from fresh project data carry no stale badge", () => {
+  const many = Array.from({ length: 8 }, (_, index) => metric({ metric: `m${index}` }));
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: many })] }));
+  expect(card().queryByText("stale")).toBeNull();
+});
+
+test("an open project shows the open decisions chip as stale while only the overview is stale", async () => {
+  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview()]) }), "p1");
+  const chip = (await screen.findByText("2 open decisions")).parentElement as HTMLElement;
+  await screen.findByText("Refunds are not included");
+  expect(within(chip).queryByText("stale")).toBeNull();
+});
+
+test("an open project shows the chip as stale before the detail loads, while the overview is stale", () => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview()]) }), "p1");
+  expect(within(screen.getByText("2 open decisions").parentElement as HTMLElement).getByText("stale")).toBeTruthy();
+});
+
+test("an open project shows the chip as stale when the detail refresh fails after a good load", async () => {
+  const user = userEvent.setup();
+  setup(baseState(), "p1");
+  await screen.findByText("Refunds are not included");
+  api.fetchOpsProjectDetail.mockRejectedValue(new Error("blip"));
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(within(screen.getByText("2 open decisions").parentElement as HTMLElement).getByText("stale")).toBeTruthy());
+});
+
 test("a selected id that is not in the overview falls back to the list", () => {
   setup(baseState(), "ghost");
   expect(screen.getByRole("list", { name: "Projects" })).toBeTruthy();

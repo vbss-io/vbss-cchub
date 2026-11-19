@@ -321,6 +321,27 @@ test("agent detail loaded with data lists runs, stats and revisions without a ba
   expect(screen.queryByText(/refresh failed/)).toBeNull();
 });
 
+test("the agent form shows a stale banner for each picker whose data is stale", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ sources: failedOf("sources down", [source()]), projects: failedOf("projects down", [project()]) }));
+  await user.click(screen.getByRole("button", { name: "New agent" }));
+  await user.click(screen.getByRole("button", { name: /Blank/ }));
+  const form = within(screen.getByRole("region", { name: "New agent" }));
+  const banners = form.getAllByRole("status").map((node) => node.textContent);
+  expect(banners).toEqual([
+    "Showing the sources from Today 11:00; refresh failed: sources down",
+    "Showing the projects from Today 11:00; refresh failed: projects down",
+  ]);
+});
+
+test("the agent form has no stale banner when its pickers are fresh", async () => {
+  const user = userEvent.setup();
+  setup(operationsState());
+  await user.click(screen.getByRole("button", { name: "New agent" }));
+  await user.click(screen.getByRole("button", { name: /Blank/ }));
+  expect(within(screen.getByRole("region", { name: "New agent" })).queryByRole("status")).toBeNull();
+});
+
 test("agent detail that fails after a good load keeps runs, stats and revisions under banners with a stale runs count", async () => {
   api.fetchOpsRuns.mockResolvedValue([run()]);
   const state = operationsState();
@@ -340,7 +361,17 @@ test("agent detail that fails after a good load keeps runs, stats and revisions 
   expect(banners.some((text) => text.endsWith("refresh failed: agent blip"))).toBe(true);
   expect(screen.getByRole("table")).toBeTruthy();
   expect(screen.getByText("Revision 1")).toBeTruthy();
-  expect(within(screen.getByRole("region", { name: "Stats" })).getByText("stale")).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Stats" })).getAllByText("stale")).toHaveLength(5);
+});
+
+test("agent stats with nothing stale carry no stale badge on the counts", async () => {
+  setup(operationsState(), "a1");
+  await screen.findByText("Average cost");
+  const stats = within(screen.getByRole("region", { name: "Stats" }));
+  expect(stats.queryByText("stale")).toBeNull();
+  expect(stats.getByText("3 priced, 1 unpriced")).toBeTruthy();
+  expect(stats.getByText("over 3 priced runs")).toBeTruthy();
+  expect(stats.getByText("in 4 runs")).toBeTruthy();
 });
 
 test("changing the stats window does not show the other window's numbers while it loads", async () => {

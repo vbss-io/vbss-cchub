@@ -2,7 +2,7 @@ import { useState } from "react";
 import { errorText } from "../../hub-request";
 import { createOpsAgent, updateOpsAgent } from "../../operations-api";
 import type { OperationsState } from "../../operations-hooks";
-import { AGENT_STATE_LABEL, AGENT_STATE_TONE, AGENT_TEMPLATES, dataOf, emptyAgentForm, formFromAgent, formFromTemplate, isStale, loadNote, type AgentPayload } from "../../operations-model";
+import { AGENT_STATE_LABEL, AGENT_STATE_TONE, AGENT_TEMPLATES, dataOf, emptyAgentForm, formFromAgent, formFromTemplate, isStale, loadNote, staleInfo, type AgentPayload } from "../../operations-model";
 import type { OpsAgent } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
 import { AgentDetail } from "./AgentDetail";
@@ -88,6 +88,10 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
         projects={projectList}
         sourcesNote={loadNote(sources, "sources")}
         projectsNote={loadNote(projects, "projects")}
+        stale={[
+          { what: "the sources", info: staleInfo(sources, since.sources) },
+          { what: "the projects", info: staleInfo(projects, since.projects) },
+        ]}
         busy={busy}
         error={error}
         onSubmit={(payload) => void submit(payload)}

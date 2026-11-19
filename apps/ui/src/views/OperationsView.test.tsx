@@ -69,7 +69,7 @@ test("when the hub is not running or in sample mode the view says so", () => {
 test("renders the six tabs and the overview first", async () => {
   setup();
   const tabs = within(screen.getByRole("tablist", { name: "Operations sections" })).getAllByRole("tab");
-  expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Projects", "Agents", "Sources", "Reports", "Settings"]);
+  expect(tabs.map((tab) => tab.textContent?.replace(/(\d+|unknown)$/, ""))).toEqual(["Overview", "Projects", "Agents", "Sources", "Reports", "Settings"]);
   expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByRole("list", { name: "Counts" })).toBeTruthy();
 });
@@ -132,7 +132,7 @@ test("refreshes when the stream says operations or routines changed", async () =
 test("a failed overview shows its error in the overview sections and an unknown unread count", async () => {
   api.fetchOpsOverview.mockRejectedValue(new Error("hub down"));
   setup();
-  expect((await screen.findAllByText("hub down")).length).toBe(2);
+  expect((await screen.findAllByText("hub down")).length).toBe(1);
   expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reportsunknown");
   expect(screen.queryByText(/Nothing is scheduled|No reports yet/)).toBeNull();
 });
@@ -150,10 +150,10 @@ test("a failed reload after a good load keeps the data, a banner and a stale unr
   expect(screen.getByRole("button", { name: "Cost watcher" })).toBeTruthy();
 });
 
-test("the unread count is absent while loading and when nothing is unread", async () => {
+test("the unread count reads unknown while loading and is absent when nothing is unread", async () => {
   api.fetchOpsOverview.mockReturnValue(new Promise(() => undefined));
   const view = setup();
-  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports");
+  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reportsunknown");
   view.unmount();
   api.fetchOpsOverview.mockResolvedValue(overview({ counts: { agents: 0, activeAgents: 0, sources: 0, readySources: 0, unreadReports: 0 } }));
   setup();
