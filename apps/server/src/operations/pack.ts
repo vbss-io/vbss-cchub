@@ -18,7 +18,7 @@ import {
   upsertProject,
 } from "./store.js";
 import type { AgentConfig, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
-import { agentSourceIds, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, scrubMcpConfig } from "./validation.js";
+import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
 export const PACK_VERSION = 1;
@@ -172,10 +172,12 @@ export function parsePack(raw: unknown): OperationsPack {
     "audiences",
   );
   const known = new Set([...listSources().map((existing) => existing.id), ...sources.map((entry) => entry.id)]);
+  const knownAgents = new Set([...listAgents().map((existing) => existing.id), ...agents.map((entry) => entry.id)]);
   for (const agent of agents) {
     for (const reference of agentSourceIds(agent.config)) {
       if (!known.has(reference)) bad(`agent "${agent.id}" references unknown source "${reference}"`);
     }
+    located(`agent "${agent.id}"`, () => assertConsults(agent.config, agent.id, (id) => knownAgents.has(id)));
   }
   return {
     format: PACK_FORMAT,

@@ -13,7 +13,7 @@ export type SourceState = (typeof SOURCE_STATES)[number];
 export const AGENT_STATES = ["draft", "active", "paused", "archived"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
-export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask"] as const;
+export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask", "request", "answers"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export const RUN_STATUSES = ["waiting", "analyzing", "completed", "partial", "failed", "cancelled"] as const;
@@ -79,6 +79,14 @@ export interface AgentTriggers {
   debounceHours: number;
 }
 
+export const PERMISSION_LEVELS = ["read", "hub-actions"] as const;
+export type PermissionLevel = (typeof PERMISSION_LEVELS)[number];
+
+export interface AgentPermissions {
+  level: PermissionLevel;
+  consults: string[];
+}
+
 export interface AgentConfig {
   objective: string;
   expectedOutcomes: string[];
@@ -92,6 +100,7 @@ export interface AgentConfig {
   schedule: RoutineSchedule | null;
   instructions: string;
   triggers?: AgentTriggers;
+  permissions?: AgentPermissions;
 }
 
 export interface GlobalLimits {
@@ -157,6 +166,7 @@ export interface AgentRunRecord {
   countedTokens: number | null;
   parentReportId: string | null;
   question: string | null;
+  investigationId: string | null;
 }
 
 export interface OpsReportPayload {
@@ -222,4 +232,77 @@ export interface OperationsOverview {
 export const DEFAULT_AGENT_LIMITS: AgentLimits = { maxTurns: 30, maxDurationMin: 10, maxTokensPerRun: null, maxRunsPerDay: null };
 export const DEFAULT_COLLECT_SETTINGS: CollectSettings = { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 };
 export const DEFAULT_AGENT_TRIGGERS: AgentTriggers = { onSourceChange: [], debounceHours: 6 };
+export const DEFAULT_AGENT_PERMISSIONS: AgentPermissions = { level: "read", consults: [] };
 export const DEFAULT_GLOBAL_LIMITS: GlobalLimits = { maxRunsPerDay: null, maxTokensPerDay: null };
+
+export const INVESTIGATION_STATUSES = ["open", "answered", "partial", "closed"] as const;
+export type InvestigationStatus = (typeof INVESTIGATION_STATUSES)[number];
+
+export interface InvestigationRecord {
+  id: string;
+  rootRunId: string;
+  agentId: string;
+  question: string;
+  status: InvestigationStatus;
+  depth: number;
+  requests: number;
+  reason: string | null;
+  createdAt: number;
+  closedAt: number | null;
+}
+
+export const MESSAGE_KINDS = ["request", "answer", "finding", "decision-request", "resolution", "notify"] as const;
+export type MessageKind = (typeof MESSAGE_KINDS)[number];
+
+export const REQUEST_STATUSES = ["pending", "queued", "running", "answered", "failed", "limited"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+
+export interface MessageRecord {
+  id: string;
+  investigationId: string;
+  runId: string | null;
+  fromAgent: string | null;
+  toAgent: string | null;
+  kind: MessageKind;
+  body: string;
+  refs: Record<string, string | null>;
+  status: RequestStatus | null;
+  replyTo: string | null;
+  projectId: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const NOTIFY_SEVERITIES = ["info", "warning", "critical"] as const;
+export type NotifySeverity = (typeof NOTIFY_SEVERITIES)[number];
+
+export interface NotificationRecord {
+  id: string;
+  agentId: string;
+  runId: string | null;
+  title: string;
+  body: string;
+  severity: NotifySeverity;
+  desktop: "pending" | "sent" | "skipped" | "failed";
+  desktopReason: string | null;
+  createdAt: number;
+  readAt: number | null;
+}
+
+export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
+export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
+
+export interface ProposalRecord {
+  id: string;
+  agentId: string;
+  runId: string | null;
+  workspace: string;
+  repo: string | null;
+  title: string;
+  prompt: string;
+  status: ProposalStatus;
+  createdAt: number;
+  decidedAt: number | null;
+  taskId: string | null;
+}
