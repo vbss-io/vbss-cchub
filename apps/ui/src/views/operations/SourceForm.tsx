@@ -43,13 +43,14 @@ export function SourceForm({ initial, editing, projects, projectsNote, stale, wo
             <span>Mode</span>
             <select className="select" value={form.mode} onChange={(event) => patch({ mode: event.target.value as OpsSourceMode })}>
               {SOURCE_MODES.map((mode) => (
-                <option key={mode} value={mode}>
+                <option key={mode} value={mode} disabled={mode !== "collect" && form.agentAccess === "snapshots"}>
                   {SOURCE_MODE_LABEL[mode]}
                 </option>
               ))}
             </select>
           </label>
         </div>
+        {form.agentAccess === "snapshots" && <p className="hint">Set agent access to tools and snapshots before leaving collect mode.</p>}
         <label className="field">
           <span>Name</span>
           <input className="in" value={form.name} onChange={(event) => patch({ name: event.target.value })} />

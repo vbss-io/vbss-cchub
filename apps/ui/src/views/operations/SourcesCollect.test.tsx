@@ -218,13 +218,20 @@ test("the agent access select shows in collect mode, keeps unknown fields and se
   expect(api.updateOpsSource.mock.calls[0]?.[1]).toMatchObject({ mode: "collect", config: { agentAccess: "snapshots", futureField: { keep: true }, collect: { everyHours: 12 } } });
 });
 
-test("a snapshots-only source opens with its access selected and loses it when moved to investigation", async () => {
+test("a snapshots-only source cannot leave collect mode until its access is changed", async () => {
   const user = userEvent.setup();
   setup(operationsState({ sources: [collectSource({ config: { ...collectSource().config, agentAccess: "snapshots" } as never })] }));
   await user.click(screen.getByRole("button", { name: "Edit" }));
   const form = within(screen.getByRole("region", { name: "Edit source" }));
   expect((form.getByLabelText(/^Agent access/) as HTMLSelectElement).value).toBe("snapshots");
-  await user.selectOptions(form.getByLabelText("Mode"), "investigation");
+  const mode = form.getByLabelText("Mode") as HTMLSelectElement;
+  const investigation = [...mode.options].find((option) => option.value === "investigation");
+  expect(investigation?.disabled).toBe(true);
+  expect(form.getByText("Set agent access to tools and snapshots before leaving collect mode.")).toBeTruthy();
+  await user.selectOptions(form.getByLabelText(/^Agent access/), "tools");
+  expect(investigation?.disabled).toBe(false);
+  expect(form.queryByText("Set agent access to tools and snapshots before leaving collect mode.")).toBeNull();
+  await user.selectOptions(mode, "investigation");
   expect(form.queryByLabelText(/^Agent access/)).toBeNull();
   await user.click(form.getByRole("button", { name: "Save source" }));
   await waitFor(() => expect(api.updateOpsSource).toHaveBeenCalledTimes(1));
