@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OpsDecision, OpsDecisionStatus } from "../../operations-types";
-import { agent, decision, NOW, project } from "../../test-support/operations-fixtures";
+import { failedOf, LOADING, loadedOf } from "../../operations-model";
+import { agent, decision, NOW, project, SINCE } from "../../test-support/operations-fixtures";
 import { DecisionsInbox, DecisionsPreview } from "./DecisionsInbox";
 
 type Filter = { status?: OpsDecisionStatus; projectId?: string };
@@ -262,11 +263,11 @@ test("a refused update shows the server message, then a fallback, and does not r
   expect(onChanged).not.toHaveBeenCalled();
 });
 
-const previewProps = () => ({ agents: [agent()], projects: [project()], now: NOW, loadError: null, onChanged: vi.fn(async () => undefined), onOpenReport: vi.fn() });
+const previewProps = () => ({ agents: [agent()], projects: [project()], now: NOW, since: SINCE, onChanged: vi.fn(async () => undefined), onOpenReport: vi.fn() });
 
 test("the preview lists only open decisions, no filter, no request, at most five with a pointer to the rest", () => {
   const many = Array.from({ length: 7 }, (_, index) => decision({ id: `o${index}`, question: `Question ${index}`, updatedAt: index }));
-  render(<DecisionsPreview decisions={[...many, decision({ id: "z", question: "Resolved one", status: "resolved" })]} {...previewProps()} />);
+  render(<DecisionsPreview decisions={loadedOf([...many, decision({ id: "z", question: "Resolved one", status: "resolved" })])} {...previewProps()} />);
   expect(screen.queryByRole("group", { name: "Decision status" })).toBeNull();
   expect(screen.getAllByRole("listitem", { name: /^Question/ })).toHaveLength(5);
   expect(screen.queryByText("Resolved one")).toBeNull();
@@ -274,27 +275,81 @@ test("the preview lists only open decisions, no filter, no request, at most five
   expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
 });
 
-test("the preview with nothing open says so", () => {
-  render(<DecisionsPreview decisions={[decision({ status: "resolved" })]} {...previewProps()} />);
+test("the preview loaded and empty says nothing is open", () => {
+  render(<DecisionsPreview decisions={loadedOf([decision({ status: "resolved" })])} {...previewProps()} />);
   expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
 });
 
-test("the preview shows a load error above the list", () => {
-  render(<DecisionsPreview decisions={[]} {...previewProps()} loadError="Could not load the decisions." />);
-  expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
-});
-
-test("the preview with decisions not loaded and no error says it is loading, not empty", () => {
-  render(<DecisionsPreview decisions={null} {...previewProps()} />);
+test("the preview still loading shows a loading line, not an empty list", () => {
+  render(<DecisionsPreview decisions={LOADING} {...previewProps()} />);
   expect(screen.getByText("Loading decisions...")).toBeTruthy();
   expect(screen.queryByText(/No open decisions/)).toBeNull();
 });
 
-test("the preview with decisions not loaded after a failure shows only the error", () => {
-  render(<DecisionsPreview decisions={null} {...previewProps()} loadError="Could not load the decisions." />);
+test("the preview failed with nothing earlier shows only the error", () => {
+  render(<DecisionsPreview decisions={failedOf("Could not load the decisions.")} {...previewProps()} />);
   expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
   expect(screen.queryByText(/No open decisions/)).toBeNull();
   expect(screen.queryByText("Loading decisions...")).toBeNull();
+});
+
+test("the preview failed with earlier data keeps the data under a stale banner", () => {
+  render(<DecisionsPreview decisions={failedOf("hub down", [decision()])} {...previewProps()} />);
+  expect(screen.getByRole("status").textContent).toBe("Showing data from Today 11:00; refresh failed: hub down");
+  expect(screen.getByText("Keep the item?")).toBeTruthy();
+});
+
+test("the preview failed after an empty load keeps the empty list under a stale banner", () => {
+  render(<DecisionsPreview decisions={failedOf("hub down", [])} {...previewProps()} />);
+  expect(screen.getByRole("status").textContent).toContain("refresh failed: hub down");
+  expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
+});
+
+test("the inbox shows a loading line and an unknown count until the tab answers", async () => {
+  let release: (items: OpsDecision[]) => void = () => undefined;
+  api.fetchOpsDecisions.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+  await setup();
+  expect(screen.getByText("Loading decisions...")).toBeTruthy();
+  expect(screen.queryByText(/No open decisions/)).toBeNull();
+  expect(within(screen.getByRole("group", { name: "Decision status" })).getByRole("button", { name: /^Open/ }).textContent).toBe("Openunknown");
+  await act(async () => release([decision()]));
+  expect(screen.getByText("Keep the item?")).toBeTruthy();
+});
+
+test("a tab that fails with nothing earlier shows the error, an unknown count and no empty text", async () => {
+  api.fetchOpsDecisions.mockRejectedValue(new Error("decisions down"));
+  await setup();
+  expect((await screen.findByRole("alert")).textContent).toBe("decisions down");
+  expect(screen.queryByText(/No open decisions/)).toBeNull();
+  expect(within(screen.getByRole("group", { name: "Decision status" })).getByRole("button", { name: /^Open/ }).textContent).toBe("Openunknown");
+});
+
+test("a tab that fails after a good load keeps its decisions, a stale count and a banner", async () => {
+  const { view } = await setup();
+  await screen.findByText("Keep the item?");
+  api.fetchOpsDecisions.mockRejectedValue(new Error("blip"));
+  view.rerender(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={2} onChanged={vi.fn(async () => undefined)} onOpenReport={vi.fn()} />);
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Showing data from Today 12:00; refresh failed: blip"));
+  expect(screen.getByText("Keep the item?")).toBeTruthy();
+  expect(within(screen.getByRole("group", { name: "Decision status" })).getByRole("button", { name: /^Open/ }).textContent).toBe("Open2 stale");
+});
+
+test("a tab that loads empty says so with a zero count", async () => {
+  api.fetchOpsDecisions.mockResolvedValue([]);
+  await setup();
+  expect(await screen.findByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
+  expect(within(screen.getByRole("group", { name: "Decision status" })).getByRole("button", { name: /^Open/ }).textContent).toBe("Open0");
+});
+
+test("another tab starts loading again instead of showing the previous tab", async () => {
+  const user = userEvent.setup();
+  await setup();
+  await screen.findByText("Keep the item?");
+  api.fetchOpsDecisions.mockImplementationOnce(() => new Promise(() => undefined));
+  await user.click(screen.getByRole("button", { name: /^Acknowledged/ }));
+  expect(screen.getByText("Loading decisions...")).toBeTruthy();
+  expect(screen.queryByText("Keep the item?")).toBeNull();
+  expect(screen.queryByText(/No acknowledged decisions/)).toBeNull();
 });
 
 test("an unknown agent and project fall back to neutral wording", async () => {

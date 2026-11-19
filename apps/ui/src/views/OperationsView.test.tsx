@@ -129,10 +129,36 @@ test("refreshes when the stream says operations or routines changed", async () =
   expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
 });
 
-test("shows a load error in an alert", async () => {
+test("a failed overview shows its error in the overview sections and an unknown unread count", async () => {
   api.fetchOpsOverview.mockRejectedValue(new Error("hub down"));
   setup();
-  expect((await screen.findByRole("alert")).textContent).toBe("hub down");
+  expect((await screen.findAllByText("hub down")).length).toBe(2);
+  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reportsunknown");
+  expect(screen.queryByText(/Nothing is scheduled|No reports yet/)).toBeNull();
+});
+
+test("a failed reload after a good load keeps the data, a banner and a stale unread count", async () => {
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  api.fetchOpsOverview.mockRejectedValue(new Error("blip"));
+  await act(async () => {
+    listeners.forEach((listener) => listener());
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+  await waitFor(() => expect(screen.getByText(/refresh failed: blip/)).toBeTruthy());
+  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports4 stale");
+  expect(screen.getByRole("button", { name: "Cost watcher" })).toBeTruthy();
+});
+
+test("the unread count is absent while loading and when nothing is unread", async () => {
+  api.fetchOpsOverview.mockReturnValue(new Promise(() => undefined));
+  const view = setup();
+  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports");
+  view.unmount();
+  api.fetchOpsOverview.mockResolvedValue(overview({ counts: { agents: 0, activeAgents: 0, sources: 0, readySources: 0, unreadReports: 0 } }));
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports");
 });
 
 test("unsubscribes on unmount", async () => {
@@ -186,6 +212,6 @@ test("a decisions failure is shown without breaking the rest", async () => {
   api.fetchOpsDecisions.mockRejectedValue(new Error("decisions down"));
   setup();
   await screen.findByRole("list", { name: "Counts" });
-  expect((await screen.findByRole("alert")).textContent).toBe("decisions down");
+  expect(await screen.findByText("decisions down")).toBeTruthy();
   expect(screen.getByRole("list", { name: "Counts" })).toBeTruthy();
 });

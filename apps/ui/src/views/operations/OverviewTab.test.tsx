@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { failedOf, LOADING } from "../../operations-model";
 import { decision, NOW, operationsState, overview, source } from "../../test-support/operations-fixtures";
 import { OverviewTab } from "./OverviewTab";
 
@@ -141,14 +142,6 @@ test("every source ready says so", () => {
   expect(screen.getByText("Every source is ready.")).toBeTruthy();
 });
 
-test("without an overview it shows a loading or an empty note", () => {
-  const first = render(<OverviewTab state={operationsState({ overview: null, loaded: false })} now={NOW} onOpenAgent={vi.fn()} onOpenReport={vi.fn()} onOpenSources={vi.fn()} />);
-  expect(screen.getByText("Loading Operations...")).toBeTruthy();
-  first.unmount();
-  render(<OverviewTab state={operationsState({ overview: null, loaded: true })} now={NOW} onOpenAgent={vi.fn()} onOpenReport={vi.fn()} onOpenSources={vi.fn()} />);
-  expect(screen.getByText("Nothing to show yet.")).toBeTruthy();
-});
-
 test("the overview counts the open decisions the hub returned and lists them with actions", async () => {
   const user = userEvent.setup();
   const { state, onOpenReport } = setup(operationsState({ decisions: [decision(), decision({ id: "d2", question: "Raise the limit?" })] }));
@@ -163,25 +156,80 @@ test("the overview counts the open decisions the hub returned and lists them wit
   expect(state.reload).toHaveBeenCalled();
 });
 
-const decisionsTile = () => within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions").previousElementSibling?.textContent;
-
 test("the overview says when no decision is waiting", () => {
   setup(operationsState({ decisions: [] }));
-  expect(decisionsTile()).toBe("0");
+  expect(tile("Open decisions")).toBe("0");
   expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
 });
 
-test("a decisions load error makes the count unknown and does not claim there are no open decisions", () => {
-  setup(operationsState({ decisions: null, decisionsError: "Could not load the decisions." }));
-  expect(decisionsTile()).toBe("unknown");
-  expect(screen.getByText("Could not load the decisions.")).toBeTruthy();
-  expect(screen.queryByText("No open decisions. Agents raise them in their reports.")).toBeNull();
-  expect(screen.queryByText("Loading decisions...")).toBeNull();
+const tile = (label: string) => within(screen.getByRole("list", { name: "Counts" })).getByText(label).previousElementSibling?.textContent;
+
+const TILES = ["Agents", "Active", "Sources", "Ready", "Unread reports", "Open decisions"];
+
+test("overview loading: loading lines, unknown counts, no empty text and no pause control", () => {
+  setup(operationsState({ overview: LOADING, sources: LOADING, decisions: LOADING }));
+  expect(screen.getByText("Loading the next runs...")).toBeTruthy();
+  expect(screen.getByText("Loading the recent reports...")).toBeTruthy();
+  expect(screen.getByText("Loading the sources...")).toBeTruthy();
+  expect(screen.getByText("Loading decisions...")).toBeTruthy();
+  for (const label of TILES) expect(tile(label)).toBe("unknown");
+  expect(screen.queryByText(/Nothing is scheduled|No reports yet|No sources yet|Every source is ready|No open decisions/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
 });
 
-test("decisions that have not loaded yet show an unknown count and a loading line, not an empty list", () => {
-  setup(operationsState({ decisions: null, decisionsError: null }));
-  expect(decisionsTile()).toBe("unknown");
-  expect(screen.getByText("Loading decisions...")).toBeTruthy();
-  expect(screen.queryByText("No open decisions. Agents raise them in their reports.")).toBeNull();
+test("overview failed with nothing earlier: the error line, unknown counts, no empty text", () => {
+  setup(operationsState({ overview: failedOf("hub down"), sources: failedOf("sources down"), decisions: failedOf("decisions down") }));
+  expect(screen.getAllByText("hub down")).toHaveLength(2);
+  expect(screen.getByText("sources down")).toBeTruthy();
+  expect(screen.getByText("decisions down")).toBeTruthy();
+  for (const label of TILES) expect(tile(label)).toBe("unknown");
+  expect(screen.queryByText(/Nothing is scheduled|No reports yet|No sources yet|Every source is ready|No open decisions|Loading/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+});
+
+test("overview failed with earlier data: keeps the data, a banner and stale counts", () => {
+  setup(
+    operationsState({
+      overview: failedOf("hub down", overview()),
+      sources: failedOf("sources down", [source({ state: "degraded" })]),
+      decisions: failedOf("decisions down", [decision()]),
+    }),
+  );
+  const banners = screen.getAllByRole("status").map((node) => node.textContent);
+  expect(banners).toContain("Showing data from Today 11:00; refresh failed: hub down");
+  expect(banners).toContain("Showing data from Today 11:00; refresh failed: sources down");
+  expect(banners).toContain("Showing data from Today 11:00; refresh failed: decisions down");
+  expect(tile("Agents")).toBe("2 stale");
+  expect(tile("Unread reports")).toBe("4 stale");
+  expect(tile("Open decisions")).toBe("1 stale");
+  expect(screen.getByRole("button", { name: "Cost watcher" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Weekly cost review" })).toBeTruthy();
+  expect(screen.getByText("Billing server")).toBeTruthy();
+  expect(screen.getByText("Keep the item?")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Pause all" })).toBeTruthy();
+});
+
+test("overview loaded and empty: zero counts and the empty texts", () => {
+  setup(
+    operationsState({
+      sources: [],
+      decisions: [],
+      overview: overview({ nextRuns: [], recentReports: [], counts: { agents: 0, activeAgents: 0, sources: 0, readySources: 0, unreadReports: 0 } }),
+    }),
+  );
+  for (const label of TILES) expect(tile(label)).toBe("0");
+  expect(screen.getByText(/Nothing is scheduled/)).toBeTruthy();
+  expect(screen.getByText(/No reports yet/)).toBeTruthy();
+  expect(screen.getByText("No sources yet.")).toBeTruthy();
+  expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
+});
+
+test("overview loaded with data: the counts, lists and no banner", () => {
+  setup(operationsState({ sources: [source({ state: "degraded" })], decisions: [decision()] }));
+  expect(tile("Agents")).toBe("2");
+  expect(tile("Open decisions")).toBe("1");
+  expect(screen.getByRole("button", { name: "Cost watcher" })).toBeTruthy();
+  expect(screen.getByText("Billing server")).toBeTruthy();
+  expect(screen.getByText("Keep the item?")).toBeTruthy();
+  expect(screen.queryByText(/refresh failed/)).toBeNull();
 });
