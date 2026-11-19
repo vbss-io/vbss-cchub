@@ -10,13 +10,15 @@ import {
   listAgents,
   listProjects,
   listSources,
+  getTimezone,
   setAudiences,
+  setTimezone,
   updateAgent,
   updateSource,
   upsertProject,
 } from "./store.js";
 import type { AgentConfig, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
-import { bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, requiredText, scrubMcpConfig } from "./validation.js";
+import { agentSourceIds, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, requiredText, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
 export const PACK_VERSION = 1;
@@ -103,7 +105,7 @@ export function exportPack(): ExportResult {
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timezone: getTimezone(),
     projects: listProjects().map((project) => ({ id: project.id, name: project.name })),
     sources,
     agents: agents.map((agent) => ({ id: agent.id, name: agent.name, config: agent.config })),
@@ -170,7 +172,7 @@ export function parsePack(raw: unknown): OperationsPack {
   );
   const known = new Set([...listSources().map((existing) => existing.id), ...sources.map((entry) => entry.id)]);
   for (const agent of agents) {
-    for (const reference of agent.config.sources) {
+    for (const reference of agentSourceIds(agent.config)) {
       if (!known.has(reference)) bad(`agent "${agent.id}" references unknown source "${reference}"`);
     }
   }
@@ -257,6 +259,7 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     });
   }
 
+  if (pack.timezone !== getTimezone()) steps.push(() => setTimezone(pack.timezone));
   if (!options.dryRun) db.transaction(() => steps.forEach((step) => step()))();
   return { dryRun: options.dryRun, plan };
 }

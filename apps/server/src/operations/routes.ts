@@ -3,6 +3,7 @@ import { getSettings } from "../delegation-store.js";
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
+import { collectRouter } from "./collect-routes.js";
 import { exportPack, importPack } from "./pack.js";
 import { runRouter } from "./run-routes.js";
 import { listNextAgentRuns, syncAgentRoutine } from "./runner.js";
@@ -32,7 +33,7 @@ import {
   updateSource,
 } from "./store.js";
 import type { AgentConfig } from "./types.js";
-import { bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSourceInput } from "./validation.js";
+import { agentSourceIds, bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSourceInput } from "./validation.js";
 
 const notifyChanged = (): void => broadcast("operations", { changedAt: Date.now() });
 
@@ -51,9 +52,9 @@ const idOf = (req: Request): string => String(req.params.id);
 const bodyOf = (req: Request): Record<string, unknown> => object(req.body ?? {}, "body");
 
 function assertSourcesExist(config: AgentConfig): void {
-  for (const id of config.sources) {
+  for (const id of agentSourceIds(config)) {
     const source = getSource(id);
-    if (!source || source.archivedAt !== null) bad(`config.sources references unknown source "${id}"`);
+    if (!source || source.archivedAt !== null) bad(`${config.sources.includes(id) ? "config.sources" : "config.triggers.onSourceChange"} references unknown source "${id}"`);
   }
 }
 
@@ -289,5 +290,6 @@ export function operationsRouter(): Router {
   router.use(packRouter());
   router.use(sourceTestRouter());
   router.use(runRouter());
+  router.use(collectRouter());
   return router;
 }

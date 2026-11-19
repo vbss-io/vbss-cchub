@@ -10,6 +10,7 @@ import {
   type AgentRunRecord,
   type AgentState,
   type Audience,
+  type CollectionStatus,
   type GlobalLimits,
   type OperationsOverview,
   type OpsReportPayload,
@@ -101,6 +102,10 @@ db.exec(`
 const opsRunColumns = new Set((db.prepare(`PRAGMA table_info(ops_agent_runs)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsRunColumns.has("counted_tokens")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN counted_tokens INTEGER`);
 
+const opsSourceColumns = new Set((db.prepare(`PRAGMA table_info(ops_sources)`).all() as { name: string }[]).map((column) => column.name));
+if (!opsSourceColumns.has("last_collected_at")) db.exec(`ALTER TABLE ops_sources ADD COLUMN last_collected_at INTEGER`);
+if (!opsSourceColumns.has("last_collection_status")) db.exec(`ALTER TABLE ops_sources ADD COLUMN last_collection_status TEXT`);
+
 const REPORT_LIMIT_DEFAULT = 50;
 const REPORT_LIMIT_MAX = 200;
 const RECENT_REPORTS = 5;
@@ -122,6 +127,8 @@ interface SourceRow {
   state: SourceState;
   last_check_at: number | null;
   last_check: string | null;
+  last_collected_at: number | null;
+  last_collection_status: CollectionStatus | null;
   created_at: number;
   updated_at: number;
   archived_at: number | null;
@@ -176,6 +183,8 @@ const toSource = (row: SourceRow): SourceRecord => ({
   state: row.state,
   lastCheckAt: row.last_check_at,
   lastCheck: row.last_check ? (JSON.parse(row.last_check) as SourceCheck) : null,
+  lastCollectedAt: row.last_collected_at,
+  lastCollectionStatus: row.last_collection_status,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   archivedAt: row.archived_at,
@@ -244,7 +253,7 @@ export function deleteProject(id: string): void {
   if (db.prepare(`DELETE FROM ops_projects WHERE id = ?`).run(id).changes === 0) throw new NotFoundError("project not found");
 }
 
-const sourceColumns = `id, name, kind, projects, config, mode, state, last_check_at, last_check, created_at, updated_at, archived_at`;
+const sourceColumns = `id, name, kind, projects, config, mode, state, last_check_at, last_check, last_collected_at, last_collection_status, created_at, updated_at, archived_at`;
 
 export function listSources(options: { includeArchived?: boolean } = {}): SourceRecord[] {
   const where = options.includeArchived ? "" : "WHERE archived_at IS NULL";
@@ -265,10 +274,16 @@ export function createSource(input: SourceInput, id: string = randomUUID()): Sou
   return getSource(id) as SourceRecord;
 }
 
+function withoutCollect(config: SourceConfig): SourceConfig {
+  if (config.kind !== "mcp") return config;
+  const { collect: _collect, ...rest } = config;
+  return rest;
+}
+
 export function updateSource(id: string, input: SourceInput, revive = false): SourceRecord {
   const current = getSource(id);
   if (!current) throw new NotFoundError("source not found");
-  const configChanged = JSON.stringify(current.config) !== JSON.stringify(input.config);
+  const configChanged = JSON.stringify(withoutCollect(current.config)) !== JSON.stringify(withoutCollect(input.config));
   const now = Date.now();
   db.prepare(
     `UPDATE ops_sources SET name = ?, kind = ?, projects = ?, config = ?, mode = ?, updated_at = ?,
@@ -292,6 +307,10 @@ export function recordSourceCheck(id: string, state: SourceState, check: SourceC
   if (!getSource(id)) throw new NotFoundError("source not found");
   db.prepare(`UPDATE ops_sources SET state = ?, last_check = ?, last_check_at = ?, updated_at = ? WHERE id = ?`).run(state, JSON.stringify(check), check.checkedAt, Date.now(), id);
   return getSource(id) as SourceRecord;
+}
+
+export function recordSourceCollection(id: string, at: number, status: CollectionStatus): void {
+  db.prepare(`UPDATE ops_sources SET last_collected_at = ?, last_collection_status = ? WHERE id = ?`).run(at, status, id);
 }
 
 const agentSelect = `SELECT a.id, a.name, a.state, a.current_revision, a.routine_id, a.created_at, a.updated_at, r.config
@@ -431,6 +450,12 @@ export function getGlobalLimits(): GlobalLimits {
 }
 
 export const setGlobalLimits = (limits: GlobalLimits): void => setOpsSetting("limits", JSON.stringify(limits));
+
+export function getTimezone(): string {
+  return getOpsSetting("timezone") ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+export const setTimezone = (timezone: string): void => setOpsSetting("timezone", timezone);
 
 export function getAudiences(): Audience[] {
   const raw = getOpsSetting("audiences");

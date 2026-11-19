@@ -1,0 +1,66 @@
+import { Router, type Request, type RequestHandler, type Response } from "express";
+import { NotFoundError } from "../delegation-launch.js";
+import { asString, sendError } from "../route-helpers.js";
+import { listCollectionRuns, listSnapshots } from "./collect-store.js";
+import { collectionGate, enqueueCollection, isCollecting, isCollectSource } from "./collector.js";
+import { getSource } from "./store.js";
+import { bad } from "./validation.js";
+
+const handle =
+  (action: (req: Request, res: Response) => void): RequestHandler =>
+  (req, res) => {
+    try {
+      action(req, res);
+    } catch (err) {
+      sendError(res, err);
+    }
+  };
+
+function queryLimit(value: unknown, max: number): number | undefined {
+  if (typeof value !== "string" || value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 ? Math.min(parsed, max) : bad(`limit must be an integer between 1 and ${max}`);
+}
+
+function liveSource(req: Request): NonNullable<ReturnType<typeof getSource>> {
+  const source = getSource(String(req.params.id));
+  if (!source || source.archivedAt !== null) throw new NotFoundError("source not found");
+  return source;
+}
+
+export function collectRouter(): Router {
+  const router = Router();
+
+  router.post(
+    "/sources/:id/collect",
+    handle((req, res) => {
+      const source = liveSource(req);
+      if (!isCollectSource(source)) bad("only mcp sources in collect mode can be collected");
+      const gate = collectionGate();
+      if (gate) {
+        res.status(409).json({ error: gate, code: "blocked" });
+        return;
+      }
+      const queued = isCollecting();
+      void enqueueCollection(source.id).catch((err: unknown) => console.error(`operations collection of ${source.id} failed: ${String(err)}`));
+      res.status(202).json({ sourceId: source.id, status: queued ? "queued" : "running" });
+    }),
+  );
+
+  router.get(
+    "/sources/:id/collections",
+    handle((req, res) => {
+      const source = liveSource(req);
+      res.json(listCollectionRuns(source.id, queryLimit(req.query.limit, 500)));
+    }),
+  );
+
+  router.get(
+    "/snapshots",
+    handle((req, res) => {
+      res.json(listSnapshots({ sourceId: asString(req.query.sourceId), limit: queryLimit(req.query.limit, 200) }));
+    }),
+  );
+
+  return router;
+}
