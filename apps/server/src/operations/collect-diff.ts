@@ -68,16 +68,38 @@ const item = (kind: ChangeKind, { series, point }: KeyedPoint, previous: number 
   deltaPct: deltaPct(previous, current),
 });
 
+const day = (value: string): string => value.slice(0, 10);
+
+const month = (value: string): string => value.slice(0, 7);
+
+const startsBefore = (point: SnapshotPoint, windowFrom: string): boolean => day(point.from) < day(windowFrom);
+
+function clippedCounterpart(entry: KeyedPoint, windowFrom: string, before: Map<string, KeyedPoint>, after: Map<string, KeyedPoint>, claimed: Set<string>): string | null {
+  if (day(entry.point.from) !== day(windowFrom)) return null;
+  const wanted = seriesKey(entry.series);
+  for (const [key, old] of before) {
+    if (claimed.has(key) || after.has(key) || seriesKey(old.series) !== wanted) continue;
+    if (startsBefore(old.point, windowFrom) && month(old.point.from) === month(entry.point.from) && day(old.point.to) > day(windowFrom)) return key;
+  }
+  return null;
+}
+
 export function diffSnapshots(previous: SnapshotSeries[], current: SnapshotSeries[], thresholdPct: number, windowFrom: string | null = null): ChangeSummary {
   const before = keyed(previous);
   const after = keyed(current);
   const items: ChangeItem[] = [];
+  const claimed = new Set<string>();
   let newPoints = 0;
   let removedPoints = 0;
   let changedValues = 0;
   for (const [key, entry] of after) {
     const old = before.get(key);
     if (!old) {
+      const twin = windowFrom === null ? null : clippedCounterpart(entry, windowFrom, before, after, claimed);
+      if (twin !== null) {
+        claimed.add(twin);
+        continue;
+      }
       newPoints += 1;
       items.push(item("new", entry, null, entry.point.value));
     } else if (valueChanged(old.point.value, entry.point.value, thresholdPct)) {
@@ -86,7 +108,7 @@ export function diffSnapshots(previous: SnapshotSeries[], current: SnapshotSerie
     }
   }
   for (const [key, entry] of before) {
-    if (after.has(key) || (windowFrom !== null && entry.point.to.slice(0, 10) <= windowFrom.slice(0, 10))) continue;
+    if (after.has(key) || claimed.has(key) || (windowFrom !== null && startsBefore(entry.point, windowFrom))) continue;
     removedPoints += 1;
     items.push(item("removed", entry, entry.point.value, null));
   }
