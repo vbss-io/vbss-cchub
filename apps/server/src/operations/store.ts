@@ -105,6 +105,7 @@ if (!opsRunColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_agent_runs 
 if (!opsRunColumns.has("question")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN question TEXT`);
 if (!opsRunColumns.has("investigation_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN investigation_id TEXT`);
 if (!opsRunColumns.has("token_hash")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN token_hash TEXT`);
+if (!opsRunColumns.has("executed_at")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN executed_at INTEGER; UPDATE ops_agent_runs SET executed_at = started_at WHERE task_id IS NOT NULL AND status != 'waiting';`);
 
 const opsReportColumns = new Set((db.prepare(`PRAGMA table_info(ops_reports)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsReportColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_reports ADD COLUMN parent_report_id TEXT`);
@@ -600,7 +601,9 @@ export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord
   const current = getAgentRun(id);
   if (!current) throw new NotFoundError("run not found");
   const next = { ...current, ...patch };
-  db.prepare(`UPDATE ops_agent_runs SET task_id = ?, status = ?, stop_reason = ?, finished_at = ?, report_id = ?, error = ?, counted_tokens = ? WHERE id = ?`).run(
+  db.prepare(
+    `UPDATE ops_agent_runs SET task_id = ?, status = ?, stop_reason = ?, finished_at = ?, report_id = ?, error = ?, counted_tokens = ?, executed_at = CASE WHEN ? = 'analyzing' THEN COALESCE(executed_at, ?) ELSE executed_at END WHERE id = ?`,
+  ).run(
     next.taskId,
     next.status,
     next.stopReason,
@@ -608,6 +611,8 @@ export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord
     next.reportId,
     next.error,
     next.countedTokens,
+    next.status,
+    Date.now(),
     id,
   );
   return getAgentRun(id) as AgentRunRecord;
@@ -653,8 +658,8 @@ export function listActiveAgentRuns(agentId: string | null = null): AgentRunReco
 export function countExecutedRunsSince(since: number, agentId: string | null = null): number {
   const row = (
     agentId
-      ? db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_runs WHERE task_id IS NOT NULL AND started_at >= ? AND agent_id = ?`).get(since, agentId)
-      : db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_runs WHERE task_id IS NOT NULL AND started_at >= ?`).get(since)
+      ? db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_runs WHERE executed_at IS NOT NULL AND started_at >= ? AND agent_id = ?`).get(since, agentId)
+      : db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_runs WHERE executed_at IS NOT NULL AND started_at >= ?`).get(since)
   ) as { total: number };
   return row.total;
 }

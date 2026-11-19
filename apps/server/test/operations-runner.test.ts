@@ -384,6 +384,37 @@ describe("gates and limits", () => {
     assert.equal(store.listAgentRuns(agent.id).filter((run) => run.stopReason === "run-limit").length, 1);
   });
 
+  it("does not count a queued run cancelled by a pause toward the daily run limits", async () => {
+    setMode("sleep");
+    const busy = store.createAgent("Busy", config());
+    const queued = store.createAgent("Queued", config({ limits: { maxTurns: 9, maxDurationMin: 2, maxTokensPerRun: null, maxRunsPerDay: 1 } }), undefined, "active");
+    const first = runner.runAgent(busy.id, { trigger: "manual" });
+    await s2Until(() => existsSync(capturePath));
+    const waiting = runner.runAgent(queued.id, { trigger: "manual" });
+    assert.equal(waiting.run.status, "waiting");
+    assert.ok(waiting.run.taskId);
+    assert.deepEqual(runner.pauseAll(true), { paused: true, cancelled: 2 });
+    await finalRun(first.run.id);
+    const cancelled = store.getAgentRun(waiting.run.id);
+    assert.equal(cancelled?.status, "cancelled");
+    assert.equal(cancelled?.stopReason, "paused");
+    assert.equal(store.countExecutedRunsSince(0, queued.id), 0);
+    assert.equal(store.countExecutedRunsSince(0), 1);
+    runner.resumeAll();
+    setMode(null);
+    store.setGlobalLimits({ maxRunsPerDay: 2, maxTokensPerDay: null });
+    try {
+      const again = runner.runAgent(queued.id, { trigger: "manual" });
+      const done = await finalRun(again.run.id);
+      assert.equal(done.status, "completed", done.error ?? "");
+      assert.equal(store.countExecutedRunsSince(0, queued.id), 1);
+      assert.equal(store.countExecutedRunsSince(0), 2);
+      assert.throws(() => runner.runAgent(queued.id, { trigger: "manual" }), /limit of 1 runs per day/);
+    } finally {
+      store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: null });
+    }
+  });
+
   it("fails a run without a task when the sources clash", () => {
     const clash = source("Clash", { kind: "mcp", serverName: "demo-source", command: "node", args: [], env: {}, envFile: null });
     const agent = store.createAgent("Clash", config({ sources: [mcpSourceId, clash] }));
