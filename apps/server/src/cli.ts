@@ -94,6 +94,8 @@ function route(command: Command): Endpoint {
           permissionMode: optionalString(command, "permissionMode"),
           sandbox: optionalString(command, "sandbox"),
           source: optionalString(command, "source") ?? "cli",
+          parentTaskId: process.env.HUB_TASK_ID || undefined,
+          parentRunId: process.env.HUB_RUN_ID || undefined,
         },
       };
     case "continue":

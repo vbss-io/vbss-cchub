@@ -42,6 +42,7 @@ export interface RunRequest {
   maxTurns?: number;
   restricted?: boolean;
   strictMcpConfig?: boolean;
+  withoutHubMcp?: boolean;
   permissionPrompts?: "host" | "none";
   tools?: string[];
   guard?: "readonly" | "shell";
@@ -73,6 +74,7 @@ type Json = Record<string, unknown>;
 export const BARE_MODE_ERROR = "Claude Code started in bare mode (no login/CLAUDE.md/hooks). Update CC Hub or pass the needed flags.";
 
 const HUB_MCP_NAME = "cchub";
+export const HUB_MCP_DENY_RULES: readonly string[] = [`mcp__${HUB_MCP_NAME}`, `mcp__${HUB_MCP_NAME}__*`];
 const STARTUP_HOOK_SUBTYPES = new Set(["hook_started", "hook_progress", "hook_response"]);
 const TURN_EVENT_TYPES = new Set(["assistant", "user", "stream_event"]);
 
@@ -181,6 +183,7 @@ export interface StartupOptions {
   hooksViaSettings: boolean;
   guardHooks?: boolean;
   strictMcpConfig?: boolean;
+  withoutHubMcp?: boolean;
   restricted?: boolean;
 }
 
@@ -188,7 +191,7 @@ export function startupExpectations(options: StartupOptions): StartupExpectation
   const userConfig = !options.restricted;
   const sessionStartHook = options.env.HUB_TRACK_SDK === "1" && (options.hooksViaSettings || (userConfig && sessionStartHookConfigured()));
   return {
-    hubMcp: userConfig && !options.strictMcpConfig && hubMcpRegistered(options.cwd),
+    hubMcp: userConfig && !options.strictMcpConfig && !options.withoutHubMcp && hubMcpRegistered(options.cwd),
     sessionStartHook,
     guardHooks: sessionStartHook && options.guardHooks === true,
   };
@@ -499,7 +502,8 @@ function claudeSpec(req: RunRequest): ProcessSpec {
   if (req.tools) args.push("--tools", ...(req.tools.length > 0 ? req.tools : [""]));
   if (req.guard) args.push("--settings", guardSettings());
   if (req.allowedTools && req.allowedTools.length > 0) args.push("--allowedTools", ...req.allowedTools);
-  if (req.disallowedTools && req.disallowedTools.length > 0) args.push("--disallowedTools", ...req.disallowedTools);
+  const disallowed = [...(req.disallowedTools ?? []), ...(req.withoutHubMcp ? HUB_MCP_DENY_RULES : [])];
+  if (disallowed.length > 0) args.push("--disallowedTools", ...disallowed);
   for (const dir of req.addDirs) args.push("--add-dir", dir);
   const env = withRunIds(req.guard || req.isolatedEnv ? shareEnv(req.guard === "shell", req.shareLabel ?? "share") : hubEnv(), req);
   if (req.guard && req.guardPolicy) env.HUB_GUARD_POLICY = JSON.stringify(req.guardPolicy);
@@ -509,6 +513,7 @@ function claudeSpec(req: RunRequest): ProcessSpec {
     hooksViaSettings: Boolean(req.guard),
     guardHooks: Boolean(req.guard),
     strictMcpConfig: req.strictMcpConfig,
+    withoutHubMcp: req.withoutHubMcp,
     restricted: req.restricted,
   });
   return {

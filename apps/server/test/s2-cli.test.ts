@@ -93,8 +93,13 @@ describe("cli commands", () => {
   }
 
   it("sends the right bodies and drops empty optional fields", async () => {
-    await cli([], { action: "delegate", prompt: "do it", workspace: "w", repo: "", runner: "codex", model: "m" });
+    await cli([], { action: "delegate", prompt: "do it", workspace: "w", repo: "", runner: "codex", model: "m" }, { HUB_TASK_ID: undefined, HUB_RUN_ID: undefined });
     const delegate = lastRequest()?.body;
+    assert.equal(delegate?.parentTaskId, undefined);
+    assert.equal(delegate?.parentRunId, undefined);
+    await cli([], { action: "delegate", prompt: "from a run", workspace: "w" }, { HUB_TASK_ID: "task-env", HUB_RUN_ID: "run-env" });
+    assert.equal(lastRequest()?.body?.parentTaskId, "task-env");
+    assert.equal(lastRequest()?.body?.parentRunId, "run-env");
     assert.equal(delegate?.source, "cli");
     assert.equal(delegate?.repo, undefined);
     assert.equal(delegate?.runner, "codex");

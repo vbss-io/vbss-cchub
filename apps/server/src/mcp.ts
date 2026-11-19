@@ -56,6 +56,11 @@ const originFields = (): { originPid: number; originClient?: string; originEnvSe
   originEnvSessionId: originClientHint() === "codex" ? undefined : asString(process.env.CLAUDE_CODE_SESSION_ID),
 });
 
+const parentRunFields = (): { parentTaskId?: string; parentRunId?: string } => ({
+  parentTaskId: asString(process.env.HUB_TASK_ID),
+  parentRunId: asString(process.env.HUB_RUN_ID),
+});
+
 const READ_ONLY: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 
 const writes = (destructive: boolean, idempotent: boolean, openWorld = false): ToolAnnotations => ({
@@ -158,7 +163,7 @@ const TOOLS: ToolDefinition[] = [
       },
       ["workspace", "prompt"],
     ),
-    call: (args) => http("POST", "/delegation/tasks", { ...args, ...originFields(), source: "mcp" }),
+    call: (args) => http("POST", "/delegation/tasks", { ...args, ...originFields(), ...parentRunFields(), source: "mcp" }),
   },
   {
     name: "hub_task",
