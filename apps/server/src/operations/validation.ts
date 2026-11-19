@@ -4,13 +4,16 @@ import { isSecretEnvName, NOT_SECRET_NAME } from "../secrets.js";
 import {
   AGENT_STATES,
   DEFAULT_AGENT_LIMITS,
+  DEFAULT_AGENT_PERMISSIONS,
   DEFAULT_AGENT_TRIGGERS,
   DEFAULT_COLLECT_SETTINGS,
+  PERMISSION_LEVELS,
   SERVER_NAME_RE,
   SOURCE_KINDS,
   SOURCE_MODES,
   type AgentConfig,
   type AgentLimits,
+  type AgentPermissions,
   type AgentState,
   type AgentTriggers,
   type Audience,
@@ -118,6 +121,24 @@ export function parseAgentTriggers(value: unknown): AgentTriggers {
   };
 }
 
+export function parseAgentPermissions(value: unknown): AgentPermissions {
+  const source = object(value, "config.permissions");
+  const level =
+    source.level === undefined
+      ? DEFAULT_AGENT_PERMISSIONS.level
+      : (PERMISSION_LEVELS.find((item) => item === source.level) ?? bad(`config.permissions.level must be one of: ${PERMISSION_LEVELS.join(", ")}`));
+  return { level, consults: [...new Set(stringList(source.consults, "config.permissions.consults"))] };
+}
+
+export const permissionsOf = (config: AgentConfig): AgentPermissions => config.permissions ?? { ...DEFAULT_AGENT_PERMISSIONS, consults: [] };
+
+export function assertConsults(config: AgentConfig, selfId: string | null, exists: (id: string) => boolean): void {
+  for (const id of config.permissions?.consults ?? []) {
+    if (selfId !== null && id === selfId) bad("config.permissions.consults cannot include the agent itself");
+    if (!exists(id)) bad(`config.permissions.consults references unknown agent "${id}"`);
+  }
+}
+
 export function parseAgentLimits(value: unknown): AgentLimits {
   const source = value === undefined ? {} : object(value, "config.limits");
   return {
@@ -148,6 +169,7 @@ export function parseAgentConfig(value: unknown): AgentConfig {
     schedule,
     instructions: optionalText(source.instructions, "config.instructions", ""),
     ...(source.triggers === undefined || source.triggers === null ? {} : { triggers: parseAgentTriggers(source.triggers) }),
+    ...(source.permissions === undefined || source.permissions === null ? {} : { permissions: parseAgentPermissions(source.permissions) }),
   };
 }
 
