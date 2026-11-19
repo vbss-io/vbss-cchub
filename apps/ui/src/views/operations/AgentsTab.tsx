@@ -93,7 +93,7 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
 
   const selected = selectedId === null ? null : (agents.find((agent) => agent.id === selectedId) ?? null);
   if (selected !== null) {
-    return <AgentDetail agent={selected} sources={sources} version={version} onBack={() => onSelect(null)} onEdit={() => setMode({ kind: "edit", agent: selected })} onChanged={reload} />;
+    return <AgentDetail agent={selected} sources={sources} projects={projects} version={version} onBack={() => onSelect(null)} onEdit={() => setMode({ kind: "edit", agent: selected })} onChanged={reload} />;
   }
 
   const archivedCount = agents.filter((agent) => agent.state === "archived").length;
