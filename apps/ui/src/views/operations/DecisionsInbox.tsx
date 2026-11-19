@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { errorText } from "../../hub-request";
 import { fetchOpsDecisions, updateOpsDecision } from "../../operations-api";
+import { useRemote } from "../../operations-hooks";
 import {
   acknowledgePatch,
   DECISION_STATUS_LABEL,
@@ -14,11 +15,11 @@ import {
   SNOOZE_OPTIONS,
   snoozePatch,
 } from "../../operations-decisions";
-import { agentName, projectName } from "../../operations-model";
-import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
+import { agentName, dataOf, isStale, projectName } from "../../operations-model";
+import type { Loadable, OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
-import { ErrorLine, StateChip } from "./parts";
+import { ErrorLine, Figure, LoadableBlock, StateChip } from "./parts";
 
 interface Shared {
   agents: OpsAgent[];
@@ -29,8 +30,8 @@ interface Shared {
 }
 
 interface PreviewProps extends Shared {
-  decisions: OpsDecision[] | null;
-  loadError: string | null;
+  decisions: Loadable<OpsDecision[]>;
+  since: number | null;
 }
 
 interface InboxProps extends Shared {
@@ -177,38 +178,21 @@ function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenRe
   );
 }
 
-export function DecisionsPreview({ decisions, loadError, ...shared }: PreviewProps) {
+export function DecisionsPreview({ decisions, since, ...shared }: PreviewProps) {
   return (
     <div className="ops__stack">
-      <ErrorLine text={loadError} />
-      {decisions === null ? loadError === null && <p className="hint">Loading decisions...</p> : <DecisionList items={decisions} shown="open" limit={OPEN_LIMIT} {...shared} />}
+      <LoadableBlock value={decisions} since={since} loading="Loading decisions...">
+        {(items) => <DecisionList items={items} shown="open" limit={OPEN_LIMIT} {...shared} />}
+      </LoadableBlock>
     </div>
   );
 }
 
 export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
   const [status, setStatus] = useState<OpsDecisionStatus>("open");
-  const [loaded, setLoaded] = useState<{ key: string; items: OpsDecision[] } | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const key = `${status}|${projectId ?? ""}`;
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchOpsDecisions({ status, ...(projectId === undefined ? {} : { projectId }) })
-      .then((items) => {
-        if (cancelled) return;
-        setLoaded({ key, items });
-        setLoadError(null);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setLoadError(errorText(err, "Could not load the decisions."));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [status, projectId, version, key]);
-
-  const items = loaded?.key === key ? loaded.items : null;
+  const { value, since } = useRemote(() => fetchOpsDecisions({ status, ...(projectId === undefined ? {} : { projectId }) }), key, version, "Could not load the decisions.");
+  const items = dataOf(value);
 
   return (
     <div className="ops__stack">
@@ -216,12 +200,17 @@ export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
         {DECISION_STATUSES.map((item) => (
           <button key={item} type="button" className={`pill ${status === item ? "pill--on" : ""}`} aria-pressed={status === item} onClick={() => setStatus(item)}>
             {DECISION_STATUS_LABEL[item]}
-            {status === item && items !== null && <span className="pill__count">{items.length}</span>}
+            {status === item && (
+              <span className="pill__count">
+                <Figure count={items === null ? null : items.length} stale={isStale(value)} />
+              </span>
+            )}
           </button>
         ))}
       </div>
-      <ErrorLine text={loadError} />
-      {items === null ? loadError === null && <p className="hint">Loading decisions...</p> : <DecisionList items={items} shown={status} {...shared} />}
+      <LoadableBlock value={value} since={since} loading="Loading decisions...">
+        {(list) => <DecisionList items={list} shown={status} {...shared} />}
+      </LoadableBlock>
     </div>
   );
 }

@@ -10,6 +10,8 @@ interface Props {
   editing: boolean;
   sources: OpsSource[];
   projects: OpsProject[];
+  sourcesNote: string | null;
+  projectsNote: string | null;
   busy: boolean;
   error: string | null;
   onSubmit: (payload: AgentPayload) => void;
@@ -18,7 +20,7 @@ interface Props {
 
 const DAY_ORDER: readonly number[] = [1, 2, 3, 4, 5, 6, 0];
 
-export function AgentForm({ initial, editing, sources, projects, busy, error, onSubmit, onCancel }: Props) {
+export function AgentForm({ initial, editing, sources, projects, sourcesNote, projectsNote, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<AgentFormState>(initial);
   const patch = (change: Partial<AgentFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildAgentPayload(form);
@@ -49,8 +51,8 @@ export function AgentForm({ initial, editing, sources, projects, busy, error, on
           placeholder="Something the report must answer"
           onChange={(expectedOutcomes) => patch({ expectedOutcomes })}
         />
-        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty="No projects yet. Add them in Settings." onChange={(next) => patch({ projects: next })} />
-        <ChipPicker label="Sources" options={sources.map((source) => ({ id: source.id, label: source.name }))} selected={form.sources} empty="No sources yet. Add one in the Sources tab." onChange={(next) => patch({ sources: next })} />
+        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty={projectsNote ?? "No projects yet. Add them in Settings."} onChange={(next) => patch({ projects: next })} />
+        <ChipPicker label="Sources" options={sources.map((source) => ({ id: source.id, label: source.name }))} selected={form.sources} empty={sourcesNote ?? "No sources yet. Add one in the Sources tab."} onChange={(next) => patch({ sources: next })} />
         <label className="field">
           <span>Model (optional)</span>
           <input className="in" value={form.model} placeholder="Default model" onChange={(event) => patch({ model: event.target.value })} />
@@ -135,7 +137,7 @@ export function AgentForm({ initial, editing, sources, projects, busy, error, on
             label="Run when a source changes"
             options={sources.filter(isCollectSource).map((source) => ({ id: source.id, label: source.name }))}
             selected={form.triggerSources}
-            empty="No collect sources yet. Add an MCP source in Collect mode in the Sources tab."
+            empty={sourcesNote ?? "No collect sources yet. Add an MCP source in Collect mode in the Sources tab."}
             onChange={(next) => patch({ triggerSources: next })}
           />
           {form.triggerSources.length > 0 && (

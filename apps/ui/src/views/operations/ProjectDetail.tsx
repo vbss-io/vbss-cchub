@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { errorText } from "../../hub-request";
 import { collectOpsSource, fetchOpsProjectDetail } from "../../operations-api";
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
-import type { OperationsState } from "../../operations-hooks";
-import { agentName, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
-import type { OpsProjectDetail, OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
+import { useRemote, type OperationsState } from "../../operations-hooks";
+import { agentName, dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
+import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
 import { CompletenessBadge, MetricRow, StaleBadge } from "./metrics";
-import { ErrorLine, Section, StateChip } from "./parts";
+import { ErrorLine, LoadableBlock, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
   overview: OpsProjectOverview;
@@ -84,30 +84,17 @@ function SnapshotTable({ snapshot, name, stale }: { snapshot: OpsProjectSnapshot
 }
 
 export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Props) {
-  const { sources, agents, projects, reload, version } = state;
+  const { reload, version } = state;
+  const sources = dataOf(state.sources) ?? [];
+  const agents = dataOf(state.agents) ?? [];
+  const projects = dataOf(state.projects) ?? [];
   const id = overview.project.id;
-  const [detail, setDetail] = useState<OpsProjectDetail | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    void fetchOpsProjectDetail(id)
-      .then((next) => {
-        if (!alive) return;
-        setDetail(next);
-        setLoadError(null);
-      })
-      .catch((err: unknown) => {
-        if (alive) setLoadError(errorText(err, "Could not load the project."));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [id, version, refresh]);
+  const detail = useRemote(() => fetchOpsProjectDetail(id), id, `${version}|${refresh}`, "Could not load the project.");
 
   const collect = async (sourceId: string) => {
     setBusy(sourceId);
@@ -124,9 +111,9 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
     }
   };
 
-  const current = detail ?? overview;
+  const detailData = dataOf(detail.value);
+  const current = detailData ?? overview;
   const staleIds = new Set(current.sources.filter((source) => source.stale).map((source) => source.id));
-  const snapshots = detail?.snapshots ?? [];
 
   return (
     <div className="ops__stack">
@@ -143,7 +130,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
           Refresh
         </button>
       </div>
-      <ErrorLine text={loadError} />
+      {detail.value.status === "failed" && detail.value.last !== null && <StaleBanner since={detail.since} error={detail.value.error} />}
       <ErrorLine text={error} />
       {notice !== null && (
         <p className="hint" role="status">
@@ -190,11 +177,19 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
       </Section>
 
       <Section title="Latest collections">
-        {detail === null && loadError === null && <p className="hint">Loading the full series...</p>}
-        {detail !== null && snapshots.length === 0 && <p className="hint">Nothing has been collected for this project yet.</p>}
-        {snapshots.map((snapshot) => (
-          <SnapshotTable key={snapshot.snapshotId} snapshot={snapshot} name={sourceName(sources, snapshot.sourceId)} stale={staleIds.has(snapshot.sourceId)} />
-        ))}
+        <LoadableBlock value={detail.value} since={detail.since} loading="Loading the full series..." banner={false}>
+          {(data) =>
+            data.snapshots.length === 0 ? (
+              <p className="hint">Nothing has been collected for this project yet.</p>
+            ) : (
+              <>
+                {data.snapshots.map((snapshot) => (
+                  <SnapshotTable key={snapshot.snapshotId} snapshot={snapshot} name={sourceName(sources, snapshot.sourceId)} stale={staleIds.has(snapshot.sourceId)} />
+                ))}
+              </>
+            )
+          }
+        </LoadableBlock>
       </Section>
 
       <Section title="Decisions">

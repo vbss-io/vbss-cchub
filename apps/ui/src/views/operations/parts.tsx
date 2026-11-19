@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import type { EnvPair, Tone } from "../../operations-model";
 import { toggleItem } from "../../operations-model";
+import type { Loadable } from "../../operations-types";
+import { formatLocalTime } from "../../routine-model";
 
 export function StateChip({ label, tone }: { label: string; tone: Tone }) {
   return <span className={`tag tag--${tone}`}>{label}</span>;
@@ -114,5 +116,56 @@ export function Section({ title, actions, children }: { title: string; actions?:
       </div>
       {children}
     </section>
+  );
+}
+
+export function StaleTag() {
+  return (
+    <span className="tag tag--hold" title="The last refresh failed, so this number may be out of date.">
+      stale
+    </span>
+  );
+}
+
+export function StaleBanner({ since, error }: { since: number | null; error: string }) {
+  const when = since === null ? "an earlier load" : formatLocalTime(since, Date.now());
+  return (
+    <p className="callout callout--warn ops__stale" role="status">
+      Showing data from {when}; refresh failed: {error}
+    </p>
+  );
+}
+
+interface LoadableBlockProps<T> {
+  value: Loadable<T>;
+  since: number | null;
+  loading: string;
+  banner?: boolean;
+  children: (data: T, stale: boolean) => ReactNode;
+}
+
+export function LoadableBlock<T>({ value, since, loading, banner = true, children }: LoadableBlockProps<T>) {
+  if (value.status === "loading") return <p className="hint">{loading}</p>;
+  if (value.status === "loaded") return <>{children(value.data, false)}</>;
+  if (value.last === null) return <ErrorLine text={value.error} />;
+  return (
+    <>
+      {banner && <StaleBanner since={since} error={value.error} />}
+      {children(value.last, true)}
+    </>
+  );
+}
+
+export function Figure({ count, stale }: { count: number | null; stale: boolean }) {
+  return (
+    <>
+      {count === null ? "unknown" : count}
+      {stale && count !== null && (
+        <>
+          {" "}
+          <StaleTag />
+        </>
+      )}
+    </>
   );
 }

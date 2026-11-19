@@ -6,6 +6,7 @@ import type {
   OpsCollectSettings,
   OpsCredentialState,
   OpsMcpConfig,
+  Loadable,
   OpsHealthValue,
   OpsPlanBucket,
   OpsProject,
@@ -547,3 +548,28 @@ export function downloadJson(filename: string, value: unknown): void {
   link.remove();
   URL.revokeObjectURL(url);
 }
+
+export const LOADING: Loadable<never> = { status: "loading" };
+
+export const loadedOf = <T>(data: T): Loadable<T> => ({ status: "loaded", data });
+
+export const failedOf = <T>(error: string, last: T | null = null): Loadable<T> => ({ status: "failed", error, last });
+
+export const isLoaded = <T>(value: Loadable<T>): value is { status: "loaded"; data: T } => value.status === "loaded";
+
+export const dataOf = <T>(value: Loadable<T>): T | null => (value.status === "loaded" ? value.data : value.status === "failed" ? value.last : null);
+
+export const isStale = <T>(value: Loadable<T>): boolean => value.status === "failed" && value.last !== null;
+
+export const errorOf = <T>(value: Loadable<T>): string | null => (value.status === "failed" ? value.error : null);
+
+export const settle = <T>(previous: Loadable<T>, result: { ok: true; value: T } | { ok: false; error: string }): Loadable<T> =>
+  result.ok ? loadedOf(result.value) : failedOf(result.error, dataOf(previous));
+
+export const countOf = (value: Loadable<readonly unknown[]>): number | null => dataOf(value)?.length ?? null;
+
+export const loadNote = (value: Loadable<unknown>, what: string): string | null => {
+  if (value.status === "loading") return `Loading the ${what}...`;
+  if (value.status === "failed" && value.last === null) return value.error;
+  return null;
+};

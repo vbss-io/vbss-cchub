@@ -1,6 +1,8 @@
 import { vi } from "vitest";
-import type { OperationsState } from "../operations-hooks";
+import type { OperationsSection, OperationsSections, OperationsState } from "../operations-hooks";
+import { loadedOf } from "../operations-model";
 import type {
+  Loadable,
   OpsAgent,
   OpsAgentConfig,
   OpsAgentDetail,
@@ -160,23 +162,41 @@ export const overview = (overrides: Partial<OpsOverview> = {}): OpsOverview => (
   ...overrides,
 });
 
-export const operationsState = (overrides: Partial<OperationsState> = {}): OperationsState => ({
-  overview: overview(),
-  settings: { paused: false, limits: { maxRunsPerDay: 10, maxTokensPerDay: null } },
-  agents: [agent()],
-  sources: [source()],
-  projects: [project()],
-  reports: [report()],
-  projectOverviews: [],
-  decisions: [],
-  projectsError: null,
-  decisionsError: null,
-  error: null,
-  loaded: true,
-  version: 1,
-  reload: vi.fn(async () => undefined),
-  ...overrides,
-});
+type SectionData = { [K in OperationsSection]: OperationsSections[K] extends Loadable<infer T> ? T : never };
+
+export type StateOverrides = { [K in OperationsSection]?: OperationsSections[K] | SectionData[K] } & Partial<Pick<OperationsState, "since" | "version" | "reload">>;
+
+const LOADABLE_STATUSES: readonly unknown[] = ["loading", "failed", "loaded"];
+
+const isLoadable = (value: unknown): value is Loadable<unknown> => typeof value === "object" && value !== null && !Array.isArray(value) && "status" in value && LOADABLE_STATUSES.includes(value.status);
+
+const SECTIONS: readonly OperationsSection[] = ["overview", "settings", "agents", "sources", "projects", "reports", "projectOverviews", "decisions"];
+
+export const SINCE = NOW - 3_600_000;
+
+export const operationsState = (overrides: StateOverrides = {}): OperationsState => {
+  const defaults: SectionData = {
+    overview: overview(),
+    settings: { paused: false, limits: { maxRunsPerDay: 10, maxTokensPerDay: null } },
+    agents: [agent()],
+    sources: [source()],
+    projects: [project()],
+    reports: [report()],
+    projectOverviews: [],
+    decisions: [],
+  };
+  const resolved: Record<string, Loadable<unknown>> = {};
+  for (const key of SECTIONS) {
+    const given = overrides[key];
+    resolved[key] = given === undefined ? loadedOf(defaults[key]) : isLoadable(given) ? given : loadedOf(given);
+  }
+  return {
+    ...(resolved as unknown as OperationsSections),
+    since: overrides.since ?? { overview: SINCE, settings: SINCE, agents: SINCE, sources: SINCE, projects: SINCE, reports: SINCE, projectOverviews: SINCE, decisions: SINCE },
+    version: overrides.version ?? 1,
+    reload: overrides.reload ?? vi.fn(async () => undefined),
+  };
+};
 
 export const collectSource = (overrides: Partial<OpsSource> = {}): OpsSource =>
   source({

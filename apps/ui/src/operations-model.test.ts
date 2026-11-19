@@ -6,9 +6,19 @@ import {
   buildAgentPayload,
   buildSourcePayload,
   cleanList,
+  countOf,
   CREDENTIAL_LABEL,
   emptyAgentForm,
+  dataOf,
   emptySourceForm,
+  errorOf,
+  failedOf,
+  isLoaded,
+  isStale,
+  LOADING,
+  loadedOf,
+  loadNote,
+  settle,
   formatCost,
   formatDuration,
   formatPeriod,
@@ -375,5 +385,48 @@ describe("saving keeps config the form does not render", () => {
   test("a new source starts from nothing", () => {
     const built = buildSourcePayload({ ...emptySourceForm("path"), name: "Docs", path: "/data" });
     expect(built).toEqual({ name: "Docs", projects: [], mode: "investigation", config: { kind: "path", path: "/data", excludePaths: [] } });
+  });
+});
+
+describe("loadable helpers", () => {
+  test("data comes from a loaded value or from the last of a failed one, never from loading", () => {
+    expect(dataOf(LOADING)).toBeNull();
+    expect(dataOf(loadedOf([1]))).toEqual([1]);
+    expect(dataOf(failedOf("x", [2]))).toEqual([2]);
+    expect(dataOf(failedOf("x"))).toBeNull();
+  });
+
+  test("loaded, stale and error are told apart", () => {
+    expect(isLoaded(loadedOf(1))).toBe(true);
+    expect(isLoaded(LOADING)).toBe(false);
+    expect(isLoaded(failedOf("x", 1))).toBe(false);
+    expect(isStale(failedOf("x", 1))).toBe(true);
+    expect(isStale(failedOf("x"))).toBe(false);
+    expect(isStale(loadedOf(1))).toBe(false);
+    expect(errorOf(failedOf("boom"))).toBe("boom");
+    expect(errorOf(loadedOf(1))).toBeNull();
+    expect(errorOf(LOADING)).toBeNull();
+  });
+
+  test("settling keeps the previous data when the new answer is a failure", () => {
+    expect(settle(LOADING, { ok: true, value: 5 })).toEqual(loadedOf(5));
+    expect(settle(loadedOf(5), { ok: false, error: "x" })).toEqual(failedOf("x", 5));
+    expect(settle(failedOf("old", 5), { ok: false, error: "new" })).toEqual(failedOf("new", 5));
+    expect(settle(LOADING, { ok: false, error: "x" })).toEqual(failedOf("x", null));
+  });
+
+  test("a count is the length of what is known, and unknown otherwise", () => {
+    expect(countOf(loadedOf([1, 2]))).toBe(2);
+    expect(countOf(loadedOf([]))).toBe(0);
+    expect(countOf(failedOf("x", [1]))).toBe(1);
+    expect(countOf(failedOf("x"))).toBeNull();
+    expect(countOf(LOADING)).toBeNull();
+  });
+
+  test("a load note exists only while loading or after a failure with nothing earlier", () => {
+    expect(loadNote(LOADING, "sources")).toBe("Loading the sources...");
+    expect(loadNote(failedOf("down"), "sources")).toBe("down");
+    expect(loadNote(failedOf("down", []), "sources")).toBeNull();
+    expect(loadNote(loadedOf([]), "sources")).toBeNull();
   });
 });

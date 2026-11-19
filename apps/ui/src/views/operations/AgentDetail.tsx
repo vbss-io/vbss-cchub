@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
 import { askOpsAgent, fetchOpsAgent, fetchOpsRuns, fetchOpsStats, runOpsAgent, setOpsAgentState } from "../../operations-api";
+import { useRemote } from "../../operations-hooks";
 import {
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
@@ -16,10 +17,10 @@ import {
   stopReasonLabel,
   TRIGGER_LABEL,
 } from "../../operations-model";
-import type { OpsAgent, OpsAgentState, OpsProject, OpsRevision, OpsRun, OpsSource, OpsStats } from "../../operations-types";
+import type { OpsAgent, OpsAgentState, OpsProject, OpsSource, OpsStats } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
-import { ErrorLine, Section, StateChip } from "./parts";
+import { ErrorLine, Figure, LoadableBlock, Section, StateChip } from "./parts";
 import { QuestionBox } from "./QuestionBox";
 
 interface Props {
@@ -34,12 +35,14 @@ interface Props {
 
 const DEFAULT_WINDOW = 30;
 
-function StatsPanel({ stats, sources }: { stats: OpsStats; sources: OpsSource[] }) {
+function StatsPanel({ stats, sources, stale }: { stats: OpsStats; sources: OpsSource[]; stale: boolean }) {
   return (
     <div className="ops__stats">
       <dl className="details">
         <dt>Runs</dt>
-        <dd>{stats.runs}</dd>
+        <dd>
+          <Figure count={stats.runs} stale={stale} />
+        </dd>
         <dt>Average cost</dt>
         <dd>
           {formatCost(stats.avgCostUsd)} <span className="muted small">over {stats.pricedRuns} priced runs</span>
@@ -75,46 +78,14 @@ function StatsPanel({ stats, sources }: { stats: OpsStats; sources: OpsSource[] 
 
 export function AgentDetail({ agent, sources, projects, version, onBack, onEdit, onChanged }: Props) {
   const [askProject, setAskProject] = useState("");
-  const [revisions, setRevisions] = useState<OpsRevision[]>([]);
-  const [runs, setRuns] = useState<OpsRun[] | null>(null);
-  const [stats, setStats] = useState<OpsStats | null>(null);
   const [days, setDays] = useState(DEFAULT_WINDOW);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    void fetchOpsAgent(agent.id)
-      .then((detail) => {
-        if (alive) setRevisions(detail.revisions);
-      })
-      .catch(() => undefined);
-    void fetchOpsRuns(agent.id)
-      .then((list) => {
-        if (alive) setRuns(list);
-      })
-      .catch(() => {
-        if (alive) setRuns([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [agent.id, version]);
-
-  useEffect(() => {
-    let alive = true;
-    void fetchOpsStats(agent.id, days)
-      .then((next) => {
-        if (alive) setStats(next);
-      })
-      .catch(() => {
-        if (alive) setStats(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [agent.id, days, version]);
+  const detail = useRemote(() => fetchOpsAgent(agent.id), agent.id, version, "Could not load the revisions.");
+  const runs = useRemote(() => fetchOpsRuns(agent.id), agent.id, version, "Could not load the runs.");
+  const stats = useRemote(() => fetchOpsStats(agent.id, days), `${agent.id}|${days}`, version, "Could not load the stats.");
 
   const act = async (action: () => Promise<unknown>, fallback: string) => {
     setBusy(true);
@@ -229,66 +200,74 @@ export function AgentDetail({ agent, sources, projects, version, onBack, onEdit,
           </div>
         }
       >
-        {stats === null ? <p className="hint">Loading the stats...</p> : <StatsPanel stats={stats} sources={sources} />}
+        <LoadableBlock value={stats.value} since={stats.since} loading="Loading the stats...">
+          {(data, stale) => <StatsPanel stats={data} sources={sources} stale={stale} />}
+        </LoadableBlock>
       </Section>
 
       <Section title="Runs">
-        {runs === null ? (
-          <p className="hint">Loading the runs...</p>
-        ) : runs.length === 0 ? (
-          <p className="hint">No runs yet. Use Run now to start the first one.</p>
-        ) : (
-          <div className="ops__tablewrap">
-            <table className="ops__table">
-              <thead>
-                <tr>
-                  <th>Started</th>
-                  <th>Trigger</th>
-                  <th>Status</th>
-                  <th>Duration</th>
-                  <th>Stop reason</th>
-                  <th>Tokens</th>
-                  <th>Cost</th>
-                  <th>Sources</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <tr key={run.id}>
-                    <td>{relativeTime(run.startedAt)}</td>
-                    <td>{TRIGGER_LABEL[run.trigger]}</td>
-                    <td>
-                      <StateChip label={RUN_STATUS_LABEL[run.status]} tone={RUN_STATUS_TONE[run.status]} />
-                    </td>
-                    <td>{formatDuration(run.durationMs)}</td>
-                    <td>{stopReasonLabel(run.stopReason)}</td>
-                    <td>{formatTokens(run.tokensIn, run.tokensOut)}</td>
-                    <td>{formatCost(run.costUsd)}</td>
-                    <td>{run.sourcesUsed.length === 0 ? "-" : run.sourcesUsed.map((id) => sourceName(sources, id)).join(", ")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <LoadableBlock value={runs.value} since={runs.since} loading="Loading the runs...">
+          {(list) =>
+            list.length === 0 ? (
+              <p className="hint">No runs yet. Use Run now to start the first one.</p>
+            ) : (
+              <div className="ops__tablewrap">
+                <table className="ops__table">
+                  <thead>
+                    <tr>
+                      <th>Started</th>
+                      <th>Trigger</th>
+                      <th>Status</th>
+                      <th>Duration</th>
+                      <th>Stop reason</th>
+                      <th>Tokens</th>
+                      <th>Cost</th>
+                      <th>Sources</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((run) => (
+                      <tr key={run.id}>
+                        <td>{relativeTime(run.startedAt)}</td>
+                        <td>{TRIGGER_LABEL[run.trigger]}</td>
+                        <td>
+                          <StateChip label={RUN_STATUS_LABEL[run.status]} tone={RUN_STATUS_TONE[run.status]} />
+                        </td>
+                        <td>{formatDuration(run.durationMs)}</td>
+                        <td>{stopReasonLabel(run.stopReason)}</td>
+                        <td>{formatTokens(run.tokensIn, run.tokensOut)}</td>
+                        <td>{formatCost(run.costUsd)}</td>
+                        <td>{run.sourcesUsed.length === 0 ? "-" : run.sourcesUsed.map((id) => sourceName(sources, id)).join(", ")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          }
+        </LoadableBlock>
       </Section>
 
       <Section title="Revisions">
-        {revisions.length === 0 ? (
-          <p className="hint">No revisions loaded.</p>
-        ) : (
-          <ul className="ops__rows">
-            {revisions.map((revision) => (
-              <li key={revision.revision} className="ops__row">
-                <strong>Revision {revision.revision}</strong>
-                {revision.revision === agent.currentRevision && <span className="tag tag--go">Current</span>}
-                <span className="muted small ops__clip">{revision.config.objective}</span>
-                <span className="spacer" />
-                <time className="muted small">{relativeTime(revision.createdAt)}</time>
-              </li>
-            ))}
-          </ul>
-        )}
+        <LoadableBlock value={detail.value} since={detail.since} loading="Loading the revisions...">
+          {(loaded) =>
+            loaded.revisions.length === 0 ? (
+              <p className="hint">No revisions recorded.</p>
+            ) : (
+              <ul className="ops__rows">
+                {loaded.revisions.map((revision) => (
+                  <li key={revision.revision} className="ops__row">
+                    <strong>Revision {revision.revision}</strong>
+                    {revision.revision === agent.currentRevision && <span className="tag tag--go">Current</span>}
+                    <span className="muted small ops__clip">{revision.config.objective}</span>
+                    <span className="spacer" />
+                    <time className="muted small">{relativeTime(revision.createdAt)}</time>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </LoadableBlock>
       </Section>
 
       {archiving && (
