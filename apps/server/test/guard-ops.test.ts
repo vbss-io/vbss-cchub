@@ -375,6 +375,39 @@ describe("operations guard ** listings over excluded folders", () => {
     assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, wildcardOnly), null);
   });
 
+  it("denies a Glob with ** from an ancestor of an excluded folder that has wildcards", () => {
+    const raw = { ...policy, roots: [{ path: ws, file: false, exclude: ["data/raw-*/**"] }], deny: [data] };
+    assert.match(decide("Glob", { pattern: "**" }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**/*.csv" }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "data") }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "data/**" }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "data", "raw-2026") }, raw) ?? "", /excluded by the source/);
+    assert.equal(decide("Glob", { pattern: "**", path: join(ws, "data", "clean") }, raw), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, raw), null);
+    assert.equal(decide("Glob", { pattern: "data/*" }, raw), null);
+    assert.equal(decide("Glob", { pattern: "**" }, null), null);
+  });
+
+  it("follows wildcard segments deeper than the static prefix", () => {
+    const deep = { ...policy, roots: [{ path: ws, file: false, exclude: ["a/*/c/**"] }], deny: [data] };
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a") }, deep) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a", "b") }, deep) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a", "b", "c") }, deep) ?? "", /excluded by the source/);
+    assert.equal(decide("Glob", { pattern: "**", path: join(ws, "src") }, deep), null);
+    const middle = { ...policy, roots: [{ path: ws, file: false, exclude: ["a/**/c-*"] }], deny: [data] };
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a", "x", "y") }, middle) ?? "", reason);
+  });
+
+  it("fails closed for any ** Glob when the exclude starts with a wildcard", () => {
+    for (const exclude of ["*-secret/**", "secret-*", "**/secret-*/**", "?rivate/**", "[ps]rivate"]) {
+      const rules = { ...policy, roots: [{ path: ws, file: false, exclude: [exclude] }], deny: [data] };
+      assert.match(decide("Glob", { pattern: "**" }, rules) ?? "", reason, exclude);
+      assert.match(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, rules) ?? "", reason, exclude);
+    }
+    const rules = { ...policy, roots: [{ path: ws, file: false, exclude: ["secret-*"] }], deny: [data] };
+    assert.equal(decide("Glob", { pattern: "src/*.ts" }, rules), null);
+  });
+
   it("keeps Grep globs and non-Glob tools on the previous rules", () => {
     assert.equal(decide("Grep", { pattern: "x", path: join(ws, "src"), glob: "**/*.ts" }, concrete), null);
     assert.equal(decide("LS", { path: ws }, concrete), null);

@@ -360,10 +360,23 @@ function holdsFolderNamed(root, name) {
   return false;
 }
 
+function wildcardExcludeReachable(relParts, glob) {
+  const segments = excludePattern(glob).replace(/\/\*\*$/, "").split("/").filter(Boolean);
+  const firstWildcard = segments.findIndex((segment) => GLOB_CHARS.test(segment));
+  if (firstWildcard <= 0) return true;
+  for (const [index, part] of relParts.entries()) {
+    const segment = segments[index];
+    if (segment === undefined) return false;
+    if (segment === "**") return true;
+    if (GLOB_CHARS.test(segment) ? !segmentMatcher(segment).test(part) : fold(part) !== fold(segment)) return false;
+  }
+  return segments.length > relParts.length;
+}
+
 function listsExcludedNames(candidate, rest, relParts, glob) {
   if (!rest.includes("**")) return false;
   const folder = excludedFolder(glob);
-  if (folder === null) return false;
+  if (folder === null) return wildcardExcludeReachable(relParts, glob);
   if (folder.anywhere) return holdsFolderNamed(candidate, folder.name);
   if (folder.segments.length <= relParts.length) return false;
   return relParts.every((part, index) => fold(part) === fold(folder.segments[index]));
