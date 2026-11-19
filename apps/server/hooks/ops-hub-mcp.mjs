@@ -107,7 +107,13 @@ export function toolsFor(level) {
 
 const validId = (value) => typeof value === "string" && ID_RE.test(value);
 
+const absent = (value) => value === undefined || value === null || value === "";
+
 export function invalidIds(tool, args) {
+  const required = tool.inputSchema.required ?? [];
+  for (const field of [...(tool.ids ?? []), ...(tool.idLists ?? [])]) {
+    if (required.includes(field) && absent(args[field])) return `${field} is required`;
+  }
   for (const field of tool.ids ?? []) {
     const value = args[field];
     if (value !== undefined && value !== null && !validId(value)) return `${field} must match ${ID_RE.source}`;
