@@ -8,6 +8,7 @@ interface Props {
   initial: SourceFormState;
   editing: boolean;
   projects: OpsProject[];
+  projectsNote: string | null;
   workspaces: WorkspaceRecord[];
   busy: boolean;
   error: string | null;
@@ -15,7 +16,7 @@ interface Props {
   onCancel: () => void;
 }
 
-export function SourceForm({ initial, editing, projects, workspaces, busy, error, onSubmit, onCancel }: Props) {
+export function SourceForm({ initial, editing, projects, projectsNote, workspaces, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<SourceFormState>(initial);
   const patch = (change: Partial<SourceFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildSourcePayload(form);
@@ -51,7 +52,7 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
           <span>Name</span>
           <input className="in" value={form.name} onChange={(event) => patch({ name: event.target.value })} />
         </label>
-        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty="No projects yet. Add them in Settings." onChange={(next) => patch({ projects: next })} />
+        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty={projectsNote ?? "No projects yet. Add them in Settings."} onChange={(next) => patch({ projects: next })} />
 
         {form.kind === "mcp" && (
           <>

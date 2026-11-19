@@ -3,11 +3,11 @@ import { errorText } from "../../hub-request";
 import { Markdown } from "../../markdown";
 import { followUpOpsReport, markOpsReportRead } from "../../operations-api";
 import type { OperationsState } from "../../operations-hooks";
-import { agentName, formatPeriod, sourceName } from "../../operations-model";
+import { agentName, dataOf, formatPeriod, sourceName } from "../../operations-model";
 import type { OpsReport, OpsSource } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
-import { ErrorLine, Section } from "./parts";
+import { ErrorLine, LoadableBlock, Section, StaleBanner } from "./parts";
 import { QuestionBox } from "./QuestionBox";
 
 interface Props {
@@ -120,7 +120,10 @@ function StructuredSections({ report, sources }: { report: OpsReport; sources: O
 }
 
 function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; state: OperationsState; onBack: () => void; onOpen: (id: string) => void }) {
-  const { agents, sources, reports, reload } = state;
+  const { reload } = state;
+  const agents = dataOf(state.agents) ?? [];
+  const sources = dataOf(state.sources) ?? [];
+  const reports = dataOf(state.reports) ?? [];
   const parent = report.parentReportId === undefined || report.parentReportId === null ? null : (reports.find((item) => item.id === report.parentReportId) ?? null);
   const [error, setError] = useState<string | null>(null);
   const unread = report.readAt === null;
@@ -192,32 +195,45 @@ function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; st
 }
 
 export function ReportsTab({ state, now, selectedId, onSelect }: Props) {
-  const { reports, agents, projects, reload, version } = state;
-  const selected = selectedId === null ? null : (reports.find((report) => report.id === selectedId) ?? null);
-  if (selected !== null) return <ReportDetail key={selected.id} report={selected} state={state} onBack={() => onSelect(null)} onOpen={onSelect} />;
+  const { reports, agents, projects, since, reload, version } = state;
+  const reportList = dataOf(reports);
+  const selected = selectedId === null ? null : ((reportList ?? []).find((report) => report.id === selectedId) ?? null);
+  if (selected !== null) {
+    return (
+      <div className="ops__stack">
+        {reports.status === "failed" && <StaleBanner since={since.reports} error={reports.error} />}
+        <ReportDetail key={selected.id} report={selected} state={state} onBack={() => onSelect(null)} onOpen={onSelect} />
+      </div>
+    );
+  }
+  const agentList = dataOf(agents) ?? [];
   return (
     <div className="ops__stack">
       <Section title="Decisions">
-        <DecisionsInbox agents={agents} projects={projects} now={now} version={version} onChanged={reload} onOpenReport={onSelect} />
+        <DecisionsInbox agents={agentList} projects={dataOf(projects) ?? []} now={now} version={version} onChanged={reload} onOpenReport={onSelect} />
       </Section>
       <h2 className="ops__title">Reports</h2>
-      {reports.length === 0 ? (
-        <p className="empty">No reports yet. Reports appear here when an agent finishes a run.</p>
-      ) : (
-        <ul className="ops__rows" aria-label="Report list">
-          {reports.map((report) => (
-            <li key={report.id} className="ops__row ops__row--wrap">
-              <button type="button" className={`act act--ghost ops__link ${report.readAt === null ? "ops__unread" : ""}`} onClick={() => onSelect(report.id)}>
-                {report.title}
-              </button>
-              <span className="muted small">{agentName(agents, report.agentId)}</span>
-              <span className="muted small">{formatPeriod(report.periodFrom, report.periodTo)}</span>
-              <span className="spacer" />
-              <time className="muted small">{relativeTime(report.createdAt)}</time>
-            </li>
-          ))}
-        </ul>
-      )}
+      <LoadableBlock value={reports} since={since.reports} loading="Loading the reports...">
+        {(list) =>
+          list.length === 0 ? (
+            <p className="empty">No reports yet. Reports appear here when an agent finishes a run.</p>
+          ) : (
+            <ul className="ops__rows" aria-label="Report list">
+              {list.map((report) => (
+                <li key={report.id} className="ops__row ops__row--wrap">
+                  <button type="button" className={`act act--ghost ops__link ${report.readAt === null ? "ops__unread" : ""}`} onClick={() => onSelect(report.id)}>
+                    {report.title}
+                  </button>
+                  <span className="muted small">{agentName(agentList, report.agentId)}</span>
+                  <span className="muted small">{formatPeriod(report.periodFrom, report.periodTo)}</span>
+                  <span className="spacer" />
+                  <time className="muted small">{relativeTime(report.createdAt)}</time>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </LoadableBlock>
     </div>
   );
 }

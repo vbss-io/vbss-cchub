@@ -449,3 +449,5 @@ export interface OpsSourceTestResult {
 }
 
 export type OpsSubscribe = (listener: () => void) => () => void;
+
+export type Loadable<T> = { status: "loading" } | { status: "failed"; error: string; last: T | null } | { status: "loaded"; data: T };

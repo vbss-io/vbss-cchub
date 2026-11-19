@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { WorkspaceRecord } from "../delegation";
 import { useOperations } from "../operations-hooks";
+import { dataOf, isStale } from "../operations-model";
 import type { OpsSubscribe } from "../operations-types";
+import { Figure } from "./operations/parts";
 import { AgentsTab } from "./operations/AgentsTab";
 import { OverviewTab } from "./operations/OverviewTab";
 import { ProjectsTab } from "./operations/ProjectsTab";
@@ -44,7 +46,8 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
 
   if (!enabled) return <p className="empty">The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.</p>;
 
-  const unread = state.overview?.counts.unreadReports ?? 0;
+  const unread = dataOf(state.overview)?.counts.unreadReports ?? null;
+  const unreadShown = state.overview.status === "failed" ? true : unread !== null && unread > 0;
 
   return (
     <div className="view ops">
@@ -52,15 +55,14 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
         {TABS.map((item) => (
           <button key={item.key} type="button" role="tab" id={`ops-tab-${item.key}`} aria-selected={tab === item.key} aria-controls="ops-panel" className={`pill ${tab === item.key ? "pill--on" : ""}`} onClick={() => setTab(item.key)}>
             {item.label}
-            {item.key === "reports" && unread > 0 && <span className="pill__count">{unread}</span>}
+            {item.key === "reports" && unreadShown && (
+              <span className="pill__count">
+                <Figure count={unread} stale={isStale(state.overview)} />
+              </span>
+            )}
           </button>
         ))}
       </div>
-      {state.error !== null && (
-        <p className="error" role="alert">
-          {state.error}
-        </p>
-      )}
       <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${tab}`} className="ops__panel">
         {tab === "overview" && (
           <OverviewTab

@@ -1,9 +1,9 @@
 import type { OperationsState } from "../../operations-hooks";
-import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsProjectOverview } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { MetricRow, StaleBadge } from "./metrics";
-import { ErrorLine, StateChip } from "./parts";
+import { LoadableBlock, StaleBanner, StateChip } from "./parts";
 import { ProjectDetail } from "./ProjectDetail";
 
 interface Props {
@@ -90,23 +90,33 @@ function ProjectCard({ overview, onOpen, onOpenReport }: { overview: OpsProjectO
 }
 
 export function ProjectsTab({ state, now, selectedId, onSelect, onOpenReport }: Props) {
-  const { projectOverviews, projectsError, loaded } = state;
-  const selected = selectedId === null ? null : (projectOverviews.find((item) => item.project.id === selectedId) ?? null);
-  if (selected !== null) return <ProjectDetail key={selected.project.id} overview={selected} state={state} now={now} onBack={() => onSelect(null)} onOpenReport={onOpenReport} />;
+  const { projectOverviews, since } = state;
+  const selected = selectedId === null ? null : ((dataOf(projectOverviews) ?? []).find((item) => item.project.id === selectedId) ?? null);
+  if (selected !== null) {
+    return (
+      <div className="ops__stack">
+        {projectOverviews.status === "failed" && <StaleBanner since={since.projectOverviews} error={projectOverviews.error} />}
+        <ProjectDetail key={selected.project.id} overview={selected} state={state} now={now} onBack={() => onSelect(null)} onOpenReport={onOpenReport} />
+      </div>
+    );
+  }
 
   return (
     <div className="ops__stack">
       <h2 className="ops__title">Projects</h2>
-      <ErrorLine text={projectsError} />
-      {projectOverviews.length === 0 ? (
-        <p className="empty">{loaded ? "No projects yet. Add projects in Settings, then link sources and agents to them." : "Loading projects..."}</p>
-      ) : (
-        <ul className="ops__cards" aria-label="Projects">
-          {projectOverviews.map((overview) => (
-            <ProjectCard key={overview.project.id} overview={overview} onOpen={() => onSelect(overview.project.id)} onOpenReport={onOpenReport} />
-          ))}
-        </ul>
-      )}
+      <LoadableBlock value={projectOverviews} since={since.projectOverviews} loading="Loading projects...">
+        {(list) =>
+          list.length === 0 ? (
+            <p className="empty">No projects yet. Add projects in Settings, then link sources and agents to them.</p>
+          ) : (
+            <ul className="ops__cards" aria-label="Projects">
+              {list.map((overview) => (
+                <ProjectCard key={overview.project.id} overview={overview} onOpen={() => onSelect(overview.project.id)} onOpenReport={onOpenReport} />
+              ))}
+            </ul>
+          )
+        }
+      </LoadableBlock>
     </div>
   );
 }
