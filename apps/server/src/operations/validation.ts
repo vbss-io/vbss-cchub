@@ -54,14 +54,20 @@ export function optionalText(value: unknown, path: string, fallback: string): st
   return value.length > MAX_TEXT ? bad(`${path} must be at most ${MAX_TEXT} characters`) : value;
 }
 
+const TIMEZONE_NAME_RE = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/;
+
+export function canonicalTimezone(zone: string): string | null {
+  if (!TIMEZONE_NAME_RE.test(zone)) return null;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
 export function parseTimezone(value: unknown, path: string): string {
   const zone = requiredText(value, path, MAX_NAME).trim();
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-  } catch {
-    return bad(`${path} must be a valid IANA time zone`);
-  }
-  return zone;
+  return canonicalTimezone(zone) ?? bad(`${path} must be a valid IANA time zone`);
 }
 
 export const parseName = (value: unknown, path: string): string => requiredText(value, path, MAX_NAME).trim();

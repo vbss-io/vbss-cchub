@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { extname, join, parse } from "node:path";
+import { basename, extname, join, parse } from "node:path";
 import { BadRequestError } from "../delegation-launch.js";
 import type { PathSourceConfig, SourceRecord } from "./types.js";
 
 export const UPLOAD_EXTENSIONS: readonly string[] = ["csv", "json", "xlsx", "xls", "ofx", "txt", "md", "pdf"];
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 const MAX_NAME_LENGTH = 200;
-const RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+const RESERVED_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+const SHORT_NAME = /~\d/;
 const FORBIDDEN_CHARS = /[\u0000-\u001f<>:"/\\|?*]/;
 
 export class UploadRefused extends Error {
@@ -26,6 +27,7 @@ export function parseUploadName(value: unknown): string {
   if (FORBIDDEN_CHARS.test(value)) return reject("fileName must be a plain file name without folders or special characters");
   if (value.includes("..")) return reject("fileName cannot contain ..");
   if (/^\s/.test(value) || /[. ]$/.test(value)) return reject("fileName cannot start with a space or end with a dot or a space");
+  if (SHORT_NAME.test(value)) return reject("fileName cannot contain ~ followed by a digit (it looks like a Windows short name)");
   if (RESERVED_NAME.test((value.split(".")[0] ?? "").trim())) return reject("fileName is a reserved name");
   const { name } = parse(value);
   const extension = extname(value).slice(1).toLowerCase();
@@ -79,12 +81,23 @@ function existingKind(target: string): "none" | "file" | "other" {
   }
 }
 
+function realName(target: string): string | null {
+  try {
+    return basename(realpathSync.native(target));
+  } catch {
+    return null;
+  }
+}
+
 export function writeUpload(source: SourceRecord, fileName: string, bytes: Buffer, replace: boolean): UploadResult {
   const folder = sourceFolder(source);
   const target = join(folder, fileName);
   const existing = existingKind(target);
   if (existing === "other") throw new UploadRefused(409, "exists", "a folder or link with that name already exists");
   if (existing === "file" && !replace) throw new UploadRefused(409, "exists", "a file with that name already exists; send replace to overwrite it");
+  if (existing === "file" && realName(target)?.toLowerCase() !== fileName.toLowerCase()) {
+    throw new UploadRefused(409, "exists", "the name resolves to an existing file with a different name; use its full name");
+  }
   const temp = join(folder, `.upload-${randomUUID()}.tmp`);
   try {
     writeFileSync(temp, bytes, { flag: "wx", mode: 0o600 });

@@ -18,7 +18,7 @@ import {
   upsertProject,
 } from "./store.js";
 import type { AgentConfig, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
-import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
+import { agentSourceIds, assertConsults, bad, canonicalTimezone, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
 export const PACK_VERSION = 1;
@@ -224,7 +224,7 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     sources: bucket(),
     agents: bucket(),
     audiences: bucket(),
-    timezone: { current: currentTimezone, next: pack.timezone, changed: pack.timezone !== currentTimezone },
+    timezone: { current: currentTimezone, next: pack.timezone, changed: pack.timezone !== (canonicalTimezone(currentTimezone) ?? currentTimezone) },
   };
   const steps: (() => void)[] = [];
 
