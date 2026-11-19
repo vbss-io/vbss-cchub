@@ -27,8 +27,9 @@ import {
   STOP_REASON_LABEL,
   stopReasonLabel,
   toggleItem,
+  TRIGGER_LABEL,
 } from "./operations-model";
-import { agent, agentConfig, source } from "./test-support/operations-fixtures";
+import { agent, agentConfig, collectSource, source } from "./test-support/operations-fixtures";
 
 describe("labels", () => {
   test("source states use friendly wording", () => {
@@ -190,7 +191,7 @@ describe("source form", () => {
       name: "Billing",
       projects: ["p1"],
       mode: "collect",
-      config: { kind: "mcp", serverName: "billing", command: "npx", args: ["-y"], env: { REGION: "east" }, envFile: "/secrets/billing.env" },
+      config: { kind: "mcp", serverName: "billing", command: "npx", args: ["-y"], env: { REGION: "east" }, envFile: "/secrets/billing.env", collect: { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 } },
     });
     expect(buildSourcePayload({ ...form, envFile: "" })).toMatchObject({ config: { envFile: null } });
   });
@@ -242,5 +243,117 @@ describe("parsePackText", () => {
     expect(parsePackText("{nope")).toEqual({ ok: false, error: "That is not valid JSON." });
     expect(parsePackText("[1]")).toEqual({ ok: false, error: "A pack is a JSON object." });
     expect(parsePackText("null")).toEqual({ ok: false, error: "A pack is a JSON object." });
+  });
+});
+
+describe("F2 forms", () => {
+  test("a collect mcp source carries its collect settings", () => {
+    const form = { ...emptySourceForm("mcp"), name: "M", serverName: "metrics", command: "run", mode: "collect" as const, collectEveryHours: "12", collectLookbackDays: "60", collectThresholdPct: "2.5" };
+    expect(buildSourcePayload(form)).toMatchObject({ mode: "collect", config: { collect: { everyHours: 12, lookbackDays: 60, changeThresholdPct: 2.5 } } });
+  });
+
+  test("the default collect settings match the server defaults", () => {
+    const form = { ...emptySourceForm("mcp"), name: "M", serverName: "metrics", command: "run", mode: "collect" as const };
+    expect(buildSourcePayload(form)).toMatchObject({ config: { collect: { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 } } });
+  });
+
+  test("investigation sources send no collect settings even with a bad value left in the form", () => {
+    const form = { ...emptySourceForm("mcp"), name: "M", serverName: "metrics", command: "run", collectEveryHours: "bad" };
+    const built = buildSourcePayload(form);
+    expect(built).toMatchObject({ mode: "investigation" });
+    expect(Object.keys((built as { config: object }).config)).not.toContain("collect");
+  });
+
+  test("collect settings are range checked", () => {
+    const ok = { ...emptySourceForm("mcp"), name: "M", serverName: "metrics", command: "run", mode: "collect" as const };
+    expect(buildSourcePayload({ ...ok, collectEveryHours: "0" })).toBe("Collect every (hours) must be a whole number from 1 to 168.");
+    expect(buildSourcePayload({ ...ok, collectEveryHours: "169" })).toMatch(/1 to 168/);
+    expect(buildSourcePayload({ ...ok, collectLookbackDays: "401" })).toBe("Look back (days) must be a whole number from 1 to 400.");
+    expect(buildSourcePayload({ ...ok, collectLookbackDays: "x" })).toMatch(/Look back/);
+    expect(buildSourcePayload({ ...ok, collectThresholdPct: "1001" })).toBe("Change threshold (%) must be a number from 0 to 1000.");
+    expect(buildSourcePayload({ ...ok, collectThresholdPct: "-1" })).toMatch(/Change threshold/);
+    expect(buildSourcePayload({ ...ok, collectThresholdPct: "0" })).toMatchObject({ config: { collect: { changeThresholdPct: 0 } } });
+  });
+
+  test("an existing collect source fills the collect fields and round-trips", () => {
+    const form = formFromSource(collectSource());
+    expect(form).toMatchObject({ mode: "collect", collectEveryHours: "12", collectLookbackDays: "60", collectThresholdPct: "5" });
+    expect(buildSourcePayload(form)).toMatchObject({ config: { collect: { everyHours: 12, lookbackDays: 60, changeThresholdPct: 5 } } });
+    expect(formFromSource(source())).toMatchObject({ collectEveryHours: "24", collectLookbackDays: "35", collectThresholdPct: "10" });
+  });
+
+  test("agent triggers are sent only when a source is chosen", () => {
+    const base = { ...emptyAgentForm(), name: "A", objective: "B" };
+    const plain = buildAgentPayload(base) as { config: object };
+    expect(Object.keys(plain.config)).not.toContain("triggers");
+    expect(buildAgentPayload({ ...base, triggerSources: ["s2"], debounceHours: "12" })).toMatchObject({ config: { triggers: { onSourceChange: ["s2"], debounceHours: 12 } } });
+    expect(buildAgentPayload({ ...base, triggerSources: ["s2"], debounceHours: "0" })).toMatchObject({ config: { triggers: { debounceHours: 0 } } });
+  });
+
+  test("the debounce is range checked only while triggers are on", () => {
+    const base = { ...emptyAgentForm(), name: "A", objective: "B", debounceHours: "bad" };
+    expect(typeof buildAgentPayload(base)).toBe("object");
+    expect(buildAgentPayload({ ...base, triggerSources: ["s2"] })).toBe("Wait between runs must be a whole number from 0 to 720.");
+    expect(buildAgentPayload({ ...base, triggerSources: ["s2"], debounceHours: "721" })).toMatch(/0 to 720/);
+  });
+
+  test("an agent with triggers round-trips", () => {
+    const withTriggers = agent({ config: agentConfig({ triggers: { onSourceChange: ["s2"], debounceHours: 3 } }) });
+    const form = formFromAgent(withTriggers);
+    expect(form).toMatchObject({ triggerSources: ["s2"], debounceHours: "3" });
+    expect(buildAgentPayload(form)).toEqual({ name: "Cost watcher", config: withTriggers.config });
+    expect(formFromAgent(agent())).toMatchObject({ triggerSources: [], debounceHours: "6" });
+  });
+
+  test("run triggers have friendly labels", () => {
+    expect(TRIGGER_LABEL).toEqual({ manual: "Manual", schedule: "Schedule", "catch-up": "Catch-up", "source-change": "Source change", "follow-up": "Follow-up", ask: "Question" });
+  });
+});
+
+describe("saving keeps config the form does not render", () => {
+  test("editing an agent that has triggers keeps them, and clearing them removes them", () => {
+    const loaded = agent({ config: agentConfig({ triggers: { onSourceChange: ["s2"], debounceHours: 9 } }) });
+    const form = { ...formFromAgent(loaded), name: "Renamed" };
+    expect(buildAgentPayload(form)).toMatchObject({ name: "Renamed", config: { triggers: { onSourceChange: ["s2"], debounceHours: 9 } } });
+    const cleared = buildAgentPayload({ ...form, triggerSources: [] }) as { config: object };
+    expect(Object.keys(cleared.config)).not.toContain("triggers");
+  });
+
+  test("an unknown agent config field survives a save and edits still apply", () => {
+    const loaded = agent({ config: { ...agentConfig(), futureField: { a: 1 } } as never });
+    const payload = buildAgentPayload({ ...formFromAgent(loaded), objective: "New objective" }) as { config: Record<string, unknown> };
+    expect(payload.config.futureField).toEqual({ a: 1 });
+    expect(payload.config.objective).toBe("New objective");
+  });
+
+  test("the loaded config is copied, not shared with the form", () => {
+    const loaded = agent({ config: { ...agentConfig(), futureField: { a: 1 } } as never });
+    const form = formFromAgent(loaded);
+    (form.base as unknown as { futureField: { a: number } }).futureField.a = 2;
+    expect((loaded.config as unknown as { futureField: { a: number } }).futureField.a).toBe(1);
+  });
+
+  test("editing a collect source keeps its collect settings and changes apply", () => {
+    const form = { ...formFromSource(collectSource()), collectEveryHours: "6" };
+    expect(buildSourcePayload(form)).toMatchObject({ mode: "collect", config: { collect: { everyHours: 6, lookbackDays: 60, changeThresholdPct: 5 } } });
+  });
+
+  test("switching a collect source to investigation drops its collect settings", () => {
+    const built = buildSourcePayload({ ...formFromSource(collectSource()), mode: "investigation" }) as { config: object };
+    expect(Object.keys(built.config)).not.toContain("collect");
+  });
+
+  test("an unknown field on any source config kind survives a save", () => {
+    const mcp = source({ config: { kind: "mcp", serverName: "billing", command: "npx", args: [], env: {}, envFile: null, futureField: 1 } as never });
+    expect(buildSourcePayload(formFromSource(mcp))).toMatchObject({ config: { futureField: 1, serverName: "billing" } });
+    const path = source({ kind: "path", config: { kind: "path", path: "/data", excludePaths: [], futureField: 2 } as never });
+    expect(buildSourcePayload(formFromSource(path))).toMatchObject({ config: { futureField: 2, path: "/data" } });
+    const workspace = source({ kind: "workspace", config: { kind: "workspace", workspace: "main", mcpServers: [], excludePaths: [], futureField: 3 } as never });
+    expect(buildSourcePayload(formFromSource(workspace))).toMatchObject({ config: { futureField: 3, workspace: "main" } });
+  });
+
+  test("a new source starts from nothing", () => {
+    const built = buildSourcePayload({ ...emptySourceForm("path"), name: "Docs", path: "/data" });
+    expect(built).toEqual({ name: "Docs", projects: [], mode: "investigation", config: { kind: "path", path: "/data", excludePaths: [] } });
   });
 });

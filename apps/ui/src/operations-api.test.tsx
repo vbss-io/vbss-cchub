@@ -58,3 +58,36 @@ test("a server error surfaces its message", async () => {
   stub = stubFetch(() => json({ error: "config.sources references unknown source" }, 400));
   await expect(ops.createOpsAgent("A", {} as OpsAgentConfig)).rejects.toThrow("config.sources references unknown source");
 });
+
+test("the F2 calls use the contract methods, URLs and bodies", async () => {
+  stub = stubFetch(() => json({ ok: true }));
+  const cases: [() => Promise<unknown>, string, string, unknown][] = [
+    [() => ops.fetchOpsProjectsOverview(), "GET", "/projects/overview", undefined],
+    [() => ops.fetchOpsProjectDetail("p/1"), "GET", "/projects/p%2F1/overview", undefined],
+    [() => ops.collectOpsSource("s1"), "POST", "/sources/s1/collect", undefined],
+    [() => ops.fetchOpsCollections("s1"), "GET", "/sources/s1/collections?limit=20", undefined],
+    [() => ops.fetchOpsCollections("s1", 5), "GET", "/sources/s1/collections?limit=5", undefined],
+    [() => ops.uploadOpsSourceFile("s1", { fileName: "a.csv", contentBase64: "QQ==" }), "POST", "/sources/s1/upload", { fileName: "a.csv", contentBase64: "QQ==" }],
+    [() => ops.uploadOpsSourceFile("s1", { fileName: "a.csv", contentBase64: "QQ==", replace: true }), "POST", "/sources/s1/upload", { fileName: "a.csv", contentBase64: "QQ==", replace: true }],
+    [() => ops.fetchOpsDecisions(), "GET", "/decisions", undefined],
+    [() => ops.fetchOpsDecisions({ status: "open" }), "GET", "/decisions?status=open", undefined],
+    [() => ops.fetchOpsDecisions({ status: "snoozed", projectId: "p 1" }), "GET", "/decisions?status=snoozed&projectId=p+1", undefined],
+    [() => ops.fetchOpsDecisions({ projectId: "p1" }), "GET", "/decisions?projectId=p1", undefined],
+    [() => ops.updateOpsDecision("d/1", { status: "snoozed", snoozedUntil: 5 }), "PATCH", "/decisions/d%2F1", { status: "snoozed", snoozedUntil: 5 }],
+    [() => ops.followUpOpsReport("rep1", "Why?"), "POST", "/reports/rep1/follow-up", { question: "Why?" }],
+    [() => ops.askOpsAgent("a1", "How?"), "POST", "/agents/a1/ask", { question: "How?" }],
+    [() => ops.askOpsAgent("a1", "How?", "p1"), "POST", "/agents/a1/ask", { question: "How?", projectId: "p1" }],
+  ];
+  for (const [call, method, path, body] of cases) {
+    await expect(call()).resolves.toEqual({ ok: true });
+    const sent = stub.last();
+    expect(sent.url).toBe(`${root}${path}`);
+    expect(sent.method).toBe(method);
+    expect(sent.body).toEqual(body);
+  }
+});
+
+test("a blocked collection surfaces the server message", async () => {
+  stub = stubFetch(() => json({ error: "operations are paused", code: "blocked" }, 409));
+  await expect(ops.collectOpsSource("s1")).rejects.toThrow("operations are paused");
+});

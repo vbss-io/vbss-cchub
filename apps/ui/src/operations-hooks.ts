@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "./hub-request";
-import { fetchOpsAgents, fetchOpsOverview, fetchOpsProjects, fetchOpsReports, fetchOpsSettings, fetchOpsSources } from "./operations-api";
-import type { OpsAgent, OpsOverview, OpsProject, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
+import {
+  fetchOpsAgents,
+  fetchOpsDecisions,
+  fetchOpsOverview,
+  fetchOpsProjects,
+  fetchOpsProjectsOverview,
+  fetchOpsReports,
+  fetchOpsSettings,
+  fetchOpsSources,
+} from "./operations-api";
+import type { OpsAgent, OpsDecision, OpsOverview, OpsProject, OpsProjectOverview, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
 
 const COALESCE_MS = 150;
 
@@ -12,10 +21,24 @@ export interface OperationsState {
   sources: OpsSource[];
   projects: OpsProject[];
   reports: OpsReport[];
+  projectOverviews: OpsProjectOverview[];
+  decisions: OpsDecision[];
+  projectsError: string | null;
+  decisionsError: string | null;
   error: string | null;
   loaded: boolean;
   version: number;
   reload: () => Promise<void>;
+}
+
+type Section<T> = { ok: true; value: T } | { ok: false; error: string };
+
+async function section<T>(load: () => Promise<T>, message: string): Promise<Section<T>> {
+  try {
+    return { ok: true, value: await load() };
+  } catch (err) {
+    return { ok: false, error: errorText(err, message) };
+  }
 }
 
 export function useOperations(subscribe: OpsSubscribe, enabled: boolean): OperationsState {
@@ -25,6 +48,10 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
   const [sources, setSources] = useState<OpsSource[]>([]);
   const [projects, setProjects] = useState<OpsProject[]>([]);
   const [reports, setReports] = useState<OpsReport[]>([]);
+  const [projectOverviews, setProjectOverviews] = useState<OpsProjectOverview[]>([]);
+  const [decisions, setDecisions] = useState<OpsDecision[]>([]);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [decisionsError, setDecisionsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [version, setVersion] = useState(0);
@@ -33,13 +60,15 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
   const reload = useCallback(async () => {
     const mine = (seq.current += 1);
     try {
-      const [nextOverview, nextSettings, nextAgents, nextSources, nextProjects, nextReports] = await Promise.all([
+      const [nextOverview, nextSettings, nextAgents, nextSources, nextProjects, nextReports, nextProjectOverviews, nextDecisions] = await Promise.all([
         fetchOpsOverview(),
         fetchOpsSettings(),
         fetchOpsAgents(true),
         fetchOpsSources(),
         fetchOpsProjects(),
         fetchOpsReports(),
+        section(() => fetchOpsProjectsOverview(), "Could not load the project overview."),
+        section(() => fetchOpsDecisions(), "Could not load the decisions."),
       ]);
       if (mine !== seq.current) return;
       setOverview(nextOverview);
@@ -48,6 +77,10 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
       setSources(nextSources);
       setProjects(nextProjects);
       setReports(nextReports);
+      if (nextProjectOverviews.ok) setProjectOverviews(nextProjectOverviews.value);
+      setProjectsError(nextProjectOverviews.ok ? null : nextProjectOverviews.error);
+      if (nextDecisions.ok) setDecisions(nextDecisions.value);
+      setDecisionsError(nextDecisions.ok ? null : nextDecisions.error);
       setError(null);
       setLoaded(true);
       setVersion((current) => current + 1);
@@ -75,5 +108,5 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
     };
   }, [enabled, subscribe, reload]);
 
-  return { overview, settings, agents, sources, projects, reports, error, loaded, version, reload };
+  return { overview, settings, agents, sources, projects, reports, projectOverviews, decisions, projectsError, decisionsError, error, loaded, version, reload };
 }

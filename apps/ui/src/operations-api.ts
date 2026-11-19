@@ -4,12 +4,20 @@ import type {
   OpsAgentConfig,
   OpsAgentDetail,
   OpsAgentState,
+  OpsAskResult,
+  OpsCollectionRun,
+  OpsCollectStarted,
+  OpsDecision,
+  OpsDecisionPatch,
+  OpsDecisionStatus,
   OpsExportResult,
   OpsGlobalLimits,
   OpsImportResult,
   OpsOverview,
   OpsPauseResult,
   OpsProject,
+  OpsProjectDetail,
+  OpsProjectOverview,
   OpsReport,
   OpsRun,
   OpsSettings,
@@ -17,6 +25,8 @@ import type {
   OpsSourceInput,
   OpsSourceTestResult,
   OpsStats,
+  OpsUploadInput,
+  OpsUploadResult,
 } from "./operations-types";
 
 const root = "/delegation/operations";
@@ -74,3 +84,28 @@ export const markOpsReportRead = (id: string): Promise<OpsReport> => hubRequest(
 export const exportOpsPack = (): Promise<OpsExportResult> => hubRequest("GET", `${root}/pack/export`);
 
 export const importOpsPack = (pack: unknown, dryRun: boolean): Promise<OpsImportResult> => hubRequest("POST", `${root}/pack/import`, { pack, dryRun });
+
+export const fetchOpsProjectsOverview = (): Promise<OpsProjectOverview[]> => hubRequest("GET", `${root}/projects/overview`);
+
+export const fetchOpsProjectDetail = (id: string): Promise<OpsProjectDetail> => hubRequest("GET", `${root}/projects/${enc(id)}/overview`);
+
+export const collectOpsSource = (id: string): Promise<OpsCollectStarted> => hubRequest("POST", `${root}/sources/${enc(id)}/collect`);
+
+export const fetchOpsCollections = (id: string, limit = 20): Promise<OpsCollectionRun[]> => hubRequest("GET", `${root}/sources/${enc(id)}/collections?limit=${limit}`);
+
+export const uploadOpsSourceFile = (id: string, input: OpsUploadInput): Promise<OpsUploadResult> => hubRequest("POST", `${root}/sources/${enc(id)}/upload`, input);
+
+export function fetchOpsDecisions(filter: { status?: OpsDecisionStatus; projectId?: string } = {}): Promise<OpsDecision[]> {
+  const query = new URLSearchParams();
+  if (filter.status !== undefined) query.set("status", filter.status);
+  if (filter.projectId !== undefined) query.set("projectId", filter.projectId);
+  const text = query.toString();
+  return hubRequest("GET", `${root}/decisions${text.length > 0 ? `?${text}` : ""}`);
+}
+
+export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => hubRequest("PATCH", `${root}/decisions/${enc(id)}`, patch);
+
+export const followUpOpsReport = (id: string, question: string): Promise<OpsAskResult> => hubRequest("POST", `${root}/reports/${enc(id)}/follow-up`, { question });
+
+export const askOpsAgent = (id: string, question: string, projectId?: string): Promise<OpsAskResult> =>
+  hubRequest("POST", `${root}/agents/${enc(id)}/ask`, projectId === undefined ? { question } : { question, projectId });

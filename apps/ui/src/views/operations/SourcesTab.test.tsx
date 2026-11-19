@@ -86,7 +86,7 @@ test("creating an mcp source sends serverName, command, args, env and mode", asy
     name: "Metrics",
     projects: ["p1"],
     mode: "collect",
-    config: { kind: "mcp", serverName: "metrics", command: "npx", args: ["-y"], env: { REGION: "east" }, envFile: "C:/secrets/metrics.env" },
+    config: { kind: "mcp", serverName: "metrics", command: "npx", args: ["-y"], env: { REGION: "east" }, envFile: "C:/secrets/metrics.env", collect: { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 } },
   });
   await waitFor(() => expect(state.reload).toHaveBeenCalled());
   expect(screen.queryByRole("region", { name: "New source" })).toBeNull();

@@ -4,8 +4,13 @@ import type {
   OpsAgent,
   OpsAgentConfig,
   OpsAgentDetail,
+  OpsCollectionRun,
+  OpsDecision,
   OpsOverview,
+  OpsOverviewMetric,
   OpsProject,
+  OpsProjectDetail,
+  OpsProjectOverview,
   OpsReport,
   OpsRun,
   OpsSource,
@@ -61,6 +66,8 @@ export const source = (overrides: Partial<OpsSource> = {}): OpsSource => ({
   state: "ready",
   lastCheckAt: NOW - 600_000,
   lastCheck: null,
+  lastCollectedAt: null,
+  lastCollectionStatus: null,
   createdAt: NOW - 86_400_000,
   updatedAt: NOW - 600_000,
   archivedAt: null,
@@ -137,6 +144,7 @@ export const report = (overrides: Partial<OpsReport> = {}): OpsReport => ({
   audience: null,
   createdAt: NOW - 3_600_000,
   readAt: null,
+  parentReportId: null,
   ...overrides,
 });
 
@@ -159,9 +167,122 @@ export const operationsState = (overrides: Partial<OperationsState> = {}): Opera
   sources: [source()],
   projects: [project()],
   reports: [report()],
+  projectOverviews: [],
+  decisions: [],
+  projectsError: null,
+  decisionsError: null,
   error: null,
   loaded: true,
   version: 1,
   reload: vi.fn(async () => undefined),
+  ...overrides,
+});
+
+export const collectSource = (overrides: Partial<OpsSource> = {}): OpsSource =>
+  source({
+    id: "s2",
+    name: "Metrics server",
+    mode: "collect",
+    config: {
+      kind: "mcp",
+      serverName: "metrics",
+      command: "npx",
+      args: [],
+      env: {},
+      envFile: null,
+      collect: { everyHours: 12, lookbackDays: 60, changeThresholdPct: 5 },
+    },
+    lastCollectedAt: NOW - 7_200_000,
+    lastCollectionStatus: "ok",
+    ...overrides,
+  });
+
+export const folderSource = (overrides: Partial<OpsSource> = {}): OpsSource =>
+  source({ id: "s3", name: "Exports folder", kind: "path", config: { kind: "path", path: "C:/data", excludePaths: [] }, ...overrides });
+
+export const metric = (overrides: Partial<OpsOverviewMetric> = {}): OpsOverviewMetric => ({
+  sourceId: "s2",
+  metric: "net_revenue",
+  unit: "USD",
+  dimensions: { project: "p1", channel: "web" },
+  latest: { from: "2026-11-01", to: "2026-11-17", value: 1250.5, completeness: "partial" },
+  previous: { from: "2026-10-01", to: "2026-10-31", value: 1000, completeness: "complete" },
+  deltaPct: 25.05,
+  ...overrides,
+});
+
+export const projectOverview = (overrides: Partial<OpsProjectOverview> = {}): OpsProjectOverview => ({
+  project: { id: "p1", name: "Platform" },
+  sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 7_200_000, stale: false }],
+  metrics: [metric()],
+  latestReports: [{ id: "rep1", agentId: "a1", title: "Weekly cost review", createdAt: NOW - 3_600_000, read: false }],
+  openDecisions: 2,
+  ...overrides,
+});
+
+export const projectDetail = (overrides: Partial<OpsProjectDetail> = {}): OpsProjectDetail => ({
+  ...projectOverview(),
+  snapshots: [
+    {
+      sourceId: "s2",
+      snapshotId: "snap1",
+      collectedAt: NOW - 7_200_000,
+      periodFrom: "2026-10-01",
+      periodTo: "2026-11-17",
+      revision: "rev1",
+      series: [
+        {
+          metric: "net_revenue",
+          unit: "USD",
+          dimensions: { project: "p1", channel: "web" },
+          points: [
+            { from: "2026-10-01", to: "2026-10-31", value: 1000, completeness: "complete" },
+            { from: "2026-11-01", to: "2026-11-17", value: null, completeness: "unknown" },
+          ],
+        },
+      ],
+      notes: ["Refunds are not included"],
+    },
+  ],
+  ...overrides,
+});
+
+export const decision = (overrides: Partial<OpsDecision> = {}): OpsDecision => ({
+  id: "d1",
+  reportId: "rep1",
+  agentId: "a1",
+  projects: ["p1"],
+  question: "Keep the item?",
+  options: ["Keep", "Remove"],
+  owner: "Alex",
+  due: "2026-12-01",
+  status: "open",
+  snoozedUntil: null,
+  resolution: null,
+  createdAt: NOW - 3_600_000,
+  updatedAt: NOW - 3_600_000,
+  ...overrides,
+});
+
+export const collectionRun = (overrides: Partial<OpsCollectionRun> = {}): OpsCollectionRun => ({
+  id: "c1",
+  sourceId: "s2",
+  startedAt: NOW - 7_200_000,
+  finishedAt: NOW - 7_190_000,
+  status: "ok",
+  snapshotId: "snap1",
+  error: null,
+  durationMs: 10_000,
+  changes: {
+    newPoints: 1,
+    removedPoints: 0,
+    changedValues: 1,
+    total: 2,
+    truncated: false,
+    items: [
+      { kind: "new", metric: "net_revenue", unit: "USD", dimensions: { channel: "web" }, from: "2026-11-01", to: "2026-11-17", previous: null, current: 1250.5, deltaPct: null },
+      { kind: "changed", metric: "visits", unit: "", dimensions: {}, from: "2026-10-01", to: "2026-10-31", previous: 100, current: 120, deltaPct: 20 },
+    ],
+  },
   ...overrides,
 });
