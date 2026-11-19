@@ -2,7 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
-import { collectSource, decision, metric, NOW, operationsState, project, projectDetail, projectOverview, source } from "../../test-support/operations-fixtures";
+import { failedOf, LOADING } from "../../operations-model";
+import { collectSource, decision, metric, NOW, operationsState, project, projectDetail, projectOverview, source, type StateOverrides } from "../../test-support/operations-fixtures";
 import { ProjectsTab } from "./ProjectsTab";
 
 const api = vi.hoisted(() => ({
@@ -27,7 +28,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const baseState = (overrides: Partial<OperationsState> = {}) =>
+const baseState = (overrides: StateOverrides = {}) =>
   operationsState({ projects: [project()], sources: [source(), collectSource()], projectOverviews: [projectOverview()], decisions: [decision()], ...overrides });
 
 const setup = (state: OperationsState = baseState(), selectedId: string | null = null) => {
@@ -142,17 +143,42 @@ test("Open project selects the project", async () => {
   expect(onSelect).toHaveBeenCalledWith("p1");
 });
 
-test("no projects: invites to add them in Settings, or says it is loading", () => {
-  const view = setup(baseState({ projectOverviews: [] }));
+
+test("projects loaded and empty invites the user to add them in Settings", () => {
+  setup(baseState({ projectOverviews: [] }));
   expect(screen.getByText(/No projects yet/)).toBeTruthy();
-  view.unmount();
-  setup(baseState({ projectOverviews: [], loaded: false }));
-  expect(screen.getByText("Loading projects...")).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "Projects" })).toBeNull();
 });
 
-test("a failed overview shows its error", () => {
-  setup(baseState({ projectOverviews: [], projectsError: "Could not load the project overview." }));
+test("projects loading shows a loading line and no empty text", () => {
+  setup(baseState({ projectOverviews: LOADING }));
+  expect(screen.getByText("Loading projects...")).toBeTruthy();
+  expect(screen.queryByText(/No projects yet/)).toBeNull();
+});
+
+test("projects failed with nothing earlier shows the error and no empty text", () => {
+  setup(baseState({ projectOverviews: failedOf("Could not load the project overview.") }));
   expect(screen.getByRole("alert").textContent).toBe("Could not load the project overview.");
+  expect(screen.queryByText(/No projects yet/)).toBeNull();
+  expect(screen.queryByText("Loading projects...")).toBeNull();
+});
+
+test("projects failed with earlier data keeps the cards under a stale banner", () => {
+  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview()]) }));
+  expect(screen.getByRole("status").textContent).toBe("Showing data from Today 11:00; refresh failed: overview down");
+  expect(card().getByRole("heading", { name: "Platform" })).toBeTruthy();
+});
+
+test("projects failed after an empty load keeps the empty text under a stale banner", () => {
+  setup(baseState({ projectOverviews: failedOf("overview down", []) }));
+  expect(screen.getByRole("status").textContent).toContain("refresh failed: overview down");
+  expect(screen.getByText(/No projects yet/)).toBeTruthy();
+});
+
+test("an open project whose overview went stale shows the banner above the detail", async () => {
+  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview()]) }), "p1");
+  expect(screen.getAllByRole("status")[0]?.textContent).toBe("Showing data from Today 11:00; refresh failed: overview down");
+  expect(await screen.findByText("Refunds are not included")).toBeTruthy();
 });
 
 test("a selected id that is not in the overview falls back to the list", () => {
@@ -224,6 +250,17 @@ test("a failed detail load shows the error and keeps the overview", async () => 
   expect(screen.getByText("Net revenue")).toBeTruthy();
   await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not load the project."));
+});
+
+test("a detail that fails after a good load keeps the series under a stale banner", async () => {
+  const user = userEvent.setup();
+  openDetail();
+  await screen.findByText("Refunds are not included");
+  api.fetchOpsProjectDetail.mockRejectedValue(new Error("blip"));
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Showing data from Today \d\d:\d\d; refresh failed: blip$/));
+  expect(screen.getByText("Refunds are not included")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("Refresh loads the detail again", async () => {
