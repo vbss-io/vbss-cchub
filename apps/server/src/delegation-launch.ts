@@ -265,7 +265,7 @@ export function abortRun(taskId: string, reason: string): boolean {
   return true;
 }
 
-function failRunAtStart(task: TaskRecord, kind: RunKind, prompt: string, model: string | null, error: string): void {
+export function failRunAtStart(task: TaskRecord, kind: RunKind, prompt: string, model: string | null, error: string): void {
   const run = beginRun({ taskId: task.id, kind, runner: "claude", prompt, model, permissionMode: "dontAsk", sessionId: null });
   finishRun({ runId: run.id, taskId: task.id, status: "failed", effectiveModel: null, sessionId: null, result: null, error, exitCode: null });
   queueMicrotask(() => {

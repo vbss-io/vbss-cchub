@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { config } from "../config.js";
-import { abortRun, createInternalTask, isTaskActive, NotFoundError, onRunFinished, startRun, type RunFinishedInfo } from "../delegation-launch.js";
-import { getSettings } from "../delegation-store.js";
+import { abortRun, createInternalTask, failRunAtStart, isTaskActive, NotFoundError, onRunFinished, startRun, type RunFinishedInfo } from "../delegation-launch.js";
+import { getSettings, getTask } from "../delegation-store.js";
 import type { TaskRecord } from "../delegation-types.js";
 import { createRoutine, getRoutineByAgent, listRoutines, updateRoutine } from "../routine-store.js";
 import { broadcast } from "../sse.js";
@@ -19,6 +19,7 @@ import {
   getGlobalLimits,
   getProject,
   getReport,
+  getRevision,
   isPaused,
   listActiveAgentRuns,
   listAgents,
@@ -153,17 +154,20 @@ const STATE_MESSAGES: Record<string, string> = {
   "not-active": "the agent is not active",
 };
 
+function tokenBreach(now: number): string | null {
+  const global = getGlobalLimits();
+  if (global.maxTokensPerDay === null) return null;
+  const used = tokensUsedSince(startOfDay(now));
+  return used >= global.maxTokensPerDay ? `Operations reached the global limit of ${global.maxTokensPerDay} tokens per day (${used} used)` : null;
+}
+
 function limitBreach(agent: AgentRecord, now: number): string | null {
   const since = startOfDay(now);
   const agentMax = agent.config.limits.maxRunsPerDay;
   if (agentMax !== null && countExecutedRunsSince(since, agent.id) >= agentMax) return `the agent reached its limit of ${agentMax} runs per day`;
   const global = getGlobalLimits();
   if (global.maxRunsPerDay !== null && countExecutedRunsSince(since) >= global.maxRunsPerDay) return `Operations reached the global limit of ${global.maxRunsPerDay} runs per day`;
-  if (global.maxTokensPerDay !== null) {
-    const used = tokensUsedSince(since);
-    if (used >= global.maxTokensPerDay) return `Operations reached the global limit of ${global.maxTokensPerDay} tokens per day (${used} used)`;
-  }
-  return null;
+  return tokenBreach(now);
 }
 
 export function promptAccess(plan: SourcePlan): PromptAccess {
@@ -392,6 +396,7 @@ export function runAgent(agentId: string, options: RunAgentOptions): RunAgentRes
     notifyChanged();
     refuse("run-limit", breach, limited);
   }
+  const queued = listActiveAgentRuns().length > 0;
   const run = createAgentRun({ ...base, status: "waiting" });
   let prompt: string;
   let task: TaskRecord;
@@ -414,10 +419,81 @@ export function runAgent(agentId: string, options: RunAgentOptions): RunAgentRes
     notifyChanged();
     refuse("error", message, failed);
   }
+  if (queued) {
+    updateAgentRun(run.id, { taskId: task.id });
+    notifyChanged();
+    return { run: getAgentRun(run.id) as AgentRunRecord, task };
+  }
   updateAgentRun(run.id, { taskId: task.id, status: "analyzing" });
   notifyChanged();
   startRun(task, "launch", prompt, agent.config.model, null);
   return { run: getAgentRun(run.id) as AgentRunRecord, task };
+}
+
+interface WaitRefusal {
+  stopReason: StopReason;
+  message: string;
+}
+
+const LOST_TASK: WaitRefusal = { stopReason: "error", message: "the queued run lost its task" };
+
+function waitGate(agent: AgentRecord | null, trigger: RunTrigger, now: number): WaitRefusal | null {
+  if (!agent) return { stopReason: "error", message: "agent not found" };
+  const gate = pluginGate();
+  if (gate) return { stopReason: "error", message: gate };
+  if (isPaused()) return { stopReason: "paused", message: "Operations are paused" };
+  const stateRefusal = stateGate(agent, trigger);
+  if (stateRefusal) return { stopReason: "error", message: STATE_MESSAGES[stateRefusal] ?? "the agent cannot run" };
+  const breach = tokenBreach(now);
+  return breach ? { stopReason: "run-limit", message: breach } : null;
+}
+
+function cancelWaiting(run: AgentRunRecord, task: TaskRecord | null, refusal: WaitRefusal): AgentRunRecord {
+  const cancelled = updateAgentRun(run.id, { status: "cancelled", stopReason: refusal.stopReason, error: refusal.message, finishedAt: Date.now() });
+  if (task) failRunAtStart(task, "launch", task.prompt, null, refusal.message);
+  notifyChanged();
+  fireHooks((hooks) => hooks.finished?.(cancelled));
+  return cancelled;
+}
+
+function startWaiting(run: AgentRunRecord, now: number): boolean {
+  const task = run.taskId ? getTask(run.taskId) : null;
+  const refusal = task ? waitGate(getAgent(run.agentId), run.trigger, now) : LOST_TASK;
+  if (refusal || !task) {
+    cancelWaiting(run, task, refusal ?? LOST_TASK);
+    return false;
+  }
+  updateAgentRun(run.id, { status: "analyzing" });
+  notifyChanged();
+  try {
+    startRun(task, "launch", task.prompt, getRevision(run.agentId, run.revision)?.config.model ?? null, null);
+  } catch (err) {
+    const failed = updateAgentRun(run.id, { status: "failed", stopReason: "error", error: err instanceof Error ? err.message : String(err), finishedAt: Date.now() });
+    notifyChanged();
+    fireHooks((hooks) => hooks.finished?.(failed));
+    return false;
+  }
+  return true;
+}
+
+export function startNextWaiting(now: number = Date.now()): AgentRunRecord | null {
+  for (;;) {
+    const active = listActiveAgentRuns();
+    if (active.some((run) => run.status === "analyzing")) return null;
+    const next = active.find((run) => run.status === "waiting");
+    if (!next) return null;
+    if (startWaiting(next, now)) return getAgentRun(next.id);
+  }
+}
+
+function cancelAllWaiting(refusal: WaitRefusal): number {
+  let cancelled = 0;
+  for (const run of listActiveAgentRuns()) {
+    if (run.status !== "waiting") continue;
+    cancelWaiting(run, run.taskId ? getTask(run.taskId) : null, refusal);
+    cancelled += 1;
+  }
+  return cancelled;
 }
 
 export function followUpReport(reportId: string, question: string, now?: number): RunAgentResult {
@@ -543,6 +619,7 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
     const finished = updateAgentRun(run.id, { status: outcome.status, stopReason: outcome.stopReason, error: info.error, finishedAt, countedTokens });
     notifyChanged();
     fireHooks((hooks) => hooks.finished?.(finished));
+    startNextWaiting();
     return finished;
   }
   const agent = getAgent(run.agentId);
@@ -570,6 +647,7 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
   });
   notifyChanged();
   fireHooks((hooks) => hooks.finished?.(finished));
+  startNextWaiting();
   return finished;
 }
 
@@ -588,10 +666,10 @@ export interface PauseResult {
 
 export function pauseAll(cancelActive: boolean): PauseResult {
   setPaused(true);
-  let cancelled = 0;
+  let cancelled = cancelAllWaiting({ stopReason: "paused", message: "Operations are paused" });
   if (cancelActive) {
     for (const run of listActiveAgentRuns()) {
-      if (!run.taskId) continue;
+      if (!run.taskId || run.status !== "analyzing") continue;
       pausedAborts.add(run.taskId);
       if (abortRun(run.taskId, "Operations paused")) cancelled += 1;
       else pausedAborts.delete(run.taskId);
@@ -615,6 +693,8 @@ export function recoverOperationsRuns(now: number = Date.now()): number {
       keep.add(run.id);
       continue;
     }
+    const pending = run.status === "waiting" && run.taskId ? getTask(run.taskId) : null;
+    if (pending && pending.status === "pending") failRunAtStart(pending, "launch", pending.prompt, null, "the hub restarted while the run was queued");
     revokeRunToken(run.id);
     const failed = updateAgentRun(run.id, { status: "failed", stopReason: "error", error: "the hub restarted while the run was in progress", finishedAt: now });
     fireHooks((hooks) => hooks.finished?.(failed));
