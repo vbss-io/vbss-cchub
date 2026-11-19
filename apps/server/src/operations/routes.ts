@@ -9,6 +9,7 @@ import { exportPack, importPack } from "./pack.js";
 import { runRouter } from "./run-routes.js";
 import { listNextAgentRuns, syncAgentRoutine } from "./runner.js";
 import { sourceTestRouter } from "./source-routes.js";
+import { uploadRouter } from "./upload-routes.js";
 import {
   archiveSource,
   createAgent,
@@ -293,5 +294,6 @@ export function operationsRouter(): Router {
   router.use(runRouter());
   router.use(collectRouter());
   router.use(decisionRouter());
+  router.use(uploadRouter());
   return router;
 }
