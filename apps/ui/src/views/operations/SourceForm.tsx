@@ -31,7 +31,7 @@ export function SourceForm({ initial, editing, projects, projectsNote, stale, wo
         <div className="rt__row">
           <label className="field rt__grow">
             <span>Kind</span>
-            <select className="select" value={form.kind} disabled={editing} onChange={(event) => patch({ kind: event.target.value as OpsSourceKind })}>
+            <select className="select" value={form.kind} disabled={editing} onChange={(event) => patch({ kind: event.target.value as OpsSourceKind, agentAccess: "tools" })}>
               {SOURCE_KINDS.map((kind) => (
                 <option key={kind} value={kind}>
                   {SOURCE_KIND_LABEL[kind]}
