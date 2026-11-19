@@ -2,13 +2,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { failedOf, LOADING } from "../../operations-model";
-import { decision, NOW, operationsState, overview, source } from "../../test-support/operations-fixtures";
+import { agent, decision, notification, NOW, operationsState, overview, proposal, source } from "../../test-support/operations-fixtures";
 import { OverviewTab } from "./OverviewTab";
 
 const api = vi.hoisted(() => ({
   pauseOperations: vi.fn<(cancelActive: boolean) => Promise<unknown>>(),
   resumeOperations: vi.fn<() => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -18,6 +19,7 @@ beforeEach(() => {
   api.pauseOperations.mockReset().mockResolvedValue({ paused: true, cancelled: 0 });
   api.resumeOperations.mockReset().mockResolvedValue({ paused: false, cancelled: 0 });
   api.updateOpsDecision.mockReset().mockResolvedValue({});
+  api.markOpsNotificationRead.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -25,7 +27,7 @@ afterEach(() => {
 });
 
 const setup = (state = operationsState()) => {
-  const handlers = { onOpenAgent: vi.fn(), onOpenReport: vi.fn(), onOpenSources: vi.fn() };
+  const handlers = { onOpenAgent: vi.fn(), onOpenReport: vi.fn(), onOpenSources: vi.fn(), onOpenProposals: vi.fn() };
   render(<OverviewTab state={state} now={NOW} {...handlers} />);
   return { state, ...handlers };
 };
@@ -146,7 +148,7 @@ test("the overview counts the open decisions the hub returned and lists them wit
   const user = userEvent.setup();
   const { state, onOpenReport } = setup(operationsState({ decisions: [decision(), decision({ id: "d2", question: "Raise the limit?" })] }));
   expect(within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions").previousElementSibling?.textContent).toBe("2");
-  const section = within(screen.getByRole("region", { name: "Decisions waiting for you" }));
+  const section = within(screen.getByRole("region", { name: "Needs you" }));
   expect(section.getByText("Keep the item?")).toBeTruthy();
   expect(section.getByText("Raise the limit?")).toBeTruthy();
   await user.click(section.getAllByRole("button", { name: "Open report" })[0] as HTMLElement);
@@ -164,10 +166,10 @@ test("the overview says when no decision is waiting", () => {
 
 const tile = (label: string) => within(screen.getByRole("list", { name: "Counts" })).getByText(label).previousElementSibling?.textContent;
 
-const TILES = ["Agents", "Active", "Sources", "Ready", "Unread reports", "Open decisions"];
+const TILES = ["Agents", "Active", "Sources", "Ready", "Unread reports", "Open decisions", "Pending proposals", "Unread notifications"];
 
 test("overview loading: loading lines, unknown counts, no empty text and no pause control", () => {
-  setup(operationsState({ overview: LOADING, sources: LOADING, decisions: LOADING }));
+  setup(operationsState({ overview: LOADING, sources: LOADING, decisions: LOADING, proposals: LOADING, notifications: LOADING }));
   expect(screen.getByText("Loading the next runs...")).toBeTruthy();
   expect(screen.getByText("Loading the recent reports...")).toBeTruthy();
   expect(screen.getByText("Loading the sources...")).toBeTruthy();
@@ -178,7 +180,7 @@ test("overview loading: loading lines, unknown counts, no empty text and no paus
 });
 
 test("overview failed with nothing earlier: the error line, unknown counts, no empty text", () => {
-  setup(operationsState({ overview: failedOf("hub down"), sources: failedOf("sources down"), decisions: failedOf("decisions down") }));
+  setup(operationsState({ overview: failedOf("hub down"), sources: failedOf("sources down"), decisions: failedOf("decisions down"), proposals: failedOf("proposals down"), notifications: failedOf("notifications down") }));
   expect(screen.getAllByText("hub down")).toHaveLength(1);
   expect(screen.getAllByText("Unavailable until Operations loads.")).toHaveLength(2);
   expect(screen.getByText("sources down")).toBeTruthy();
@@ -233,4 +235,129 @@ test("overview loaded with data: the counts, lists and no banner", () => {
   expect(screen.getByText("Billing server")).toBeTruthy();
   expect(screen.getByText("Keep the item?")).toBeTruthy();
   expect(screen.queryByText(/refresh failed/)).toBeNull();
+});
+
+const needs = () => within(screen.getByRole("region", { name: "Needs you" }));
+
+test("Needs you gathers the open decisions, the proposals waiting and the unread notifications", () => {
+  setup(operationsState({ decisions: [decision()], proposals: [proposal()], notifications: [notification()] }));
+  expect(needs().getByText("Keep the item?")).toBeTruthy();
+  expect(needs().getByText("Cap the batch size")).toBeTruthy();
+  expect(needs().getByText("Spend doubled")).toBeTruthy();
+  expect(tile("Pending proposals")).toBe("1");
+  expect(tile("Unread notifications")).toBe("1");
+});
+
+test("a pending proposal shows its workspace, agent and a prompt preview and opens the Proposals tab", async () => {
+  const user = userEvent.setup();
+  const { onOpenProposals } = setup(operationsState({ proposals: [proposal({ prompt: "Lower the batch size to 50 in the export job and add a test." })], agents: [agent()] }));
+  const list = within(needs().getByRole("list", { name: "Pending proposals" }));
+  expect(list.getByText("Workspace: main")).toBeTruthy();
+  expect(list.getByText("Cost watcher")).toBeTruthy();
+  expect(list.getByText("Lower the batch size to 50 in the export job and add a test.")).toBeTruthy();
+  await user.click(list.getByRole("button", { name: "Review" }));
+  expect(onOpenProposals).toHaveBeenCalled();
+});
+
+test("decided proposals are not listed as waiting and the tile counts only the pending ones", () => {
+  setup(operationsState({ proposals: [proposal({ id: "a" }), proposal({ id: "b", status: "approved", title: "Done one" }), proposal({ id: "c", status: "rejected", title: "Refused one" })] }));
+  expect(needs().queryByText("Done one")).toBeNull();
+  expect(needs().queryByText("Refused one")).toBeNull();
+  expect(tile("Pending proposals")).toBe("1");
+});
+
+test("at most five proposals show, with a pointer to the rest", () => {
+  const many = Array.from({ length: 7 }, (_, index) => proposal({ id: `p${index}`, title: `Proposal ${index}` }));
+  setup(operationsState({ proposals: many }));
+  expect(within(needs().getByRole("list", { name: "Pending proposals" })).getAllByRole("listitem")).toHaveLength(5);
+  expect(needs().getByText(/more in Proposals\./).textContent).toBe("2 more in Proposals.");
+});
+
+test("no pending proposal says so", () => {
+  setup(operationsState({ proposals: [] }));
+  expect(needs().getByText("No proposals waiting for approval.")).toBeTruthy();
+});
+
+test("proposals loading: a loading line and an unknown tile, no empty text", () => {
+  setup(operationsState({ proposals: LOADING }));
+  expect(needs().getByText("Loading the proposals...")).toBeTruthy();
+  expect(tile("Pending proposals")).toBe("unknown");
+  expect(screen.queryByText("No proposals waiting for approval.")).toBeNull();
+});
+
+test("proposals failed with nothing earlier: the error and an unknown tile", () => {
+  setup(operationsState({ proposals: failedOf("proposals down") }));
+  expect(needs().getByRole("alert").textContent).toBe("proposals down");
+  expect(tile("Pending proposals")).toBe("unknown");
+  expect(screen.queryByText("No proposals waiting for approval.")).toBeNull();
+});
+
+test("proposals failed with earlier data: a banner, the data and a stale tile", () => {
+  const many = Array.from({ length: 7 }, (_, index) => proposal({ id: `p${index}`, title: `Proposal ${index}` }));
+  setup(operationsState({ proposals: failedOf("proposals down", many) }));
+  expect(screen.getAllByRole("status").map((node) => node.textContent)).toContain("Showing data from Today 11:00; refresh failed: proposals down");
+  expect(tile("Pending proposals")).toBe("7 stale");
+  expect(needs().getByText(/more in Proposals\./).textContent).toBe("2 stale more in Proposals.");
+});
+
+test("an unread notification shows severity, title, body, agent and age, and Mark read reloads", async () => {
+  const user = userEvent.setup();
+  const { state } = setup(operationsState({ notifications: [notification({ severity: "critical" })] }));
+  const row = within(needs().getByRole("listitem", { name: "Spend doubled" }));
+  expect(row.getByText("Critical")).toBeTruthy();
+  expect(row.getByText("Daily spend doubled against the week before.")).toBeTruthy();
+  expect(row.getByText("Cost watcher · 30m ago")).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Mark read" }));
+  await waitFor(() => expect(api.markOpsNotificationRead).toHaveBeenCalledWith("n1"));
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+});
+
+test("read notifications are not listed and the tile counts only unread ones", () => {
+  setup(operationsState({ notifications: [notification({ id: "a" }), notification({ id: "b", title: "Old news", readAt: NOW })] }));
+  expect(needs().queryByText("Old news")).toBeNull();
+  expect(tile("Unread notifications")).toBe("1");
+});
+
+test("a notification without a body shows no empty paragraph", () => {
+  setup(operationsState({ notifications: [notification({ body: "", severity: "info" })] }));
+  const row = within(needs().getByRole("listitem", { name: "Spend doubled" }));
+  expect(row.getByText("Info")).toBeTruthy();
+  expect(row.queryByText("Daily spend doubled against the week before.")).toBeNull();
+});
+
+test("marking a notification read that the hub refuses shows the message, then a fallback, and does not reload", async () => {
+  const user = userEvent.setup();
+  api.markOpsNotificationRead.mockRejectedValueOnce(new Error("notification not found")).mockRejectedValueOnce("nope");
+  const { state } = setup(operationsState({ notifications: [notification()] }));
+  await user.click(needs().getByRole("button", { name: "Mark read" }));
+  expect((await screen.findByText("notification not found")).getAttribute("role")).toBe("alert");
+  await user.click(needs().getByRole("button", { name: "Mark read" }));
+  await waitFor(() => expect(needs().getByRole("alert").textContent).toBe("Could not mark the notification as read."));
+  expect(state.reload).not.toHaveBeenCalled();
+});
+
+test("no unread notification says so", () => {
+  setup(operationsState({ notifications: [] }));
+  expect(needs().getByText("No unread notifications.")).toBeTruthy();
+});
+
+test("notifications loading: a loading line and an unknown tile", () => {
+  setup(operationsState({ notifications: LOADING }));
+  expect(needs().getByText("Loading the notifications...")).toBeTruthy();
+  expect(tile("Unread notifications")).toBe("unknown");
+  expect(screen.queryByText("No unread notifications.")).toBeNull();
+});
+
+test("notifications failed with nothing earlier: the error and an unknown tile", () => {
+  setup(operationsState({ notifications: failedOf("notifications down") }));
+  expect(needs().getByText("notifications down")).toBeTruthy();
+  expect(tile("Unread notifications")).toBe("unknown");
+  expect(screen.queryByText("No unread notifications.")).toBeNull();
+});
+
+test("notifications failed with earlier data keep the list under a banner and a stale tile", () => {
+  setup(operationsState({ notifications: failedOf("notifications down", [notification()]) }));
+  expect(screen.getAllByRole("status").map((node) => node.textContent)).toContain("Showing data from Today 11:00; refresh failed: notifications down");
+  expect(needs().getByText("Spend doubled")).toBeTruthy();
+  expect(tile("Unread notifications")).toBe("1 stale");
 });
