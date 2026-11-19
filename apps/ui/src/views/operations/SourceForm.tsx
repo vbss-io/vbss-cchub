@@ -71,6 +71,29 @@ export function SourceForm({ initial, editing, projects, workspaces, busy, error
               <input className="in" value={form.envFile} placeholder="Absolute path of a file with the secrets" onChange={(event) => patch({ envFile: event.target.value })} />
               <small>Secrets go in the env file, never in the fields above.</small>
             </label>
+            {form.mode === "collect" && (
+              <fieldset className="ops__list">
+                <legend>Collection</legend>
+                <small className="hint">The hub reads this server on a schedule and keeps the numbers, without using an agent.</small>
+                <div className="rt__row">
+                  <label className="field rt__grow">
+                    <span>Collect every (hours)</span>
+                    <input className="in" inputMode="numeric" value={form.collectEveryHours} onChange={(event) => patch({ collectEveryHours: event.target.value })} />
+                    <small>From 1 to 168.</small>
+                  </label>
+                  <label className="field rt__grow">
+                    <span>Look back (days)</span>
+                    <input className="in" inputMode="numeric" value={form.collectLookbackDays} onChange={(event) => patch({ collectLookbackDays: event.target.value })} />
+                    <small>From 1 to 400.</small>
+                  </label>
+                  <label className="field rt__grow">
+                    <span>Change threshold (%)</span>
+                    <input className="in" inputMode="decimal" value={form.collectThresholdPct} onChange={(event) => patch({ collectThresholdPct: event.target.value })} />
+                    <small>A value that moves more than this counts as a change.</small>
+                  </label>
+                </div>
+              </fieldset>
+            )}
           </>
         )}
 

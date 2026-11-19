@@ -2,13 +2,16 @@ import { Fragment, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { WorkspaceRecord } from "../../delegation";
 import { errorText } from "../../hub-request";
-import { archiveOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
+import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
+import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
 import { CREDENTIAL_LABEL, emptySourceForm, formFromSource, healthValue, projectName, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput } from "../../operations-types";
 import { relativeTime } from "../../time";
+import { CollectionHistory } from "./CollectionHistory";
 import { ErrorLine, StateChip } from "./parts";
 import { SourceForm } from "./SourceForm";
+import { SourceUpload } from "./SourceUpload";
 
 interface Props {
   state: OperationsState;
@@ -81,13 +84,16 @@ function CheckPanel({ check }: { check: OpsSourceCheck }) {
 }
 
 export function SourcesTab({ state, workspaces }: Props) {
-  const { sources, projects, reload } = state;
+  const { sources, projects, reload, version } = state;
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, OpsSourceCheck>>({});
   const [archiving, setArchiving] = useState<OpsSource | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [history, setHistory] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<string | null>(null);
 
   const close = () => {
     setMode({ kind: "list" });
@@ -118,6 +124,21 @@ export function SourcesTab({ state, workspaces }: Props) {
       await reload();
     } catch (err) {
       setError(errorText(err, "Could not test the source."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const collect = async (source: OpsSource) => {
+    setBusy(`collect:${source.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const started = await collectOpsSource(source.id);
+      setNotice(started.status === "queued" ? `Collection of ${source.name} is queued behind another one.` : `Collection of ${source.name} started.`);
+      await reload();
+    } catch (err) {
+      setError(errorText(err, "Could not start the collection."));
     } finally {
       setBusy(null);
     }
@@ -162,6 +183,11 @@ export function SourcesTab({ state, workspaces }: Props) {
         </button>
       </div>
       <ErrorLine text={error} />
+      {notice !== null && (
+        <p className="hint" role="status">
+          {notice}
+        </p>
+      )}
       {sources.length === 0 ? (
         <p className="empty">No sources yet. A source is where an agent reads its data: an MCP server, a folder or a workspace.</p>
       ) : (
@@ -175,6 +201,21 @@ export function SourcesTab({ state, workspaces }: Props) {
                   <span className="chip">{SOURCE_KIND_LABEL[source.kind]}</span>
                   <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
                   <span className="spacer" />
+                  {isCollectSource(source) && (
+                    <>
+                      <button type="button" className="act" disabled={busy !== null} onClick={() => void collect(source)}>
+                        Collect now
+                      </button>
+                      <button type="button" className="act" aria-pressed={history === source.id} onClick={() => setHistory(history === source.id ? null : source.id)}>
+                        History
+                      </button>
+                    </>
+                  )}
+                  {source.kind === "path" && (
+                    <button type="button" className="act" aria-pressed={uploading === source.id} onClick={() => setUploading(uploading === source.id ? null : source.id)}>
+                      Upload file
+                    </button>
+                  )}
                   <button type="button" className="act" disabled={busy !== null} onClick={() => void test(source)}>
                     Test
                   </button>
@@ -193,7 +234,16 @@ export function SourcesTab({ state, workspaces }: Props) {
                   {source.lastCheckAt === null ? "Never checked" : `Checked ${relativeTime(source.lastCheckAt)}`}
                   {source.lastCheck !== null && <> · {source.lastCheck.summary}</>}
                 </p>
+                {isCollectSource(source) && (
+                  <p className="ops__meta">
+                    {source.lastCollectedAt === null ? "Never collected" : `Collected ${relativeTime(source.lastCollectedAt)}`}
+                    {source.lastCollectionStatus !== null && <> · {COLLECTION_STATUS_LABEL[source.lastCollectionStatus]}</>}
+                    {source.config.kind === "mcp" && source.config.collect !== undefined && <> · every {source.config.collect.everyHours} h</>}
+                  </p>
+                )}
                 {check !== undefined && <CheckPanel check={check} />}
+                {history === source.id && <CollectionHistory sourceId={source.id} version={version} />}
+                {uploading === source.id && <SourceUpload source={source} onUploaded={reload} />}
               </li>
             );
           })}
