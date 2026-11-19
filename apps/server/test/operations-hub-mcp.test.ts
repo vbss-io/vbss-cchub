@@ -252,6 +252,36 @@ describe("JSON-RPC handling", () => {
     );
   });
 
+  it("refuses a call that misses a required id without calling the Hub", async () => {
+    const { config: cfg, out, calls } = fakeConfig(() => json(200, { ok: true }), "hub-actions");
+    const server = hub.createOpsHubServer(cfg);
+    const missing: [string, Json, RegExp][] = [
+      ["ops_project_overview", {}, /projectId is required/],
+      ["ops_project_overview", { projectId: null }, /projectId is required/],
+      ["ops_project_overview", { projectId: "" }, /projectId is required/],
+      ["ops_project_overview", { projectId: 7 }, /projectId must match/],
+      ["ops_ask", { question: "q" }, /agentId is required/],
+      ["ops_create_decision", { question: "q", options: [] }, /projects is required/],
+      ["ops_open_investigation", { question: "q" }, /agents is required/],
+    ];
+    for (const [index, [name, args]] of missing.entries()) await server.handle({ jsonrpc: "2.0", id: index + 1, method: "tools/call", params: { name, arguments: args } });
+    assert.equal(calls.length, 0);
+    assert.equal(out.length, missing.length);
+    for (const [index, message] of out.entries()) {
+      const result = message.result as { isError: boolean; content: { text: string }[] };
+      assert.equal(result.isError, true);
+      assert.match(result.content[0]?.text ?? "", /^invalid arguments: /);
+      assert.match(result.content[0]?.text ?? "", missing[index]?.[2] as RegExp);
+    }
+    await server.handle({ jsonrpc: "2.0", id: 50, method: "tools/call", params: { name: "ops_latest_report", arguments: {} } });
+    await server.handle({ jsonrpc: "2.0", id: 51, method: "tools/call", params: { name: "ops_ask", arguments: { agentId: "helper", question: "q" } } });
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      ["http://127.0.0.1:9/delegation/operations/agent-api/reports/latest", "http://127.0.0.1:9/delegation/operations/agent-api/ask"],
+    );
+    assert.ok(calls.every((call) => !call.url.includes("undefined")));
+  });
+
   it("refuses tool calls when started without a Hub address or token", async () => {
     const { config: cfg, out } = fakeConfig(() => json(200, {}));
     const server = hub.createOpsHubServer({ ...cfg, token: "" });
