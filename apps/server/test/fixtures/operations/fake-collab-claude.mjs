@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const argv = process.argv.slice(2);
 const flag = (name) => {
@@ -71,6 +71,11 @@ if (hub && !answering) {
 }
 const pause = Number(directive("FAKE_SLEEP") ?? 0);
 if (pause > 0) await sleep(pause);
+const gate = directive("FAKE_WAIT");
+if (gate) {
+  const deadline = Date.now() + 60_000;
+  while (!existsSync(gate) && Date.now() < deadline) await sleep(20);
+}
 
 const answers = answering ? (prompt.match(/<answer [^>]*>/g) ?? []).join(" ") : "";
 const body = [`# ${name} ${mode}`, "", `token seen ${hub?.env?.OPS_RUN_TOKEN ?? "none"}`, ...calls, answers ? `answers ${answers}` : ""].join("\n");

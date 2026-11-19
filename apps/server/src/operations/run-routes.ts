@@ -50,7 +50,7 @@ export function runRouter(): Router {
     "/agents/:id/run",
     handle((req, res) => {
       const { run } = runAgent(existingAgentId(req), { trigger: "manual" });
-      res.status(202).json({ run: agentRunView(run) });
+      res.status(202).json({ run: agentRunView(run), queued: run.status === "waiting" });
     }),
   );
 

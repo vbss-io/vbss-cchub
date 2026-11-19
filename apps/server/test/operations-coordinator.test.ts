@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import express from "express";
@@ -65,6 +66,9 @@ const finalRun = (id: string): Promise<AgentRunRecord> =>
   }, 30_000);
 
 const runsOf = (agentId: string): AgentRunRecord[] => store.listAgentRuns(agentId).reverse();
+const gatePath = (): string => join(box.tmp, `gate-${randomUUID()}`);
+const release = (gate: string): void => writeFileSync(gate, "go");
+const taskStart = (run: AgentRunRecord | null | undefined): number => delegation.getTaskDetail(run?.taskId ?? "")?.runs.at(-1)?.startedAt ?? Number.NaN;
 const promptOf = (run: AgentRunRecord | undefined): string => delegation.getTask(run?.taskId ?? "")?.prompt ?? "";
 
 before(async () => {
@@ -285,23 +289,130 @@ describe("stopping the chain", () => {
   });
 
   it("waits for the global slot while another operations run is active", async () => {
+    const chiefGate = gatePath();
+    const busyGate = gatePath();
     const helper = agent("Helper");
     const busy = agent("Busy");
-    store.updateAgent(busy.id, { config: config({ instructions: "FAKE_SLEEP=700" }) });
+    store.updateAgent(busy.id, { config: config({ instructions: `FAKE_WAIT=${busyGate}` }) });
     const chief = agent("Chief");
-    store.updateAgent(chief.id, { config: config({ permissions: { level: "read", consults: [helper.id] }, instructions: `FAKE_ASK=${helper.id}` }) });
+    store.updateAgent(chief.id, { config: config({ permissions: { level: "read", consults: [helper.id] }, instructions: `FAKE_ASK=${helper.id}\nFAKE_WAIT=${chiefGate}` }) });
     const { run } = runner.runAgent(chief.id, { trigger: "manual" });
     await s2Until(() => (store.getAgentRun(run.id)?.investigationId ? true : null), 15_000);
     const other = runner.runAgent(busy.id, { trigger: "manual" }).run;
+    assert.equal(other.status, "waiting");
+    assert.equal(launch.isTaskActive(other.taskId as string), false);
+    assert.equal(delegation.getTask(other.taskId as string)?.status, "pending");
+    release(chiefGate);
     await finalRun(run.id);
-    await s2Until(() => (collab.listQueue(["queued"]).length === 1 ? true : null), 10_000);
+    await s2Until(() => (store.getAgentRun(other.id)?.status === "analyzing" && collab.listQueue(["queued"]).length === 1 ? true : null), 15_000);
     assert.deepEqual(runsOf(helper.id), []);
     assert.equal(coordinator.pumpQueue(), null);
-    await finalRun(other.id);
+    assert.deepEqual(runsOf(helper.id), []);
+    assert.equal(collab.listQueue(["queued"]).length, 1);
+    release(busyGate);
+    const otherDone = await finalRun(other.id);
+    assert.equal(otherDone.status, "completed");
     const investigation = await settled(store.getAgentRun(run.id)?.investigationId as string);
     assert.equal(investigation.status, "answered");
     const helperRun = runsOf(helper.id)[0] as AgentRunRecord;
-    assert.ok(helperRun.startedAt >= (store.getAgentRun(other.id)?.finishedAt ?? 0));
+    assert.ok(helperRun.startedAt >= (otherDone.finishedAt ?? Number.POSITIVE_INFINITY));
+    assert.ok(taskStart(otherDone) >= (store.getAgentRun(run.id)?.finishedAt ?? Number.POSITIVE_INFINITY));
+  });
+});
+
+describe("global slot", () => {
+  it("queues a manual Run now with 202 and status waiting while another run is active", async () => {
+    const gate = gatePath();
+    const blocker = agent("Blocker", { instructions: `FAKE_WAIT=${gate}` });
+    const queued = agent("Queued");
+    const first = await s1Request(base, "POST", `${OPS}/agents/${blocker.id}/run`, {});
+    assert.equal(first.status, 202);
+    assert.equal((first.json as { queued: boolean; run: { status: string } }).queued, false);
+    assert.equal((first.json as { run: { status: string } }).run.status, "analyzing");
+    const second = await s1Request(base, "POST", `${OPS}/agents/${queued.id}/run`, {});
+    assert.equal(second.status, 202);
+    const body = second.json as { queued: boolean; run: { id: string; status: string } };
+    assert.equal(body.queued, true);
+    assert.equal(body.run.status, "waiting");
+    assert.equal(store.getAgentRun(body.run.id)?.status, "waiting");
+    const again = await s1Request(base, "POST", `${OPS}/agents/${queued.id}/run`, {});
+    assert.equal(again.status, 409);
+    assert.equal((again.json as { code: string }).code, "busy");
+    release(gate);
+    const blockerRun = await finalRun((first.json as { run: { id: string } }).run.id);
+    const queuedRun = await finalRun(body.run.id);
+    assert.equal(queuedRun.status, "completed");
+    assert.ok(taskStart(queuedRun) >= (blockerRun.finishedAt ?? Number.POSITIVE_INFINITY));
+  });
+
+  it("runs every trigger one at a time in arrival order", async () => {
+    const gate = gatePath();
+    const blocker = agent("Blocker", { instructions: `FAKE_WAIT=${gate}` }, "active");
+    const scheduled = agent("Scheduled", {}, "active");
+    const changed = agent("Changed", {}, "active");
+    const asked = agent("Asked");
+    const followed = agent("Followed");
+    const requested = agent("Requested");
+    const answered = agent("Answered");
+    const report = store.createReport({ agentId: followed.id, title: "Earlier", body: "earlier body" });
+    const head = runner.runAgent(blocker.id, { trigger: "manual" }).run;
+    assert.equal(head.status, "analyzing");
+    const queue = [
+      runner.runAgent(scheduled.id, { trigger: "schedule" }).run,
+      runner.runAgent(changed.id, { trigger: "source-change", context: ["changed"] }).run,
+      runner.askAgent(asked.id, "How is alpha?", "alpha").run,
+      runner.followUpReport(report.id, "Go deeper").run,
+      runner.runAgent(requested.id, { trigger: "request", request: { kind: "request", question: "Q?", asker: { id: blocker.id, name: "Blocker" }, context: "ctx", project: null } }).run,
+      runner.runAgent(answered.id, { trigger: "answers", request: { kind: "answers", question: "Q?", report: null, answers: [] } }).run,
+    ];
+    assert.deepEqual(queue.map((run) => run.status), ["waiting", "waiting", "waiting", "waiting", "waiting", "waiting"]);
+    assert.deepEqual(store.listActiveAgentRuns().filter((run) => run.status === "analyzing").map((run) => run.id), [head.id]);
+    let maxAnalyzing = 0;
+    const sampler = setInterval(() => {
+      maxAnalyzing = Math.max(maxAnalyzing, store.listActiveAgentRuns().filter((run) => run.status === "analyzing").length);
+    }, 5);
+    release(gate);
+    try {
+      const done = [await finalRun(head.id)];
+      for (const run of queue) done.push(await finalRun(run.id));
+      assert.deepEqual(done.map((run) => run.status), ["completed", "completed", "completed", "completed", "completed", "completed", "completed"]);
+      for (let index = 1; index < done.length; index += 1) assert.ok(taskStart(done[index]) >= (done[index - 1]?.finishedAt ?? Number.POSITIVE_INFINITY), `run ${index} started before run ${index - 1} finished`);
+    } finally {
+      clearInterval(sampler);
+    }
+    assert.equal(maxAnalyzing, 1);
+  });
+
+  it("cancels queued runs when Operations are paused", async () => {
+    const gate = gatePath();
+    const blocker = agent("Blocker", { instructions: `FAKE_WAIT=${gate}` });
+    const queued = agent("Queued");
+    const head = runner.runAgent(blocker.id, { trigger: "manual" }).run;
+    const { run, task } = runner.runAgent(queued.id, { trigger: "manual" });
+    assert.equal(run.status, "waiting");
+    const paused = await s1Request(base, "POST", `${OPS}/pause-all`, { cancelActive: false });
+    assert.equal(paused.status, 200);
+    assert.equal((paused.json as { cancelled: number }).cancelled, 1);
+    const cancelled = store.getAgentRun(run.id) as AgentRunRecord;
+    assert.equal(cancelled.status, "cancelled");
+    assert.equal(cancelled.stopReason, "paused");
+    await s2Until(() => (delegation.getTask(task.id)?.status === "failed" ? true : null), 5000);
+    assert.equal(launch.isTaskActive(task.id), false);
+    release(gate);
+    assert.equal((await finalRun(head.id)).status, "completed");
+    assert.equal(store.getAgentRun(run.id)?.status, "cancelled");
+    await s1Request(base, "POST", `${OPS}/resume`, {});
+  });
+
+  it("fails queued runs and their pending tasks on restart recovery", async () => {
+    const owner = agent("Owner");
+    const waiting = store.createAgentRun({ agentId: owner.id, revision: 1, trigger: "manual", status: "waiting" });
+    const task = launch.createInternalTask({ title: "Operations: Owner", prompt: "p", workspace: "operations", cwd: box.root, addDirs: [], runner: "claude", createdBy: `ops:${owner.id}:1:${waiting.id}` });
+    store.updateAgentRun(waiting.id, { taskId: task.id });
+    assert.equal(runner.recoverOperationsRuns(), 1);
+    assert.equal(store.getAgentRun(waiting.id)?.status, "failed");
+    await s2Until(() => (delegation.getTask(task.id)?.status === "failed" ? true : null), 5000);
+    assert.match(delegation.getTaskDetail(task.id)?.runs[0]?.error ?? "", /restarted while the run was queued/);
   });
 });
 
