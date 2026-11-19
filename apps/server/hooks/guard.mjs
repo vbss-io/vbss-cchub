@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -336,7 +336,40 @@ function stepsIntoExcluded(rest, relParts, glob) {
   return reaches(rest, folder.segments.slice(relParts.length), false);
 }
 
-function checkListing(policy, dir, rest, label) {
+const MAX_NAME_WALK = 20000;
+
+function holdsFolderNamed(root, name) {
+  const wanted = fold(name);
+  const pending = [root];
+  let visited = 0;
+  while (pending.length > 0) {
+    const current = pending.pop();
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      visited += 1;
+      if (visited > MAX_NAME_WALK || fold(entry.name) === wanted) return true;
+      pending.push(join(current, entry.name));
+    }
+  }
+  return false;
+}
+
+function listsExcludedNames(candidate, rest, relParts, glob) {
+  if (!rest.includes("**")) return false;
+  const folder = excludedFolder(glob);
+  if (folder === null) return false;
+  if (folder.anywhere) return holdsFolderNamed(candidate, folder.name);
+  if (folder.segments.length <= relParts.length) return false;
+  return relParts.every((part, index) => fold(part) === fold(folder.segments[index]));
+}
+
+function checkListing(policy, dir, rest, label, names) {
   for (const candidate of variants(dir)) {
     for (const blocked of denied(policy)) {
       if (fold(candidate) === fold(blocked) || !within(blocked, candidate)) continue;
@@ -349,11 +382,14 @@ function checkListing(policy, dir, rest, label) {
     if (match.root.exclude.some((glob) => excludeMatcher(glob).test(inside))) return `excluded by the source (${label})`;
     const relParts = rel === "" ? [] : rel.split("/");
     if (match.root.exclude.some((glob) => stepsIntoExcluded(rest, relParts, glob))) return `excluded by the source (${label})`;
+    if (names && match.root.exclude.some((glob) => listsExcludedNames(candidate, rest, relParts, glob))) {
+      return `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})`;
+    }
   }
   return null;
 }
 
-function checkPattern(policy, pattern, base) {
+function checkPattern(policy, pattern, base, names) {
   const alternatives = expandBraces(pattern);
   if (alternatives === null) return `the pattern has too many alternatives (${pattern})`;
   for (const unclean of alternatives) {
@@ -372,7 +408,7 @@ function checkPattern(policy, pattern, base) {
     if (hit) return hit;
     const rest = alternative.slice(prefix.length).split(/[\\/]+/).filter(Boolean);
     if (rest.length === 0) continue;
-    const listed = checkListing(policy, dir, rest, pattern);
+    const listed = checkListing(policy, dir, rest, pattern, names);
     if (listed) return listed;
   }
   return null;
@@ -412,7 +448,7 @@ function checkPolicy(policy, tool, input, cwd) {
   for (const raw of rawPatterns) {
     const pattern = expandTarget(raw);
     if (pattern === null) return `unsupported pattern form (${raw})`;
-    const hit = checkPattern(policy, pattern, base);
+    const hit = checkPattern(policy, pattern, base, tool === "Glob");
     if (hit) return hit;
   }
   return null;
