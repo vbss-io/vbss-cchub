@@ -131,8 +131,8 @@ export function recordDecisions(source: DecisionSource): DecisionRecord[] {
   const stored: string[] = [];
   const apply = db.transaction(() => {
     revertSnoozed(now);
-    const open = db.prepare(`SELECT id, question FROM ops_decisions WHERE agent_id = ? AND status = 'open' ORDER BY created_at, rowid`).all(source.agentId) as { id: string; question: string }[];
-    const byQuestion = new Map(open.map((row) => [normalizeQuestion(row.question), row.id]));
+    const active = db.prepare(`SELECT id, question FROM ops_decisions WHERE agent_id = ? AND status != 'resolved' ORDER BY created_at, rowid`).all(source.agentId) as { id: string; question: string }[];
+    const byQuestion = new Map(active.map((row) => [normalizeQuestion(row.question), row.id]));
     for (const decision of source.payload.decisions) {
       const key = normalizeQuestion(decision.question);
       if (key === "") continue;
