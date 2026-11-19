@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { WorkspaceRecord } from "../../delegation";
-import { buildSourcePayload, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
-import type { OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode } from "../../operations-types";
+import { AGENT_ACCESS_LABEL, AGENT_ACCESS_MODES, buildSourcePayload, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
+import type { OpsAgentAccess, OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode } from "../../operations-types";
 import { ChipPicker, EnvEditor, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 
 interface Props {
@@ -95,6 +95,17 @@ export function SourceForm({ initial, editing, projects, projectsNote, stale, wo
                     <small>A value that moves more than this counts as a change.</small>
                   </label>
                 </div>
+                <label className="field">
+                  <span>Agent access</span>
+                  <select className="select" value={form.agentAccess} onChange={(event) => patch({ agentAccess: event.target.value as OpsAgentAccess })}>
+                    {AGENT_ACCESS_MODES.map((access) => (
+                      <option key={access} value={access}>
+                        {AGENT_ACCESS_LABEL[access]}
+                      </option>
+                    ))}
+                  </select>
+                  <small>With snapshots only, agents read the numbers the hub collected and never call this server.</small>
+                </label>
               </fieldset>
             )}
           </>

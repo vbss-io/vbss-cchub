@@ -22,6 +22,8 @@ export type OpsRunStatus = "waiting" | "analyzing" | "completed" | "partial" | "
 
 export type OpsStopReason = "turn-limit" | "time-limit" | "token-limit" | "run-limit" | "paused" | "cancelled" | "error";
 
+export type OpsAgentAccess = "tools" | "snapshots";
+
 export interface OpsCollectSettings {
   everyHours: number;
   lookbackDays: number;
@@ -36,6 +38,7 @@ export interface OpsMcpConfig {
   env: Record<string, string>;
   envFile: string | null;
   collect?: OpsCollectSettings;
+  agentAccess?: OpsAgentAccess;
 }
 
 export interface OpsPathConfig {
