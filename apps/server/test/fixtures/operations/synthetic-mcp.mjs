@@ -12,6 +12,12 @@ const PING_REPORT = process.env.SYNTH_PING_REPORT ?? "";
 const PID_FILE = process.env.SYNTH_PID_FILE ?? "";
 const STDERR_VAR = process.env.SYNTH_STDERR_SECRET_VAR ?? "";
 const STDERR_LINES = Number(process.env.SYNTH_STDERR_LINES ?? 30) || 30;
+const SNAPSHOT_MODE = process.env.SYNTH_SNAPSHOT ?? "ok";
+const REVISION = process.env.SYNTH_REVISION ?? "";
+const VALUE_SCALE = Number(process.env.SYNTH_VALUE_SCALE ?? 1) || 1;
+const DROP_FIRST = process.env.SYNTH_DROP_FIRST === "1";
+const PROJECT = process.env.SYNTH_PROJECT ?? "";
+const TRACE_FILE = process.env.SYNTH_TRACE ?? "";
 const PING_BASE_ID = 1000;
 const STORE = "demo-store";
 const METRIC = "orders";
@@ -77,6 +83,9 @@ function parseDay(value) {
 }
 
 function snapshot(args) {
+  if (SNAPSHOT_MODE === "fail") return failure(`${STORE} snapshot unavailable ${leaked()}`);
+  if (SNAPSHOT_MODE === "garbage") return text("this is not json");
+  if (SNAPSHOT_MODE === "invalid") return text({ contractVersion: 1, revision: "bad" });
   const from = parseDay(args?.from);
   const to = parseDay(args?.to);
   if (from === null || to === null || to < from) return failure("from and to must be ISO dates with from <= to");
@@ -88,18 +97,20 @@ function snapshot(args) {
     points.push({
       from: start.toISOString().slice(0, 10),
       to: end.toISOString().slice(0, 10),
-      value: 10 + ((start.getUTCDate() * 7) % 13),
+      value: (10 + ((start.getUTCDate() * 7) % 13)) * VALUE_SCALE,
       completeness: "complete",
     });
   }
+  if (DROP_FIRST) points.shift();
+  const dimensions = PROJECT ? { store: STORE, project: PROJECT } : { store: STORE };
   return text({
     contractVersion: 1,
-    revision: `${STORE}-${String(args.from).slice(0, 10)}-${String(args.to).slice(0, 10)}`,
+    revision: REVISION || `${STORE}-${String(args.from).slice(0, 10)}-${String(args.to).slice(0, 10)}`,
     period: { from: String(args.from).slice(0, 10), to: String(args.to).slice(0, 10) },
     generatedAt: new Date().toISOString(),
-    series: [{ metric: METRIC, unit: "count", dimensions: { store: STORE }, points }],
+    series: [{ metric: METRIC, unit: "count", dimensions, points }],
     rawRef: null,
-    notes: [],
+    notes: leaked() ? [`debug ${leaked()}`] : [],
   });
 }
 
@@ -159,6 +170,7 @@ function respond(request) {
   }
   if (method === "tools/call") {
     if (CRASH === "call") return crash();
+    if (TRACE_FILE && params?.name === "source_snapshot") appendFileSync(TRACE_FILE, `end ${process.pid}\n`);
     send({ id, result: callTool(params?.name, params?.arguments) });
     return;
   }
@@ -184,6 +196,7 @@ lines.on("line", (line) => {
   if (FLOOD === "notify" && request.method !== "initialize") return;
   if (CRASH === "1" && request.method === "initialize") return crash();
   const healthCall = request.method === "tools/call" && request.params?.name === "source_health";
+  if (TRACE_FILE && request.method === "tools/call" && request.params?.name === "source_snapshot") appendFileSync(TRACE_FILE, `start ${process.pid}\n`);
   const delay = request.method === "initialize" ? 0 : healthCall && HEALTH_SLOW_MS > 0 ? HEALTH_SLOW_MS : SLOW_MS;
   if (delay > 0) setTimeout(() => respond(request), delay);
   else respond(request);

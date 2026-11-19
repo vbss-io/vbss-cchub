@@ -13,7 +13,7 @@ export type SourceState = (typeof SOURCE_STATES)[number];
 export const AGENT_STATES = ["draft", "active", "paused", "archived"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
-export const RUN_TRIGGERS = ["manual", "schedule", "catch-up"] as const;
+export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export const RUN_STATUSES = ["waiting", "analyzing", "completed", "partial", "failed", "cancelled"] as const;
@@ -24,6 +24,15 @@ export type StopReason = (typeof STOP_REASONS)[number];
 
 export const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
+export const COLLECTION_STATUSES = ["ok", "unchanged", "failed"] as const;
+export type CollectionStatus = (typeof COLLECTION_STATUSES)[number];
+
+export interface CollectSettings {
+  everyHours: number;
+  lookbackDays: number;
+  changeThresholdPct: number;
+}
+
 export interface McpSourceConfig {
   kind: "mcp";
   serverName: string;
@@ -31,6 +40,7 @@ export interface McpSourceConfig {
   args: string[];
   env: Record<string, string>;
   envFile: string | null;
+  collect?: CollectSettings;
 }
 
 export interface PathSourceConfig {
@@ -64,6 +74,11 @@ export interface AgentLimits {
   maxRunsPerDay: number | null;
 }
 
+export interface AgentTriggers {
+  onSourceChange: string[];
+  debounceHours: number;
+}
+
 export interface AgentConfig {
   objective: string;
   expectedOutcomes: string[];
@@ -76,6 +91,7 @@ export interface AgentConfig {
   stopConditions: string[];
   schedule: RoutineSchedule | null;
   instructions: string;
+  triggers?: AgentTriggers;
 }
 
 export interface GlobalLimits {
@@ -100,6 +116,8 @@ export interface SourceRecord {
   state: SourceState;
   lastCheckAt: number | null;
   lastCheck: SourceCheck | null;
+  lastCollectedAt: number | null;
+  lastCollectionStatus: CollectionStatus | null;
   createdAt: number;
   updatedAt: number;
   archivedAt: number | null;
@@ -180,4 +198,6 @@ export interface OperationsOverview {
 }
 
 export const DEFAULT_AGENT_LIMITS: AgentLimits = { maxTurns: 30, maxDurationMin: 10, maxTokensPerRun: null, maxRunsPerDay: null };
+export const DEFAULT_COLLECT_SETTINGS: CollectSettings = { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 };
+export const DEFAULT_AGENT_TRIGGERS: AgentTriggers = { onSourceChange: [], debounceHours: 6 };
 export const DEFAULT_GLOBAL_LIMITS: GlobalLimits = { maxRunsPerDay: null, maxTokensPerDay: null };

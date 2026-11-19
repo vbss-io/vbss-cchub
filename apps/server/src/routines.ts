@@ -22,6 +22,7 @@ import {
 } from "./routine-store.js";
 import { broadcast } from "./sse.js";
 import { isDirectory, samePath } from "./workspaces.js";
+import { runCollectionTick } from "./operations/collector.js";
 import { parseOpsCreatedBy } from "./operations/profile.js";
 import { ensureOperationsListener, opsRunSummary, OpsRunRefused, recoverOperationsRuns, runAgent, syncAgentRoutines } from "./operations/runner.js";
 
@@ -203,6 +204,9 @@ export function runSchedulerTick(now: number = Date.now(), resumed = false): Tic
   } catch (err) {
     console.error(`operations schedule sync failed: ${String(err)}`);
   }
+  void Promise.resolve()
+    .then(() => runCollectionTick(now).done)
+    .catch((err: unknown) => console.error(`operations collection failed: ${String(err)}`));
   const gate = schedulerGate();
   const catchUpMs = getRoutineSettings().catchUpHours * 3_600_000;
   const outcomes: TickOutcome[] = [];

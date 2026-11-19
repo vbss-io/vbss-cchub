@@ -4,13 +4,17 @@ import { isSecretEnvName, NOT_SECRET_NAME } from "../secrets.js";
 import {
   AGENT_STATES,
   DEFAULT_AGENT_LIMITS,
+  DEFAULT_AGENT_TRIGGERS,
+  DEFAULT_COLLECT_SETTINGS,
   SERVER_NAME_RE,
   SOURCE_KINDS,
   SOURCE_MODES,
   type AgentConfig,
   type AgentLimits,
   type AgentState,
+  type AgentTriggers,
   type Audience,
+  type CollectSettings,
   type GlobalLimits,
   type McpSourceConfig,
   type SourceConfig,
@@ -76,6 +80,34 @@ function boundedInt(value: unknown, path: string, fallback: number, max: number)
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max ? value : bad(`${path} must be an integer between 1 and ${max}`);
 }
 
+function boundedNumber(value: unknown, path: string, fallback: number, min: number, max: number, integer = false): number {
+  if (value === undefined) return fallback;
+  const valid = typeof value === "number" && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value));
+  return valid ? value : bad(`${path} must be ${integer ? "an integer" : "a number"} between ${min} and ${max}`);
+}
+
+export const MAX_COLLECT_EVERY_HOURS = 168;
+export const MAX_LOOKBACK_DAYS = 400;
+export const MAX_CHANGE_THRESHOLD_PCT = 1000;
+export const MAX_DEBOUNCE_HOURS = 720;
+
+export function parseCollectSettings(value: unknown): CollectSettings {
+  const source = object(value, "config.collect");
+  return {
+    everyHours: boundedNumber(source.everyHours, "config.collect.everyHours", DEFAULT_COLLECT_SETTINGS.everyHours, 1, MAX_COLLECT_EVERY_HOURS),
+    lookbackDays: boundedNumber(source.lookbackDays, "config.collect.lookbackDays", DEFAULT_COLLECT_SETTINGS.lookbackDays, 1, MAX_LOOKBACK_DAYS, true),
+    changeThresholdPct: boundedNumber(source.changeThresholdPct, "config.collect.changeThresholdPct", DEFAULT_COLLECT_SETTINGS.changeThresholdPct, 0, MAX_CHANGE_THRESHOLD_PCT),
+  };
+}
+
+export function parseAgentTriggers(value: unknown): AgentTriggers {
+  const source = object(value, "config.triggers");
+  return {
+    onSourceChange: [...new Set(stringList(source.onSourceChange, "config.triggers.onSourceChange"))],
+    debounceHours: boundedNumber(source.debounceHours, "config.triggers.debounceHours", DEFAULT_AGENT_TRIGGERS.debounceHours, 0, MAX_DEBOUNCE_HOURS),
+  };
+}
+
 export function parseAgentLimits(value: unknown): AgentLimits {
   const source = value === undefined ? {} : object(value, "config.limits");
   return {
@@ -105,8 +137,11 @@ export function parseAgentConfig(value: unknown): AgentConfig {
     stopConditions: stringList(source.stopConditions, "config.stopConditions"),
     schedule,
     instructions: optionalText(source.instructions, "config.instructions", ""),
+    ...(source.triggers === undefined || source.triggers === null ? {} : { triggers: parseAgentTriggers(source.triggers) }),
   };
 }
+
+export const agentSourceIds = (config: AgentConfig): string[] => [...new Set([...config.sources, ...(config.triggers?.onSourceChange ?? [])])];
 
 export interface CredentialFinding {
   location: string;
@@ -370,8 +405,11 @@ function parseMcpConfig(source: Record<string, unknown>, baseline: McpSourceConf
   if (baseline?.command !== command) rejectFirst(scanCommand(command));
   if (baseline === undefined || !sameJson(baseline.args, args)) rejectFirst(scanArgs(args));
   rejectFirst(scanEnv(env, baseline?.env));
-  return { kind: "mcp", serverName, command, args, env, envFile: nullableText(source.envFile, "config.envFile") };
+  const collect = source.collect === undefined || source.collect === null ? {} : { collect: parseCollectSettings(source.collect) };
+  return { kind: "mcp", serverName, command, args, env, envFile: nullableText(source.envFile, "config.envFile"), ...collect };
 }
+
+const COLLECT_MCP_ONLY = "config.collect is only supported for mcp sources";
 
 const MAX_EXCLUDE = 300;
 const DRIVE_PATH = /^[A-Za-z]:/;
@@ -395,6 +433,7 @@ export function parseExcludePaths(value: unknown): string[] {
 export function parseSourceConfig(value: unknown, baseline?: SourceConfig): SourceConfig {
   const source = object(value, "config");
   if (source.kind === "mcp") return parseMcpConfig(source, baseline?.kind === "mcp" ? baseline : undefined);
+  if (source.collect !== undefined && source.collect !== null) return bad(COLLECT_MCP_ONLY);
   if (source.kind === "path") return { kind: "path", path: requiredText(source.path, "config.path", 1000), excludePaths: parseExcludePaths(source.excludePaths) };
   if (source.kind === "workspace") {
     return {
