@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useOperations } from "./operations-hooks";
-import { agent, overview, project, report, source } from "./test-support/operations-fixtures";
+import { agent, decision, overview, project, projectOverview, report, source } from "./test-support/operations-fixtures";
 
 const api = vi.hoisted(() => ({
   fetchOpsOverview: vi.fn<() => Promise<unknown>>(),
@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   fetchOpsSources: vi.fn<() => Promise<unknown>>(),
   fetchOpsProjects: vi.fn<() => Promise<unknown>>(),
   fetchOpsReports: vi.fn<() => Promise<unknown>>(),
+  fetchOpsProjectsOverview: vi.fn<() => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock("./operations-api", () => api);
@@ -41,6 +43,8 @@ beforeEach(() => {
   api.fetchOpsSources.mockResolvedValue([source()]);
   api.fetchOpsProjects.mockResolvedValue([project()]);
   api.fetchOpsReports.mockResolvedValue([report()]);
+  api.fetchOpsProjectsOverview.mockResolvedValue([projectOverview()]);
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
 });
 
 afterEach(() => {
@@ -132,4 +136,37 @@ test("a stale failure does not overwrite a newer result", async () => {
   await act(async () => result.current.reload());
   await act(async () => fail(new Error("late")));
   expect(result.current.error).toBeNull();
+});
+
+test("loads the project overviews and the decisions", async () => {
+  const { result } = renderHook(() => useOperations(stable.subscribe, true));
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  expect(result.current.projectOverviews).toHaveLength(1);
+  expect(result.current.decisions).toHaveLength(1);
+  expect(result.current.projectsError).toBeNull();
+  expect(result.current.decisionsError).toBeNull();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith();
+});
+
+test("a failing decisions or projects call reports its own error and leaves the rest working", async () => {
+  api.fetchOpsDecisions.mockRejectedValueOnce(new Error("decisions down"));
+  api.fetchOpsProjectsOverview.mockRejectedValueOnce("nope");
+  const { result } = renderHook(() => useOperations(stable.subscribe, true));
+  await waitFor(() => expect(result.current.loaded).toBe(true));
+  expect(result.current.decisionsError).toBe("decisions down");
+  expect(result.current.projectsError).toBe("Could not load the project overview.");
+  expect(result.current.error).toBeNull();
+  expect(result.current.agents).toHaveLength(1);
+  expect(result.current.decisions).toEqual([]);
+});
+
+test("keeps the last good decisions when a later reload fails and recovers after", async () => {
+  const { result } = renderHook(() => useOperations(stable.subscribe, true));
+  await waitFor(() => expect(result.current.decisions).toHaveLength(1));
+  api.fetchOpsDecisions.mockRejectedValueOnce(new Error("blip"));
+  await act(async () => result.current.reload());
+  expect(result.current.decisions).toHaveLength(1);
+  expect(result.current.decisionsError).toBe("blip");
+  await act(async () => result.current.reload());
+  expect(result.current.decisionsError).toBeNull();
 });

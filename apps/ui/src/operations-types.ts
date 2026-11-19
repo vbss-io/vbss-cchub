@@ -10,11 +10,23 @@ export type OpsSourceState = "not-configured" | "waiting-file" | "ready" | "degr
 
 export type OpsAgentState = "draft" | "active" | "paused" | "archived";
 
-export type OpsRunTrigger = "manual" | "schedule" | "catch-up";
+export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask";
+
+export type OpsCollectionStatus = "ok" | "unchanged" | "failed";
+
+export type OpsCompleteness = "complete" | "partial" | "unknown";
+
+export type OpsDecisionStatus = "open" | "acknowledged" | "snoozed" | "resolved";
 
 export type OpsRunStatus = "waiting" | "analyzing" | "completed" | "partial" | "failed" | "cancelled";
 
 export type OpsStopReason = "turn-limit" | "time-limit" | "token-limit" | "run-limit" | "paused" | "cancelled" | "error";
+
+export interface OpsCollectSettings {
+  everyHours: number;
+  lookbackDays: number;
+  changeThresholdPct: number;
+}
 
 export interface OpsMcpConfig {
   kind: "mcp";
@@ -23,6 +35,7 @@ export interface OpsMcpConfig {
   args: string[];
   env: Record<string, string>;
   envFile: string | null;
+  collect?: OpsCollectSettings;
 }
 
 export interface OpsPathConfig {
@@ -71,6 +84,8 @@ export interface OpsSource {
   state: OpsSourceState;
   lastCheckAt: number | null;
   lastCheck: OpsSourceCheck | null;
+  lastCollectedAt: number | null;
+  lastCollectionStatus: OpsCollectionStatus | null;
   createdAt: number;
   updatedAt: number;
   archivedAt: number | null;
@@ -97,6 +112,11 @@ export interface OpsAgentLimits {
   maxRunsPerDay: number | null;
 }
 
+export interface OpsAgentTriggers {
+  onSourceChange: string[];
+  debounceHours: number;
+}
+
 export interface OpsAgentConfig {
   objective: string;
   expectedOutcomes: string[];
@@ -109,6 +129,7 @@ export interface OpsAgentConfig {
   stopConditions: string[];
   schedule: RoutineSchedule | null;
   instructions: string;
+  triggers?: OpsAgentTriggers;
 }
 
 export interface OpsAgent {
@@ -195,6 +216,152 @@ export interface OpsReport {
   audience: string | null;
   createdAt: number;
   readAt: number | null;
+  parentReportId?: string | null;
+}
+
+export interface OpsDecision {
+  id: string;
+  reportId: string;
+  agentId: string;
+  projects: string[];
+  question: string;
+  options: string[];
+  owner: string | null;
+  due: string | null;
+  status: OpsDecisionStatus;
+  snoozedUntil: number | null;
+  resolution: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OpsDecisionPatch {
+  status: OpsDecisionStatus;
+  snoozedUntil?: number;
+  resolution?: string;
+}
+
+export interface OpsSnapshotPoint {
+  from: string;
+  to: string;
+  value: number | null;
+  completeness: OpsCompleteness;
+}
+
+export interface OpsSnapshotSeries {
+  metric: string;
+  unit: string;
+  dimensions: Record<string, string>;
+  points: OpsSnapshotPoint[];
+}
+
+export interface OpsChangeItem {
+  kind: "new" | "removed" | "changed";
+  metric: string;
+  unit: string;
+  dimensions: Record<string, string>;
+  from: string;
+  to: string;
+  previous: number | null;
+  current: number | null;
+  deltaPct: number | null;
+}
+
+export interface OpsChangeSummary {
+  newPoints: number;
+  removedPoints: number;
+  changedValues: number;
+  total: number;
+  items: OpsChangeItem[];
+  truncated: boolean;
+}
+
+export interface OpsCollectionRun {
+  id: string;
+  sourceId: string;
+  startedAt: number;
+  finishedAt: number | null;
+  status: OpsCollectionStatus;
+  snapshotId: string | null;
+  error: string | null;
+  durationMs: number | null;
+  changes: OpsChangeSummary | null;
+}
+
+export interface OpsCollectStarted {
+  sourceId: string;
+  status: "running" | "queued";
+}
+
+export interface OpsUploadInput {
+  fileName: string;
+  contentBase64: string;
+  replace?: boolean;
+}
+
+export interface OpsUploadResult {
+  fileName: string;
+  size?: number;
+}
+
+export interface OpsOverviewSource {
+  id: string;
+  name: string;
+  state: OpsSourceState;
+  lastCollectedAt: number | null;
+  stale: boolean;
+}
+
+export interface OpsOverviewPoint {
+  from: string;
+  to: string;
+  value: number | null;
+  completeness: OpsCompleteness;
+}
+
+export interface OpsOverviewMetric {
+  sourceId: string;
+  metric: string;
+  unit: string;
+  dimensions: Record<string, string>;
+  latest: OpsOverviewPoint | null;
+  previous: OpsOverviewPoint | null;
+  deltaPct: number | null;
+}
+
+export interface OpsOverviewReport {
+  id: string;
+  agentId: string;
+  title: string;
+  createdAt: number;
+  read: boolean;
+}
+
+export interface OpsProjectOverview {
+  project: { id: string; name: string };
+  sources: OpsOverviewSource[];
+  metrics: OpsOverviewMetric[];
+  latestReports: OpsOverviewReport[];
+  openDecisions: number;
+}
+
+export interface OpsProjectSnapshot {
+  sourceId: string;
+  snapshotId: string;
+  collectedAt: number;
+  periodFrom: string | null;
+  periodTo: string | null;
+  revision: string;
+  series: OpsSnapshotSeries[];
+  notes: string[];
+}
+
+export interface OpsProjectDetail extends OpsProjectOverview {
+  snapshots: OpsProjectSnapshot[];
+}
+
+export interface OpsAskResult {
+  run: OpsRun;
 }
 
 export interface OpsGlobalLimits {
