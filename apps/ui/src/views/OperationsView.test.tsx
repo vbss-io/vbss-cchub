@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceRecord } from "../delegation";
-import { agent, agentDetail, NOW, overview, project, report, source, stats } from "../test-support/operations-fixtures";
+import { agent, agentDetail, decision, NOW, overview, project, projectDetail, projectOverview, report, source, stats } from "../test-support/operations-fixtures";
 import { OperationsView } from "./OperationsView";
 
 const api = vi.hoisted(() => ({
@@ -12,6 +12,9 @@ const api = vi.hoisted(() => ({
   fetchOpsSources: vi.fn<() => Promise<unknown>>(),
   fetchOpsProjects: vi.fn<() => Promise<unknown>>(),
   fetchOpsReports: vi.fn<() => Promise<unknown>>(),
+  fetchOpsProjectsOverview: vi.fn<() => Promise<unknown>>(),
+  fetchOpsProjectDetail: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<() => Promise<unknown>>(),
   fetchOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsRuns: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsStats: vi.fn<(id: string, days: number) => Promise<unknown>>(),
@@ -40,6 +43,9 @@ beforeEach(() => {
   api.fetchOpsSources.mockResolvedValue([source()]);
   api.fetchOpsProjects.mockResolvedValue([project()]);
   api.fetchOpsReports.mockResolvedValue([report()]);
+  api.fetchOpsProjectsOverview.mockResolvedValue([projectOverview()]);
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail());
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
   api.fetchOpsAgent.mockResolvedValue(agentDetail());
   api.fetchOpsRuns.mockResolvedValue([]);
   api.fetchOpsStats.mockResolvedValue(stats());
@@ -60,10 +66,10 @@ test("when the hub is not running or in sample mode the view says so", () => {
   expect(api.fetchOpsOverview).not.toHaveBeenCalled();
 });
 
-test("renders the five tabs and the overview first", async () => {
+test("renders the six tabs and the overview first", async () => {
   setup();
   const tabs = within(screen.getByRole("tablist", { name: "Operations sections" })).getAllByRole("tab");
-  expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Agents", "Sources", "Reports", "Settings"]);
+  expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Overview", "Projects", "Agents", "Sources", "Reports", "Settings"]);
   expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByRole("list", { name: "Counts" })).toBeTruthy();
 });
@@ -78,6 +84,8 @@ test("each tab renders its content", async () => {
   const user = userEvent.setup();
   setup();
   await screen.findByRole("list", { name: "Counts" });
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  expect(screen.getByRole("list", { name: "Projects" })).toBeTruthy();
   await user.click(screen.getByRole("tab", { name: "Agents" }));
   expect(screen.getByRole("button", { name: "New agent" })).toBeTruthy();
   await user.click(screen.getByRole("tab", { name: "Sources" }));
@@ -142,4 +150,42 @@ test("the clock ticks every minute so next runs stay current", async () => {
     vi.advanceTimersByTime(60_000);
   });
   expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy();
+});
+
+test("the Projects tab opens a project and goes back", async () => {
+  const user = userEvent.setup();
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  await user.click(screen.getByRole("button", { name: "Open project" }));
+  expect(await screen.findByRole("button", { name: "Back to projects" })).toBeTruthy();
+  expect(api.fetchOpsProjectDetail).toHaveBeenCalledWith("p1");
+  await user.click(screen.getByRole("button", { name: "Back to projects" }));
+  expect(screen.getByRole("list", { name: "Projects" })).toBeTruthy();
+});
+
+test("a report opened from a project card lands in the Reports tab", async () => {
+  const user = userEvent.setup();
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  await user.click(within(screen.getByRole("listitem", { name: "Platform" })).getByRole("button", { name: "Weekly cost review" }));
+  expect(await screen.findByRole("button", { name: "Back to reports" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /Reports/ }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("the overview lists the open decisions and counts them", async () => {
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  expect(within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions")).toBeTruthy();
+  expect(screen.getByRole("list", { name: "Open decisions" })).toBeTruthy();
+  expect(screen.getByText("Keep the item?")).toBeTruthy();
+});
+
+test("a decisions failure is shown without breaking the rest", async () => {
+  api.fetchOpsDecisions.mockRejectedValue(new Error("decisions down"));
+  setup();
+  await screen.findByRole("list", { name: "Counts" });
+  expect((await screen.findByRole("alert")).textContent).toBe("decisions down");
+  expect(screen.getByRole("list", { name: "Counts" })).toBeTruthy();
 });

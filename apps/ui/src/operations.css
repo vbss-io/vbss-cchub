@@ -371,6 +371,50 @@
   overflow-wrap: anywhere;
 }
 
+.ops__metric {
+  gap: 4px 10px;
+}
+
+.ops__metricname {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ops__value {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ops__delta {
+  font-weight: 600;
+}
+
+.ops__delta--unknown,
+.ops__delta--flat {
+  color: var(--muted);
+}
+
+.ops__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ops__ask .area {
+  width: 100%;
+  min-height: 72px;
+}
+
+.ops__file {
+  max-width: 100%;
+  min-width: 0;
+}
+
 @media (max-width: 640px) {
   .ops__row {
     flex-wrap: wrap;
