@@ -176,6 +176,33 @@ describe("collector against the synthetic MCP", () => {
     assert.equal(listed?.changes?.changedValues, 35);
   });
 
+  it("does not count points that fell out of the moving window as removed", async () => {
+    const source = makeSource("Moving", {});
+    await collect(source);
+    const next = await collect(source, NOW + 24 * HOUR);
+    assert.equal(next.status, "ok");
+    assert.equal(next.changes?.removedPoints, 0);
+    assert.equal(next.changes?.newPoints, 1);
+    assert.equal(next.changes?.total, 1);
+    const shrunk = await collect(setEnv(source.id, {}, { collect: { everyHours: 24, lookbackDays: 10, changeThresholdPct: 10 } }), NOW + 48 * HOUR);
+    assert.equal(shrunk.status, "ok");
+    assert.equal(shrunk.changes?.removedPoints, 0);
+    assert.equal(shrunk.changes?.newPoints, 1);
+    assert.equal(shrunk.changes?.total, 1);
+  });
+
+  it("emits no source-changed event when the window only moves and the data is the same", async () => {
+    const source = makeSource("Quiet window", { SYNTH_REVISION: "r1" });
+    await collect(source);
+    const same = await collect(setEnv(source.id, { SYNTH_REVISION: "r2" }), NOW + HOUR);
+    assert.equal(same.changes?.total, 0);
+    const shrunk = await collect(setEnv(source.id, { SYNTH_REVISION: "r3" }, { collect: { everyHours: 24, lookbackDays: 10, changeThresholdPct: 10 } }), NOW + 2 * HOUR);
+    assert.equal(shrunk.status, "ok");
+    assert.equal(shrunk.changes?.removedPoints, 0);
+    assert.equal(shrunk.changes?.total, 0);
+    assert.equal(changed.length, 0);
+  });
+
   it("respects changeThresholdPct and reports new points", async () => {
     const collect1000 = { everyHours: 24, lookbackDays: 35, changeThresholdPct: 1000 };
     const source = makeSource("Threshold", { SYNTH_REVISION: "r1", SYNTH_DROP_FIRST: "1" }, { collect: collect1000 });

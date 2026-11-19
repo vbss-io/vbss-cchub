@@ -68,7 +68,7 @@ const item = (kind: ChangeKind, { series, point }: KeyedPoint, previous: number 
   deltaPct: deltaPct(previous, current),
 });
 
-export function diffSnapshots(previous: SnapshotSeries[], current: SnapshotSeries[], thresholdPct: number): ChangeSummary {
+export function diffSnapshots(previous: SnapshotSeries[], current: SnapshotSeries[], thresholdPct: number, windowFrom: string | null = null): ChangeSummary {
   const before = keyed(previous);
   const after = keyed(current);
   const items: ChangeItem[] = [];
@@ -86,7 +86,7 @@ export function diffSnapshots(previous: SnapshotSeries[], current: SnapshotSerie
     }
   }
   for (const [key, entry] of before) {
-    if (after.has(key)) continue;
+    if (after.has(key) || (windowFrom !== null && entry.point.to.slice(0, 10) <= windowFrom.slice(0, 10))) continue;
     removedPoints += 1;
     items.push(item("removed", entry, entry.point.value, null));
   }
