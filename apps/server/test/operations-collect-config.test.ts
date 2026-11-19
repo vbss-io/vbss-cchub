@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import express from "express";
 import { fixtures } from "./helpers.js";
 import { s1Listen, s1Request, s1Sandbox, type S1Listening } from "./helpers/s1-env.js";
-import type { ChangeItem } from "../src/operations/collect-diff.js";
+import type { ChangeItem, DiffWindow, DiffWindows } from "../src/operations/collect-diff.js";
 import type { SnapshotSeries } from "../src/operations/source-contract.js";
 import type { AgentConfig, McpSourceConfig } from "../src/operations/types.js";
 
@@ -200,19 +200,143 @@ describe("snapshot diff", () => {
     assert.equal(diff.seriesKey(series([])[0] as SnapshotSeries), JSON.stringify(["m", [["a", "1"], ["b", "2"]]]));
   });
 
-  it("ignores removed points that end at or before the start of the new window", () => {
+  const since = (from: string): DiffWindows => ({ previous: diff.OPEN_WINDOW, current: { from, to: null } });
+
+  it("ignores removed points that start before the new window", () => {
     const days = (count: number): SnapshotSeries[] => [
       { metric: "m", unit: "u", dimensions: {}, points: Array.from({ length: count }, (_, index) => ({ from: `2026-01-0${index + 1}`, to: `2026-01-0${index + 2}`, value: index, completeness: "complete" as const })) },
     ];
     const previous = days(5);
     const current = days(5).map((entry) => ({ ...entry, points: entry.points.slice(3) }));
     assert.equal(diff.diffSnapshots(previous, current, 10).removedPoints, 3);
-    assert.equal(diff.diffSnapshots(previous, current, 10, null).removedPoints, 3);
-    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-04").removedPoints, 0);
-    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-04T00:00:00Z").removedPoints, 0);
-    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-03").removedPoints, 1);
-    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-01").removedPoints, 3);
-    assert.equal(diff.diffSnapshots(previous, current, 10, "2026-01-04").total, 0);
+    assert.equal(diff.diffSnapshots(previous, current, 10, since("2026-01-04")).removedPoints, 0);
+    assert.equal(diff.diffSnapshots(previous, current, 10, since("2026-01-04T00:00:00Z")).removedPoints, 0);
+    assert.equal(diff.diffSnapshots(previous, current, 10, since("2026-01-03")).removedPoints, 1);
+    assert.equal(diff.diffSnapshots(previous, current, 10, since("2026-01-01")).removedPoints, 3);
+    assert.equal(diff.diffSnapshots(previous, current, 10, since("2026-01-04")).total, 0);
+  });
+
+  describe("calendar buckets of multi-day points", () => {
+    const DAY_MS = 86_400_000;
+    const shift = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+    const monthEnd = (date: string): string => new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const span = (from: string, to: string): { from: string; to: string } => ({ from, to });
+    const windows = (previous: DiffWindow, current: DiffWindow): DiffWindows => ({ previous, current });
+    const line = (metric: string, points: [string, string, number][]): SnapshotSeries => ({
+      metric,
+      unit: "USD",
+      dimensions: { service: "storage" },
+      points: points.map(([from, to, value]) => ({ from, to, value, completeness: "complete" as const })),
+    });
+    const clipped = (window: { from: string; to: string }, perDay: (date: string) => number, skip: string[] = []): SnapshotSeries[] => {
+      const points: [string, string, number][] = [];
+      for (let start = window.from; start <= window.to; ) {
+        const end = monthEnd(start) < window.to ? monthEnd(start) : window.to;
+        let value = 0;
+        for (let date = start; date <= end; date = shift(date, 1)) value += perDay(date);
+        if (!skip.includes(start.slice(0, 7))) points.push([start, end, value]);
+        start = shift(end, 1);
+      }
+      return [line("cost", points)];
+    };
+    const flat = (): number => 3;
+    const counts = (result: ReturnType<typeof diff.diffSnapshots>): number[] => [result.newPoints, result.removedPoints, result.changedValues, result.total];
+
+    it("reports no change when the current month only grows by a day", () => {
+      const before = span("2026-10-19", "2026-11-18");
+      const after = span("2026-10-20", "2026-11-19");
+      const previous = [line("cost", [["2026-10-19", "2026-10-31", 39], ["2026-11-01", "2026-11-18", 54]])];
+      const current = [line("cost", [["2026-10-20", "2026-10-31", 36], ["2026-11-01", "2026-11-19", 54.5]])];
+      assert.deepEqual(counts(diff.diffSnapshots(previous, current, 10, windows(before, after))), [0, 0, 0, 0]);
+      assert.deepEqual(counts(diff.diffSnapshots(previous, current, 10)), [0, 0, 0, 0]);
+    });
+
+    it("stays quiet for a daily collection moving across month ends", () => {
+      const perDay = (date: string): number => 3 + (Number(date.slice(8, 10)) % 5) * 0.05;
+      let previous = span("2026-08-02", "2026-09-01");
+      let crossed = 0;
+      for (let step = 1; step <= 120; step += 1) {
+        const current = span(shift(previous.from, 1), shift(previous.to, 1));
+        if (current.to.endsWith("-01")) crossed += 1;
+        const result = diff.diffSnapshots(clipped(previous, perDay), clipped(current, perDay), 10, windows(previous, current));
+        assert.deepEqual(counts(result), [0, 0, 0, 0], `${current.from}..${current.to}`);
+        previous = current;
+      }
+      assert.equal(crossed, 3);
+    });
+
+    it("detects a real spike in the clipped first month", () => {
+      const previous = [line("cost", [["2026-10-19", "2026-10-31", 80], ["2026-11-01", "2026-11-18", 54]])];
+      const current = [line("cost", [["2026-10-20", "2026-10-31", 800], ["2026-11-01", "2026-11-19", 57]])];
+      const result = diff.diffSnapshots(previous, current, 10, windows(span("2026-10-19", "2026-11-18"), span("2026-10-20", "2026-11-19")));
+      assert.deepEqual(counts(result), [0, 0, 1, 1]);
+      assert.deepEqual(
+        result.items.map((entry) => [entry.kind, entry.from, entry.to, entry.previous, entry.current, entry.deltaPct]),
+        [["changed", "2026-10-20", "2026-10-31", 80, 800, 983.33]],
+      );
+    });
+
+    it("detects a real spike in the current partial month", () => {
+      const previous = [line("cost", [["2026-10-19", "2026-10-31", 39], ["2026-11-01", "2026-11-18", 54]])];
+      const current = [line("cost", [["2026-10-20", "2026-10-31", 36], ["2026-11-01", "2026-11-19", 120]])];
+      const result = diff.diffSnapshots(previous, current, 10, windows(span("2026-10-19", "2026-11-18"), span("2026-10-20", "2026-11-19")));
+      assert.deepEqual(counts(result), [0, 0, 1, 1]);
+      assert.equal(result.items[0]?.from, "2026-11-01");
+      assert.equal(result.items[0]?.to, "2026-11-19");
+    });
+
+    it("reports no change when the lookback is widened or narrowed", () => {
+      const before = span("2026-10-19", "2026-11-18");
+      for (const after of [span("2026-09-19", "2026-11-19"), span("2026-08-01", "2026-11-18"), span("2026-10-25", "2026-11-19"), span("2026-11-05", "2026-11-19"), span("2026-11-10", "2026-11-10")]) {
+        assert.deepEqual(counts(diff.diffSnapshots(clipped(before, flat), clipped(after, flat), 10, windows(before, after))), [0, 0, 0, 0], `${after.from}..${after.to}`);
+        assert.deepEqual(counts(diff.diffSnapshots(clipped(after, flat), clipped(before, flat), 10, windows(after, before))), [0, 0, 0, 0], `back from ${after.from}..${after.to}`);
+      }
+    });
+
+    it("reports a month missing inside both windows as removed and a newly filled one as new", () => {
+      const before = span("2026-09-10", "2026-11-18");
+      const after = span("2026-09-11", "2026-11-19");
+      const removed = diff.diffSnapshots(clipped(before, flat), clipped(after, flat, ["2026-10"]), 10, windows(before, after));
+      assert.deepEqual(counts(removed), [0, 1, 0, 1]);
+      assert.deepEqual(removed.items.map((entry) => [entry.kind, entry.from, entry.to, entry.previous]), [["removed", "2026-10-01", "2026-10-31", 93]]);
+      const filled = diff.diffSnapshots(clipped(before, flat, ["2026-10"]), clipped(after, flat), 10, windows(before, after));
+      assert.deepEqual(counts(filled), [1, 0, 0, 1]);
+      assert.equal(filled.items[0]?.from, "2026-10-01");
+    });
+
+    it("does not report a newly covered month as new nor a month that left the window as removed", () => {
+      const before = span("2026-10-02", "2026-10-31");
+      const after = span("2026-10-03", "2026-11-01");
+      assert.deepEqual(counts(diff.diffSnapshots(clipped(before, flat), clipped(after, flat), 10, windows(before, after))), [0, 0, 0, 0]);
+      const later = span("2026-11-01", "2026-11-30");
+      assert.deepEqual(counts(diff.diffSnapshots(clipped(before, flat), clipped(later, flat), 10, windows(before, later))), [0, 0, 0, 0]);
+      assert.deepEqual(counts(diff.diffSnapshots(clipped(before, flat), clipped(later, flat), 10)), [1, 1, 0, 2]);
+    });
+
+    it("keys buckets by series and month", () => {
+      const before = span("2026-10-14", "2026-11-18");
+      const after = span("2026-10-15", "2026-11-18");
+      const previous = [line("cost", [["2026-10-14", "2026-10-31", 80], ["2026-11-01", "2026-11-18", 50]])];
+      const otherSeries = diff.diffSnapshots(previous, [line("tokens", [["2026-10-15", "2026-10-31", 76]])], 1, windows(before, after));
+      assert.deepEqual([otherSeries.newPoints, otherSeries.removedPoints], [1, 2]);
+      const merged = diff.diffSnapshots(previous, [line("cost", [["2026-10-15", "2026-10-20", 25], ["2026-10-21", "2026-10-31", 51], ["2026-11-01", "2026-11-18", 50]])], 1, windows(before, after));
+      assert.deepEqual(counts(merged), [0, 0, 0, 0]);
+      const missing: SnapshotSeries[] = [{ ...line("cost", []), points: [{ from: "2026-10-15", to: "2026-10-31", value: null, completeness: "unknown" }] }];
+      assert.deepEqual(diff.diffSnapshots(previous, missing, 1, windows(before, after)).items.map((entry) => [entry.kind, entry.previous, entry.current]), [["changed", 80, null], ["removed", 50, null]]);
+    });
+
+    it("keeps exact keys for daily points", () => {
+      const daily = (points: [string, number][]): SnapshotSeries[] => [line("orders", points.map(([from, value]): [string, string, number] => [from, shift(from, 1), value]))];
+      const previous = daily([["2026-11-01", 1], ["2026-11-02", 2], ["2026-11-03", 3]]);
+      const moved = diff.diffSnapshots(previous, daily([["2026-11-02", 2], ["2026-11-03", 3], ["2026-11-04", 4]]), 10, windows(span("2026-11-01", "2026-11-03"), span("2026-11-02", "2026-11-04")));
+      assert.deepEqual(counts(moved), [1, 0, 0, 1]);
+      assert.equal(moved.items[0]?.from, "2026-11-04");
+      const spike = diff.diffSnapshots(previous, daily([["2026-11-01", 1], ["2026-11-02", 20], ["2026-11-03", 3]]), 10, windows(span("2026-11-01", "2026-11-03"), span("2026-11-01", "2026-11-03")));
+      assert.deepEqual(spike.items.map((entry) => [entry.kind, entry.from, entry.to, entry.deltaPct]), [["changed", "2026-11-02", "2026-11-03", 900]]);
+      const sameDay = (value: number): SnapshotSeries[] => [line("orders", [["2026-11-02", "2026-11-02", value]])];
+      assert.equal(diff.diffSnapshots(sameDay(5), sameDay(5), 0).total, 0);
+      assert.equal(diff.diffSnapshots(sameDay(5), sameDay(6), 10).changedValues, 1);
+    });
   });
 
   it("describes each kind of change", () => {

@@ -127,16 +127,57 @@ describe("decisions from reports", () => {
     assert.equal(decisions.listDecisions({ now: NOW }).length, 3);
   });
 
-  it("creates a new decision when the previous one is no longer open", () => {
+  it("keeps an acknowledged decision acknowledged when the question comes back", () => {
     const agent = store.createAgent("Watcher", agentConfig(["alpha"]));
     const first = record(agent.id, [{ question: "Renew?" }])[0] as DecisionRecord;
     decisions.updateDecision(first.id, { status: "acknowledged" }, NOW);
+    const again = record(agent.id, [{ question: "renew" }], ["alpha"], NOW + HOUR)[0] as DecisionRecord;
+    assert.equal(again.id, first.id);
+    assert.equal(again.status, "acknowledged");
+    assert.notEqual(again.reportId, first.reportId);
+    assert.equal(again.updatedAt, NOW + HOUR);
+    assert.equal(decisions.listDecisions({ now: NOW + HOUR }).length, 1);
+  });
+
+  it("keeps a snoozed decision snoozed, with its time, while the snooze lasts", () => {
+    const agent = store.createAgent("Watcher", agentConfig(["alpha"]));
+    const first = record(agent.id, [{ question: "Renew?" }])[0] as DecisionRecord;
+    decisions.updateDecision(first.id, { status: "snoozed", snoozedUntil: NOW + 5 * HOUR }, NOW);
+    const again = record(agent.id, [{ question: "Renew?", options: ["later"] }], ["alpha"], NOW + HOUR)[0] as DecisionRecord;
+    assert.equal(again.id, first.id);
+    assert.equal(again.status, "snoozed");
+    assert.equal(again.snoozedUntil, NOW + 5 * HOUR);
+    assert.deepEqual(again.options, ["later"]);
+    assert.equal(decisions.listDecisions({ now: NOW + HOUR }).length, 1);
+  });
+
+  it("creates a new open decision only when the latest one is resolved", () => {
+    const agent = store.createAgent("Watcher", agentConfig(["alpha"]));
+    const first = record(agent.id, [{ question: "Renew?" }])[0] as DecisionRecord;
+    decisions.updateDecision(first.id, { status: "resolved", resolution: "done" }, NOW);
     const again = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + HOUR)[0] as DecisionRecord;
     assert.notEqual(again.id, first.id);
-    decisions.updateDecision(again.id, { status: "resolved", resolution: "done" }, NOW + HOUR);
+    assert.equal(again.status, "open");
+    decisions.updateDecision(again.id, { status: "acknowledged" }, NOW + HOUR);
     const third = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 2 * HOUR)[0] as DecisionRecord;
-    assert.notEqual(third.id, again.id);
-    assert.equal(decisions.listDecisions({ now: NOW + 2 * HOUR }).length, 3);
+    assert.equal(third.id, again.id);
+    assert.equal(third.status, "acknowledged");
+    decisions.updateDecision(third.id, { status: "resolved", resolution: "done" }, NOW + 2 * HOUR);
+    const fourth = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 3 * HOUR)[0] as DecisionRecord;
+    assert.notEqual(fourth.id, third.id);
+    assert.equal(decisions.listDecisions({ now: NOW + 3 * HOUR }).length, 3);
+  });
+
+  it("merges into the most recent active decision and leaves resolved ones alone", () => {
+    const agent = store.createAgent("Watcher", agentConfig(["alpha"]));
+    const first = record(agent.id, [{ question: "Renew?" }])[0] as DecisionRecord;
+    decisions.updateDecision(first.id, { status: "resolved", resolution: "done" }, NOW);
+    const second = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + HOUR)[0] as DecisionRecord;
+    decisions.updateDecision(second.id, { status: "snoozed", snoozedUntil: NOW + 9 * HOUR }, NOW + HOUR);
+    const third = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 2 * HOUR)[0] as DecisionRecord;
+    assert.equal(third.id, second.id);
+    assert.equal(decisions.getDecision(first.id, NOW + 2 * HOUR)?.status, "resolved");
+    assert.equal(decisions.listDecisions({ now: NOW + 2 * HOUR }).length, 2);
   });
 
   it("reverts an expired snooze before looking for duplicates", () => {

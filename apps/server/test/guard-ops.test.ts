@@ -375,6 +375,76 @@ describe("operations guard ** listings over excluded folders", () => {
     assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, wildcardOnly), null);
   });
 
+  it("denies a Glob with ** from an ancestor of an excluded folder that has wildcards", () => {
+    const raw = { ...policy, roots: [{ path: ws, file: false, exclude: ["data/raw-*/**"] }], deny: [data] };
+    assert.match(decide("Glob", { pattern: "**" }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**/*.csv" }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "data") }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "data/**" }, raw) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "data", "raw-2026") }, raw) ?? "", /excluded by the source/);
+    assert.equal(decide("Glob", { pattern: "**", path: join(ws, "data", "clean") }, raw), null);
+    assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, raw), null);
+    assert.equal(decide("Glob", { pattern: "data/*" }, raw), null);
+    assert.equal(decide("Glob", { pattern: "**" }, null), null);
+  });
+
+  it("follows wildcard segments deeper than the static prefix", () => {
+    const deep = { ...policy, roots: [{ path: ws, file: false, exclude: ["a/*/c/**"] }], deny: [data] };
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a") }, deep) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a", "b") }, deep) ?? "", reason);
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a", "b", "c") }, deep) ?? "", /excluded by the source/);
+    assert.equal(decide("Glob", { pattern: "**", path: join(ws, "src") }, deep), null);
+    const middle = { ...policy, roots: [{ path: ws, file: false, exclude: ["a/**/c-*"] }], deny: [data] };
+    assert.match(decide("Glob", { pattern: "**", path: join(ws, "a", "x", "y") }, middle) ?? "", reason);
+  });
+
+  it("denies a ** Glob for an exclude that starts with a wildcard whenever the two may meet", () => {
+    for (const exclude of ["*-secret/**", "secret-*", "**/secret-*/**", "?rivate/**", "[ps]rivate"]) {
+      const rules = { ...policy, roots: [{ path: ws, file: false, exclude: [exclude] }], deny: [data] };
+      assert.match(decide("Glob", { pattern: "**" }, rules) ?? "", reason, exclude);
+    }
+    for (const exclude of ["secret-*", "**/secret-*/**", "[ps]rivate", "**/sec*"]) {
+      const rules = { ...policy, roots: [{ path: ws, file: false, exclude: [exclude] }], deny: [data] };
+      assert.match(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, rules) ?? "", reason, exclude);
+    }
+    for (const exclude of ["*-secret/**", "?rivate/**"]) {
+      const rules = { ...policy, roots: [{ path: ws, file: false, exclude: [exclude] }], deny: [data] };
+      assert.equal(decide("Glob", { pattern: "**/*.ts", path: join(ws, "src") }, rules), null, `${exclude} is anchored at the source root and "src" cannot match its first segment`);
+    }
+    const rules = { ...policy, roots: [{ path: ws, file: false, exclude: ["secret-*"] }], deny: [data] };
+    assert.equal(decide("Glob", { pattern: "src/*.ts" }, rules), null);
+  });
+
+  it("denies Globs without ** that walk into a wildcard exclude, the same way as a literal exclude", () => {
+    const step = /excluded by the source/;
+    for (const exclude of ["a/*/secret/**", "a/b/secret/**", "/a/b/secret"]) {
+      const rules = { ...policy, roots: [{ path: ws, file: false, exclude: [exclude] }], deny: [data] };
+      for (const pattern of ["a/*/secret/*", "a/*/*/*", "*/*/*/*", "a/b/secret/*", "a/?/s[ae]cret/*.txt", "{x,a}/*/secret/*"]) {
+        assert.match(decide("Glob", { pattern }, rules) ?? "", step, `${exclude} vs ${pattern}`);
+      }
+      assert.match(decide("Glob", { pattern: "*/secret/*", path: join(ws, "a") }, rules) ?? "", step, exclude);
+      assert.match(decide("Grep", { pattern: "x", path: join(ws, "src", "a.ts"), glob: "../a/*/secret/*" }, rules) ?? "", /cannot leave/, exclude);
+      for (const pattern of ["a/*/secret", "a/*/other/*", "b/*/secret/*", "a/*/*", "*/*/*"]) {
+        assert.equal(decide("Glob", { pattern }, rules), null, `${exclude} vs ${pattern}`);
+      }
+    }
+    const anywhere = { ...policy, roots: [{ path: ws, file: false, exclude: ["**/sec*"] }], deny: [data] };
+    for (const pattern of ["*/*", "*/*.ts", "a/*/*/*", "src/secrets/*", "*/s*/*.txt"]) assert.match(decide("Glob", { pattern }, anywhere) ?? "", step, pattern);
+    for (const pattern of ["*", "src/*", "src/*.ts", "src/other/*"]) assert.equal(decide("Glob", { pattern }, anywhere), null, pattern);
+    const grepRules = { ...policy, roots: [{ path: ws, file: false, exclude: ["src/*/secret/**"] }], deny: [data] };
+    assert.match(decide("Grep", { pattern: "x", path: join(ws, "src", "a.ts"), glob: "*/secret/*" }, grepRules) ?? "", step);
+    assert.equal(decide("Grep", { pattern: "x", path: join(ws, "src", "a.ts"), glob: "*.ts" }, grepRules), null);
+  });
+
+  it("allows Globs that cannot meet any exclude", () => {
+    const raw = { ...policy, roots: [{ path: ws, file: false, exclude: ["data/raw-*/**"] }], deny: [data] };
+    for (const pattern of ["b/**", "logs/*.txt", "src/**/*.ts", "data/clean/**", "data/*", "data/raw-*", "*.md"]) assert.equal(decide("Glob", { pattern }, raw), null, pattern);
+    for (const pattern of ["data/*/*", "*/raw-x/*", "data/raw-*/**", "*/*/*.csv"]) assert.match(decide("Glob", { pattern }, raw) ?? "", /excluded by the source|\*\* pattern would list names/, pattern);
+    const typed = { ...policy, roots: [{ path: ws, file: false, exclude: ["logs/*.log/**"] }], deny: [data] };
+    assert.equal(decide("Glob", { pattern: "logs/*.txt/*" }, typed), null);
+    assert.match(decide("Glob", { pattern: "logs/app*/*" }, typed) ?? "", /excluded by the source/);
+  });
+
   it("keeps Grep globs and non-Glob tools on the previous rules", () => {
     assert.equal(decide("Grep", { pattern: "x", path: join(ws, "src"), glob: "**/*.ts" }, concrete), null);
     assert.equal(decide("LS", { path: ws }, concrete), null);
