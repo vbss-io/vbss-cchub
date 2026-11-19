@@ -73,7 +73,7 @@ test("a number with no previous period says the previous value is unknown", () =
   const first = metric({ previous: null, deltaPct: null });
   setup(baseState({ projectOverviews: [projectOverview({ metrics: [first] })] }));
   const row = within(card().getByText("Net revenue").closest("li") as HTMLElement);
-  expect(row.getByText(/^Previous/).textContent).toBe("Previous unknown unknown");
+  expect(row.getByText(/^Previous/).textContent).toBe("Previous: unknown");
   expect(row.queryByText("Complete")).toBeNull();
   expect(row.getByText("Partial")).toBeTruthy();
 });
@@ -91,7 +91,8 @@ test("unknown numbers read as unknown, never zero", () => {
   const missing = metric({ metric: "refunds", latest: null, previous: null, deltaPct: null });
   setup(baseState({ projectOverviews: [projectOverview({ metrics: [unknown, missing] })] }));
   const rows = within(card().getAllByRole("list")[1] as HTMLElement);
-  expect(rows.getAllByText("unknown")).toHaveLength(7);
+  expect(rows.getAllByText("unknown")).toHaveLength(5);
+  expect(rows.getAllByText("Previous: unknown")).toHaveLength(2);
   expect(rows.getByText("Completeness unknown")).toBeTruthy();
   expect(rows.queryByText("$0.00")).toBeNull();
   expect(rows.queryByText("0")).toBeNull();

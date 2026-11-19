@@ -29,7 +29,7 @@ interface Shared {
 }
 
 interface PreviewProps extends Shared {
-  decisions: OpsDecision[];
+  decisions: OpsDecision[] | null;
   loadError: string | null;
 }
 
@@ -181,7 +181,7 @@ export function DecisionsPreview({ decisions, loadError, ...shared }: PreviewPro
   return (
     <div className="ops__stack">
       <ErrorLine text={loadError} />
-      <DecisionList items={decisions} shown="open" limit={OPEN_LIMIT} {...shared} />
+      {decisions === null ? loadError === null && <p className="hint">Loading decisions...</p> : <DecisionList items={decisions} shown="open" limit={OPEN_LIMIT} {...shared} />}
     </div>
   );
 }

@@ -212,7 +212,8 @@ test("the upload confirmation comes from the server answer and the returned chec
   const upload = await openUpload(user);
   pick(upload.getByLabelText("File for Exports folder"), new File(["a,b\n1,2\n"], "data.csv", { type: "text/csv" }));
   await user.click(upload.getByRole("button", { name: "Send file" }));
-  expect(await screen.findByText("Uploaded data.csv (2.0 KB).")).toBeTruthy();
+  expect(await screen.findByText("Replaced data.csv (2.0 KB).")).toBeTruthy();
+  expect(screen.queryByText(/^Uploaded/)).toBeNull();
   const result = within(await screen.findByRole("region", { name: "Test result" }));
   expect(result.getByText(/Folder holds 4 files/)).toBeTruthy();
 });

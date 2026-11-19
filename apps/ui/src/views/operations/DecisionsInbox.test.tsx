@@ -284,6 +284,19 @@ test("the preview shows a load error above the list", () => {
   expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
 });
 
+test("the preview with decisions not loaded and no error says it is loading, not empty", () => {
+  render(<DecisionsPreview decisions={null} {...previewProps()} />);
+  expect(screen.getByText("Loading decisions...")).toBeTruthy();
+  expect(screen.queryByText(/No open decisions/)).toBeNull();
+});
+
+test("the preview with decisions not loaded after a failure shows only the error", () => {
+  render(<DecisionsPreview decisions={null} {...previewProps()} loadError="Could not load the decisions." />);
+  expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
+  expect(screen.queryByText(/No open decisions/)).toBeNull();
+  expect(screen.queryByText("Loading decisions...")).toBeNull();
+});
+
 test("an unknown agent and project fall back to neutral wording", async () => {
   api.fetchOpsDecisions.mockResolvedValue([decision({ agentId: "gone", projects: ["lost"] })]);
   await setup({ agents: [], projects: [] });

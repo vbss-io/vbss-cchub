@@ -163,8 +163,25 @@ test("the overview counts the open decisions the hub returned and lists them wit
   expect(state.reload).toHaveBeenCalled();
 });
 
-test("the overview says when no decision is waiting and shows a decisions load error", () => {
-  setup(operationsState({ decisions: [], decisionsError: "Could not load the decisions." }));
+const decisionsTile = () => within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions").previousElementSibling?.textContent;
+
+test("the overview says when no decision is waiting", () => {
+  setup(operationsState({ decisions: [] }));
+  expect(decisionsTile()).toBe("0");
   expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
+});
+
+test("a decisions load error makes the count unknown and does not claim there are no open decisions", () => {
+  setup(operationsState({ decisions: null, decisionsError: "Could not load the decisions." }));
+  expect(decisionsTile()).toBe("unknown");
   expect(screen.getByText("Could not load the decisions.")).toBeTruthy();
+  expect(screen.queryByText("No open decisions. Agents raise them in their reports.")).toBeNull();
+  expect(screen.queryByText("Loading decisions...")).toBeNull();
+});
+
+test("decisions that have not loaded yet show an unknown count and a loading line, not an empty list", () => {
+  setup(operationsState({ decisions: null, decisionsError: null }));
+  expect(decisionsTile()).toBe("unknown");
+  expect(screen.getByText("Loading decisions...")).toBeTruthy();
+  expect(screen.queryByText("No open decisions. Agents raise them in their reports.")).toBeNull();
 });

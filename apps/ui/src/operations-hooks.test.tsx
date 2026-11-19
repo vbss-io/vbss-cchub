@@ -158,16 +158,23 @@ test("a failing decisions or projects call reports its own error and leaves the 
   expect(result.current.projectsError).toBe("Could not load the project overview.");
   expect(result.current.error).toBeNull();
   expect(result.current.agents).toHaveLength(1);
-  expect(result.current.decisions).toEqual([]);
+  expect(result.current.decisions).toBeNull();
 });
 
-test("keeps the last good decisions when a later reload fails and recovers after", async () => {
+test("the decisions are not loaded before the first load finishes", () => {
+  const { result } = renderHook(() => useOperations(stable.subscribe, false));
+  expect(result.current.decisions).toBeNull();
+  expect(result.current.loaded).toBe(false);
+});
+
+test("a later decisions failure makes them unknown again and recovers after", async () => {
   const { result } = renderHook(() => useOperations(stable.subscribe, true));
   await waitFor(() => expect(result.current.decisions).toHaveLength(1));
   api.fetchOpsDecisions.mockRejectedValueOnce(new Error("blip"));
   await act(async () => result.current.reload());
-  expect(result.current.decisions).toHaveLength(1);
+  expect(result.current.decisions).toBeNull();
   expect(result.current.decisionsError).toBe("blip");
   await act(async () => result.current.reload());
+  expect(result.current.decisions).toHaveLength(1);
   expect(result.current.decisionsError).toBeNull();
 });

@@ -13,7 +13,7 @@ export const UPLOAD_NAME_MAX = 200;
 
 const FORBIDDEN_NAME_CHARS = /[\u0000-\u001f<>:"/\\|?*]/;
 
-const RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)$/i;
+const RESERVED_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 
 const SHORT_NAME = /~[0-9]/;
 

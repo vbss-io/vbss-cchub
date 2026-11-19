@@ -43,12 +43,12 @@ describe("validateUploadName", () => {
     expect(validateUploadName("a.csv ")).toMatch(/end with a dot or a space/);
   });
 
-  test.each(["CON", "con.txt", "PRN.csv", "aux.md", "NUL.txt", "COM0.csv", "com9.csv", "LPT0.txt", "lpt9.txt", "CONIN$.txt", "conout$.csv", "nul .txt"])("refuses the reserved name %s", (name) => {
+  test.each(["CON", "con.txt", "PRN.csv", "aux.md", "NUL.txt", "COM0.csv", "com9.csv", "LPT0.txt", "lpt9.txt", "CONIN$.txt", "conout$.csv", "nul .txt", "COM¹.csv", "com².txt", "LPT³.csv", "lpt¹.md"])("refuses the reserved name %s", (name) => {
     expect(validateUploadName(name)).toBe("That file name is reserved by Windows. Rename the file.");
   });
 
   test("does not refuse names that only start like a reserved one", () => {
-    for (const name of ["console.csv", "com10.csv", "auxiliary.txt", "lpt.txt"]) expect(validateUploadName(name)).toBeNull();
+    for (const name of ["console.csv", "com10.csv", "com¹².csv", "auxiliary.txt", "lpt.txt"]) expect(validateUploadName(name)).toBeNull();
   });
 
   test("refuses short-name tildes followed by a digit but not a lone tilde", () => {
