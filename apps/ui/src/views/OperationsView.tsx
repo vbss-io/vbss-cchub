@@ -4,6 +4,7 @@ import { useOperations } from "../operations-hooks";
 import type { OpsSubscribe } from "../operations-types";
 import { AgentsTab } from "./operations/AgentsTab";
 import { OverviewTab } from "./operations/OverviewTab";
+import { ProjectsTab } from "./operations/ProjectsTab";
 import { ReportsTab } from "./operations/ReportsTab";
 import { SettingsTab } from "./operations/SettingsTab";
 import { SourcesTab } from "./operations/SourcesTab";
@@ -15,10 +16,11 @@ interface Props {
   enabled: boolean;
 }
 
-type TabKey = "overview" | "agents" | "sources" | "reports" | "settings";
+type TabKey = "overview" | "projects" | "agents" | "sources" | "reports" | "settings";
 
 const TABS: readonly { key: TabKey; label: string }[] = [
   { key: "overview", label: "Overview" },
+  { key: "projects", label: "Projects" },
   { key: "agents", label: "Agents" },
   { key: "sources", label: "Sources" },
   { key: "reports", label: "Reports" },
@@ -32,6 +34,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const [tab, setTab] = useState<TabKey>("overview");
   const [agentId, setAgentId] = useState<string | null>(null);
   const [reportId, setReportId] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -74,9 +77,21 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             onOpenSources={() => setTab("sources")}
           />
         )}
+        {tab === "projects" && (
+          <ProjectsTab
+            state={state}
+            now={now}
+            selectedId={projectId}
+            onSelect={setProjectId}
+            onOpenReport={(id) => {
+              setReportId(id);
+              setTab("reports");
+            }}
+          />
+        )}
         {tab === "agents" && <AgentsTab state={state} selectedId={agentId} onSelect={setAgentId} />}
         {tab === "sources" && <SourcesTab state={state} workspaces={workspaces} />}
-        {tab === "reports" && <ReportsTab state={state} selectedId={reportId} onSelect={setReportId} />}
+        {tab === "reports" && <ReportsTab state={state} now={now} selectedId={reportId} onSelect={setReportId} />}
         {tab === "settings" && <SettingsTab state={state} />}
       </div>
     </div>

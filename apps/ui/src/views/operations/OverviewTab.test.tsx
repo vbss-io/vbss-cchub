@@ -1,12 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { NOW, operationsState, overview, source } from "../../test-support/operations-fixtures";
+import { decision, NOW, operationsState, overview, source } from "../../test-support/operations-fixtures";
 import { OverviewTab } from "./OverviewTab";
 
 const api = vi.hoisted(() => ({
   pauseOperations: vi.fn<(cancelActive: boolean) => Promise<unknown>>(),
   resumeOperations: vi.fn<() => Promise<unknown>>(),
+  updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -15,6 +16,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   api.pauseOperations.mockReset().mockResolvedValue({ paused: true, cancelled: 0 });
   api.resumeOperations.mockReset().mockResolvedValue({ paused: false, cancelled: 0 });
+  api.updateOpsDecision.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -145,4 +147,24 @@ test("without an overview it shows a loading or an empty note", () => {
   first.unmount();
   render(<OverviewTab state={operationsState({ overview: null, loaded: true })} now={NOW} onOpenAgent={vi.fn()} onOpenReport={vi.fn()} onOpenSources={vi.fn()} />);
   expect(screen.getByText("Nothing to show yet.")).toBeTruthy();
+});
+
+test("the overview counts the open decisions and lists them with actions", async () => {
+  const user = userEvent.setup();
+  const { state, onOpenReport } = setup(operationsState({ decisions: [decision(), decision({ id: "d2", question: "Archive it?", status: "resolved" })] }));
+  expect(within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions").previousElementSibling?.textContent).toBe("1");
+  const section = within(screen.getByRole("region", { name: "Decisions waiting for you" }));
+  expect(section.getByText("Keep the item?")).toBeTruthy();
+  expect(section.queryByText("Archive it?")).toBeNull();
+  await user.click(section.getByRole("button", { name: "Open report" }));
+  expect(onOpenReport).toHaveBeenCalledWith("rep1");
+  await user.click(section.getByRole("button", { name: "Acknowledge" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "acknowledged" }));
+  expect(state.reload).toHaveBeenCalled();
+});
+
+test("the overview says when no decision is waiting and shows a decisions load error", () => {
+  setup(operationsState({ decisions: [], decisionsError: "Could not load the decisions." }));
+  expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
+  expect(screen.getByText("Could not load the decisions.")).toBeTruthy();
 });
