@@ -300,7 +300,7 @@ function segmentMatcher(segment) {
   }
 }
 
-function reaches(pattern, target, globstar = true) {
+function reaches(pattern, target) {
   const seen = new Map();
   const step = (at, depth) => {
     const key = `${at}:${depth}`;
@@ -308,7 +308,7 @@ function reaches(pattern, target, globstar = true) {
     let result;
     if (depth === target.length) result = at < pattern.length;
     else if (at === pattern.length) result = false;
-    else if (pattern[at] === "**") result = globstar && (step(at + 1, depth) || step(at, depth + 1));
+    else if (pattern[at] === "**") result = step(at + 1, depth) || step(at, depth + 1);
     else result = segmentMatcher(pattern[at]).test(target[depth]) && step(at + 1, depth + 1);
     seen.set(key, result);
     return result;
@@ -316,24 +316,63 @@ function reaches(pattern, target, globstar = true) {
   return step(0, 0);
 }
 
-function excludedFolder(glob) {
-  const pattern = excludePattern(glob).replace(/\/\*\*$/, "");
-  if (pattern.startsWith("**/") && !pattern.slice(3).includes("/") && !GLOB_CHARS.test(pattern.slice(3))) return { anywhere: true, name: pattern.slice(3), segments: [] };
-  if (pattern === "" || GLOB_CHARS.test(pattern)) return null;
-  return { anywhere: false, name: "", segments: pattern.split("/").filter(Boolean) };
+const GLOBSTAR = Object.freeze({ globstar: true });
+const SPECIAL_CHAR = /[*?[\]{}]/;
+
+function wildToken(segment) {
+  let last = -1;
+  for (let index = 0; index < segment.length; index += 1) if (SPECIAL_CHAR.test(segment[index])) last = index;
+  return {
+    wild: segment,
+    matcher: /[{}]/.test(segment) ? null : segmentMatcher(segment),
+    head: fold(segment.slice(0, Math.max(segment.search(SPECIAL_CHAR), 0))),
+    tail: fold(segment.slice(last + 1)),
+  };
 }
 
-function stepsIntoExcluded(rest, relParts, glob) {
-  const folder = excludedFolder(glob);
-  if (folder === null) return false;
-  if (folder.anywhere) {
-    const globstar = rest.indexOf("**");
-    const fixed = rest.slice(0, globstar < 0 ? rest.length - 1 : Math.min(globstar, rest.length - 1));
-    return fixed.some((segment) => segmentMatcher(segment).test(folder.name));
+function segmentTokens(segments) {
+  const out = [];
+  for (const segment of segments) {
+    if (segment === "." || segment === "") continue;
+    if (segment === "**") out.push(GLOBSTAR);
+    else if (segment.includes("**")) out.push(wildToken(`${segment.slice(0, segment.indexOf("**"))}*`), GLOBSTAR);
+    else out.push(GLOB_CHARS.test(segment) ? wildToken(segment) : { literal: segment });
   }
-  if (folder.segments.length <= relParts.length) return false;
-  if (!relParts.every((part, index) => fold(part) === fold(folder.segments[index]))) return false;
-  return reaches(rest, folder.segments.slice(relParts.length), false);
+  return out;
+}
+
+const wildMatches = (token, name) => token.matcher === null || token.matcher.test(name) || fold(token.wild) === fold(name);
+
+function sameSegment(a, b) {
+  if ("literal" in a && "literal" in b) return fold(a.literal) === fold(b.literal);
+  if ("literal" in a) return wildMatches(b, a.literal);
+  if ("literal" in b) return wildMatches(a, b.literal);
+  return (a.head.startsWith(b.head) || b.head.startsWith(a.head)) && (a.tail.endsWith(b.tail) || b.tail.endsWith(a.tail));
+}
+
+function intersects(left, right) {
+  const seen = new Map();
+  const step = (i, j) => {
+    if (i === left.length && j === right.length) return true;
+    const key = `${i}:${j}`;
+    if (seen.has(key)) return seen.get(key);
+    const a = left[i];
+    const b = right[j];
+    let result = false;
+    if (a === GLOBSTAR) result = step(i + 1, j) || (j < right.length && step(i, j + 1));
+    if (!result && b === GLOBSTAR) result = step(i, j + 1) || (i < left.length && step(i + 1, j));
+    if (!result && a !== undefined && b !== undefined && a !== GLOBSTAR && b !== GLOBSTAR) result = sameSegment(a, b) && step(i + 1, j + 1);
+    seen.set(key, result);
+    return result;
+  };
+  return step(0, 0);
+}
+
+function excludedContent(glob) {
+  const segments = excludePattern(glob).split("/").filter(Boolean);
+  const folder = segments[segments.length - 1] === "**" ? segments.slice(0, -1) : segments;
+  const name = folder.length === 2 && folder[0] === "**" && !GLOB_CHARS.test(folder[1]) ? folder[1] : null;
+  return { name, reach: [...segmentTokens(folder), wildToken("*"), GLOBSTAR] };
 }
 
 const MAX_NAME_WALK = 20000;
@@ -351,38 +390,19 @@ function holdsFolderNamed(root, name) {
       continue;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      const folder = entry.isDirectory();
+      if (!folder && !entry.isSymbolicLink()) continue;
       visited += 1;
       if (visited > MAX_NAME_WALK || fold(entry.name) === wanted) return true;
-      pending.push(join(current, entry.name));
+      if (folder) pending.push(join(current, entry.name));
     }
   }
   return false;
 }
 
-function wildcardExcludeReachable(relParts, glob) {
-  const segments = excludePattern(glob).replace(/\/\*\*$/, "").split("/").filter(Boolean);
-  const firstWildcard = segments.findIndex((segment) => GLOB_CHARS.test(segment));
-  if (firstWildcard <= 0) return true;
-  for (const [index, part] of relParts.entries()) {
-    const segment = segments[index];
-    if (segment === undefined) return false;
-    if (segment === "**") return true;
-    if (GLOB_CHARS.test(segment) ? !segmentMatcher(segment).test(part) : fold(part) !== fold(segment)) return false;
-  }
-  return segments.length > relParts.length;
-}
-
-function listsExcludedNames(candidate, rest, relParts, glob) {
-  if (!rest.includes("**")) return false;
-  const folder = excludedFolder(glob);
-  if (folder === null) return wildcardExcludeReachable(relParts, glob);
-  if (folder.anywhere) return holdsFolderNamed(candidate, folder.name);
-  if (folder.segments.length <= relParts.length) return false;
-  return relParts.every((part, index) => fold(part) === fold(folder.segments[index]));
-}
-
-function checkListing(policy, dir, rest, label, names) {
+function checkListing(policy, dir, rest, label) {
+  const pattern = segmentTokens(rest);
+  const globstar = pattern.includes(GLOBSTAR);
   for (const candidate of variants(dir)) {
     for (const blocked of denied(policy)) {
       if (fold(candidate) === fold(blocked) || !within(blocked, candidate)) continue;
@@ -393,16 +413,18 @@ function checkListing(policy, dir, rest, label, names) {
     const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
     const inside = rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`;
     if (match.root.exclude.some((glob) => excludeMatcher(glob).test(inside))) return `excluded by the source (${label})`;
-    const relParts = rel === "" ? [] : rel.split("/");
-    if (match.root.exclude.some((glob) => stepsIntoExcluded(rest, relParts, glob))) return `excluded by the source (${label})`;
-    if (names && match.root.exclude.some((glob) => listsExcludedNames(candidate, rest, relParts, glob))) {
-      return `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})`;
+    const listed = [...(rel === "" ? [] : rel.split("/")).map((part) => ({ literal: part })), ...pattern];
+    for (const glob of match.root.exclude) {
+      const { name, reach } = excludedContent(glob);
+      if (!intersects(listed, reach)) continue;
+      if (globstar && name !== null && !holdsFolderNamed(candidate, name)) continue;
+      return globstar ? `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})` : `excluded by the source (${label})`;
     }
   }
   return null;
 }
 
-function checkPattern(policy, pattern, base, names) {
+function checkPattern(policy, pattern, base) {
   const alternatives = expandBraces(pattern);
   if (alternatives === null) return `the pattern has too many alternatives (${pattern})`;
   for (const unclean of alternatives) {
@@ -421,7 +443,7 @@ function checkPattern(policy, pattern, base, names) {
     if (hit) return hit;
     const rest = alternative.slice(prefix.length).split(/[\\/]+/).filter(Boolean);
     if (rest.length === 0) continue;
-    const listed = checkListing(policy, dir, rest, pattern, names);
+    const listed = checkListing(policy, dir, rest, pattern);
     if (listed) return listed;
   }
   return null;
@@ -461,7 +483,7 @@ function checkPolicy(policy, tool, input, cwd) {
   for (const raw of rawPatterns) {
     const pattern = expandTarget(raw);
     if (pattern === null) return `unsupported pattern form (${raw})`;
-    const hit = checkPattern(policy, pattern, base, tool === "Glob");
+    const hit = checkPattern(policy, pattern, base);
     if (hit) return hit;
   }
   return null;
