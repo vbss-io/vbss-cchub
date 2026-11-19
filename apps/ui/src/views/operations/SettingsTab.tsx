@@ -3,12 +3,12 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
 import { createOpsProject, deleteOpsProject, exportOpsPack, importOpsPack, renameOpsProject, saveOpsLimits } from "../../operations-api";
 import type { OperationsState } from "../../operations-hooks";
-import { bucketTotal, downloadJson, limitField, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL } from "../../operations-model";
-import type { OpsExportWarning, OpsImportPlan, OpsProject } from "../../operations-types";
-import { ErrorLine, Section } from "./parts";
+import { bucketTotal, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL } from "../../operations-model";
+import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject } from "../../operations-types";
+import { ErrorLine, LoadableBlock, Section } from "./parts";
 
 function LimitsPanel({ state }: { state: OperationsState }) {
-  const limits = state.settings?.limits ?? null;
+  const limits = dataOf(state.settings)?.limits ?? null;
   const [runs, setRuns] = useState("");
   const [tokens, setTokens] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,28 +42,34 @@ function LimitsPanel({ state }: { state: OperationsState }) {
 
   return (
     <Section title="Global limits">
-      <p className="hint">Limits across every agent together. Leave a field empty for no limit.</p>
-      <div className="rt__row">
-        <label className="field rt__grow">
-          <span>Runs per day</span>
-          <input className="in" inputMode="numeric" value={runs} placeholder="No limit" onChange={(event) => setRuns(event.target.value)} />
-        </label>
-        <label className="field rt__grow">
-          <span>Tokens per day</span>
-          <input className="in" inputMode="numeric" value={tokens} placeholder="No limit" onChange={(event) => setTokens(event.target.value)} />
-        </label>
-      </div>
-      <ErrorLine text={error} />
-      <div className="actions">
-        {saved && (
-          <span className="muted small" role="status">
-            Limits saved.
-          </span>
+      <LoadableBlock value={state.settings} since={state.since.settings} loading="Loading the limits...">
+        {() => (
+          <>
+            <p className="hint">Limits across every agent together. Leave a field empty for no limit.</p>
+            <div className="rt__row">
+              <label className="field rt__grow">
+                <span>Runs per day</span>
+                <input className="in" inputMode="numeric" value={runs} placeholder="No limit" onChange={(event) => setRuns(event.target.value)} />
+              </label>
+              <label className="field rt__grow">
+                <span>Tokens per day</span>
+                <input className="in" inputMode="numeric" value={tokens} placeholder="No limit" onChange={(event) => setTokens(event.target.value)} />
+              </label>
+            </div>
+            <ErrorLine text={error} />
+            <div className="actions">
+              {saved && (
+                <span className="muted small" role="status">
+                  Limits saved.
+                </span>
+              )}
+              <button type="button" className="act act--focus" disabled={busy || limits === null} onClick={() => void save()}>
+                Save limits
+              </button>
+            </div>
+          </>
         )}
-        <button type="button" className="act act--focus" disabled={busy || limits === null} onClick={() => void save()}>
-          Save limits
-        </button>
-      </div>
+      </LoadableBlock>
     </Section>
   );
 }
@@ -88,6 +94,14 @@ function PlanView({ plan }: { plan: OpsImportPlan }) {
           </li>
         );
       })}
+      {plan.timezone.changed && (
+        <li className="ops__row ops__row--col">
+          <strong>Timezone</strong>
+          <span className="small">
+            Timezone: {plan.timezone.current} -&gt; {plan.timezone.next}
+          </span>
+        </li>
+      )}
     </ul>
   );
 }
@@ -95,7 +109,7 @@ function PlanView({ plan }: { plan: OpsImportPlan }) {
 function PackPanel({ state }: { state: OperationsState }) {
   const [warnings, setWarnings] = useState<OpsExportWarning[] | null>(null);
   const [text, setText] = useState("");
-  const [plan, setPlan] = useState<OpsImportPlan | null>(null);
+  const [plan, setPlan] = useState<{ value: Loadable<OpsImportPlan>; since: number | null } | null>(null);
   const [applied, setApplied] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,13 +145,15 @@ function PackPanel({ state }: { state: OperationsState }) {
     if (!parsed.ok) return setError(parsed.error);
     setBusy("import");
     setError(null);
+    setPlan((current) => (current === null ? { value: LOADING, since: null } : current));
     try {
       const result = await importOpsPack(parsed.pack, dryRun);
-      setPlan(result.plan);
+      setPlan({ value: loadedOf(result.plan), since: Date.now() });
       setApplied(!dryRun);
       if (!dryRun) await state.reload();
     } catch (err) {
-      setError(errorText(err, "Could not import the pack."));
+      const message = errorText(err, "Could not import the pack.");
+      setPlan((current) => ({ value: failedOf(message, current === null ? null : dataOf(current.value)), since: current === null ? null : current.since }));
     } finally {
       setBusy(null);
     }
@@ -182,7 +198,7 @@ function PackPanel({ state }: { state: OperationsState }) {
           <button type="button" className="act" disabled={busy !== null || text.trim().length === 0} onClick={() => void importPack(true)}>
             Check import
           </button>
-          {plan !== null && !applied && (
+          {plan !== null && dataOf(plan.value) !== null && !applied && (
             <button type="button" className="act act--focus" disabled={busy !== null} onClick={() => void importPack(false)}>
               Apply import
             </button>
@@ -191,12 +207,16 @@ function PackPanel({ state }: { state: OperationsState }) {
       </div>
       <ErrorLine text={error} />
       {plan !== null && (
-        <div>
-          <p className="hint" role="status">
-            {applied ? "Import applied." : "Nothing is changed yet. Review the plan, then apply it."}
-          </p>
-          <PlanView plan={plan} />
-        </div>
+        <LoadableBlock value={plan.value} since={plan.since} loading="Checking the import...">
+          {(data) => (
+            <div>
+              <p className="hint" role="status">
+                {applied ? "Import applied." : "Nothing is changed yet. Review the plan, then apply it."}
+              </p>
+              <PlanView plan={data} />
+            </div>
+          )}
+        </LoadableBlock>
       )}
     </Section>
   );
@@ -275,21 +295,25 @@ function ProjectsPanel({ state }: { state: OperationsState }) {
   return (
     <Section title="Projects">
       <p className="hint">Projects group agents and sources by what they are about.</p>
-      {state.projects.length === 0 ? (
-        <p className="hint">No projects yet.</p>
-      ) : (
-        <ul className="ops__rows" aria-label="Projects">
-          {state.projects.map((project) => (
-            <ProjectRow
-              key={`${project.id}:${project.updatedAt}`}
-              project={project}
-              busy={busy}
-              onRename={(next) => void run(() => renameOpsProject(project.id, next), "Could not rename the project.")}
-              onDelete={() => setDeleting(project)}
-            />
-          ))}
-        </ul>
-      )}
+      <LoadableBlock value={state.projects} since={state.since.projects} loading="Loading the projects...">
+        {(list) =>
+          list.length === 0 ? (
+            <p className="hint">No projects yet.</p>
+          ) : (
+            <ul className="ops__rows" aria-label="Projects">
+              {list.map((project) => (
+                <ProjectRow
+                  key={`${project.id}:${project.updatedAt}`}
+                  project={project}
+                  busy={busy}
+                  onRename={(next) => void run(() => renameOpsProject(project.id, next), "Could not rename the project.")}
+                  onDelete={() => setDeleting(project)}
+                />
+              ))}
+            </ul>
+          )
+        }
+      </LoadableBlock>
       <div className="ops__listrow">
         <input className="in" aria-label="New project name" value={name} maxLength={NAME_MAX} placeholder="Project name" onChange={(event) => setName(event.target.value)} />
         <button type="button" className="act act--focus" disabled={busy || name.trim().length === 0} onClick={() => void add()}>

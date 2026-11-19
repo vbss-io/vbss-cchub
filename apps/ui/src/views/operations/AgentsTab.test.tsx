@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { failedOf, LOADING } from "../../operations-model";
 import { agent, agentConfig, agentDetail, NOW, operationsState, project, run, source, stats } from "../../test-support/operations-fixtures";
 import type { OperationsState } from "../../operations-hooks";
 import { AgentsTab } from "./AgentsTab";
@@ -278,14 +279,156 @@ test("stats with no priced run say unknown, never zero", async () => {
   expect(panel.queryByText(/\$0/)).toBeNull();
 });
 
-test("stats and runs that fail to load degrade quietly", async () => {
-  api.fetchOpsRuns.mockRejectedValue(new Error("x"));
-  api.fetchOpsStats.mockRejectedValue(new Error("x"));
-  api.fetchOpsAgent.mockRejectedValue(new Error("x"));
+test("stats, runs and revisions that fail to load show their errors, never empty or loading text", async () => {
+  api.fetchOpsRuns.mockRejectedValue(new Error("runs down"));
+  api.fetchOpsStats.mockRejectedValue(new Error("stats down"));
+  api.fetchOpsAgent.mockRejectedValue(new Error("agent down"));
+  setup(operationsState(), "a1");
+  expect(await screen.findByText("runs down")).toBeTruthy();
+  expect(screen.getByText("stats down")).toBeTruthy();
+  expect(screen.getByText("agent down")).toBeTruthy();
+  expect(screen.queryByText(/No runs yet/)).toBeNull();
+  expect(screen.queryByText("Loading the stats...")).toBeNull();
+  expect(screen.queryByText("Loading the runs...")).toBeNull();
+  expect(screen.queryByText("Loading the revisions...")).toBeNull();
+  expect(screen.queryByText(/No revisions/)).toBeNull();
+});
+
+test("agent detail while loading shows loading lines and no empty text", () => {
+  api.fetchOpsRuns.mockReturnValue(new Promise(() => undefined));
+  api.fetchOpsStats.mockReturnValue(new Promise(() => undefined));
+  api.fetchOpsAgent.mockReturnValue(new Promise(() => undefined));
+  setup(operationsState(), "a1");
+  expect(screen.getByText("Loading the stats...")).toBeTruthy();
+  expect(screen.getByText("Loading the runs...")).toBeTruthy();
+  expect(screen.getByText("Loading the revisions...")).toBeTruthy();
+  expect(screen.queryByText(/No runs yet|No revisions|No source use/)).toBeNull();
+});
+
+test("agent detail loaded and empty says so for runs and revisions", async () => {
+  api.fetchOpsAgent.mockResolvedValue(agentDetail({ revisions: [] }));
   setup(operationsState(), "a1");
   expect(await screen.findByText(/No runs yet/)).toBeTruthy();
+  expect(await screen.findByText("No revisions recorded.")).toBeTruthy();
+});
+
+test("agent detail loaded with data lists runs, stats and revisions without a banner", async () => {
+  api.fetchOpsRuns.mockResolvedValue([run()]);
+  setup(operationsState(), "a1");
+  expect(await screen.findByRole("table")).toBeTruthy();
+  expect(await screen.findByText("Revision 1")).toBeTruthy();
+  expect(await screen.findByText("Average cost")).toBeTruthy();
+  expect(screen.queryByText(/refresh failed/)).toBeNull();
+});
+
+test("the agent form shows a stale banner for each picker whose data is stale", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ sources: failedOf("sources down", [source()]), projects: failedOf("projects down", [project()]) }));
+  await user.click(screen.getByRole("button", { name: "New agent" }));
+  await user.click(screen.getByRole("button", { name: /Blank/ }));
+  const form = within(screen.getByRole("region", { name: "New agent" }));
+  const banners = form.getAllByRole("status").map((node) => node.textContent);
+  expect(banners).toEqual([
+    "Showing the sources from Today 11:00; refresh failed: sources down",
+    "Showing the projects from Today 11:00; refresh failed: projects down",
+  ]);
+});
+
+test("the agent form has no stale banner when its pickers are fresh", async () => {
+  const user = userEvent.setup();
+  setup(operationsState());
+  await user.click(screen.getByRole("button", { name: "New agent" }));
+  await user.click(screen.getByRole("button", { name: /Blank/ }));
+  expect(within(screen.getByRole("region", { name: "New agent" })).queryByRole("status")).toBeNull();
+});
+
+test("agent detail that fails after a good load keeps runs, stats and revisions under banners with a stale runs count", async () => {
+  api.fetchOpsRuns.mockResolvedValue([run()]);
+  const state = operationsState();
+  const view = setup(state, "a1");
+  await screen.findByRole("table");
+  await screen.findByText("Revision 1");
+  await screen.findByText("Average cost");
+  api.fetchOpsRuns.mockRejectedValue(new Error("runs blip"));
+  api.fetchOpsStats.mockRejectedValue(new Error("stats blip"));
+  api.fetchOpsAgent.mockRejectedValue(new Error("agent blip"));
+  view.rerender(<AgentsTab state={{ ...state, version: 2 }} selectedId="a1" onSelect={view.onSelect} />);
+  await waitFor(() => expect(screen.getAllByRole("status")).toHaveLength(3));
+  const banners = screen.getAllByRole("status").map((node) => node.textContent ?? "");
+  expect(banners.every((text) => text.startsWith("Showing data from Today "))).toBe(true);
+  expect(banners.some((text) => text.endsWith("refresh failed: runs blip"))).toBe(true);
+  expect(banners.some((text) => text.endsWith("refresh failed: stats blip"))).toBe(true);
+  expect(banners.some((text) => text.endsWith("refresh failed: agent blip"))).toBe(true);
+  expect(screen.getByRole("table")).toBeTruthy();
+  expect(screen.getByText("Revision 1")).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Stats" })).getAllByText("stale")).toHaveLength(5);
+});
+
+test("agent stats with nothing stale carry no stale badge on the counts", async () => {
+  setup(operationsState(), "a1");
+  await screen.findByText("Average cost");
+  const stats = within(screen.getByRole("region", { name: "Stats" }));
+  expect(stats.queryByText("stale")).toBeNull();
+  expect(stats.getByText("3 priced, 1 unpriced")).toBeTruthy();
+  expect(stats.getByText("over 3 priced runs")).toBeTruthy();
+  expect(stats.getByText("in 4 runs")).toBeTruthy();
+});
+
+test("changing the stats window does not show the other window's numbers while it loads", async () => {
+  const user = userEvent.setup();
+  setup(operationsState(), "a1");
+  await screen.findByText("Average cost");
+  api.fetchOpsStats.mockReturnValue(new Promise(() => undefined));
+  await user.click(screen.getByRole("button", { name: "7 days" }));
   expect(screen.getByText("Loading the stats...")).toBeTruthy();
-  expect(screen.getByText("No revisions loaded.")).toBeTruthy();
+  expect(screen.queryByText("Average cost")).toBeNull();
+});
+
+test("agents loading: a loading line and an unknown archived count, no empty text", () => {
+  setup(operationsState({ agents: LOADING }));
+  expect(screen.getByText("Loading the agents...")).toBeTruthy();
+  expect(screen.getByText(/Show archived \(unknown\)/)).toBeTruthy();
+  expect(screen.queryByText(/No agents yet|No active agents/)).toBeNull();
+});
+
+test("agents failed with nothing earlier: the error and an unknown count, no empty text", () => {
+  setup(operationsState({ agents: failedOf("agents down") }));
+  expect(screen.getByRole("alert").textContent).toBe("agents down");
+  expect(screen.getByText(/Show archived \(unknown\)/)).toBeTruthy();
+  expect(screen.queryByText(/No agents yet|No active agents/)).toBeNull();
+});
+
+test("agents failed with earlier data: the agents, a banner and a stale archived count", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ agents: failedOf("agents down", [agent(), agent({ id: "a2", name: "Old agent", state: "archived" })]) }));
+  expect(screen.getByRole("status").textContent).toBe("Showing data from Today 11:00; refresh failed: agents down");
+  expect(screen.getByText("Cost watcher")).toBeTruthy();
+  expect(screen.getByText(/Show archived \(1/)).toBeTruthy();
+  expect(screen.getByText("stale")).toBeTruthy();
+  await user.click(screen.getByRole("checkbox"));
+  expect(screen.getByText("Old agent")).toBeTruthy();
+});
+
+test("agents failed after an empty load keeps the empty text under a banner", () => {
+  setup(operationsState({ agents: failedOf("agents down", []) }));
+  expect(screen.getByRole("status").textContent).toContain("refresh failed: agents down");
+  expect(screen.getByText(/No agents yet/)).toBeTruthy();
+});
+
+test("an open agent whose list went stale shows a banner above the detail", async () => {
+  setup(operationsState({ agents: failedOf("agents down", [agent()]) }), "a1");
+  expect(screen.getAllByRole("status")[0]?.textContent).toBe("Showing data from Today 11:00; refresh failed: agents down");
+  expect(await screen.findByText("Revision 1")).toBeTruthy();
+});
+
+test("the agent form says the sources and projects are loading or failed, not that none exist", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ sources: LOADING, projects: failedOf("projects down") }));
+  await user.click(screen.getByRole("button", { name: "New agent" }));
+  await user.click(screen.getByRole("button", { name: /Blank/ }));
+  expect(screen.getAllByText("Loading the sources...").length).toBeGreaterThan(0);
+  expect(screen.getByText("projects down")).toBeTruthy();
+  expect(screen.queryByText(/No sources yet|No projects yet/)).toBeNull();
 });
 
 test("lists the revisions and marks the current one", async () => {

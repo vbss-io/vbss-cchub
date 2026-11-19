@@ -3,7 +3,11 @@ import type {
   OpsAgent,
   OpsAgentConfig,
   OpsAgentState,
+  OpsCollectSettings,
   OpsCredentialState,
+  OpsMcpConfig,
+  Loadable,
+  OpsPermissionLevel,
   OpsHealthValue,
   OpsPlanBucket,
   OpsProject,
@@ -12,6 +16,7 @@ import type {
   OpsSource,
   OpsSourceInput,
   OpsSourceKind,
+  OpsSourceConfig,
   OpsSourceMode,
   OpsSourceState,
   OpsStopReason,
@@ -53,7 +58,7 @@ export const AGENT_STATE_TONE: Readonly<Record<OpsAgentState, Tone>> = {
 };
 
 export const RUN_STATUS_LABEL: Readonly<Record<OpsRunStatus, string>> = {
-  waiting: "Waiting",
+  waiting: "Queued",
   analyzing: "Analyzing",
   completed: "Completed",
   partial: "Partial",
@@ -84,6 +89,11 @@ export const TRIGGER_LABEL: Readonly<Record<OpsRunTrigger, string>> = {
   manual: "Manual",
   schedule: "Schedule",
   "catch-up": "Catch-up",
+  "source-change": "Source change",
+  "follow-up": "Follow-up",
+  ask: "Question",
+  request: "Request",
+  answers: "Answers",
 };
 
 export const SOURCE_KIND_LABEL: Readonly<Record<OpsSourceKind, string>> = {
@@ -104,6 +114,18 @@ export const SOURCE_MODES: readonly OpsSourceMode[] = ["investigation", "collect
 export const STATS_WINDOWS: readonly number[] = [7, 30, 90];
 
 export const NAME_MAX = 120;
+
+export const COLLECT_EVERY_MAX = 168;
+
+export const COLLECT_LOOKBACK_MAX = 400;
+
+export const COLLECT_THRESHOLD_MAX = 1000;
+
+export const DEBOUNCE_MAX = 720;
+
+export const DEFAULT_COLLECT_FORM = { everyHours: "24", lookbackDays: "35", changeThresholdPct: "10" } as const;
+
+export const DEFAULT_DEBOUNCE_HOURS = "6";
 
 export const MAX_TURNS_LIMIT = 200;
 
@@ -175,6 +197,11 @@ export interface AgentForm {
   audience: string;
   outputFormat: string;
   stopConditions: string[];
+  triggerSources: string[];
+  debounceHours: string;
+  permissionLevel: OpsPermissionLevel;
+  consults: string[];
+  base: OpsAgentConfig | null;
 }
 
 export const emptyAgentForm = (): AgentForm => ({
@@ -197,6 +224,11 @@ export const emptyAgentForm = (): AgentForm => ({
   audience: "",
   outputFormat: "markdown",
   stopConditions: [],
+  triggerSources: [],
+  debounceHours: DEFAULT_DEBOUNCE_HOURS,
+  permissionLevel: "read",
+  consults: [],
+  base: null,
 });
 
 export interface AgentTemplate {
@@ -243,6 +275,22 @@ export const AGENT_TEMPLATES: readonly AgentTemplate[] = [
       outputFormat: "markdown",
     },
   },
+  {
+    key: "briefing",
+    label: "Briefing",
+    description: "Reads what the other agents found and writes one summary with the decisions that need you.",
+    fields: {
+      name: "Briefing",
+      objective:
+        "Read the overview and the latest reports of the agents you consult and deliver one briefing: what changed, usage and paying users, problems, gaps, opportunities, and up to 3 decisions that need the reader.",
+      instructions:
+        "Start from the overview, then read the latest report of each consulted agent. Ask a consulted agent only when a gap blocks a conclusion. Separate facts from hypotheses, cite the source and period of every figure, and say what is missing instead of guessing. Raise at most 3 decisions, each with its options.",
+      expectedOutcomes: ["What changed since the last briefing", "Usage and paying users", "Problems and gaps", "Opportunities", "Up to 3 decisions that need the reader"],
+      outputFormat: "markdown",
+      permissionLevel: "hub-actions",
+      consults: [],
+    },
+  },
 ];
 
 export const formFromTemplate = (template: AgentTemplate | null): AgentForm => ({ ...emptyAgentForm(), ...(template?.fields ?? {}) });
@@ -272,6 +320,11 @@ export function formFromAgent(agent: OpsAgent): AgentForm {
     audience: config.audience ?? "",
     outputFormat: config.outputFormat,
     stopConditions: [...config.stopConditions],
+    triggerSources: [...(config.triggers?.onSourceChange ?? [])],
+    debounceHours: config.triggers === undefined ? base.debounceHours : String(config.triggers.debounceHours),
+    permissionLevel: config.permissions?.level ?? base.permissionLevel,
+    consults: [...(config.permissions?.consults ?? [])],
+    base: structuredClone(config),
   };
 }
 
@@ -280,6 +333,23 @@ const wholeNumber = (raw: string): number | null => (/^\d+$/.test(raw.trim()) ? 
 const boundedField = (raw: string, label: string, max: number): number | string => {
   const value = wholeNumber(raw);
   return value !== null && value >= 1 && value <= max ? value : `${label} must be a whole number from 1 to ${max}.`;
+};
+
+const rangeField = (raw: string, label: string, min: number, max: number): number | string => {
+  const value = wholeNumber(raw);
+  return value !== null && value >= min && value <= max ? value : `${label} must be a whole number from ${min} to ${max}.`;
+};
+
+const hoursField = (raw: string, label: string, min: number, max: number): number | string => {
+  const text = raw.trim();
+  const value = /^\d+(\.\d+)?$/.test(text) ? Number(text) : null;
+  return value !== null && value >= min && value <= max ? value : `${label} must be a number from ${min} to ${max}.`;
+};
+
+const decimalField = (raw: string, label: string, max: number): number | string => {
+  const text = raw.trim();
+  const value = /^\d+(\.\d+)?$/.test(text) ? Number(text) : null;
+  return value !== null && value <= max ? value : `${label} must be a number from 0 to ${max}.`;
 };
 
 const optionalField = (raw: string, label: string): number | null | string => {
@@ -308,11 +378,18 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
   if (typeof maxRunsPerDay === "string") return maxRunsPerDay;
   const schedule = form.scheduled ? scheduleFromForm({ ...emptyRoutineForm(), scheduleKind: form.scheduleKind, time: form.time, days: form.days, everyHours: form.everyHours }) : null;
   if (typeof schedule === "string") return schedule;
+  const debounce = form.triggerSources.length > 0 ? hoursField(form.debounceHours, "Wait between runs", 0, DEBOUNCE_MAX) : 0;
+  if (typeof debounce === "string") return debounce;
   const model = form.model.trim();
   const audience = form.audience.trim();
+  const kept: Partial<OpsAgentConfig> = { ...(form.base ?? {}) };
+  delete kept.triggers;
+  const hadPermissions = form.base?.permissions !== undefined;
+  delete kept.permissions;
   return {
     name,
     config: {
+      ...kept,
       objective: form.objective.trim(),
       expectedOutcomes: cleanList(form.expectedOutcomes),
       projects: form.projects,
@@ -324,6 +401,8 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
       stopConditions: cleanList(form.stopConditions),
       schedule,
       instructions: form.instructions.trim(),
+      ...(form.triggerSources.length > 0 ? { triggers: { onSourceChange: form.triggerSources, debounceHours: debounce } } : {}),
+      ...(hadPermissions || form.permissionLevel !== "read" || form.consults.length > 0 ? { permissions: { level: form.permissionLevel, consults: form.consults } } : {}),
     },
   };
 }
@@ -347,6 +426,10 @@ export interface SourceForm {
   workspace: string;
   mcpServers: string[];
   excludePaths: string[];
+  collectEveryHours: string;
+  collectLookbackDays: string;
+  collectThresholdPct: string;
+  base: OpsSourceConfig | null;
 }
 
 export const emptySourceForm = (kind: OpsSourceKind = "mcp"): SourceForm => ({
@@ -363,12 +446,16 @@ export const emptySourceForm = (kind: OpsSourceKind = "mcp"): SourceForm => ({
   workspace: "",
   mcpServers: [],
   excludePaths: [],
+  collectEveryHours: DEFAULT_COLLECT_FORM.everyHours,
+  collectLookbackDays: DEFAULT_COLLECT_FORM.lookbackDays,
+  collectThresholdPct: DEFAULT_COLLECT_FORM.changeThresholdPct,
+  base: null,
 });
 
 const excludesOf = (config: { excludePaths?: string[] }): string[] => (Array.isArray(config.excludePaths) ? [...config.excludePaths] : []);
 
 export function formFromSource(source: OpsSource): SourceForm {
-  const base: SourceForm = { ...emptySourceForm(source.kind), name: source.name, projects: [...source.projects], mode: source.mode };
+  const base: SourceForm = { ...emptySourceForm(source.kind), name: source.name, projects: [...source.projects], mode: source.mode, base: structuredClone(source.config) };
   const config = source.config;
   if (config.kind === "mcp") {
     return {
@@ -378,6 +465,13 @@ export function formFromSource(source: OpsSource): SourceForm {
       args: [...config.args],
       env: Object.entries(config.env).map(([key, value]) => ({ key, value })),
       envFile: config.envFile ?? "",
+      ...(config.collect === undefined
+        ? {}
+        : {
+            collectEveryHours: String(config.collect.everyHours),
+            collectLookbackDays: String(config.collect.lookbackDays),
+            collectThresholdPct: String(config.collect.changeThresholdPct),
+          }),
     };
   }
   if (config.kind === "path") return { ...base, path: config.path, excludePaths: excludesOf(config) };
@@ -398,6 +492,16 @@ function envRecord(pairs: readonly EnvPair[]): Record<string, string> | string {
   return record;
 }
 
+function collectSettings(form: SourceForm): OpsCollectSettings | string {
+  const everyHours = hoursField(form.collectEveryHours, "Collect every (hours)", 1, COLLECT_EVERY_MAX);
+  if (typeof everyHours === "string") return everyHours;
+  const lookbackDays = rangeField(form.collectLookbackDays, "Look back (days)", 1, COLLECT_LOOKBACK_MAX);
+  if (typeof lookbackDays === "string") return lookbackDays;
+  const changeThresholdPct = decimalField(form.collectThresholdPct, "Change threshold (%)", COLLECT_THRESHOLD_MAX);
+  if (typeof changeThresholdPct === "string") return changeThresholdPct;
+  return { everyHours, lookbackDays, changeThresholdPct };
+}
+
 export function buildSourcePayload(form: SourceForm): OpsSourceInput | string {
   const name = form.name.trim();
   if (name.length === 0) return "Give the source a name.";
@@ -406,12 +510,12 @@ export function buildSourcePayload(form: SourceForm): OpsSourceInput | string {
   if (form.kind === "path") {
     const path = form.path.trim();
     if (path.length === 0) return "Enter the folder path.";
-    return { ...common, config: { kind: "path", path, excludePaths: cleanList(form.excludePaths) } };
+    return { ...common, config: { ...(form.base?.kind === "path" ? form.base : {}), kind: "path", path, excludePaths: cleanList(form.excludePaths) } };
   }
   if (form.kind === "workspace") {
     const workspace = form.workspace.trim();
     if (workspace.length === 0) return "Pick a workspace.";
-    return { ...common, config: { kind: "workspace", workspace, mcpServers: cleanList(form.mcpServers), excludePaths: cleanList(form.excludePaths) } };
+    return { ...common, config: { ...(form.base?.kind === "workspace" ? form.base : {}), kind: "workspace", workspace, mcpServers: cleanList(form.mcpServers), excludePaths: cleanList(form.excludePaths) } };
   }
   const serverName = form.serverName.trim();
   if (!SERVER_NAME_PATTERN.test(serverName)) return "The server name uses lowercase letters, numbers and dashes, and starts with a letter or number.";
@@ -420,7 +524,14 @@ export function buildSourcePayload(form: SourceForm): OpsSourceInput | string {
   const env = envRecord(form.env);
   if (typeof env === "string") return env;
   const envFile = form.envFile.trim();
-  return { ...common, config: { kind: "mcp", serverName, command, args: cleanList(form.args), env, envFile: envFile.length > 0 ? envFile : null } };
+  const collect = form.mode === "collect" ? collectSettings(form) : null;
+  if (typeof collect === "string") return collect;
+  const keptMcp: Partial<OpsMcpConfig> = form.base?.kind === "mcp" ? { ...form.base } : {};
+  if (collect !== null) delete keptMcp.collect;
+  return {
+    ...common,
+    config: { ...keptMcp, kind: "mcp", serverName, command, args: cleanList(form.args), env, envFile: envFile.length > 0 ? envFile : null, ...(collect === null ? {} : { collect }) },
+  };
 }
 
 export type PackParse = { ok: true; pack: unknown } | { ok: false; error: string };
@@ -465,3 +576,37 @@ export function downloadJson(filename: string, value: unknown): void {
   link.remove();
   URL.revokeObjectURL(url);
 }
+
+export const LOADING: Loadable<never> = { status: "loading" };
+
+export const loadedOf = <T>(data: T): Loadable<T> => ({ status: "loaded", data });
+
+export const failedOf = <T>(error: string, last: T | null = null): Loadable<T> => ({ status: "failed", error, last });
+
+export const isLoaded = <T>(value: Loadable<T>): value is { status: "loaded"; data: T } => value.status === "loaded";
+
+export const dataOf = <T>(value: Loadable<T>): T | null => (value.status === "loaded" ? value.data : value.status === "failed" ? value.last : null);
+
+export const isStale = <T>(value: Loadable<T>): boolean => value.status === "failed" && value.last !== null;
+
+export const errorOf = <T>(value: Loadable<T>): string | null => (value.status === "failed" ? value.error : null);
+
+export const settle = <T>(previous: Loadable<T>, result: { ok: true; value: T } | { ok: false; error: string }): Loadable<T> =>
+  result.ok ? loadedOf(result.value) : failedOf(result.error, dataOf(previous));
+
+export const countOf = (value: Loadable<readonly unknown[]>): number | null => dataOf(value)?.length ?? null;
+
+export interface StaleInfo {
+  since: number | null;
+  error: string;
+}
+
+export const staleInfo = <T>(value: Loadable<T>, since: number | null): StaleInfo | null => (value.status === "failed" && value.last !== null ? { since, error: value.error } : null);
+
+export const staleList = (...infos: (StaleInfo | null)[]): StaleInfo[] => infos.filter((info): info is StaleInfo => info !== null);
+
+export const loadNote = (value: Loadable<unknown>, what: string): string | null => {
+  if (value.status === "loading") return `Loading the ${what}...`;
+  if (value.status === "failed" && value.last === null) return value.error;
+  return null;
+};

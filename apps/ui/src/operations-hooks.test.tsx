@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useOperations } from "./operations-hooks";
-import { agent, overview, project, report, source } from "./test-support/operations-fixtures";
+import { useOperations, useRemote } from "./operations-hooks";
+import { dataOf, isLoaded } from "./operations-model";
+import { agent, decision, notification, overview, project, projectOverview, proposal, report, source } from "./test-support/operations-fixtures";
 
 const api = vi.hoisted(() => ({
   fetchOpsOverview: vi.fn<() => Promise<unknown>>(),
@@ -10,6 +11,10 @@ const api = vi.hoisted(() => ({
   fetchOpsSources: vi.fn<() => Promise<unknown>>(),
   fetchOpsProjects: vi.fn<() => Promise<unknown>>(),
   fetchOpsReports: vi.fn<() => Promise<unknown>>(),
+  fetchOpsProjectsOverview: vi.fn<() => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: { status?: string }) => Promise<unknown>>(),
+  fetchOpsProposals: vi.fn<(filter?: { limit?: number }) => Promise<unknown>>(),
+  fetchOpsNotifications: vi.fn<(filter?: { unread?: boolean; limit?: number }) => Promise<unknown>>(),
 }));
 
 vi.mock("./operations-api", () => api);
@@ -41,48 +46,105 @@ beforeEach(() => {
   api.fetchOpsSources.mockResolvedValue([source()]);
   api.fetchOpsProjects.mockResolvedValue([project()]);
   api.fetchOpsReports.mockResolvedValue([report()]);
+  api.fetchOpsProjectsOverview.mockResolvedValue([projectOverview()]);
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
+  api.fetchOpsProposals.mockResolvedValue([proposal()]);
+  api.fetchOpsNotifications.mockResolvedValue([notification()]);
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-test("loads everything when enabled", async () => {
-  const { result } = renderHook(() => useOperations(stable.subscribe, true));
-  expect(result.current.loaded).toBe(false);
-  await waitFor(() => expect(result.current.loaded).toBe(true));
-  expect(result.current.agents).toHaveLength(1);
-  expect(result.current.sources).toHaveLength(1);
-  expect(result.current.projects).toHaveLength(1);
-  expect(result.current.reports).toHaveLength(1);
-  expect(result.current.overview?.counts.agents).toBe(2);
-  expect(result.current.settings?.paused).toBe(false);
-  expect(result.current.error).toBeNull();
-  expect(result.current.version).toBe(1);
-  expect(api.fetchOpsAgents).toHaveBeenCalledWith(true);
-});
+const SECTION_KEYS = ["overview", "settings", "agents", "sources", "projects", "reports", "projectOverviews", "decisions", "proposals", "notifications"] as const;
 
-test("does nothing while disabled", async () => {
+test("everything is loading before the first answer and nothing is requested while disabled", async () => {
   const { result } = renderHook(() => useOperations(stable.subscribe, false));
   await act(async () => undefined);
   expect(api.fetchOpsOverview).not.toHaveBeenCalled();
-  expect(result.current.loaded).toBe(false);
+  for (const key of SECTION_KEYS) expect(result.current[key]).toEqual({ status: "loading" });
+  expect(result.current.since.agents).toBeNull();
+  expect(result.current.version).toBe(0);
 });
 
-test("reports a load error and recovers on the next reload", async () => {
+test("loads every section when enabled", async () => {
+  const { result } = renderHook(() => useOperations(stable.subscribe, true));
+  expect(result.current.agents.status).toBe("loading");
+  await waitFor(() => expect(result.current.version).toBe(1));
+  expect(dataOf(result.current.agents)).toHaveLength(1);
+  expect(dataOf(result.current.sources)).toHaveLength(1);
+  expect(dataOf(result.current.projects)).toHaveLength(1);
+  expect(dataOf(result.current.reports)).toHaveLength(1);
+  expect(dataOf(result.current.projectOverviews)).toHaveLength(1);
+  expect(dataOf(result.current.decisions)).toHaveLength(1);
+  expect(dataOf(result.current.proposals)).toHaveLength(1);
+  expect(dataOf(result.current.notifications)).toHaveLength(1);
+  expect(api.fetchOpsProposals).toHaveBeenCalledWith({ limit: 100 });
+  expect(api.fetchOpsNotifications).toHaveBeenCalledWith({ unread: true, limit: 100 });
+  expect(dataOf(result.current.overview)?.counts.agents).toBe(2);
+  expect(dataOf(result.current.settings)?.paused).toBe(false);
+  expect(result.current.since.overview).not.toBeNull();
+  expect(api.fetchOpsAgents).toHaveBeenCalledWith(true);
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open" });
+  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(1);
+});
+
+test("a section that fails with nothing earlier is failed without data and the others stay loaded", async () => {
   api.fetchOpsOverview.mockRejectedValueOnce(new Error("hub down"));
+  api.fetchOpsAgents.mockRejectedValueOnce("nope");
   const { result } = renderHook(() => useOperations(stable.subscribe, true));
-  await waitFor(() => expect(result.current.error).toBe("hub down"));
-  expect(result.current.loaded).toBe(true);
-  await act(async () => result.current.reload());
-  expect(result.current.error).toBeNull();
-  expect(result.current.agents).toHaveLength(1);
+  await waitFor(() => expect(result.current.version).toBe(1));
+  expect(result.current.overview).toEqual({ status: "failed", error: "hub down", last: null });
+  expect(result.current.agents).toEqual({ status: "failed", error: "Could not load the agents.", last: null });
+  expect(result.current.since.overview).toBeNull();
+  expect(isLoaded(result.current.sources)).toBe(true);
 });
 
-test("falls back to a generic message for an error without text", async () => {
-  api.fetchOpsOverview.mockRejectedValueOnce("nope");
+test("every section has its own fallback message", async () => {
+  for (const mock of Object.values(api)) mock.mockRejectedValue("nope");
   const { result } = renderHook(() => useOperations(stable.subscribe, true));
-  await waitFor(() => expect(result.current.error).toBe("Could not load Operations."));
+  await waitFor(() => expect(result.current.version).toBe(1));
+  const errors = SECTION_KEYS.map((key) => {
+    const value = result.current[key];
+    return value.status === "failed" ? value.error : null;
+  });
+  expect(errors).toEqual([
+    "Could not load Operations.",
+    "Could not load the settings.",
+    "Could not load the agents.",
+    "Could not load the sources.",
+    "Could not load the projects.",
+    "Could not load the reports.",
+    "Could not load the project overview.",
+    "Could not load the decisions.",
+    "Could not load the proposals.",
+    "Could not load the notifications.",
+  ]);
+});
+
+test("a failed reload keeps the earlier data as last and the earlier time, and a later success replaces it", async () => {
+  const { result } = renderHook(() => useOperations(stable.subscribe, true));
+  await waitFor(() => expect(result.current.version).toBe(1));
+  const before = result.current.since.decisions;
+  api.fetchOpsDecisions.mockRejectedValueOnce(new Error("blip"));
+  api.fetchOpsAgents.mockRejectedValueOnce(new Error("agents blip"));
+  await act(async () => result.current.reload());
+  expect(result.current.decisions).toEqual({ status: "failed", error: "blip", last: [decision()] });
+  expect(result.current.agents).toEqual({ status: "failed", error: "agents blip", last: [agent()] });
+  expect(result.current.since.decisions).toBe(before);
+  expect(isLoaded(result.current.sources)).toBe(true);
+  await act(async () => result.current.reload());
+  expect(isLoaded(result.current.decisions)).toBe(true);
+  expect(isLoaded(result.current.agents)).toBe(true);
+});
+
+test("a failure after a failure keeps the last good data", async () => {
+  const { result } = renderHook(() => useOperations(stable.subscribe, true));
+  await waitFor(() => expect(result.current.version).toBe(1));
+  api.fetchOpsReports.mockRejectedValue(new Error("down"));
+  await act(async () => result.current.reload());
+  await act(async () => result.current.reload());
+  expect(result.current.reports).toEqual({ status: "failed", error: "down", last: [report()] });
 });
 
 test("coalesces stream events into one reload and unsubscribes on unmount", async () => {
@@ -90,7 +152,7 @@ test("coalesces stream events into one reload and unsubscribes on unmount", asyn
   const events = bus();
   const { result, unmount } = renderHook(() => useOperations(events.subscribe, true));
   await act(async () => undefined);
-  expect(result.current.loaded).toBe(true);
+  expect(result.current.version).toBe(1);
   api.fetchOpsOverview.mockClear();
   act(() => {
     events.emit();
@@ -118,9 +180,9 @@ test("ignores the answer of a superseded reload", async () => {
   api.fetchOpsOverview.mockResolvedValue(overview({ paused: true }));
   const { result } = renderHook(() => useOperations(stable.subscribe, true));
   await act(async () => result.current.reload());
-  expect(result.current.overview?.paused).toBe(true);
+  expect(dataOf(result.current.overview)?.paused).toBe(true);
   await act(async () => release(overview({ paused: false })));
-  expect(result.current.overview?.paused).toBe(true);
+  expect(dataOf(result.current.overview)?.paused).toBe(true);
 });
 
 test("a stale failure does not overwrite a newer result", async () => {
@@ -131,5 +193,56 @@ test("a stale failure does not overwrite a newer result", async () => {
   const { result } = renderHook(() => useOperations(stable.subscribe, true));
   await act(async () => result.current.reload());
   await act(async () => fail(new Error("late")));
-  expect(result.current.error).toBeNull();
+  expect(isLoaded(result.current.overview)).toBe(true);
+});
+
+test("useRemote goes from loading to loaded", async () => {
+  const load = vi.fn(async () => [1, 2]);
+  const { result } = renderHook(() => useRemote(load, "k", 0, "failed"));
+  expect(result.current).toEqual({ value: { status: "loading" }, since: null });
+  await waitFor(() => expect(result.current.value).toEqual({ status: "loaded", data: [1, 2] }));
+  expect(result.current.since).not.toBeNull();
+});
+
+test("useRemote fails without data when nothing loaded before, with the fallback message for non errors", async () => {
+  const { result } = renderHook(() => useRemote(() => Promise.reject("nope"), "k", 0, "Could not load it."));
+  await waitFor(() => expect(result.current.value).toEqual({ status: "failed", error: "Could not load it.", last: null }));
+  expect(result.current.since).toBeNull();
+});
+
+test("useRemote keeps the last data when a refresh of the same key fails and recovers after", async () => {
+  const load = vi.fn<() => Promise<string>>().mockResolvedValueOnce("one").mockRejectedValueOnce(new Error("blip")).mockResolvedValueOnce("two");
+  const { result, rerender } = renderHook(({ refresh }) => useRemote(load, "k", refresh, "failed"), { initialProps: { refresh: 0 } });
+  await waitFor(() => expect(result.current.value).toEqual({ status: "loaded", data: "one" }));
+  const since = result.current.since;
+  rerender({ refresh: 1 });
+  await waitFor(() => expect(result.current.value).toEqual({ status: "failed", error: "blip", last: "one" }));
+  expect(result.current.since).toBe(since);
+  rerender({ refresh: 2 });
+  await waitFor(() => expect(result.current.value).toEqual({ status: "loaded", data: "two" }));
+});
+
+test("useRemote drops the data of another key instead of showing it as last", async () => {
+  const load = vi.fn<() => Promise<string>>().mockResolvedValueOnce("one").mockRejectedValueOnce(new Error("blip"));
+  const { result, rerender } = renderHook(({ key }) => useRemote(load, key, 0, "failed"), { initialProps: { key: "a" } });
+  await waitFor(() => expect(result.current.value).toEqual({ status: "loaded", data: "one" }));
+  rerender({ key: "b" });
+  expect(result.current).toEqual({ value: { status: "loading" }, since: null });
+  await waitFor(() => expect(result.current.value).toEqual({ status: "failed", error: "blip", last: null }));
+});
+
+test("useRemote ignores an answer that arrives after unmount", async () => {
+  let release: (value: string) => void = () => undefined;
+  const { result, unmount } = renderHook(() => useRemote(() => new Promise<string>((resolve) => (release = resolve)), "k", 0, "failed"));
+  unmount();
+  await act(async () => release("late"));
+  expect(result.current.value).toEqual({ status: "loading" });
+});
+
+test("useRemote ignores a failure that arrives after unmount", async () => {
+  let fail: (reason: unknown) => void = () => undefined;
+  const { result, unmount } = renderHook(() => useRemote(() => new Promise<string>((_resolve, reject) => (fail = reject)), "k", 0, "failed"));
+  unmount();
+  await act(async () => fail(new Error("late")));
+  expect(result.current.value).toEqual({ status: "loading" });
 });
