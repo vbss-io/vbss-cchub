@@ -2,6 +2,7 @@ import { useState } from "react";
 import { buildAgentPayload, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
 import type { OpsProject, OpsSource } from "../../operations-types";
 import { EVERY_HOURS_MAX, EVERY_HOURS_MIN, SCHEDULE_KINDS, toggleDay, WEEKDAY_SHORT, type ScheduleKind } from "../../routine-model";
+import { isCollectSource } from "../../operations-format";
 import { ChipPicker, ErrorLine, StringListEditor } from "./parts";
 
 interface Props {
@@ -126,6 +127,24 @@ export function AgentForm({ initial, editing, sources, projects, busy, error, on
             </>
           )}
           <small className="hint">Schedules run through Routines; they fire only while the Delegated plugin is on.</small>
+        </fieldset>
+
+        <fieldset className="ops__list">
+          <legend>Triggers</legend>
+          <ChipPicker
+            label="Run when a source changes"
+            options={sources.filter(isCollectSource).map((source) => ({ id: source.id, label: source.name }))}
+            selected={form.triggerSources}
+            empty="No collect sources yet. Add an MCP source in Collect mode in the Sources tab."
+            onChange={(next) => patch({ triggerSources: next })}
+          />
+          {form.triggerSources.length > 0 && (
+            <label className="field">
+              <span>Wait between runs (hours)</span>
+              <input className="in rt__time" inputMode="numeric" value={form.debounceHours} onChange={(event) => patch({ debounceHours: event.target.value })} />
+              <small>After a change starts a run, further changes within this time do not start another. From 0 to 720.</small>
+            </label>
+          )}
         </fieldset>
 
         <label className="field">

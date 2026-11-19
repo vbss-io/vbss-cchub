@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { fetchOpsAgent, fetchOpsRuns, fetchOpsStats, runOpsAgent, setOpsAgentState } from "../../operations-api";
+import { askOpsAgent, fetchOpsAgent, fetchOpsRuns, fetchOpsStats, runOpsAgent, setOpsAgentState } from "../../operations-api";
 import {
   AGENT_STATE_LABEL,
   AGENT_STATE_TONE,
   formatCost,
   formatDuration,
   formatTokens,
+  projectName,
   RUN_STATUS_LABEL,
   RUN_STATUS_TONE,
   sourceName,
@@ -15,14 +16,16 @@ import {
   stopReasonLabel,
   TRIGGER_LABEL,
 } from "../../operations-model";
-import type { OpsAgent, OpsAgentState, OpsRevision, OpsRun, OpsSource, OpsStats } from "../../operations-types";
+import type { OpsAgent, OpsAgentState, OpsProject, OpsRevision, OpsRun, OpsSource, OpsStats } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { ErrorLine, Section, StateChip } from "./parts";
+import { QuestionBox } from "./QuestionBox";
 
 interface Props {
   agent: OpsAgent;
   sources: OpsSource[];
+  projects: OpsProject[];
   version: number;
   onBack: () => void;
   onEdit: () => void;
@@ -70,7 +73,8 @@ function StatsPanel({ stats, sources }: { stats: OpsStats; sources: OpsSource[] 
   );
 }
 
-export function AgentDetail({ agent, sources, version, onBack, onEdit, onChanged }: Props) {
+export function AgentDetail({ agent, sources, projects, version, onBack, onEdit, onChanged }: Props) {
+  const [askProject, setAskProject] = useState("");
   const [revisions, setRevisions] = useState<OpsRevision[]>([]);
   const [runs, setRuns] = useState<OpsRun[] | null>(null);
   const [stats, setStats] = useState<OpsStats | null>(null);
@@ -174,7 +178,44 @@ export function AgentDetail({ agent, sources, version, onBack, onEdit, onChanged
         {config.schedule === null ? "No schedule" : describeSchedule(config.schedule)} · {config.sources.length} sources · Output {config.outputFormat}
         {config.audience !== null && <> · For {config.audience}</>}
       </p>
+      {config.triggers !== undefined && config.triggers.onSourceChange.length > 0 && (
+        <p className="ops__meta">
+          Also runs when {config.triggers.onSourceChange.map((id) => sourceName(sources, id)).join(", ")} changes
+          {config.triggers.debounceHours > 0 ? `, at most once every ${config.triggers.debounceHours} h.` : ", with no wait between runs."}
+        </p>
+      )}
       <p className="hint">Schedules run through Routines; they fire only while the Delegated plugin is on.</p>
+
+      {!archived && (
+        <Section title="Ask">
+          <QuestionBox
+            label="Ask this agent a question"
+            placeholder="What would you like to know?"
+            submitLabel="Ask"
+            failure="Could not ask the agent."
+            success="Question sent. The answer arrives as a report that starts with your question."
+            onAsk={async (question) => {
+              await askOpsAgent(agent.id, question, askProject === "" ? undefined : askProject);
+              await onChanged();
+            }}
+            extra={
+              config.projects.length > 0 ? (
+                <label className="field">
+                  <span>About</span>
+                  <select className="select" value={askProject} onChange={(event) => setAskProject(event.target.value)}>
+                    <option value="">All projects</option>
+                    {config.projects.map((id) => (
+                      <option key={id} value={id}>
+                        {projectName(projects, id)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null
+            }
+          />
+        </Section>
+      )}
 
       <Section
         title="Stats"
