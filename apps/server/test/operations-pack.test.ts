@@ -231,6 +231,31 @@ describe("importPack validation", () => {
     assert.equal(validation.parseTimezone("UTC", "tz"), "UTC");
   });
 
+  it("rejects UTC offsets and canonicalises the case of an IANA zone", () => {
+    for (const offset of ["+03:00", "-0300", "+0300", "-03", "UTC+3", "03:00", "Z"]) {
+      assert.throws(() => validation.parseTimezone(offset, "tz"), /tz must be a valid IANA time zone/, offset);
+      rejects(`offset ${offset}`, (doc) => void (doc.timezone = offset), /pack\.timezone must be a valid IANA time zone/);
+    }
+    for (const odd of ["America/Sao Paulo", "America//Sao_Paulo", "/UTC", "America/", "América/Sao_Paulo"]) {
+      assert.throws(() => validation.parseTimezone(odd, "tz"), /valid IANA time zone/, JSON.stringify(odd));
+    }
+    assert.equal(validation.parseTimezone("america/sao_paulo", "tz"), "America/Sao_Paulo");
+    assert.equal(validation.parseTimezone("AMERICA/SAO_PAULO", "tz"), "America/Sao_Paulo");
+    assert.equal(validation.parseTimezone("utc", "tz"), "UTC");
+    assert.equal(validation.parseTimezone("etc/gmt+3", "tz"), "Etc/GMT+3");
+    assert.equal(validation.canonicalTimezone("Mars/Olympus"), null);
+  });
+
+  it("compares canonical zones when planning a time zone change", () => {
+    store.setTimezone("America/Sao_Paulo");
+    const lower = pack.importPack(edited((doc) => void (doc.timezone = "america/sao_paulo")), { dryRun: true });
+    assert.deepEqual(lower.plan.timezone, { current: "America/Sao_Paulo", next: "America/Sao_Paulo", changed: false });
+    store.setTimezone("utc");
+    assert.equal(pack.importPack(edited((doc) => void (doc.timezone = "UTC")), { dryRun: true }).plan.timezone.changed, false);
+    store.setTimezone("UTC");
+    assert.equal(pack.importPack(edited((doc) => void (doc.timezone = "etc/gmt+3")), { dryRun: true }).plan.timezone.changed, true);
+  });
+
   it("shows the time zone change in the plan and applies it only on import", () => {
     store.setTimezone("UTC");
     const dry = pack.importPack(edited((doc) => void (doc.timezone = "America/Sao_Paulo")), { dryRun: true });
