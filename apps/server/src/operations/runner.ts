@@ -282,9 +282,11 @@ function hubLines(hub: HubAccess | undefined): string[] {
   ];
 }
 
-export function hubAccess(agentConfig: AgentConfig): HubAccess {
+export const effectiveLevel = (agentConfig: AgentConfig, trigger: RunTrigger): PermissionLevel => (trigger === "request" ? "read" : permissionsOf(agentConfig).level);
+
+export function hubAccess(agentConfig: AgentConfig, trigger: RunTrigger = "manual"): HubAccess {
   const permissions = permissionsOf(agentConfig);
-  return { level: permissions.level, consults: permissions.consults.map((id) => ({ id, name: getAgent(id)?.name ?? id })) };
+  return { level: effectiveLevel(agentConfig, trigger), consults: permissions.consults.map((id) => ({ id, name: getAgent(id)?.name ?? id })) };
 }
 
 export function buildAgentPrompt(agent: AgentRecord, agentConfig: AgentConfig, plan: SourcePlan, now: number, context: readonly string[] = [], extras: PromptExtras = {}): string {
@@ -395,7 +397,7 @@ export function runAgent(agentId: string, options: RunAgentOptions): RunAgentRes
   let task: TaskRecord;
   try {
     const plan = planSources(agent.config);
-    prompt = buildAgentPrompt(agent, agent.config, plan, now, options.context, { request, access: promptAccess(plan), hub: hubAccess(agent.config) });
+    prompt = buildAgentPrompt(agent, agent.config, plan, now, options.context, { request, access: promptAccess(plan), hub: hubAccess(agent.config, options.trigger) });
     const place = runPlace(plan);
     task = createInternalTask({
       title: `Operations: ${agent.name}`,

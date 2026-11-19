@@ -5,7 +5,7 @@ import { findRepo, findWorkspace } from "../workspaces.js";
 import { listSnapshots } from "./collect-store.js";
 import { CollabRefused, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
 import { listDecisions, parseDecisionStatus } from "./decision-store.js";
-import { countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
+import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
 import { projectOverview, projectsOverview, type ProjectOverview } from "./overview.js";
 import { RUN_TOKEN_HEADER, runOfToken } from "./run-token.js";
 import { ANSWER_BODY_MAX } from "./runner.js";
@@ -16,6 +16,7 @@ import { object, permissionsOf, requiredText, stringList } from "./validation.js
 export const MAX_RUN_DECISIONS = 5;
 export const MAX_RUN_NOTIFICATIONS = 3;
 export const MAX_RUN_PROPOSALS = 3;
+export const MAX_AGENT_NOTIFICATIONS_PER_DAY = 10;
 const ROLE_MAX = 300;
 const TITLE_MAX = 120;
 const NOTIFY_BODY_MAX = 2000;
@@ -46,11 +47,15 @@ const callers = new WeakMap<Request, Caller>();
 function authenticate(req: Request, res: Response, next: NextFunction): void {
   const run = runOfToken(req.header(RUN_TOKEN_HEADER));
   const revision = run ? getRevision(run.agentId, run.revision) : null;
-  if (!run || !revision) {
+  const current = run ? getAgent(run.agentId) : null;
+  if (!run || !revision || !current) {
     res.status(401).json({ error: "a valid operations run token is required" });
     return;
   }
-  callers.set(req, { run, config: revision.config, visible: new Set([run.agentId, ...permissionsOf(revision.config).consults]) });
+  const permissions = permissionsOf(current.config);
+  const level = run.trigger === "request" ? "read" : permissions.level;
+  const config: AgentConfig = { ...revision.config, permissions: { level, consults: [...permissions.consults] } };
+  callers.set(req, { run, config, visible: new Set([run.agentId, ...permissions.consults]) });
   next();
 }
 
@@ -88,6 +93,7 @@ function queryLimit(value: unknown, fallback: number, max: number): number {
 }
 
 function requireActions(caller: Caller): void {
+  if (caller.run.trigger === "request") forbid("a run that answers another agent may only read Hub data");
   if (permissionsOf(caller.config).level !== "hub-actions") forbid("this agent may only read Hub data; Hub actions need the hub-actions permission level");
 }
 
@@ -109,6 +115,12 @@ const clip = (text: string, max: number): string => (text.length > max ? `${text
 
 function cap(count: number, max: number, what: string): void {
   if (count >= max) throw new AgentApiError(429, `this run already created ${max} ${what}`);
+}
+
+function startOfLocalDay(now: number): number {
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
 }
 
 function readRouter(router: Router): void {
@@ -136,15 +148,12 @@ function readRouter(router: Router): void {
     handle((_req, res, caller) => {
       const consults = new Set(permissionsOf(caller.config).consults);
       res.json(
-        listAgents().map((agent) => ({
-          id: agent.id,
-          name: agent.name,
-          state: agent.state,
-          role: clip(agent.config.objective, ROLE_MAX),
-          projects: agent.config.projects,
-          self: agent.id === caller.run.agentId,
-          consultable: consults.has(agent.id),
-        })),
+        listAgents().map((agent) => {
+          const self = agent.id === caller.run.agentId;
+          const consultable = consults.has(agent.id);
+          if (!self && !consultable) return { id: agent.id, name: agent.name, self, consultable };
+          return { id: agent.id, name: agent.name, state: agent.state, role: clip(agent.config.objective, ROLE_MAX), projects: agent.config.projects, self, consultable };
+        }),
       );
     }),
   );
@@ -230,10 +239,12 @@ function actionRouter(router: Router): void {
     "/ask",
     handle((req, res, caller) => {
       const body = bodyOf(req);
+      const projectId = optionalProject(body.projectId);
+      if (projectId !== null) requireProject(caller, projectId);
       const result = requestHelp(caller.run, caller.config, {
         agentId: requiredText(body.agentId, "agentId", 200).trim(),
         question: requiredText(body.question, "question", QUESTION_MAX).trim(),
-        projectId: optionalProject(body.projectId),
+        projectId,
       });
       res.status(202).json(result);
     }),
@@ -274,6 +285,10 @@ function actionRouter(router: Router): void {
       const text = requiredText(body.body, "body", NOTIFY_BODY_MAX).trim();
       const severity = parseSeverity(body.severity);
       cap(countRunNotifications(caller.run.id), MAX_RUN_NOTIFICATIONS, "notifications");
+      const now = Date.now();
+      if (countAgentNotificationsSince(caller.run.agentId, startOfLocalDay(now)) >= MAX_AGENT_NOTIFICATIONS_PER_DAY) {
+        throw new AgentApiError(429, `this agent already sent ${MAX_AGENT_NOTIFICATIONS_PER_DAY} notifications today`);
+      }
       const { record } = createNotification({ agentId: caller.run.agentId, runId: caller.run.id, title, body: text, severity });
       recordRunMessage(caller.run, "notify", `${title}\n\n${text}`, { notificationId: record.id });
       res.status(201).json(record);

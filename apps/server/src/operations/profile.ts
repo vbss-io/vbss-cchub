@@ -385,11 +385,11 @@ export function opsSystemContext(ref: OpsTaskRef, unavailable: readonly Unavaila
 }
 
 export function buildOpsProfile(ref: OpsTaskRef, taskId: string): OpsRunProfile {
-  authorizeOpsRun(ref, taskId);
+  const run = authorizeOpsRun(ref, taskId);
   const revision = getRevision(ref.agentId, ref.revision);
   if (!revision) throw new Error(`agent ${ref.agentId} revision ${ref.revision} not found`);
   const agentConfig = revision.config;
-  const level = permissionsOf(agentConfig).level;
+  const level = run.trigger === "request" ? "read" : permissionsOf(agentConfig).level;
   const plan = planSources(agentConfig);
   const mcp = buildMcpConfig(plan);
   const serverNames = Object.keys(mcp.mcpServers);
