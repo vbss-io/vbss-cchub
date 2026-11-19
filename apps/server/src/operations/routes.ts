@@ -3,9 +3,13 @@ import { getSettings } from "../delegation-store.js";
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
+import { agentApiRouter } from "./agent-api.js";
+import { collabRouter } from "./collab-routes.js";
 import { collectRouter } from "./collect-routes.js";
+import { ensureCoordinator } from "./coordinator.js";
 import { decisionRouter } from "./decision-routes.js";
 import { exportPack, importPack } from "./pack.js";
+import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { runRouter } from "./run-routes.js";
 import { listNextAgentRuns, syncAgentRoutine } from "./runner.js";
 import { sourceTestRouter } from "./source-routes.js";
@@ -35,7 +39,7 @@ import {
   updateSource,
 } from "./store.js";
 import type { AgentConfig } from "./types.js";
-import { agentSourceIds, bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSourceInput } from "./validation.js";
+import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSourceInput } from "./validation.js";
 
 const notifyChanged = (): void => broadcast("operations", { changedAt: Date.now() });
 
@@ -59,6 +63,11 @@ function assertSourcesExist(config: AgentConfig): void {
     if (!source || source.archivedAt !== null) bad(`${config.sources.includes(id) ? "config.sources" : "config.triggers.onSourceChange"} references unknown source "${id}"`);
   }
 }
+
+const consultable = (id: string): boolean => {
+  const agent = getAgent(id);
+  return agent !== null && agent.state !== "archived";
+};
 
 function projectsRouter(): Router {
   const router = Router();
@@ -160,6 +169,7 @@ function agentsRouter(): Router {
       const name = parseName(body.name, "name");
       const config = parseAgentConfig(body.config);
       assertSourcesExist(config);
+      assertConsults(config, null, consultable);
       const agent = createAgent(name, config);
       notifyChanged();
       res.status(201).json({ ...agent, revisions: listRevisions(agent.id) });
@@ -175,7 +185,10 @@ function agentsRouter(): Router {
       const id = idOf(req);
       if (!getAgent(id)) throw new NotFoundError("agent not found");
       const config = body.config === undefined ? undefined : parseAgentConfig(body.config);
-      if (config) assertSourcesExist(config);
+      if (config) {
+        assertSourcesExist(config);
+        assertConsults(config, id, consultable);
+      }
       updateAgent(id, { name: body.name === undefined ? undefined : parseName(body.name, "name"), config });
       syncAgentRoutine(id);
       notifyChanged();
@@ -281,9 +294,20 @@ function featureGate(_req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
+function noRunTokens(req: Request, res: Response, next: NextFunction): void {
+  if (req.header(RUN_TOKEN_HEADER) !== undefined) {
+    res.status(403).json({ error: "operations run tokens are only accepted by the agent api" });
+    return;
+  }
+  next();
+}
+
 export function operationsRouter(): Router {
+  ensureCoordinator();
   const router = Router();
   router.use(featureGate);
+  router.use("/agent-api", agentApiRouter());
+  router.use(noRunTokens);
   router.use(projectsRouter());
   router.use(sourcesRouter());
   router.use(agentsRouter());
@@ -295,5 +319,6 @@ export function operationsRouter(): Router {
   router.use(collectRouter());
   router.use(decisionRouter());
   router.use(uploadRouter());
+  router.use(collabRouter());
   return router;
 }

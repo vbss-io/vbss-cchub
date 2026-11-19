@@ -1,6 +1,7 @@
 import { listTaskEvents, taskCost } from "../delegation-store.js";
 import { READ_TOOLS } from "../share-types.js";
 import { isInside } from "../workspaces.js";
+import { talkedWith, type PairCount } from "./collab-store.js";
 import { toolServerName } from "./profile.js";
 import { getRevision, getSource, listAgentRuns } from "./store.js";
 import { RUN_STATUSES, type AgentRunRecord, type RunStatus } from "./types.js";
@@ -84,6 +85,7 @@ export interface AgentStats {
   countedRuns: number;
   uncountedRuns: number;
   sourcesUsed: { sourceId: string; runs: number }[];
+  talkedWith: PairCount[];
 }
 
 const average = (values: number[]): number | null => (values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length);
@@ -118,5 +120,6 @@ export function agentStats(agentId: string, days: number, now: number = Date.now
     countedRuns: counted.length,
     uncountedRuns: executed.length - counted.length,
     sourcesUsed: [...usage.entries()].map(([sourceId, runs]) => ({ sourceId, runs })).sort((a, b) => b.runs - a.runs || a.sourceId.localeCompare(b.sourceId)),
+    talkedWith: talkedWith(agentId, since),
   };
 }
