@@ -9,7 +9,7 @@ import { parseEnvText } from "./mcp-client.js";
 import { issueRunToken } from "./run-token.js";
 import { ACTIVE_RUN_STATUSES, getAgentRun, getRevision, getSource, updateAgentRun } from "./store.js";
 import type { AgentConfig, AgentRunRecord, SourceRecord } from "./types.js";
-import { credentialArgValues, credentialCommandValues, ID_RE, isRemoteMcpEntry, isSecretVariable, permissionsOf, REMOTE_MCP_PROBLEM, valueReason } from "./validation.js";
+import { credentialArgValues, credentialCommandValues, ID_RE, isRemoteMcpEntry, isSecretVariable, isSnapshotsOnly, permissionsOf, REMOTE_MCP_PROBLEM, valueReason } from "./validation.js";
 
 export const OPS_CREATED_BY_PREFIX = "ops:";
 export const OPS_PROPOSAL_CREATED_BY_PREFIX = "ops-proposal:";
@@ -99,6 +99,7 @@ export interface SourcePlan {
   sources: SourceRecord[];
   unavailable: UnavailableSource[];
   serverSources: Record<string, string>;
+  snapshotSources: string[];
   paths: string[];
   workspaceRoots: string[];
   roots: PlanRoot[];
@@ -151,7 +152,7 @@ function readablePath(path: string, exclude: string[], sourceId: string): PlanRo
 }
 
 export function planSources(agentConfig: AgentConfig): SourcePlan {
-  const plan: SourcePlan = { sources: [], unavailable: [], serverSources: {}, paths: [], workspaceRoots: [], roots: [] };
+  const plan: SourcePlan = { sources: [], unavailable: [], serverSources: {}, snapshotSources: [], paths: [], workspaceRoots: [], roots: [] };
   for (const id of agentConfig.sources) {
     const source = getSource(id);
     if (!source || source.archivedAt !== null) {
@@ -176,7 +177,8 @@ export function planSources(agentConfig: AgentConfig): SourcePlan {
       plan.unavailable.push({ sourceId: id, reason: err instanceof Error ? err.message : String(err) });
       continue;
     }
-    if (sourceConfig.kind === "mcp") claimServer(plan.serverSources, sourceConfig.serverName, source.id);
+    if (isSnapshotsOnly(sourceConfig)) plan.snapshotSources.push(source.id);
+    else if (sourceConfig.kind === "mcp") claimServer(plan.serverSources, sourceConfig.serverName, source.id);
     if (sourceConfig.kind === "workspace") for (const server of sourceConfig.mcpServers) claimServer(plan.serverSources, server, source.id);
     plan.sources.push(source);
   }
@@ -301,6 +303,7 @@ export interface OpsMcpConfig {
 function sourceServers(source: SourceRecord, secrets: string[], gaps: UnavailableSource[], remote: string[]): Record<string, McpServerEntry> {
   const sourceConfig = source.config;
   const launcher = opsLauncherScript();
+  if (isSnapshotsOnly(sourceConfig)) return {};
   if (sourceConfig.kind === "mcp") {
     const fromFile = sourceConfig.envFile ? readEnvFile(sourceConfig.envFile, source.name) : {};
     const inSettings = serverSecrets({ command: sourceConfig.command, args: sourceConfig.args, env: sourceConfig.env });

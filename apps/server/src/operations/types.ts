@@ -22,6 +22,9 @@ export type RunStatus = (typeof RUN_STATUSES)[number];
 export const STOP_REASONS = ["turn-limit", "time-limit", "token-limit", "run-limit", "paused", "cancelled", "error"] as const;
 export type StopReason = (typeof STOP_REASONS)[number];
 
+export const AGENT_ACCESS_MODES = ["tools", "snapshots"] as const;
+export type AgentAccess = (typeof AGENT_ACCESS_MODES)[number];
+
 export const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
 export const COLLECTION_STATUSES = ["ok", "unchanged", "failed"] as const;
@@ -41,6 +44,7 @@ export interface McpSourceConfig {
   env: Record<string, string>;
   envFile: string | null;
   collect?: CollectSettings;
+  agentAccess?: AgentAccess;
 }
 
 export interface PathSourceConfig {
@@ -230,6 +234,7 @@ export interface OperationsOverview {
 }
 
 export const DEFAULT_AGENT_LIMITS: AgentLimits = { maxTurns: 30, maxDurationMin: 10, maxTokensPerRun: null, maxRunsPerDay: null };
+export const DEFAULT_AGENT_ACCESS: AgentAccess = "tools";
 export const DEFAULT_COLLECT_SETTINGS: CollectSettings = { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 };
 export const DEFAULT_AGENT_TRIGGERS: AgentTriggers = { onSourceChange: [], debounceHours: 6 };
 export const DEFAULT_AGENT_PERMISSIONS: AgentPermissions = { level: "read", consults: [] };

@@ -236,6 +236,27 @@ describe("isolated operations runs", () => {
     assert.deepEqual(stats.sourcesUsedByRun(done), [mcpSourceId, pathSourceId, workspaceSourceId].sort());
   });
 
+  it("never hands a snapshots-only source's MCP server to the CLI under full autonomy", async () => {
+    assert.equal(delegation.getSettings().autonomy, "full");
+    const payments = store.createSource({
+      name: "Payments",
+      kind: "mcp",
+      projects: [],
+      config: { kind: "mcp", serverName: "payments", command: process.execPath, args: [printerPath], env: {}, envFile, collect: { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 }, agentAccess: "snapshots" },
+      mode: "collect",
+    }).id;
+    const agent = store.createAgent("Payments watcher", config({ sources: [payments, mcpSourceId] }));
+    const done = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    assert.equal(done.status, "completed", done.error ?? "");
+    const seen = capture();
+    assert.deepEqual(Object.keys(seen.mcp?.mcpServers ?? {}).sort(), ["demo-source", "ops-hub"]);
+    assert.deepEqual(values(seen.argv, "--allowedTools"), ["mcp__demo-source__*", ...HUB_READ_TOOLS]);
+    assert.doesNotMatch(JSON.stringify(seen.argv), /payments/);
+    assert.equal(values(seen.argv, "--permission-mode")[0], "dontAsk");
+    assert.ok(seen.prompt.includes(`- ${payments} ("Payments", mcp, collect): ${runner.SNAPSHOT_ONLY_REACH}`));
+    assert.doesNotMatch(seen.prompt, /mcp__payments__/);
+  });
+
   it("stores an unstructured report and marks the run partial when the block is missing", async () => {
     setMode("plain");
     const agent = store.createAgent("Plain", config());

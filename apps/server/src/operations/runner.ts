@@ -41,6 +41,7 @@ const QUESTION_TITLE_TRIGGERS: readonly RunTrigger[] = ["ask", "request"];
 export const FOLLOW_UP_BODY_MAX = 60_000;
 export const ANSWER_BODY_MAX = 20_000;
 export const QUESTION_MAX = 1000;
+export const SNAPSHOT_ONLY_REACH = "available through Hub snapshots: use ops_snapshots / ops_project_overview (its MCP tools are not available to agents)";
 
 export type RefusalCode = "plugin-off" | "paused" | "archived" | "not-active" | "busy" | "run-limit" | "error";
 
@@ -188,8 +189,9 @@ function sourceLines(plan: SourcePlan, agentConfig: AgentConfig, access?: Prompt
     const servers = Object.entries(plan.serverSources)
       .filter(([name, id]) => id === source.id && (!access || access.servers.has(name)))
       .map(([name]) => `mcp__${name}__*`);
-    const reach =
-      sourceConfig.kind === "path"
+    const reach = plan.snapshotSources.includes(source.id)
+      ? SNAPSHOT_ONLY_REACH
+      : sourceConfig.kind === "path"
         ? `read-only files under ${sourceConfig.path}`
         : sourceConfig.kind === "workspace"
           ? `read-only files of workspace "${sourceConfig.workspace}"${servers.length > 0 ? ` and MCP tools ${servers.join(", ")}` : ""}`
