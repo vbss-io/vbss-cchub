@@ -101,6 +101,11 @@ db.exec(`
 
 const opsRunColumns = new Set((db.prepare(`PRAGMA table_info(ops_agent_runs)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsRunColumns.has("counted_tokens")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN counted_tokens INTEGER`);
+if (!opsRunColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN parent_report_id TEXT`);
+if (!opsRunColumns.has("question")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN question TEXT`);
+
+const opsReportColumns = new Set((db.prepare(`PRAGMA table_info(ops_reports)`).all() as { name: string }[]).map((column) => column.name));
+if (!opsReportColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_reports ADD COLUMN parent_report_id TEXT`);
 
 const opsSourceColumns = new Set((db.prepare(`PRAGMA table_info(ops_sources)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsSourceColumns.has("last_collected_at")) db.exec(`ALTER TABLE ops_sources ADD COLUMN last_collected_at INTEGER`);
@@ -162,6 +167,7 @@ interface ReportRow {
   body: string;
   structured: string | null;
   audience: string | null;
+  parent_report_id: string | null;
   created_at: number;
   read_at: number | null;
 }
@@ -218,6 +224,7 @@ const toReport = (row: ReportRow): ReportRecord => ({
   body: row.body,
   structured: row.structured ? (JSON.parse(row.structured) as OpsReportPayload) : null,
   audience: row.audience,
+  parentReportId: row.parent_report_id,
   createdAt: row.created_at,
   readAt: row.read_at,
 });
@@ -388,15 +395,16 @@ export interface NewReport {
   body: string;
   structured?: OpsReportPayload | null;
   audience?: string | null;
+  parentReportId?: string | null;
 }
 
-const reportColumns = `id, agent_id, run_id, title, period_from, period_to, body, structured, audience, created_at, read_at`;
+const reportColumns = `id, agent_id, run_id, title, period_from, period_to, body, structured, audience, parent_report_id, created_at, read_at`;
 
 export function createReport(input: NewReport): ReportRecord {
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO ops_reports (id, agent_id, run_id, title, period_from, period_to, body, structured, audience, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO ops_reports (id, agent_id, run_id, title, period_from, period_to, body, structured, audience, parent_report_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.agentId,
@@ -407,6 +415,7 @@ export function createReport(input: NewReport): ReportRecord {
     input.body,
     input.structured ? JSON.stringify(input.structured) : null,
     input.audience ?? null,
+    input.parentReportId ?? null,
     Date.now(),
   );
   return getReport(id) as ReportRecord;
@@ -503,6 +512,8 @@ interface AgentRunRow {
   report_id: string | null;
   error: string | null;
   counted_tokens: number | null;
+  parent_report_id: string | null;
+  question: string | null;
 }
 
 const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
@@ -519,9 +530,11 @@ const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
   reportId: row.report_id,
   error: row.error,
   countedTokens: row.counted_tokens,
+  parentReportId: row.parent_report_id,
+  question: row.question,
 });
 
-const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens`;
+const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens, parent_report_id, question`;
 const RUN_LIMIT_DEFAULT = 50;
 const RUN_LIMIT_MAX = 500;
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["waiting", "analyzing"];
@@ -535,15 +548,30 @@ export interface NewAgentRun {
   stopReason?: StopReason | null;
   error?: string | null;
   startedAt?: number;
+  parentReportId?: string | null;
+  question?: string | null;
 }
 
 export function createAgentRun(input: NewAgentRun, id: string = randomUUID()): AgentRunRecord {
   const startedAt = input.startedAt ?? Date.now();
   const final = !(ACTIVE_RUN_STATUSES as readonly string[]).includes(input.status);
   db.prepare(
-    `INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error)
-     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-  ).run(id, input.agentId, input.revision, input.routineRunId ?? null, input.trigger, input.status, input.stopReason ?? null, startedAt, final ? startedAt : null, input.error ?? null);
+    `INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, parent_report_id, question)
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+  ).run(
+    id,
+    input.agentId,
+    input.revision,
+    input.routineRunId ?? null,
+    input.trigger,
+    input.status,
+    input.stopReason ?? null,
+    startedAt,
+    final ? startedAt : null,
+    input.error ?? null,
+    input.parentReportId ?? null,
+    input.question ?? null,
+  );
   return getAgentRun(id) as AgentRunRecord;
 }
 

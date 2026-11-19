@@ -272,9 +272,10 @@ export interface OpsMcpConfig {
   secrets: string[];
   unavailable: UnavailableSource[];
   gaps: UnavailableSource[];
+  remoteServers: string[];
 }
 
-function sourceServers(source: SourceRecord, secrets: string[], gaps: UnavailableSource[]): Record<string, McpServerEntry> {
+function sourceServers(source: SourceRecord, secrets: string[], gaps: UnavailableSource[], remote: string[]): Record<string, McpServerEntry> {
   const sourceConfig = source.config;
   const launcher = opsLauncherScript();
   if (sourceConfig.kind === "mcp") {
@@ -294,20 +295,25 @@ function sourceServers(source: SourceRecord, secrets: string[], gaps: Unavailabl
     const entry = Object.hasOwn(servers, name) ? servers[name] : undefined;
     if (!isRecord(entry)) throw new Error(`workspace "${sourceConfig.workspace}" has no MCP server "${name}"`);
     secrets.push(...serverSecrets(entry));
-    if (isRemoteMcpEntry(entry)) gaps.push({ sourceId: source.id, reason: `workspace "${sourceConfig.workspace}" MCP server "${name}": ${REMOTE_MCP_PROBLEM}` });
+    if (isRemoteMcpEntry(entry)) {
+      gaps.push({ sourceId: source.id, reason: `workspace "${sourceConfig.workspace}" MCP server "${name}": ${REMOTE_MCP_PROBLEM}` });
+      remote.push(toolServerName(name));
+    }
     picked[toolServerName(name)] = { command: config.nodeBin, args: [launcher, "--workspace-mcp", workspaceMcpFile(root), "--server", name] };
   }
   return picked;
 }
 
 export function buildMcpConfig(plan: SourcePlan): OpsMcpConfig {
-  const result: OpsMcpConfig = { mcpServers: {}, secrets: [], unavailable: [], gaps: [] };
+  const result: OpsMcpConfig = { mcpServers: {}, secrets: [], unavailable: [], gaps: [], remoteServers: [] };
   for (const source of plan.sources) {
     const secrets: string[] = [];
     const gaps: UnavailableSource[] = [];
+    const remote: string[] = [];
     try {
-      Object.assign(result.mcpServers, sourceServers(source, secrets, gaps));
+      Object.assign(result.mcpServers, sourceServers(source, secrets, gaps, remote));
       result.gaps.push(...gaps);
+      result.remoteServers.push(...remote);
     } catch (err) {
       result.unavailable.push({ sourceId: source.id, reason: err instanceof Error ? err.message : String(err) });
     }

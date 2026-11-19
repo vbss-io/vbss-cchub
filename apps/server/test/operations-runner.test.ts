@@ -81,6 +81,7 @@ const launch = await import("../src/delegation-launch.js");
 const store = await import("../src/operations/store.js");
 const profile = await import("../src/operations/profile.js");
 const runner = await import("../src/operations/runner.js");
+const decisions = await import("../src/operations/decision-store.js");
 const stats = await import("../src/operations/stats.js");
 const { runRouter } = await import("../src/operations/run-routes.js");
 const sse = await import("../src/sse.js");
@@ -166,7 +167,7 @@ after(async () => {
 
 beforeEach(() => {
   launch.abortActiveRuns("next test");
-  db.exec(`DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_agent_runs; DELETE FROM ops_reports; DELETE FROM ops_settings;`);
+  db.exec(`DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_agent_runs; DELETE FROM ops_reports; DELETE FROM ops_settings; DELETE FROM ops_decisions; DELETE FROM ops_projects;`);
   setMode(null);
   delete process.env.FAKE_OPS_COST;
   delete process.env.FAKE_OPS_READ;
@@ -588,5 +589,194 @@ describe("stats and run routes", () => {
     store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: null });
     assert.equal((await s1Request(web.base, "POST", "/ops/pause-all")).status, 200);
     runner.resumeAll();
+  });
+});
+
+describe("decisions, follow-up and ask runs", () => {
+  const post = (path: string, body?: unknown) => s1Request(web.base, "POST", `/ops${path}`, body ?? {});
+  const runOf = (res: { json: unknown }): { id: string; trigger: string; parentReportId: string | null; question: string | null } =>
+    (res.json as { run: { id: string; trigger: string; parentReportId: string | null; question: string | null } }).run;
+
+  it("stores the decisions of a structured report with the agent projects and merges the repeated question", async () => {
+    const agent = store.createAgent("Decider", config());
+    const first = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    const listed = decisions.listDecisions();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0]?.question, "Renew?");
+    assert.equal(listed[0]?.status, "open");
+    assert.deepEqual(listed[0]?.projects, ["acme"]);
+    assert.deepEqual(listed[0]?.options, ["yes", "no"]);
+    assert.equal(listed[0]?.reportId, first.reportId);
+    assert.equal(listed[0]?.agentId, agent.id);
+    const second = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    const merged = decisions.listDecisions();
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0]?.id, listed[0]?.id);
+    assert.equal(merged[0]?.reportId, second.reportId);
+    assert.notEqual(second.reportId, first.reportId);
+  });
+
+  it("keeps decisions out of unstructured reports", async () => {
+    setMode("plain");
+    const agent = store.createAgent("Plain decider", config());
+    await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    assert.equal(decisions.listDecisions().length, 0);
+  });
+
+  it("starts a follow-up run that carries the original report body and links the new report to it", async () => {
+    const agent = store.createAgent("Deepener", config({ sources: [mcpSourceId] }));
+    const original = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    const reportId = original.reportId as string;
+    const res = await post(`/reports/${reportId}/follow-up`, { question: "  Why did spend stay flat?  " });
+    assert.equal(res.status, 202, res.text);
+    const started = runOf(res);
+    assert.equal(started.trigger, "follow-up");
+    assert.equal(started.parentReportId, reportId);
+    assert.equal(started.question, "Why did spend stay flat?");
+    const done = await finalRun(started.id);
+    assert.equal(done.status, "completed", done.error ?? "");
+    assert.equal(done.trigger, "follow-up");
+    const seen = capture();
+    assert.match(seen.prompt, /## Follow-up request/);
+    assert.match(seen.prompt, /<original-report>\n# Weekly/);
+    assert.match(seen.prompt, /The source said/);
+    assert.match(seen.prompt, /Follow-up question:\nWhy did spend stay flat\?/);
+    assert.match(seen.prompt, /Output contract/);
+    assert.ok(seen.argv.includes("--restricted"));
+    assert.deepEqual(values(seen.argv, "--allowedTools"), ["mcp__demo-source__*"]);
+    const report = store.getReport(done.reportId as string);
+    assert.equal(report?.parentReportId, reportId);
+    assert.equal(report?.title, "Weekly costs");
+    assert.equal(store.getReport(reportId)?.parentReportId, null);
+    assert.equal(store.getAgentRun(started.id)?.question, "Why did spend stay flat?");
+  });
+
+  it("truncates a very long original report in the follow-up prompt", () => {
+    const agent = store.createAgent("Long", config());
+    const report = store.createReport({ agentId: agent.id, title: "Long", body: "x".repeat(runner.FOLLOW_UP_BODY_MAX + 50) });
+    const prompt = runner.buildAgentPrompt(agent, agent.config, profile.planSources(agent.config), Date.now(), [], { request: { kind: "follow-up", question: "More?", report } });
+    assert.match(prompt, /\[truncated\]\n<\/original-report>/);
+    assert.ok(prompt.length < runner.FOLLOW_UP_BODY_MAX + 5000);
+  });
+
+  it("applies the same gates, limits and validation to a follow-up", async () => {
+    const agent = store.createAgent("Gated", config({ limits: { maxTurns: 9, maxDurationMin: 2, maxTokensPerRun: null, maxRunsPerDay: 1 } }));
+    const original = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    const url = `/reports/${original.reportId}/follow-up`;
+    const limited = await post(url, { question: "More?" });
+    assert.equal(limited.status, 409);
+    assert.equal((limited.json as { code: string }).code, "run-limit");
+    assert.equal((limited.json as { run: { trigger: string } }).run.trigger, "follow-up");
+    assert.equal((limited.json as { run: { parentReportId: string } }).run.parentReportId, original.reportId);
+    assert.equal((await post(url, {})).status, 400);
+    assert.equal((await post(url, { question: "   " })).status, 400);
+    assert.equal((await post(url, { question: "x".repeat(runner.QUESTION_MAX + 1) })).status, 400);
+    assert.equal((await post(url, { question: 5 })).status, 400);
+    assert.equal((await post("/reports/ghost/follow-up", { question: "More?" })).status, 404);
+    store.updateAgent(agent.id, { state: "archived" });
+    assert.equal(((await post(url, { question: "More?" })).json as { code: string }).code, "archived");
+    store.updateAgent(agent.id, { state: "paused" });
+    assert.equal(((await post(url, { question: "More?" })).json as { code: string }).code, "not-active");
+    store.updateAgent(agent.id, { state: "draft" });
+    runner.pauseAll(false);
+    assert.equal(((await post(url, { question: "More?" })).json as { code: string }).code, "paused");
+    runner.resumeAll();
+  });
+
+  it("answers a question with an ask run whose report title starts with the question", async () => {
+    store.upsertProject("acme", "Acme Retail");
+    const agent = store.createAgent("Answerer", config({ sources: [mcpSourceId] }));
+    const res = await post(`/agents/${agent.id}/ask`, { question: "How is spend trending?", projectId: "acme" });
+    assert.equal(res.status, 202, res.text);
+    const started = runOf(res);
+    assert.equal(started.trigger, "ask");
+    assert.equal(started.parentReportId, null);
+    assert.equal(started.question, "How is spend trending?");
+    const done = await finalRun(started.id);
+    assert.equal(done.status, "completed", done.error ?? "");
+    const seen = capture();
+    assert.match(seen.prompt, /## Question\nA human asked you this question/);
+    assert.match(seen.prompt, /How is spend trending\?/);
+    assert.match(seen.prompt, /Focus on the project "Acme Retail" \(acme\)/);
+    assert.doesNotMatch(seen.prompt, /Follow-up request/);
+    const report = store.getReport(done.reportId as string);
+    assert.ok(report?.title.startsWith("How is spend trending?"));
+    assert.equal(report?.title, "How is spend trending? - Weekly costs");
+    assert.equal(report?.parentReportId, null);
+    assert.equal(decisions.listDecisions().length, 1);
+  });
+
+  it("titles an unstructured ask report with the question alone and works without a project on a draft agent", async () => {
+    setMode("plain");
+    const agent = store.createAgent("Answerer", config());
+    assert.equal(agent.state, "draft");
+    const started = runOf(await post(`/agents/${agent.id}/ask`, { question: "Anything new?" }));
+    const done = await finalRun(started.id);
+    assert.equal(done.status, "partial");
+    assert.equal(store.getReport(done.reportId as string)?.title, "Anything new?");
+    assert.doesNotMatch(capture().prompt, /Focus on the project/);
+  });
+
+  it("validates ask requests and applies the run limits", async () => {
+    const agent = store.createAgent("Asked", config({ limits: { maxTurns: 9, maxDurationMin: 2, maxTokensPerRun: null, maxRunsPerDay: 1 } }));
+    const url = `/agents/${agent.id}/ask`;
+    assert.equal((await post(url, {})).status, 400);
+    assert.equal((await post(url, { question: "" })).status, 400);
+    assert.equal((await post(url, { question: "Q?", projectId: 3 })).status, 400);
+    assert.equal((await post(url, { question: "Q?", projectId: "  " })).status, 400);
+    assert.equal((await post(url, { question: "Q?", projectId: "ghost" })).status, 404);
+    assert.equal((await post("/agents/ghost/ask", { question: "Q?" })).status, 404);
+    assert.equal(store.listAgentRuns(agent.id).length, 0);
+    await finalRun(runOf(await post(url, { question: "Q?", projectId: null })).id);
+    const limited = await post(url, { question: "Again?" });
+    assert.equal(limited.status, 409);
+    assert.equal((limited.json as { code: string }).code, "run-limit");
+    assert.equal((limited.json as { run: { trigger: string } }).run.trigger, "ask");
+  });
+
+  it("lists in the run prompt only the MCP servers the run can really use", async () => {
+    const mcpFile = join(box.contextDir, ".mcp.json");
+    const original = readFileSync(mcpFile, "utf8");
+    writeFileSync(mcpFile, JSON.stringify({ mcpServers: { alpha: { command: "node", args: ["a.js"] }, remote: { type: "http", url: "https://example.invalid/mcp" } } }));
+    try {
+      const withRemote = source("Pilot remote", { kind: "workspace", workspace: "pilot", mcpServers: ["alpha", "remote"] });
+      const brokenEnv = source("Broken env", { kind: "mcp", serverName: "ghost-src", command: process.execPath, args: [], env: {}, envFile: join(box.tmp, "missing.env") });
+      const missingServer = source("Missing server", { kind: "workspace", workspace: "pilot", mcpServers: ["nope"] });
+      const agent = store.createAgent("Honest prompt", config({ sources: [mcpSourceId, withRemote, brokenEnv, missingServer] }));
+      await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+      const prompt = capture().prompt;
+      assert.match(prompt, /mcp__demo-source__\*/);
+      assert.match(prompt, new RegExp(`- ${withRemote} \\("Pilot remote", workspace, investigation\\): read-only files of workspace "pilot" and MCP tools mcp__alpha__\\*\\n`));
+      assert.doesNotMatch(prompt, /mcp__remote__/);
+      assert.doesNotMatch(prompt, /mcp__ghost-src__/);
+      assert.doesNotMatch(prompt, new RegExp(`- ${brokenEnv} \\("Broken env"`));
+      assert.doesNotMatch(prompt, new RegExp(`- ${missingServer} \\("Missing server"`));
+      assert.match(prompt, new RegExp(`- ${withRemote}: unavailable \\(.*"remote".*http/sse servers are not supported in agent runs\\); report it as a gap`));
+      assert.match(prompt, new RegExp(`- ${brokenEnv}: unavailable \\(source "Broken env" envFile could not be read\\); report it as a gap`));
+      assert.match(prompt, new RegExp(`- ${missingServer}: unavailable \\(.*has no MCP server "nope"\\); report it as a gap`));
+    } finally {
+      writeFileSync(mcpFile, original);
+    }
+  });
+
+  it("keeps the legacy prompt shape when no access summary is given", () => {
+    const agent = store.createAgent("Legacy", config({ sources: [mcpSourceId] }));
+    const plan = profile.planSources(agent.config);
+    const prompt = runner.buildAgentPrompt(agent, agent.config, plan, Date.now());
+    assert.match(prompt, /mcp__demo-source__\*/);
+    assert.doesNotMatch(prompt, /Follow-up request|## Question/);
+    const access = runner.promptAccess(plan);
+    assert.deepEqual([...access.servers], ["demo-source"]);
+    assert.deepEqual([...access.dropped], []);
+    assert.deepEqual(access.gaps, []);
+  });
+
+  it("does not expose any upload action to a run", async () => {
+    const agent = store.createAgent("Plain reader", config({ sources: [pathSourceId, mcpSourceId] }));
+    await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    const seen = capture();
+    assert.doesNotMatch(seen.prompt, /upload/i);
+    assert.doesNotMatch(JSON.stringify(seen.argv), /upload/i);
+    assert.doesNotMatch(JSON.stringify(seen.mcp), /upload/i);
   });
 });

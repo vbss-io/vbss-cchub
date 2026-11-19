@@ -4,6 +4,7 @@ import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { collectRouter } from "./collect-routes.js";
+import { decisionRouter } from "./decision-routes.js";
 import { exportPack, importPack } from "./pack.js";
 import { runRouter } from "./run-routes.js";
 import { listNextAgentRuns, syncAgentRoutine } from "./runner.js";
@@ -291,5 +292,6 @@ export function operationsRouter(): Router {
   router.use(sourceTestRouter());
   router.use(runRouter());
   router.use(collectRouter());
+  router.use(decisionRouter());
   return router;
 }
