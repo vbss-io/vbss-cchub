@@ -17,8 +17,8 @@ import {
   updateSource,
   upsertProject,
 } from "./store.js";
-import type { AgentConfig, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
-import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, scrubMcpConfig } from "./validation.js";
+import type { AgentConfig, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
+import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
 export const PACK_VERSION = 1;
@@ -41,6 +41,7 @@ export interface PackAgent {
   id: string;
   name: string;
   config: AgentConfig;
+  archived?: true;
 }
 
 export interface OperationsPack {
@@ -89,8 +90,23 @@ function exportableConfig(sourceId: string, config: SourceConfig, warnings: Expo
   return { ...scrubbed.config, envFile: null };
 }
 
+function exportedAgents(): AgentRecord[] {
+  const all = listAgents({ includeArchived: true });
+  const byId = new Map(all.map((agent) => [agent.id, agent]));
+  const picked = new Set(all.filter((agent) => agent.state !== "archived").map((agent) => agent.id));
+  const pending = [...picked];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    for (const consulted of permissionsOf((byId.get(id) as AgentRecord).config).consults) {
+      if (picked.has(consulted) || !byId.has(consulted)) continue;
+      picked.add(consulted);
+      pending.push(consulted);
+    }
+  }
+  return all.filter((agent) => picked.has(agent.id));
+}
+
 export function exportPack(): ExportResult {
-  const agents = listAgents();
+  const agents = exportedAgents();
   const referenced = new Set(agents.flatMap((agent) => agent.config.sources));
   const warnings: ExportWarning[] = [];
   const sources = listSources({ includeArchived: true })
@@ -109,7 +125,7 @@ export function exportPack(): ExportResult {
     timezone: getTimezone(),
     projects: listProjects().map((project) => ({ id: project.id, name: project.name })),
     sources,
-    agents: agents.map((agent) => ({ id: agent.id, name: agent.name, config: agent.config })),
+    agents: agents.map((agent): PackAgent => ({ id: agent.id, name: agent.name, config: agent.config, ...(agent.state === "archived" ? { archived: true as const } : {}) })),
     audiences: getAudiences(),
     warnings,
   };
@@ -163,7 +179,9 @@ export function parsePack(raw: unknown): OperationsPack {
     listOf(source.agents, "pack.agents").map((item, index) => {
       const path = `agents[${index}]`;
       const entry = object(item, path);
-      return { id: parseId(entry.id, `${path}.id`), name: parseName(entry.name, `${path}.name`), config: located(path, () => parseAgentConfig(entry.config)) };
+      if (entry.archived !== undefined && typeof entry.archived !== "boolean") bad(`${path}.archived must be a boolean`);
+      const parsed: PackAgent = { id: parseId(entry.id, `${path}.id`), name: parseName(entry.name, `${path}.name`), config: located(path, () => parseAgentConfig(entry.config)) };
+      return entry.archived === true ? { ...parsed, archived: true as const } : parsed;
     }),
     "agents",
   );
@@ -242,7 +260,11 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     const existing = getAgent(entry.id);
     if (!existing) {
       plan.agents.create.push(entry.id);
-      steps.push(() => void createAgent(entry.name, entry.config, entry.id, "draft"));
+      steps.push(() => void createAgent(entry.name, entry.config, entry.id, entry.archived ? "archived" : "draft"));
+      continue;
+    }
+    if (entry.archived) {
+      plan.agents.unchanged.push(entry.id);
       continue;
     }
     const configChanged = !same(existing.config, entry.config);
