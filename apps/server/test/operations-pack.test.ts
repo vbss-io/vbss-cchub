@@ -333,6 +333,44 @@ describe("exportPack", () => {
     assert.equal(store.getSource("demo-source")?.archivedAt, null);
   });
 
+  it("exports archived agents an exported agent consults and imports them back as archived", () => {
+    const agentConfig = (raw: Record<string, unknown>): AgentConfig => validation.parseAgentConfig({ objective: "x", ...raw });
+    store.createSource(validation.parseSourceInput({ name: "Old files", config: { kind: "path", path: "/old" } }), "old-source");
+    store.archiveSource("old-source");
+    store.createAgent("Older", agentConfig({}), "older", "archived");
+    store.createAgent("Retired", agentConfig({ sources: ["old-source"], permissions: { level: "read", consults: ["older"] } }), "retired", "archived");
+    store.createAgent("Loner", agentConfig({}), "loner", "archived");
+    store.createAgent("Chief", agentConfig({ permissions: { level: "read", consults: ["retired"] } }), "chief", "active");
+    const exported = pack.exportPack();
+    assert.deepEqual(exported.agents.map((agent) => [agent.id, agent.archived ?? false]), [
+      ["chief", false],
+      ["older", true],
+      ["retired", true],
+    ]);
+    assert.deepEqual(exported.sources.map((source) => source.id), ["old-source"]);
+    assert.equal(JSON.stringify(exported).includes("state"), false);
+    assert.deepEqual(pack.importPack(exported, { dryRun: true }).plan.agents, { create: [], update: [], unchanged: ["chief", "older", "retired"] });
+
+    dbHandle.exec(`DELETE FROM ops_projects; DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_settings;`);
+    const fresh = pack.importPack(JSON.parse(JSON.stringify(exported)) as unknown, { dryRun: false });
+    assert.deepEqual(fresh.plan.agents.create, ["chief", "older", "retired"]);
+    assert.equal(store.getAgent("chief")?.state, "draft");
+    assert.equal(store.getAgent("retired")?.state, "archived");
+    assert.equal(store.getAgent("older")?.state, "archived");
+    assert.deepEqual(store.getAgent("chief")?.config.permissions?.consults, ["retired"]);
+    assert.equal(store.getAgent("loner"), null);
+    assert.deepEqual(pack.exportPack().agents.map((agent) => agent.id), ["chief", "older", "retired"]);
+
+    store.setAgentState("retired", "active");
+    const changed = { ...exported, agents: exported.agents.map((agent) => (agent.id === "retired" ? { ...agent, name: "Renamed", config: { ...agent.config, objective: "changed" } } : agent)) };
+    const kept = pack.importPack(changed, { dryRun: false });
+    assert.ok(kept.plan.agents.unchanged.includes("retired"));
+    assert.equal(store.getAgent("retired")?.state, "active");
+    assert.equal(store.getAgent("retired")?.name, "Retired");
+    assert.equal(store.getAgent("retired")?.config.objective, "x");
+    assert.throws(() => pack.importPack({ ...exported, agents: [{ id: "bad", name: "Bad", config: { objective: "x" }, archived: "yes" }] }, { dryRun: true }), /agents\[0\]\.archived must be a boolean/);
+  });
+
   it("has no warnings when nothing needs scrubbing", () => {
     pack.importPack(loadPack(), { dryRun: false });
     assert.deepEqual(pack.exportPack().warnings, []);
