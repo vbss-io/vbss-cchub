@@ -19,6 +19,8 @@ before(async () => {
     trigger TEXT NOT NULL, status TEXT NOT NULL, stop_reason TEXT, started_at INTEGER NOT NULL, finished_at INTEGER, report_id TEXT, error TEXT
   )`);
   legacy.exec(`INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, trigger, status, started_at, finished_at) VALUES ('legacy-run', 'a1', 1, 't1', 'manual', 'completed', 10, 20)`);
+  legacy.exec(`INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, trigger, status, started_at, finished_at) VALUES ('legacy-queued', 'a2', 1, 't2', 'manual', 'waiting', 10, NULL)`);
+  legacy.exec(`INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, trigger, status, started_at, finished_at) VALUES ('legacy-limited', 'a2', 1, NULL, 'manual', 'cancelled', 10, 10)`);
   legacy.close();
   ({ db: dbHandle } = await import("../src/db.js"));
   store = await import("../src/operations/store.js");
@@ -39,5 +41,13 @@ describe("opening a database whose runs predate counted tokens", () => {
     assert.equal(store.tokensUsedSince(0), 75);
     assert.equal(store.tokensUsedSince(0, "other-agent"), 0);
     assert.equal(store.tokensUsedSince(30), 0);
+  });
+
+  it("keeps old runs with a task counted as executed and leaves queued and taskless ones out", () => {
+    const columns = (dbHandle.prepare(`PRAGMA table_info(ops_agent_runs)`).all() as { name: string }[]).map((column) => column.name);
+    assert.ok(columns.includes("executed_at"));
+    assert.equal(store.countExecutedRunsSince(0), 1);
+    assert.equal(store.countExecutedRunsSince(0, "a1"), 1);
+    assert.equal(store.countExecutedRunsSince(0, "a2"), 0);
   });
 });
