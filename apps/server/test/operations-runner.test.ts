@@ -415,6 +415,33 @@ describe("gates and limits", () => {
     }
   });
 
+  it("re-checks the daily run limits when a queued run leaves the queue", async () => {
+    setMode("sleep");
+    const busy = store.createAgent("Busy two", config());
+    const queuedA = store.createAgent("Queued A", config());
+    const queuedB = store.createAgent("Queued B", config());
+    const queuedC = store.createAgent("Queued C", config());
+    try {
+      const executedBefore = store.countExecutedRunsSince(0);
+      store.setGlobalLimits({ maxRunsPerDay: executedBefore + 2, maxTokensPerDay: null });
+      const first = runner.runAgent(busy.id, { trigger: "manual" });
+      assert.equal(first.run.status, "analyzing");
+      const waiting = [queuedA, queuedB, queuedC].map((agent) => runner.runAgent(agent.id, { trigger: "manual" }).run);
+      assert.deepEqual(waiting.map((run) => run.status), ["waiting", "waiting", "waiting"]);
+      setMode(null);
+      assert.ok(first.run.taskId);
+      launch.abortRun(first.run.taskId, "release the slot");
+      await finalRun(first.run.id);
+      const finals = await Promise.all(waiting.map((run) => finalRun(run.id)));
+      assert.deepEqual(finals.map((run) => run.status), ["completed", "cancelled", "cancelled"]);
+      assert.deepEqual(finals.slice(1).map((run) => run.stopReason), ["run-limit", "run-limit"]);
+      assert.equal(store.countExecutedRunsSince(0), executedBefore + 2);
+    } finally {
+      store.setGlobalLimits({ maxRunsPerDay: null, maxTokensPerDay: null });
+      setMode(null);
+    }
+  });
+
   it("fails a run without a task when the sources clash", () => {
     const clash = source("Clash", { kind: "mcp", serverName: "demo-source", command: "node", args: [], env: {}, envFile: null });
     const agent = store.createAgent("Clash", config({ sources: [mcpSourceId, clash] }));
