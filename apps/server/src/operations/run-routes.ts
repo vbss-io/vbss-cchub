@@ -1,10 +1,10 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { NotFoundError } from "../delegation-launch.js";
 import { sendError } from "../route-helpers.js";
-import { OpsRunRefused, pauseAll, resumeAll, runAgent } from "./runner.js";
+import { askAgent, followUpReport, OpsRunRefused, pauseAll, QUESTION_MAX, resumeAll, runAgent } from "./runner.js";
 import { agentRunView, agentRunViews, agentStats } from "./stats.js";
 import { getAgent } from "./store.js";
-import { bad, object } from "./validation.js";
+import { bad, object, requiredText } from "./validation.js";
 
 const STATS_DAYS_DEFAULT = 30;
 const STATS_DAYS_MAX = 365;
@@ -35,6 +35,13 @@ function queryInt(value: unknown, name: string, fallback: number, max: number): 
   return Number.isInteger(parsed) && parsed >= 1 ? Math.min(parsed, max) : bad(`${name} must be an integer between 1 and ${max}`);
 }
 
+const questionOf = (body: Record<string, unknown>): string => requiredText(body.question, "question", QUESTION_MAX).trim();
+
+function optionalProjectId(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  return typeof value === "string" && value.trim().length > 0 ? value : bad("projectId must be a non-empty string");
+}
+
 export function runRouter(): Router {
   const router = Router();
 
@@ -42,6 +49,24 @@ export function runRouter(): Router {
     "/agents/:id/run",
     handle((req, res) => {
       const { run } = runAgent(existingAgentId(req), { trigger: "manual" });
+      res.status(202).json({ run: agentRunView(run) });
+    }),
+  );
+
+  router.post(
+    "/agents/:id/ask",
+    handle((req, res) => {
+      const id = existingAgentId(req);
+      const body = object(req.body ?? {}, "body");
+      const { run } = askAgent(id, questionOf(body), optionalProjectId(body.projectId));
+      res.status(202).json({ run: agentRunView(run) });
+    }),
+  );
+
+  router.post(
+    "/reports/:id/follow-up",
+    handle((req, res) => {
+      const { run } = followUpReport(String(req.params.id), questionOf(object(req.body ?? {}, "body")));
       res.status(202).json({ run: agentRunView(run) });
     }),
   );

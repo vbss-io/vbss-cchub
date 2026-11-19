@@ -13,7 +13,7 @@ export type SourceState = (typeof SOURCE_STATES)[number];
 export const AGENT_STATES = ["draft", "active", "paused", "archived"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
-export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change"] as const;
+export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export const RUN_STATUSES = ["waiting", "analyzing", "completed", "partial", "failed", "cancelled"] as const;
@@ -155,6 +155,8 @@ export interface AgentRunRecord {
   reportId: string | null;
   error: string | null;
   countedTokens: number | null;
+  parentReportId: string | null;
+  question: string | null;
 }
 
 export interface OpsReportPayload {
@@ -179,8 +181,28 @@ export interface ReportRecord {
   body: string;
   structured: OpsReportPayload | null;
   audience: string | null;
+  parentReportId: string | null;
   createdAt: number;
   readAt: number | null;
+}
+
+export const DECISION_STATUSES = ["open", "acknowledged", "snoozed", "resolved"] as const;
+export type DecisionStatus = (typeof DECISION_STATUSES)[number];
+
+export interface DecisionRecord {
+  id: string;
+  reportId: string;
+  agentId: string;
+  projects: string[];
+  question: string;
+  options: string[];
+  owner: string | null;
+  due: string | null;
+  status: DecisionStatus;
+  snoozedUntil: number | null;
+  resolution: string | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface Audience {
