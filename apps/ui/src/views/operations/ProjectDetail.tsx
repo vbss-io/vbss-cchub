@@ -8,7 +8,7 @@ import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-ty
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
 import { CompletenessBadge, MetricRow, StaleBadge } from "./metrics";
-import { ErrorLine, LoadableBlock, Section, StaleBanner, StaleTag, StateChip } from "./parts";
+import { ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StaleTag, StateChip } from "./parts";
 
 interface Props {
   overview: OpsProjectOverview;
@@ -125,6 +125,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
       </div>
       <div className="ops__cardhead">
         <h2 className="ops__title">{current.project.name}</h2>
+        <ProjectSlug slug={current.project.slug} />
         <StateChip label={current.openDecisions === 0 ? "No open decisions" : `${current.openDecisions} open decisions`} tone={current.openDecisions === 0 ? "muted" : "hold"} />
         {countStale && <StaleTag />}
         <span className="spacer" />

@@ -93,6 +93,35 @@ describe("projects", () => {
     assert.equal(operationsEvents(), 3);
   });
 
+  it("returns the slug, edits it with or without a name and keeps it when the name changes", async () => {
+    const created = (await hub.http("POST", `${BASE}/projects`, { name: "Acme Retail" })).json as { id: string; slug: string };
+    assert.equal(created.slug, "acme-retail");
+    const renamed = (await hub.http("PUT", `${BASE}/projects/${created.id}`, { name: "Acme Stores" })).json as { name: string; slug: string };
+    assert.deepEqual([renamed.name, renamed.slug], ["Acme Stores", "acme-retail"]);
+    const reslugged = await hub.http("PUT", `${BASE}/projects/${created.id}`, { slug: "stores" });
+    assert.deepEqual([(reslugged.json as { name: string }).name, (reslugged.json as { slug: string }).slug], ["Acme Stores", "stores"]);
+    const both = await hub.http("PUT", `${BASE}/projects/${created.id}`, { name: "Stores", slug: " shops " });
+    assert.deepEqual([(both.json as { name: string }).name, (both.json as { slug: string }).slug], ["Stores", "shops"]);
+    assert.equal(((await hub.http("GET", `${BASE}/projects`)).json as { slug: string }[])[0]?.slug, "shops");
+  });
+
+  it("rejects an invalid or taken slug with 400 and a clear message, without broadcasting", async () => {
+    const one = (await hub.http("POST", `${BASE}/projects`, { name: "One" })).json as { id: string };
+    await hub.http("POST", `${BASE}/projects`, { name: "Two" });
+    events.length = 0;
+    for (const slug of ["Bad Slug", "-x", "", 5, "a".repeat(41)]) {
+      const res = await hub.http("PUT", `${BASE}/projects/${one.id}`, { slug });
+      assert.equal(res.status, 400, String(slug));
+      assert.match(errorOf(res.json), /slug must be 1-40 lowercase letters, digits or hyphens/);
+    }
+    const taken = await hub.http("PUT", `${BASE}/projects/${one.id}`, { slug: "two" });
+    assert.equal(taken.status, 400);
+    assert.match(errorOf(taken.json), /slug "two" is already used by project "Two"/);
+    assert.equal((await hub.http("PUT", `${BASE}/projects/${one.id}`, {})).status, 400);
+    assert.equal((await hub.http("PUT", `${BASE}/projects/missing`, { slug: "x" })).status, 404);
+    assert.equal(operationsEvents(), 0);
+  });
+
   it("rejects a missing name with 400 and unknown ids with 404, without broadcasting", async () => {
     assert.equal((await hub.http("POST", `${BASE}/projects`, {})).status, 400);
     assert.equal((await hub.http("POST", `${BASE}/projects`)).status, 400);

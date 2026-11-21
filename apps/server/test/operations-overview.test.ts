@@ -100,7 +100,7 @@ describe("project mapping and metrics", () => {
     const res = await s1Request(web.base, "GET", "/ops/projects/overview");
     assert.equal(res.status, 200, res.text);
     const list = res.json as ProjectOverview[];
-    assert.deepEqual(list.map((entry) => entry.project), [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }]);
+    assert.deepEqual(list.map((entry) => entry.project), [{ id: "alpha", name: "Alpha", slug: "alpha" }, { id: "beta", name: "Beta", slug: "beta" }]);
     const alpha = byProject(list, "alpha");
     assert.deepEqual(alpha.sources.map((source) => source.id).sort(), ["shared", "tagged"]);
     assert.deepEqual(alpha.metrics.map((metric) => `${metric.sourceId}:${metric.metric}`), ["shared:orders", "shared:empty", "tagged:signups", "tagged:single"]);
@@ -199,6 +199,48 @@ describe("reports and decisions", () => {
   });
 });
 
+describe("project slugs", () => {
+  it("tags series and source projects by slug or id, case-insensitively and trimmed, and keeps unknown values unmatched", () => {
+    const now = Date.now();
+    store.updateProject("alpha", { slug: "alpha-site" });
+    store.updateProject("beta", { slug: "beta-site" });
+    const bySlug = makeSource("by-slug", ["  Alpha-Site "]);
+    const byId = makeSource("by-id", ["beta"]);
+    const tagged = makeSource("tagged", []);
+    makeSource("stray", ["nobody"]);
+    collected(bySlug, now - HOUR, "ok", [series("orders", {}, [1, 2])]);
+    collected(byId, now - HOUR, "ok", [series("hits", {}, [3, 4])]);
+    collected(tagged, now - HOUR, "ok", [series("a", { project: "ALPHA-SITE" }, [1, 2]), series("b", { project: "beta" }, [1, 2]), series("c", { project: "beta-site" }, [5, 6]), series("d", { project: "ghost" }, [1, 2])]);
+    const list = overview.projectsOverview(now);
+    const alpha = byProject(list, "alpha");
+    const beta = byProject(list, "beta");
+    assert.deepEqual(alpha.sources.map((source) => source.id).sort(), ["by-slug", "tagged"]);
+    assert.deepEqual(alpha.metrics.map((metric) => metric.metric).sort(), ["a", "orders"]);
+    assert.deepEqual(beta.sources.map((source) => source.id).sort(), ["by-id", "tagged"]);
+    assert.deepEqual(beta.metrics.map((metric) => metric.metric).sort(), ["b", "c", "hits"]);
+    assert.equal([...alpha.metrics, ...beta.metrics].some((metric) => metric.metric === "d"), false);
+    const detail = overview.projectOverview("alpha", now);
+    assert.deepEqual(detail.snapshots.flatMap((entry) => entry.series.map((item) => item.metric)).sort(), ["a", "orders"]);
+  });
+
+  it("lets a project id win over another project's slug", () => {
+    store.upsertProject("shop", "Zeta");
+    store.updateProject("alpha", { slug: "shop" });
+    const source = makeSource("clash", []);
+    collected(source, Date.now() - HOUR, "ok", [series("x", { project: "shop" }, [1, 2])]);
+    const list = overview.projectsOverview();
+    assert.deepEqual(byProject(list, "shop").metrics.map((metric) => metric.metric), ["x"]);
+    assert.deepEqual(byProject(list, "alpha").metrics, []);
+  });
+
+  it("serves the slug-tagged series through the overview route", async () => {
+    store.updateProject("beta", { slug: "beta-site" });
+    collected(makeSource("route", []), Date.now() - HOUR, "ok", [series("visits", { project: "Beta-Site" }, [1, 2])]);
+    const res = await s1Request(web.base, "GET", "/ops/projects/beta/overview");
+    assert.deepEqual((res.json as ProjectDetail).metrics.map((metric) => metric.metric), ["visits"]);
+  });
+});
+
 describe("project detail", () => {
   it("returns the same shape plus the series of the latest snapshot per source, filtered to the project", async () => {
     const now = Date.now();
@@ -209,7 +251,7 @@ describe("project detail", () => {
     const res = await s1Request(web.base, "GET", "/ops/projects/alpha/overview");
     assert.equal(res.status, 200, res.text);
     const detail = res.json as ProjectDetail;
-    assert.deepEqual(detail.project, { id: "alpha", name: "Alpha" });
+    assert.deepEqual(detail.project, { id: "alpha", name: "Alpha", slug: "alpha" });
     assert.deepEqual(detail.sources.map((source) => source.id), ["shared", "silent"]);
     assert.equal(detail.metrics.length, 1);
     assert.equal(detail.metrics[0]?.latest?.value, 10);

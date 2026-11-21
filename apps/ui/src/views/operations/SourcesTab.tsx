@@ -5,11 +5,11 @@ import { errorText } from "../../hub-request";
 import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
-import { CREDENTIAL_LABEL, dataOf, emptySourceForm, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { CREDENTIAL_LABEL, dataOf, emptySourceForm, checkReasons, failedCheck, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
-import { ErrorLine, LoadableBlock, StateChip } from "./parts";
+import { CheckProblems, CheckReasons, ErrorLine, LoadableBlock, StateChip } from "./parts";
 import { SourceForm } from "./SourceForm";
 import { SourceUpload } from "./SourceUpload";
 
@@ -27,14 +27,10 @@ function CheckPanel({ check }: { check: OpsSourceCheck }) {
       <p>
         <StateChip label={check.ok ? "Passed" : "Failed"} tone={check.ok ? "go" : "hold"} /> {check.summary}
       </p>
-      {check.problems.length > 0 && (
+      {checkReasons(check).shown.length > 0 && (
         <div>
           <h4 className="ops__subhead">Problems</h4>
-          <ul className="ops__plain">
-            {check.problems.map((problem, index) => (
-              <li key={index}>{problem}</li>
-            ))}
-          </ul>
+          <CheckProblems check={check} />
         </div>
       )}
       <div>
@@ -70,13 +66,6 @@ function CheckPanel({ check }: { check: OpsSourceCheck }) {
               </Fragment>
             ))}
           </dl>
-          {health.problems.length > 0 && (
-            <ul className="ops__plain">
-              {health.problems.map((problem, index) => (
-                <li key={index}>{problem}</li>
-              ))}
-            </ul>
-          )}
         </div>
       )}
     </div>
@@ -208,6 +197,7 @@ export function SourcesTab({ state, workspaces }: Props) {
                   const newer = fresh[listed.id];
                   const source = newer !== undefined && newer.updatedAt > listed.updatedAt ? newer : listed;
                   const check = checks[source.id];
+                  const failed = check === undefined ? failedCheck(source) : null;
                   return (
                     <li key={source.id} className="ops__card">
                       <div className="ops__cardhead">
@@ -247,8 +237,9 @@ export function SourcesTab({ state, workspaces }: Props) {
                       </p>
                       <p className="ops__meta">
                         {source.lastCheckAt === null ? "Never checked" : `Checked ${relativeTime(source.lastCheckAt)}`}
-                        {source.lastCheck !== null && <> · {source.lastCheck.summary}</>}
+                        {source.lastCheck !== null && failed === null && <> · {source.lastCheck.summary}</>}
                       </p>
+                      {failed !== null && <CheckReasons check={failed} />}
                       {isCollectSource(source) && (
                         <p className="ops__meta">
                           {source.lastCollectedAt === null ? "Never collected" : `Collected ${relativeTime(source.lastCollectedAt)}`}

@@ -55,7 +55,7 @@ export const fetchOpsProjects = (): Promise<OpsProject[]> => hubRequest("GET", `
 
 export const createOpsProject = (name: string): Promise<OpsProject> => hubRequest("POST", `${root}/projects`, { name });
 
-export const renameOpsProject = (id: string, name: string): Promise<OpsProject> => hubRequest("PUT", `${root}/projects/${enc(id)}`, { name });
+export const updateOpsProject = (id: string, patch: { name: string; slug: string }): Promise<OpsProject> => hubRequest("PUT", `${root}/projects/${enc(id)}`, patch);
 
 export const deleteOpsProject = (id: string): Promise<{ ok: boolean }> => hubRequest("DELETE", `${root}/projects/${enc(id)}`);
 

@@ -17,8 +17,9 @@ import {
   updateSource,
   upsertProject,
 } from "./store.js";
+import { slugify, uniqueSlug } from "./project-slug.js";
 import type { AgentConfig, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
-import { agentSourceIds, assertConsults, bad, canonicalTimezone, object, parseAgentConfig, parseId, parseName, parseAudience, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
+import { agentSourceIds, assertConsults, bad, canonicalTimezone, object, parseAgentConfig, parseId, parseName, parseAudience, parseSlug, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
 export const PACK_VERSION = 1;
@@ -26,6 +27,7 @@ export const PACK_VERSION = 1;
 export interface PackProject {
   id: string;
   name: string;
+  slug: string;
 }
 
 export interface PackSource {
@@ -123,7 +125,7 @@ export function exportPack(): ExportResult {
     format: PACK_FORMAT,
     version: PACK_VERSION,
     timezone: getTimezone(),
-    projects: listProjects().map((project) => ({ id: project.id, name: project.name })),
+    projects: listProjects().map((project) => ({ id: project.id, name: project.name, slug: project.slug })),
     sources,
     agents: agents.map((agent): PackAgent => ({ id: agent.id, name: agent.name, config: agent.config, ...(agent.state === "archived" ? { archived: true as const } : {}) })),
     audiences: getAudiences(),
@@ -154,17 +156,37 @@ function uniqueIds<T extends { id: string }>(items: T[], path: string): T[] {
   return items;
 }
 
+function parsedProjects(value: unknown): PackProject[] {
+  const entries = uniqueIds(
+    listOf(value, "pack.projects").map((item, index) => {
+      const entry = object(item, `projects[${index}]`);
+      const slug = entry.slug === undefined ? null : parseSlug(entry.slug, `projects[${index}].slug`);
+      return { id: parseId(entry.id, `projects[${index}].id`), name: parseName(entry.name, `projects[${index}].name`), slug };
+    }),
+    "projects",
+  );
+  const incoming = new Set(entries.map((entry) => entry.id));
+  const owners = new Map<string, string>();
+  for (const project of listProjects()) if (!incoming.has(project.id)) owners.set(project.slug, project.name);
+  entries.forEach((entry, index) => {
+    if (entry.slug === null) return;
+    const holder = owners.get(entry.slug);
+    if (holder !== undefined) bad(`projects[${index}].slug "${entry.slug}" is already used by project "${holder}"`);
+    owners.set(entry.slug, entry.name);
+  });
+  return entries.map((entry) => {
+    if (entry.slug !== null) return { ...entry, slug: entry.slug };
+    const slug = getProject(entry.id)?.slug ?? uniqueSlug(slugify(entry.name), new Set(owners.keys()));
+    owners.set(slug, entry.name);
+    return { ...entry, slug };
+  });
+}
+
 export function parsePack(raw: unknown): OperationsPack {
   const source = object(raw, "pack");
   if (source.format !== PACK_FORMAT) bad(`pack.format must be "${PACK_FORMAT}"`);
   if (source.version !== PACK_VERSION) bad(`pack.version must be ${PACK_VERSION}`);
-  const projects = uniqueIds(
-    listOf(source.projects, "pack.projects").map((item, index) => {
-      const entry = object(item, `projects[${index}]`);
-      return { id: parseId(entry.id, `projects[${index}].id`), name: parseName(entry.name, `projects[${index}].name`) };
-    }),
-    "projects",
-  );
+  const projects = parsedProjects(source.projects);
   const sources = uniqueIds(
     listOf(source.sources, "pack.sources").map((item, index) => {
       const path = `sources[${index}]`;
@@ -231,12 +253,12 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
   for (const project of pack.projects) {
     const existing = getProject(project.id);
     if (!existing) plan.projects.create.push(project.id);
-    else if (existing.name !== project.name) plan.projects.update.push(project.id);
+    else if (existing.name !== project.name || existing.slug !== project.slug) plan.projects.update.push(project.id);
     else {
       plan.projects.unchanged.push(project.id);
       continue;
     }
-    steps.push(() => void upsertProject(project.id, project.name));
+    steps.push(() => void upsertProject(project.id, project.name, project.slug));
   }
 
   for (const entry of pack.sources) {

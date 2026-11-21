@@ -1,11 +1,58 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { copyText } from "../../memory-clipboard";
 import type { EnvPair, StaleInfo, Tone } from "../../operations-model";
-import { toggleItem } from "../../operations-model";
-import type { Loadable } from "../../operations-types";
+import { checkReasons, toggleItem } from "../../operations-model";
+import type { Loadable, OpsSourceCheck } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 
 export function StateChip({ label, tone }: { label: string; tone: Tone }) {
   return <span className={`tag tag--${tone}`}>{label}</span>;
+}
+
+export function ProjectSlug({ slug }: { slug: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="ops__slug">
+      <span className="muted small">
+        Use in sources: <code>{slug}</code>
+      </span>
+      <button
+        type="button"
+        className="act act--ghost"
+        aria-label={`Copy slug ${slug}`}
+        onClick={() => {
+          void copyText(slug).then((ok) => {
+            setCopied(ok);
+            if (ok) setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </span>
+  );
+}
+
+export function CheckProblems({ check }: { check: OpsSourceCheck }) {
+  const { shown, more } = checkReasons(check);
+  if (shown.length === 0) return null;
+  return (
+    <ul className="ops__plain" aria-label="Problems">
+      {shown.map((problem, index) => (
+        <li key={index}>{problem}</li>
+      ))}
+      {more > 0 && <li className="muted">+{more} more</li>}
+    </ul>
+  );
+}
+
+export function CheckReasons({ check }: { check: OpsSourceCheck }) {
+  return (
+    <div className="ops__check" role="region" aria-label="Why it needs attention">
+      <p>{check.summary}</p>
+      <CheckProblems check={check} />
+    </div>
+  );
 }
 
 export function ErrorLine({ text }: { text: string | null }) {

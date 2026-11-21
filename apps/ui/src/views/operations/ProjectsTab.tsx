@@ -3,7 +3,7 @@ import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-
 import type { OpsProjectOverview } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { MetricRow, StaleBadge } from "./metrics";
-import { Figure, LoadableBlock, StaleBanner, StaleTag, StateChip } from "./parts";
+import { Figure, LoadableBlock, ProjectSlug, StaleBanner, StaleTag, StateChip } from "./parts";
 import { ProjectDetail } from "./ProjectDetail";
 
 interface Props {
@@ -27,6 +27,7 @@ function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { ove
     <li className="ops__card" aria-label={overview.project.name}>
       <div className="ops__cardhead">
         <h3 className="ops__name">{overview.project.name}</h3>
+        <ProjectSlug slug={overview.project.slug} />
         <StateChip label={overview.openDecisions === 0 ? "No open decisions" : `${overview.openDecisions} open decisions`} tone={overview.openDecisions === 0 ? "muted" : "hold"} />
         {dataStale && <StaleTag />}
         <span className="spacer" />

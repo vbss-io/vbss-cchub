@@ -44,11 +44,46 @@ describe("projects", () => {
     assert.equal(store.getProject(created.id)?.name, "Acme Retail");
     store.createProject("acme Logistics");
     assert.deepEqual(store.listProjects().map((project) => project.name), ["acme Logistics", "Acme Retail"]);
-    assert.equal(store.renameProject(created.id, "Acme Stores").name, "Acme Stores");
+    assert.equal(store.updateProject(created.id, { name: "Acme Stores" }).name, "Acme Stores");
     store.deleteProject(created.id);
     assert.equal(store.getProject(created.id), null);
     assert.throws(() => store.deleteProject(created.id), /project not found/);
-    assert.throws(() => store.renameProject("missing", "x"), /project not found/);
+    assert.throws(() => store.updateProject("missing", { name: "x" }), /project not found/);
+  });
+
+  it("derives a unique ascii slug from the name and keeps it when the project is renamed", () => {
+    const first = store.createProject("Ação Retail");
+    const second = store.createProject("Acao retail");
+    const third = store.createProject("***");
+    assert.deepEqual([first.slug, second.slug, third.slug], ["acao-retail", "acao-retail-2", "project"]);
+    assert.equal(store.updateProject(first.id, { name: "Totally Different" }).slug, "acao-retail");
+    assert.equal(store.createProject("Acao retail").slug, "acao-retail-3");
+    assert.equal(store.upsertProject(first.id, "Again").slug, "acao-retail");
+  });
+
+  it("updates the slug, rejects one held by another project and allows keeping its own", () => {
+    const one = store.createProject("One");
+    const two = store.createProject("Two");
+    assert.equal(store.updateProject(two.id, { slug: "shop" }).slug, "shop");
+    assert.equal(store.updateProject(two.id, { slug: "shop" }).slug, "shop");
+    assert.equal(store.getProject(two.id)?.name, "Two");
+    assert.throws(() => store.updateProject(one.id, { slug: "shop" }), /slug "shop" is already used by project "Two"/);
+    assert.equal(store.getProject(one.id)?.slug, "one");
+    assert.throws(() => store.upsertProject("p9", "Nine", "shop"), /already used/);
+    assert.throws(() => store.updateProject("missing", { slug: "x" }), /project not found/);
+  });
+
+  it("backfills missing slugs by creation order and leaves existing slugs alone", () => {
+    const insert = dbHandle.prepare(`INSERT INTO ops_projects (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`);
+    insert.run("late", "Acme", null, 30, 30);
+    insert.run("early", "Acme", null, 10, 10);
+    insert.run("kept", "Acme Kept", "acme-2", 20, 20);
+    insert.run("mid", "Acme", null, 20, 20);
+    store.backfillProjectSlugs();
+    const slugs = Object.fromEntries(store.listProjects().map((project) => [project.id, project.slug]));
+    assert.deepEqual(slugs, { early: "acme", kept: "acme-2", mid: "acme-3", late: "acme-4" });
+    store.backfillProjectSlugs();
+    assert.deepEqual(Object.fromEntries(store.listProjects().map((project) => [project.id, project.slug])), slugs);
   });
 
   it("upserts by id", () => {

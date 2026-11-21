@@ -27,6 +27,7 @@ import {
   type SourceKind,
   type SourceMode,
 } from "./types.js";
+import { SLUG_MAX, SLUG_RE } from "./project-slug.js";
 
 export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_NAME = 120;
@@ -77,6 +78,11 @@ export const parseName = (value: unknown, path: string): string => requiredText(
 
 export function parseId(value: unknown, path: string): string {
   return typeof value === "string" && ID_RE.test(value) ? value : bad(`${path} must match ${ID_RE.source}`);
+}
+
+export function parseSlug(value: unknown, path: string): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  return SLUG_RE.test(text) ? text : bad(`${path} must be 1-${SLUG_MAX} lowercase letters, digits or hyphens, starting with a letter or digit`);
 }
 
 export function stringList(value: unknown, path: string): string[] {

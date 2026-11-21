@@ -1,11 +1,11 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { createOpsProject, deleteOpsProject, exportOpsPack, importOpsPack, renameOpsProject, saveOpsLimits } from "../../operations-api";
+import { createOpsProject, deleteOpsProject, exportOpsPack, importOpsPack, saveOpsLimits, updateOpsProject } from "../../operations-api";
 import type { OperationsState } from "../../operations-hooks";
-import { bucketTotal, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL } from "../../operations-model";
+import { bucketTotal, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL, SLUG_MAX, validateSlug } from "../../operations-model";
 import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject } from "../../operations-types";
-import { ErrorLine, LoadableBlock, Section } from "./parts";
+import { ErrorLine, LoadableBlock, ProjectSlug, Section } from "./parts";
 
 function LimitsPanel({ state }: { state: OperationsState }) {
   const limits = dataOf(state.settings)?.limits ?? null;
@@ -222,19 +222,22 @@ function PackPanel({ state }: { state: OperationsState }) {
   );
 }
 
-function ProjectRow({ project, busy, onRename, onDelete }: { project: OpsProject; busy: boolean; onRename: (name: string) => void; onDelete: () => void }) {
+function ProjectRow({ project, busy, onSave, onDelete }: { project: OpsProject; busy: boolean; onSave: (next: { name: string; slug: string }) => void; onDelete: () => void }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(project.name);
+  const [slug, setSlug] = useState(project.slug);
+  const slugProblem = validateSlug(slug);
   if (editing) {
     return (
-      <li className="ops__row">
+      <li className="ops__row ops__row--wrap">
         <input className="in" aria-label={`Name of ${project.name}`} value={name} maxLength={NAME_MAX} onChange={(event) => setName(event.target.value)} />
+        <input className="in" aria-label={`Slug of ${project.name}`} value={slug} maxLength={SLUG_MAX} onChange={(event) => setSlug(event.target.value)} />
         <button
           type="button"
           className="act act--focus"
-          disabled={busy || name.trim().length === 0}
+          disabled={busy || name.trim().length === 0 || slugProblem !== null}
           onClick={() => {
-            onRename(name.trim());
+            onSave({ name: name.trim(), slug: slug.trim() });
             setEditing(false);
           }}
         >
@@ -245,20 +248,23 @@ function ProjectRow({ project, busy, onRename, onDelete }: { project: OpsProject
           className="act act--ghost"
           onClick={() => {
             setName(project.name);
+            setSlug(project.slug);
             setEditing(false);
           }}
         >
           Cancel
         </button>
+        {slugProblem !== null && <span className="hint">{slugProblem}</span>}
       </li>
     );
   }
   return (
-    <li className="ops__row">
+    <li className="ops__row ops__row--wrap">
       <strong className="ops__name">{project.name}</strong>
+      <ProjectSlug slug={project.slug} />
       <span className="spacer" />
       <button type="button" className="act" disabled={busy} onClick={() => setEditing(true)}>
-        Rename
+        Edit
       </button>
       <button type="button" className="act act--ghost" disabled={busy} onClick={onDelete}>
         Delete
@@ -294,7 +300,7 @@ function ProjectsPanel({ state }: { state: OperationsState }) {
 
   return (
     <Section title="Projects">
-      <p className="hint">Projects group agents and sources by what they are about.</p>
+      <p className="hint">Projects group agents and sources by what they are about. A source can name its project by the slug shown here.</p>
       <LoadableBlock value={state.projects} since={state.since.projects} loading="Loading the projects...">
         {(list) =>
           list.length === 0 ? (
@@ -306,7 +312,7 @@ function ProjectsPanel({ state }: { state: OperationsState }) {
                   key={`${project.id}:${project.updatedAt}`}
                   project={project}
                   busy={busy}
-                  onRename={(next) => void run(() => renameOpsProject(project.id, next), "Could not rename the project.")}
+                  onSave={(next) => void run(() => updateOpsProject(project.id, next), "Could not update the project.")}
                   onDelete={() => setDeleting(project)}
                 />
               ))}

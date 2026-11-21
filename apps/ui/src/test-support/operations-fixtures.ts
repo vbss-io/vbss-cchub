@@ -100,7 +100,7 @@ export const check = (overrides: Partial<OpsSourceCheck> = {}): OpsSourceCheck =
   ...overrides,
 });
 
-export const project = (overrides: Partial<OpsProject> = {}): OpsProject => ({ id: "p1", name: "Platform", createdAt: NOW - 86_400_000, updatedAt: NOW - 86_400_000, ...overrides });
+export const project = (overrides: Partial<OpsProject> = {}): OpsProject => ({ id: "p1", name: "Platform", slug: "platform", createdAt: NOW - 86_400_000, updatedAt: NOW - 86_400_000, ...overrides });
 
 export const run = (overrides: Partial<OpsRun> = {}): OpsRun => ({
   id: "r1",
@@ -241,7 +241,7 @@ export const metric = (overrides: Partial<OpsOverviewMetric> = {}): OpsOverviewM
 });
 
 export const projectOverview = (overrides: Partial<OpsProjectOverview> = {}): OpsProjectOverview => ({
-  project: { id: "p1", name: "Platform" },
+  project: { id: "p1", name: "Platform", slug: "platform" },
   sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 7_200_000, stale: false }],
   metrics: [metric()],
   latestReports: [{ id: "rep1", agentId: "a1", title: "Weekly cost review", createdAt: NOW - 3_600_000, read: false }],

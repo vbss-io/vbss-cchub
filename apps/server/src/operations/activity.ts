@@ -2,7 +2,8 @@ import { db } from "../db.js";
 import "./collect-store.js";
 import "./collab-store.js";
 import "./hub-actions.js";
-import { listAgents, listSources } from "./store.js";
+import { resolveProjectRefs } from "./project-slug.js";
+import { listAgents, listProjects, listSources } from "./store.js";
 
 export const ACTIVITY_KINDS = ["run", "collection", "message", "decision", "notification", "proposal"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -46,7 +47,8 @@ function scopeOf(filter: ActivityFilter): Scope {
   const all = listAgents({ includeArchived: true });
   const agents = all.filter((agent) => (agentId === null || agent.id === agentId) && (projectId === null || agent.config.projects.includes(projectId)));
   const agentSources = agentId === null ? null : new Set(all.find((agent) => agent.id === agentId)?.config.sources ?? []);
-  const sources = listSources({ includeArchived: true }).filter((source) => (agentSources === null || agentSources.has(source.id)) && (projectId === null || source.projects.includes(projectId)));
+  const projects = listProjects();
+  const sources = listSources({ includeArchived: true }).filter((source) => (agentSources === null || agentSources.has(source.id)) && (projectId === null || resolveProjectRefs(source.projects, projects).includes(projectId)));
   return { agentId, agents: agents.map((agent) => agent.id), sources: sources.map((source) => source.id), projectId, limit };
 }
 

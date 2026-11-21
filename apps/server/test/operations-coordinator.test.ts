@@ -520,4 +520,13 @@ describe("activity", () => {
     assert.equal(activity.listActivity({ limit: 2 }).length, 2);
     assert.deepEqual(activity.listActivity({ agentId: watcher.id }).map((item) => item.kind), ["notification", "decision"]);
   });
+
+  it("matches a source that names its project by slug", () => {
+    store.upsertProject("gamma-id", "Gamma", "gamma-site");
+    const source = store.createSource({ name: "Gamma source", kind: "mcp", projects: [" Gamma-Site "], config: { kind: "mcp", serverName: "gamma-source", command: "node", args: [], env: {}, envFile: null }, mode: "collect" }).id;
+    const now = Date.now();
+    collect.insertCollectionRun({ sourceId: source, startedAt: now - 5000, finishedAt: now - 4000, status: "failed", snapshotId: null, error: "down", changes: null });
+    assert.deepEqual(activity.listActivity({ projectId: "gamma-id" }).map((item) => item.kind), ["collection"]);
+    assert.deepEqual(activity.listActivity({ projectId: "other" }).map((item) => item.kind), []);
+  });
 });
