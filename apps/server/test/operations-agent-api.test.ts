@@ -491,3 +491,22 @@ describe("ask and investigations", () => {
     assert.deepEqual(kinds, ["request", "request", "notify"]);
   });
 });
+
+describe("unmatched series", () => {
+  it("lists the series of the agent's own sources that belong to no project, and none of other sources", async () => {
+    const own = mcpSource("OwnU", ["alpha"]);
+    const other = mcpSource("OtherU", ["alpha"]);
+    const series = (metric: string, project: string) => ({ metric, unit: "count", dimensions: { project } as Record<string, string>, points: [{ from: "2026-10-01", to: "2026-10-31", value: 3, completeness: "complete" as const }] });
+    for (const sourceId of [own, other]) {
+      collect.insertSnapshot(sourceId, { contractVersion: 1, generatedAt: "2026-11-01T00:00:00Z", rawRef: null, revision: `u-${sourceId}`, period: { from: "2026-10-01", to: "2026-10-31" }, series: [series("ghosted", "ghost"), series("matched", "alpha")], notes: [] }, Date.now());
+    }
+    const agent = store.createAgent("Reader", config({ sources: [own] }));
+    const { token: valid } = analyzing(agent.id);
+    const res = await call("GET", "/unmatched", valid);
+    assert.equal(res.status, 200, res.text);
+    const rows = res.json as { sourceId: string; project: string | null; sourceState: string; metric: { metric: string } }[];
+    assert.deepEqual(rows.map((row) => [row.sourceId, row.project, row.metric.metric]), [[own, "ghost", "ghosted"]]);
+    assert.equal(rows[0]?.sourceState, "not-configured");
+    assert.equal((await call("GET", "/unmatched", null)).status, 401);
+  });
+});

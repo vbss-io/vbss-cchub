@@ -207,12 +207,21 @@ describe("daily series", () => {
     assert.equal(result.latestComplete?.from, "2026-11-14");
   });
 
-  it("lets the later point win when a day is repeated and sorts unordered input", () => {
-    const points = [...run(FIRST, Array.from({ length: 14 }, () => 1))].reverse();
-    points.push(point("2026-11-14", "2026-11-14", 8));
+  it("treats a series with several points on one day as periodic, with no average", () => {
+    const points = [...run(FIRST, Array.from({ length: 14 }, () => 1)), point("2026-11-14", "2026-11-14", 8)];
     const result = compareSeries(series("count", points));
-    assert.equal(result.latestComplete?.value, 8);
-    assert.equal(result.average?.current.average, (6 + 8) / 7);
+    assert.equal(result.kind, "periodic");
+    assert.equal(result.average, null);
+    assert.equal(result.delta.reason, "The periods are not comparable.");
+  });
+
+  it("keeps tiny values exact: a 10% rise of a very small average, and exactly equal averages as no change", () => {
+    const tiny = compareSeries(series("count", run(FIRST, [...Array.from({ length: 7 }, () => 0.000003), ...Array.from({ length: 7 }, () => 0.0000033)])));
+    assert.equal(tiny.delta.kind, "change");
+    assert.equal(tiny.delta.pct, 10);
+    const same = compareSeries(series("count", run(FIRST, Array.from({ length: 14 }, () => 0.1))));
+    assert.equal(same.average?.current.average, 0.1);
+    assert.equal(same.delta.kind, "no_change");
   });
 
   it("builds the window bounds across a year boundary", () => {
@@ -270,20 +279,42 @@ describe("period comparability", () => {
 });
 
 describe("single-day detection", () => {
-  it("treats a point that ends the same or the next day as daily and a longer one as periodic", () => {
-    assert.equal(seriesKind(series("count", [point("2026-11-01", "2026-11-02", 1)])), "daily");
-    assert.equal(seriesKind(series("count", [point("2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", 1)])), "daily");
+  it("is daily only for single-day points with at most one point per day", () => {
+    assert.equal(seriesKind(series("count", [point("2026-11-01", "2026-11-01", 1), point("2026-11-02", "2026-11-02", 1)])), "daily");
+    assert.equal(seriesKind(series("count", [point("2026-11-01", "2026-11-01", 1), point("2026-11-01", "2026-11-01", 2)])), "periodic");
+    assert.equal(seriesKind(series("count", [point("2026-11-01T10:00:00Z", "2026-11-01T10:59:59Z", 1), point("2026-11-01T11:00:00Z", "2026-11-01T11:59:59Z", 2)])), "periodic");
+  });
+
+  it("treats inclusive two-day and longer buckets as periodic", () => {
+    assert.equal(seriesKind(series("count", [point("2026-11-01", "2026-11-02", 1)])), "periodic");
+    assert.equal(seriesKind(series("count", [point("2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", 1)])), "periodic");
     assert.equal(seriesKind(series("count", [point("2026-11-01", "2026-11-03", 1)])), "periodic");
   });
 
-  it("keys a next-day window by its first day in the daily rule", () => {
-    const windows = Array.from({ length: 14 }, (_, index) => point(dayAt("2026-11-01", index), dayAt("2026-11-01", index + 1), index < 7 ? 10 : 30, "partial"));
-    const closed = windows.map((entry) => ({ ...entry, completeness: "complete" as const }));
-    const result = compareSeries(series("count", closed));
-    assert.equal(result.kind, "daily");
-    assert.equal(result.average?.current.average, 30);
-    assert.equal(result.average?.previous.average, 10);
-    assert.equal(result.latestComplete?.from, "2026-11-14");
+  it("compares sub-daily points only when adjacent and of equal length, with no 7-day average", () => {
+    const sameDay = compareSeries(series("count", [point("2026-11-01T10:00:00Z", "2026-11-01T10:59:59Z", 1), point("2026-11-01T11:00:00Z", "2026-11-01T11:59:59Z", 2)]));
+    assert.equal(sameDay.kind, "periodic");
+    assert.equal(sameDay.average, null);
+    assert.equal(sameDay.delta.reason, "The periods are not comparable.");
+    const nextDays = compareSeries(series("count", [point("2026-11-01", "2026-11-02", 10), point("2026-11-03", "2026-11-04", 12)]));
+    assert.equal(nextDays.kind, "periodic");
+    assert.equal(nextDays.delta.pct, 20);
+    assert.equal(nextDays.average, null);
+  });
+});
+
+describe("comparable lengths", () => {
+  const p = (from: string, to: string, value: number) => point(from, to, value);
+
+  it("accepts equal lengths exactly and refuses short periods that differ", () => {
+    assert.equal(compareSeries(series("count", [p("2026-11-01", "2026-11-07", 1), p("2026-11-08", "2026-11-14", 2)])).delta.pct, 100);
+    assert.equal(compareSeries(series("count", [p("2026-11-01", "2026-11-14", 1), p("2026-11-15", "2026-11-29", 2)])).delta.reason, "The periods are not comparable.");
+  });
+
+  it("accepts long periods that differ by at most 3 days and refuses more", () => {
+    assert.equal(compareSeries(series("count", [p("2026-10-04", "2026-10-31", 10), p("2026-11-01", "2026-12-01", 12)])).delta.pct, 20);
+    assert.equal(compareSeries(series("count", [p("2026-10-04", "2026-10-31", 10), p("2026-11-01", "2026-12-02", 12)])).delta.reason, "The periods are not comparable.");
+    assert.equal(compareSeries(series("count", [p("2026-10-05", "2026-10-31", 10), p("2026-11-01", "2026-12-01", 12)])).delta.reason, "The periods are not comparable.");
   });
 });
 
@@ -295,5 +326,26 @@ describe("reason for the open point", () => {
     const daily = compareSeries(series("count", [...run("2026-11-01", Array.from({ length: 14 }, () => 1)), point("2026-11-15", "2026-11-15", null, "unknown")]), (entry) => (entry.value === null ? reason : null));
     assert.deepEqual(daily.current?.missing, reason);
     assert.equal(compareSeries(series("count", [point("2026-10-01", "2026-10-31", 4), point("2026-11-01", "2026-11-10", 3, "partial")]), () => reason).current?.missing, reason);
+  });
+});
+
+describe("delta precision", () => {
+  it("reports no change only for exactly equal values", () => {
+    assert.equal(metricDelta(1, 1).kind, "no_change");
+    const near = metricDelta(1, 1.0000001);
+    assert.equal(near.kind, "change");
+    assert.ok((near.pct ?? 0) > 0 && (near.pct ?? 1) < 0.01);
+    assert.ok((near.abs ?? 0) > 0);
+  });
+
+  it("computes the change on raw values, so a tiny series still shows its relative change", () => {
+    assert.deepEqual(metricDelta(0.000003, 0.0000033), { kind: "change", pct: 10, abs: 0.0000033 - 0.000003, reason: null });
+    assert.equal(metricDelta(0.0000001, 0.0000003).pct, 200);
+  });
+
+  it("gives a reason when the change overflows", () => {
+    assert.deepEqual(metricDelta(1e-320, 1e308), unknownDelta("The change is too large to show."));
+    assert.deepEqual(metricDelta(0, Number.MAX_VALUE), { kind: "from_zero", pct: null, abs: Number.MAX_VALUE, reason: null });
+    assert.deepEqual(metricDelta(-Number.MAX_VALUE, Number.MAX_VALUE), unknownDelta("The change is too large to show."));
   });
 });

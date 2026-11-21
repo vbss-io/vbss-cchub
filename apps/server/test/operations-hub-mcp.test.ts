@@ -130,6 +130,7 @@ describe("tool catalogue", () => {
     const byName = new Map(hub.TOOLS.map((tool) => [tool.name, tool]));
     const req = (name: string, args: Json = {}) => byName.get(name)?.request(args);
     assert.deepEqual(req("ops_list_projects"), { method: "GET", path: "/projects" });
+    assert.deepEqual(req("ops_unmatched_series"), { method: "GET", path: "/unmatched" });
     assert.deepEqual(req("ops_project_overview", { projectId: "a/../b" }), { method: "GET", path: "/projects/a%2F..%2Fb/overview" });
     assert.deepEqual(req("ops_list_agents"), { method: "GET", path: "/agents" });
     assert.equal(req("ops_latest_report", { agentId: "x" })?.path, "/reports/latest");

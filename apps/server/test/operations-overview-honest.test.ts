@@ -246,41 +246,75 @@ describe("daily series in the overview", () => {
   });
 });
 
+const target = (metric: string, dimensions: Record<string, string> = {}) => ({ metric, dimensions });
+
 describe("note matching", () => {
   it("matches a note only at an exact metric name boundary and prefers the longest name", () => {
     const names = ["clicks", "clicks_total", "rage_clicks", "visits"];
     const notes = ["clicks_total: window outside retention", "rage_clicks@zone=a: sampled", "visits", "clicks: no rows", "see clicks_total_extra: other"];
-    assert.equal(reason.noteFor("clicks_total", names, notes), "clicks_total: window outside retention");
-    assert.equal(reason.noteFor("clicks", names, notes), "clicks: no rows");
-    assert.equal(reason.noteFor("rage_clicks", names, notes), "rage_clicks@zone=a: sampled");
-    assert.equal(reason.noteFor("visits", names, notes), "visits");
-    assert.equal(reason.noteFor("clicks_total_extra", names, notes), "see clicks_total_extra: other");
-    assert.equal(reason.noteFor("clicks_total", names, ["see clicks_total_extra: other"]), null);
+    assert.equal(reason.noteFor(target("clicks_total"), names, notes), "clicks_total: window outside retention");
+    assert.equal(reason.noteFor(target("clicks"), names, notes), "clicks: no rows");
+    assert.equal(reason.noteFor(target("rage_clicks", { zone: "a" }), names, notes), "rage_clicks@zone=a: sampled");
+    assert.equal(reason.noteFor(target("visits"), names, notes), "visits");
+    assert.equal(reason.noteFor(target("clicks_total_extra"), names, notes), "see clicks_total_extra: other");
+    assert.equal(reason.noteFor(target("clicks_total"), names, ["see clicks_total_extra: other"]), null);
   });
 
   it("does not match a name inside another word or without a delimiter after it", () => {
-    assert.equal(reason.noteFor("clicks", ["clicks"], ["rage_clicks: x", "clicks are low", "clicks.total: y", "xclicks: z"]), null);
-    assert.equal(reason.noteFor("a.b", ["a.b", "axb"], ["axb: other", "a.b: dotted"]), "a.b: dotted");
-    assert.equal(reason.noteFor("x", [], []), null);
+    assert.equal(reason.noteFor(target("clicks"), ["clicks"], ["rage_clicks: x", "clicks are low", "clicks.total: y", "xclicks: z"]), null);
+    assert.equal(reason.noteFor(target("a.b"), ["a.b", "axb"], ["axb: other", "a.b: dotted"]), "a.b: dotted");
+    assert.equal(reason.noteFor(target("x"), [], []), null);
+  });
+
+  it("applies a metric@project note only to series of that project, by id or slug", () => {
+    const projects = [{ id: "alpha", slug: "alpha-site" }, { id: "beta", slug: "beta-site" }];
+    const names = ["visits"];
+    const notes = ["visits@alpha-site: no rows for the site"];
+    assert.equal(reason.noteFor(target("visits", { project: "alpha" }), names, notes, projects), "visits@alpha-site: no rows for the site");
+    assert.equal(reason.noteFor(target("visits", { project: "alpha-site" }), names, notes, projects), "visits@alpha-site: no rows for the site");
+    assert.equal(reason.noteFor(target("visits", { project: "beta" }), names, notes, projects), null);
+    assert.equal(reason.noteFor(target("visits"), names, notes, projects), null);
+    assert.equal(reason.noteFor(target("visits", { project: "beta" }), names, ["visits@alpha: x", "visits: general"], projects), "visits: general");
+    assert.equal(reason.noteFor(target("visits", { project: "beta" }), names, ["visits@beta: for beta"], projects), "visits@beta: for beta");
+  });
+
+  it("applies a metric@dimension=value note only to series with that dimension", () => {
+    assert.equal(reason.noteFor(target("reach", { zone: "b" }), ["reach"], ["reach@zone=a: sampled"]), null);
+    assert.equal(reason.noteFor(target("reach", { zone: "a" }), ["reach"], ["reach@zone=a: sampled"]), "reach@zone=a: sampled");
+  });
+
+  it("applies a comma separated list before the colon to each listed metric", () => {
+    const names = ["likes", "reach", "reach_total"];
+    const notes = ["likes, reach: api window closed", "reach_total: other"];
+    assert.equal(reason.noteFor(target("likes"), names, notes), "likes, reach: api window closed");
+    assert.equal(reason.noteFor(target("reach"), names, notes), "likes, reach: api window closed");
+    assert.equal(reason.noteFor(target("reach_total"), names, notes), "reach_total: other");
+    assert.equal(reason.noteFor(target("likes", { project: "alpha" }), names, ["likes@beta, reach@alpha: scoped"], [{ id: "alpha", slug: "a" }, { id: "beta", slug: "b" }]), null);
+    assert.equal(reason.noteFor(target("reach", { project: "alpha" }), names, ["likes@beta, reach@alpha: scoped"], [{ id: "alpha", slug: "a" }, { id: "beta", slug: "b" }]), "likes@beta, reach@alpha: scoped");
   });
 
   it("uses the matching note in the overview and the generic text when none matches", () => {
     const source = makeSource("notes2", []);
-    collected(source, [monthly("clicks", { project: "alpha" }, [[null, "unknown"]]), monthly("clicks_total", { project: "alpha" }, [[null, "unknown"]])], ["clicks_total: window outside retention"]);
-    const metrics = byProject(overview.projectsOverview(), "alpha").metrics;
-    assert.equal(find(metrics, "clicks_total").missing?.detail, "clicks_total: window outside retention");
-    assert.equal(find(metrics, "clicks").missing?.detail, "The source marked this value unknown");
+    collected(
+      source,
+      [monthly("clicks", { project: "alpha" }, [[null, "unknown"]]), monthly("clicks_total", { project: "alpha" }, [[null, "unknown"]]), monthly("clicks_total", { project: "beta" }, [[null, "unknown"]])],
+      ["clicks_total@alpha: window outside retention"],
+    );
+    const list = overview.projectsOverview();
+    assert.equal(find(byProject(list, "alpha").metrics, "clicks_total").missing?.detail, "clicks_total@alpha: window outside retention");
+    assert.equal(find(byProject(list, "alpha").metrics, "clicks").missing?.detail, "The source marked this value unknown");
+    assert.equal(find(byProject(list, "beta").metrics, "clicks_total").missing?.detail, "The source marked this value unknown");
   });
 });
 
 describe("reasons for every displayed null point", () => {
   it("gives the open null period its own reason although an earlier complete period exists", () => {
     const source = makeSource("open", []);
-    collected(source, [monthly("visits", { project: "alpha" }, [[7, "complete"], [null, "unknown"]])], ["visits@site: no rows yet"]);
+    collected(source, [monthly("visits", { project: "alpha" }, [[7, "complete"], [null, "unknown"]])], ["visits@alpha: no rows yet"]);
     const visits = find(byProject(overview.projectsOverview(), "alpha").metrics, "visits");
     assert.equal(visits.latestComplete?.value, 7);
     assert.equal(visits.missing, null);
-    assert.deepEqual(visits.current?.missing, { code: "unknown_by_source", detail: "visits@site: no rows yet" });
+    assert.deepEqual(visits.current?.missing, { code: "unknown_by_source", detail: "visits@alpha: no rows yet" });
     assert.deepEqual(visits.pointMissing.latest, visits.current?.missing);
     assert.equal(visits.pointMissing.latestComplete, null);
     assert.equal(visits.pointMissing.previous, null);
@@ -342,5 +376,28 @@ describe("series nobody owns", () => {
       ["orphaned", null, ["gone-project"], "total"],
     ]);
     assert.equal(byProject(overview.projectsOverview(), "alpha").shared.some((group) => group.sourceId === "fine2"), true);
+  });
+});
+
+describe("collections table reasons", () => {
+  it("gives every null point of the project's collections its own reason and leaves values without one", () => {
+    const source = makeSource("table", []);
+    collected(source, [monthly("visits", { project: "alpha" }, [[5, "complete"], [null, "unknown"], [null, "partial"]])], ["visits@alpha: no rows yet"]);
+    const detail = overview.projectOverview("alpha");
+    const points = detail.snapshots[0]?.series[0]?.points ?? [];
+    assert.deepEqual(points.map((entry) => entry.missing?.code ?? null), [null, "unknown_by_source", "period_withheld"]);
+    assert.equal(points[1]?.missing?.detail, "visits@alpha: no rows yet");
+    assert.equal(points[0]?.value, 5);
+    const down = makeSource("table-down", [], "paused");
+    collected(down, [monthly("clicks", { project: "alpha" }, [[null, "unknown"]])]);
+    const other = overview.projectOverview("alpha").snapshots.find((entry) => entry.sourceId === down);
+    assert.equal(other?.series[0]?.points[0]?.missing?.code, "source_not_ready");
+  });
+
+  it("carries the source state on unmatched series", () => {
+    const down = makeSource("unmatched-down", [], "not-configured");
+    collected(down, [monthly("total", { project: "ghost" }, [[2, "complete"]])]);
+    const entry = overview.projectGaps().unmatched.find((item) => item.sourceId === down);
+    assert.equal(entry?.sourceState, "not-configured");
   });
 });

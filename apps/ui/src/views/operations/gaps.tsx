@@ -1,7 +1,7 @@
 import { dimensionChips, metricLabel } from "../../operations-format";
 import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsMissingSource, OpsUnmatchedSeries } from "../../operations-types";
-import { Headline } from "./metrics";
+import { Headline, StaleBadge } from "./metrics";
 import { Section, StateChip } from "./parts";
 
 interface MissingDataProps {
@@ -53,6 +53,12 @@ export function UnmatchedBlock({ series }: { series: OpsUnmatchedSeries[] }) {
             </span>
             <span className="spacer" />
             <Headline metric={entry.metric} />
+            {entry.sourceState !== "ready" && (
+              <>
+                <StateChip label={SOURCE_STATE_LABEL[entry.sourceState]} tone={SOURCE_STATE_TONE[entry.sourceState]} />
+                <StaleBadge title="The source is not ready: this is its last collected number." />
+              </>
+            )}
             <span className="muted small">Source {entry.sourceName}</span>
             {entry.project === null && <span className="muted small">{entry.markedFor.length === 0 ? "Not marked for any project" : `Marked for ${entry.markedFor.join(", ")}, which no longer exist`}</span>}
           </li>

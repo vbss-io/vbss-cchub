@@ -275,7 +275,7 @@ export const projectDetail = (overrides: Partial<OpsProjectDetail> = {}): OpsPro
           dimensions: { project: "p1", channel: "web" },
           points: [
             { from: "2026-10-01", to: "2026-10-31", value: 1000, completeness: "complete" },
-            { from: "2026-11-01", to: "2026-11-17", value: null, completeness: "unknown" },
+            { from: "2026-11-01", to: "2026-11-17", value: null, completeness: "unknown", missing: { code: "unknown_by_source", detail: "net_revenue: no rows yet" } },
           ],
         },
       ],

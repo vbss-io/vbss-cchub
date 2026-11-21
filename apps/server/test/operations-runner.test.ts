@@ -88,7 +88,7 @@ const sse = await import("../src/sse.js");
 const { db } = await import("../src/db.js");
 
 const SECRET = "sk-runner-secret-9876543210";
-const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask"].map((tool) => `mcp__ops-hub__${tool}`);
+const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series"].map((tool) => `mcp__ops-hub__${tool}`);
 const WS_SECRET = "ws-runner-secret-abcdef";
 const envFile = join(box.tmp, "runner.env");
 const events: { event: string; data: unknown }[] = [];

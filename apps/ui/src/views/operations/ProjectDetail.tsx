@@ -68,7 +68,10 @@ function SnapshotTable({ snapshot, name, stale }: { snapshot: OpsProjectSnapshot
                       <td>{metricLabel(series.metric)}</td>
                       <td>{chips === "" ? "-" : chips}</td>
                       <td>{formatPointPeriod(point.from, point.to)}</td>
-                      <td>{formatMetricValue(point.value, series.unit)}</td>
+                      <td>
+                        {formatMetricValue(point.value, series.unit)}
+                        {point.missing !== undefined && point.missing !== null && <span className="muted small ops__why"> {point.missing.detail}</span>}
+                      </td>
                       <td>
                         <CompletenessBadge completeness={point.completeness} />
                       </td>
