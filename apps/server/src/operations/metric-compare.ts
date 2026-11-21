@@ -1,4 +1,5 @@
 import { deltaPct } from "./collect-diff.js";
+import type { MissingReason } from "./metric-reason.js";
 import type { Completeness, SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 
 export interface OverviewPoint {
@@ -22,6 +23,7 @@ export interface MetricDelta {
 export interface CurrentPeriod {
   point: OverviewPoint;
   reason: string | null;
+  missing: MissingReason | null;
 }
 
 export interface AverageWindow {
@@ -81,16 +83,41 @@ export function metricDelta(previous: number | null, current: number | null): Me
 }
 
 export function seriesKind(series: SnapshotSeries): SeriesKind {
-  return series.points.some((point) => spanDays(point) > 0) ? "periodic" : "daily";
+  return series.points.some((point) => spanDays(point) > 1) ? "periodic" : "daily";
+}
+
+export const NOT_COMPARABLE = "The periods are not comparable.";
+
+const monthKey = (value: string): string => day(value).slice(0, 7);
+
+const daysInMonth = (key: string): number => new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 0)).getUTCDate();
+
+const isWholeMonth = (point: OverviewPoint): boolean =>
+  monthKey(point.from) === monthKey(point.to) && day(point.from).slice(8, 10) === "01" && Number(day(point.to).slice(8, 10)) === daysInMonth(monthKey(point.to));
+
+const lengthOf = (point: OverviewPoint): number => dayIndex(point.to) - dayIndex(point.from);
+
+export function periodsComparable(previous: OverviewPoint, latest: OverviewPoint): string | null {
+  if (dayIndex(previous.to) + 1 !== dayIndex(latest.from)) return NOT_COMPARABLE;
+  if (isWholeMonth(previous) && isWholeMonth(latest)) return null;
+  return Math.abs(lengthOf(previous) - lengthOf(latest)) <= 1 ? null : NOT_COMPARABLE;
 }
 
 function baselineDelta(latest: OverviewPoint | null, previous: OverviewPoint | null): MetricDelta {
   if (latest === null) return unknownDelta("No complete period yet.");
   if (previous === null) return unknownDelta("Only one complete period so far.");
-  return metricDelta(previous.value, latest.value);
+  const mismatch = periodsComparable(previous, latest);
+  return mismatch === null ? metricDelta(previous.value, latest.value) : unknownDelta(mismatch);
 }
 
-function comparePeriodic(sorted: SnapshotPoint[]): MetricComparison {
+export type MissingFor = (point: OverviewPoint) => MissingReason | null;
+
+const currentOf = (point: SnapshotPoint | undefined, reason: string, missingFor: MissingFor): CurrentPeriod => {
+  const shown = toPoint(point) as OverviewPoint;
+  return { point: shown, reason, missing: missingFor(shown) };
+};
+
+function comparePeriodic(sorted: SnapshotPoint[], missingFor: MissingFor): MetricComparison {
   const completeIndexes = sorted.flatMap((point, index) => (point.completeness === "complete" ? [index] : []));
   const latestIndex = completeIndexes[completeIndexes.length - 1];
   const previousIndex = completeIndexes[completeIndexes.length - 2];
@@ -104,7 +131,7 @@ function comparePeriodic(sorted: SnapshotPoint[]): MetricComparison {
     latestComplete,
     previousComplete,
     delta: baselineDelta(latestComplete, previousComplete),
-    current: open ? { point: toPoint(newest) as OverviewPoint, reason: "A partial period is not compared with a complete one." } : null,
+    current: open ? currentOf(newest, "A partial period is not compared with a complete one.", missingFor) : null,
     average: null,
   };
 }
@@ -119,7 +146,7 @@ function averageWindow(byDay: ReadonlyMap<number, SnapshotPoint>, from: number, 
   return { from: dayText(from), to: dayText(to), known: known.length, average };
 }
 
-function compareDaily(sorted: SnapshotPoint[]): MetricComparison {
+function compareDaily(sorted: SnapshotPoint[], missingFor: MissingFor): MetricComparison {
   const byDay = new Map<number, SnapshotPoint>();
   for (const point of sorted) byDay.set(dayIndex(point.from), point);
   const days = [...byDay.keys()].sort((a, b) => a - b);
@@ -132,7 +159,7 @@ function compareDaily(sorted: SnapshotPoint[]): MetricComparison {
     kind: "daily" as const,
     latestComplete: toPoint(latestDay === undefined ? undefined : byDay.get(latestDay)),
     previousComplete: toPoint(previousDay === undefined ? undefined : byDay.get(previousDay)),
-    current: open ? { point: toPoint(byDay.get(newestDay)) as OverviewPoint, reason: "A partial day is not compared." } : null,
+    current: open ? currentOf(byDay.get(newestDay), "A partial day is not compared.", missingFor) : null,
   };
   if (latestDay === undefined) return { ...base, delta: unknownDelta("No complete period yet."), average: null };
   const average: AverageComparison = {
@@ -148,7 +175,7 @@ function compareDaily(sorted: SnapshotPoint[]): MetricComparison {
   return { ...base, delta, average };
 }
 
-export function compareSeries(series: SnapshotSeries): MetricComparison {
+export function compareSeries(series: SnapshotSeries, missingFor: MissingFor = () => null): MetricComparison {
   const sorted = [...series.points].sort(byPeriod);
-  return seriesKind(series) === "daily" ? compareDaily(sorted) : comparePeriodic(sorted);
+  return seriesKind(series) === "daily" ? compareDaily(sorted, missingFor) : comparePeriodic(sorted, missingFor);
 }

@@ -197,3 +197,70 @@ test("every reason code is shown as the headline of a number with no value", () 
   for (const [, detail] of details) expect(reasons.getByText(detail)).toBeTruthy();
   expect(reasons.getAllByText("unknown")).toHaveLength(6);
 });
+
+test("an open period with no value shows its own reason next to So far although an earlier complete period exists", () => {
+  const open = metric({
+    unit: "count",
+    latestComplete: point("2026-10-01", "2026-10-31", 7),
+    previousComplete: point("2026-09-01", "2026-09-30", 0),
+    completeDelta: { kind: "from_zero", pct: null, abs: 7, reason: null },
+    current: { point: point("2026-11-01", "2026-11-10", null, "unknown"), reason: "A partial period is not compared with a complete one.", missing: { code: "unknown_by_source", detail: "visits@site: no rows yet" } },
+  });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [open] })] }));
+  const sofar = within(card().getByText("Net revenue").closest("li") as HTMLElement).getByText(/^So far/);
+  expect(sofar.textContent).toContain("unknown");
+  expect(sofar.textContent).toContain("Why unknown: visits@site: no rows yet");
+});
+
+test("a previous complete period with no value shows why", () => {
+  const unknownBefore = metric({
+    unit: "count",
+    latestComplete: point("2026-10-01", "2026-10-31", 7),
+    previousComplete: point("2026-09-01", "2026-09-30", null),
+    completeDelta: { kind: "unknown", pct: null, abs: null, reason: "The previous value is unknown." },
+    current: null,
+    pointMissing: { latest: null, previous: null, latestComplete: null, previousComplete: { code: "unknown_by_source", detail: "The source marked this value unknown" } },
+  });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [unknownBefore] })] }));
+  expect(within(card().getByText("Net revenue").closest("li") as HTMLElement).getByText(/^Previous/).textContent).toContain("(The source marked this value unknown)");
+});
+
+test("numbers of a source that is not ready carry the source state and a stale label, in the card and the project view", async () => {
+  const down = { id: "s2", name: "Metrics server", state: "not-configured" as const, lastCollectedAt: NOW - 7_200_000, stale: false, reason: "Source not configured: API key missing" };
+  const overview = projectOverview({ sources: [down] });
+  const view = setup(baseState({ projectOverviews: [overview] }));
+  expect(card().queryByText("Metrics server")).toBeNull();
+  const line = within(card().getByText("Net revenue").closest("li") as HTMLElement);
+  expect(line.getByText("Not set up")).toBeTruthy();
+  expect(line.getByText("Stale").getAttribute("title")).toBe("The source is not ready: this is its last collected number.");
+  view.unmount();
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ sources: [down] }));
+  setup(baseState({ projectOverviews: [overview] }), "p1");
+  const own = within(within(screen.getByRole("region", { name: "Key numbers" })).getByText("Net revenue").closest("li") as HTMLElement);
+  expect(own.getByText("Not set up")).toBeTruthy();
+  expect(own.getByText("Stale")).toBeTruthy();
+});
+
+test("numbers of a ready source carry no state chip", () => {
+  setup();
+  const line = within(card().getByText("Net revenue").closest("li") as HTMLElement);
+  expect(line.queryByText("Ready")).toBeNull();
+  expect(line.queryByText("Stale")).toBeNull();
+});
+
+test("Unmatched explains a series with no project dimension from a source whose projects are gone or missing", async () => {
+  const total = metric({ metric: "total", unit: "count", dimensions: {}, latestComplete: point("2026-10-01", "2026-10-31", 9), previousComplete: null, current: null });
+  api.fetchOpsProjectGaps.mockResolvedValue({
+    unmatched: [
+      { sourceId: "s2", sourceName: "Edge traffic", project: null, markedFor: ["gone-project"], metric: total },
+      { sourceId: "s3", sourceName: "Loose source", project: null, markedFor: [], metric: { ...total, metric: "hits" } },
+    ],
+    missingSources: [],
+  });
+  setup();
+  const block = within(await screen.findByRole("region", { name: "Unmatched" }));
+  expect(block.getAllByText("No project dimension")).toHaveLength(2);
+  expect(block.getByText("Marked for gone-project, which no longer exist")).toBeTruthy();
+  expect(block.getByText("Not marked for any project")).toBeTruthy();
+  expect(block.queryByText(/^Project:/)).toBeNull();
+});

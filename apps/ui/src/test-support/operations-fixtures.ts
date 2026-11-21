@@ -241,9 +241,10 @@ export const metric = (overrides: Partial<OpsOverviewMetric> = {}): OpsOverviewM
   latestComplete: { from: "2026-10-01", to: "2026-10-31", value: 1000, completeness: "complete" },
   previousComplete: { from: "2026-09-01", to: "2026-09-30", value: 800, completeness: "complete" },
   completeDelta: { kind: "change", pct: 25, abs: 200, reason: null },
-  current: { point: { from: "2026-11-01", to: "2026-11-17", value: 1250.5, completeness: "partial" }, reason: "A partial period is not compared with a complete one." },
+  current: { point: { from: "2026-11-01", to: "2026-11-17", value: 1250.5, completeness: "partial" }, reason: "A partial period is not compared with a complete one.", missing: null },
   average: null,
   missing: null,
+  pointMissing: { latest: null, previous: null, latestComplete: null, previousComplete: null },
   ...overrides,
 });
 

@@ -1,8 +1,9 @@
 import { NotFoundError } from "../delegation-launch.js";
+import { deltaPct } from "./collect-diff.js";
 import { countOpenDecisions, lastSuccessfulCollectionAt, latestSnapshot, listCollectionRuns, type SnapshotRecord } from "./collect-store.js";
 import { collectSettingsOf, isCollectSource } from "./collector.js";
-import { byPeriod, compareSeries, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
-import { explainMissing, sourceProblem, type MissingReason } from "./metric-reason.js";
+import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
+import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
 import type { SnapshotSeries } from "./source-contract.js";
 import { getProject, listAgents, listProjects, listReports, listSources } from "./store.js";
@@ -23,6 +24,13 @@ export interface OverviewSource {
   reason: string | null;
 }
 
+export interface PointMissing {
+  latest: MissingReason | null;
+  previous: MissingReason | null;
+  latestComplete: MissingReason | null;
+  previousComplete: MissingReason | null;
+}
+
 export interface OverviewMetric {
   sourceId: string;
   metric: string;
@@ -38,6 +46,7 @@ export interface OverviewMetric {
   current: CurrentPeriod | null;
   average: AverageComparison | null;
   missing: MissingReason | null;
+  pointMissing: PointMissing;
 }
 
 export interface SharedGroup {
@@ -49,7 +58,8 @@ export interface SharedGroup {
 export interface UnmatchedSeries {
   sourceId: string;
   sourceName: string;
-  project: string;
+  project: string | null;
+  markedFor: string[];
   metric: OverviewMetric;
 }
 
@@ -133,35 +143,50 @@ const sharedSeriesOf = (data: SourceData, projectId: string): SnapshotSeries[] =
 
 const belongs = (data: SourceData, projectId: string): boolean => data.owners.includes(projectId) || seriesOf(data, projectId).length > 0;
 
-export interface MetricContext {
-  problem: MissingReason | null;
-  notes: readonly string[];
+export type MetricContext = ReasonContext;
+
+const NO_CONTEXT: MetricContext = { problem: null, notes: [], names: [] };
+
+const isComplete = (point: OverviewPoint | null): point is OverviewPoint => point !== null && point.completeness === "complete";
+
+function legacyDeltaPct(previous: OverviewPoint | null, latest: OverviewPoint | null): number | null {
+  if (!isComplete(previous) || !isComplete(latest) || periodsComparable(previous, latest) !== null) return null;
+  return deltaPct(previous.value, latest.value);
 }
 
-export function metricOf(sourceId: string, series: SnapshotSeries, context: MetricContext = { problem: null, notes: [] }): OverviewMetric {
+export function metricOf(sourceId: string, series: SnapshotSeries, context: MetricContext = NO_CONTEXT): OverviewMetric {
   const points = [...series.points].sort(byPeriod);
-  const comparison = compareSeries(series);
+  const latest = toPoint(points[points.length - 1]);
+  const previous = toPoint(points[points.length - 2]);
+  const reasonFor = (point: OverviewPoint | null): MissingReason | null => (point !== null && point.value === null ? explainPoint(point, series.metric, context) : null);
+  const comparison = compareSeries(series, (point) => reasonFor(point));
   const shown = comparison.latestComplete?.value ?? comparison.current?.point.value ?? null;
   return {
     sourceId,
     metric: series.metric,
     unit: series.unit,
     dimensions: series.dimensions,
-    latest: toPoint(points[points.length - 1]),
-    previous: toPoint(points[points.length - 2]),
-    deltaPct: comparison.delta.pct,
+    latest,
+    previous,
+    deltaPct: legacyDeltaPct(previous, latest),
+    pointMissing: {
+      latest: reasonFor(latest),
+      previous: reasonFor(previous),
+      latestComplete: reasonFor(comparison.latestComplete),
+      previousComplete: reasonFor(comparison.previousComplete),
+    },
     kind: comparison.kind,
     latestComplete: comparison.latestComplete,
     previousComplete: comparison.previousComplete,
     completeDelta: comparison.delta,
     current: comparison.current,
     average: comparison.average,
-    missing: shown === null ? explainMissing(series, context.problem, context.notes) : null,
+    missing: shown === null ? explainMissing(series, context) : null,
   };
 }
 
 const metricsOf = (entry: SourceData, series: SnapshotSeries[]): OverviewMetric[] =>
-  series.map((item) => metricOf(entry.source.id, item, { problem: entry.problem, notes: entry.snapshot?.notes ?? [] }));
+  series.map((item) => metricOf(entry.source.id, item, { problem: entry.problem, notes: entry.snapshot?.notes ?? [], names: (entry.snapshot?.series ?? []).map((other) => other.metric) }));
 
 function latestReportsFor(projectId: string): OverviewReport[] {
   const agents = listAgents({ includeArchived: true }).filter((agent) => agent.config.projects.includes(projectId));
@@ -218,8 +243,16 @@ export function projectGaps(now: number = Date.now()): ProjectGaps {
   return {
     unmatched: data.flatMap((entry) =>
       entry.tagged
-        .filter((item) => item.explicit && !item.projects.some((id) => known.has(id)))
-        .flatMap((item) => metricsOf(entry, [item.series]).map((metric) => ({ sourceId: entry.source.id, sourceName: entry.source.name, project: item.series.dimensions.project as string, metric }))),
+        .filter((item) => !item.projects.some((id) => known.has(id)))
+        .flatMap((item) =>
+          metricsOf(entry, [item.series]).map((metric) => ({
+            sourceId: entry.source.id,
+            sourceName: entry.source.name,
+            project: item.explicit ? (item.series.dimensions.project as string) : null,
+            markedFor: item.explicit ? [] : entry.source.projects,
+            metric,
+          })),
+        ),
     ),
     missingSources: data.flatMap((entry) =>
       entry.problem === null ? [] : [{ id: entry.source.id, name: entry.source.name, state: entry.source.state, reason: entry.problem.detail, projectIds: entry.owners.filter((id) => known.has(id)) }],

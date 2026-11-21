@@ -4,7 +4,7 @@ import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-
 import type { OpsProjectOverview } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { MissingDataBlock, UnmatchedBlock } from "./gaps";
-import { MetricRow, StaleBadge } from "./metrics";
+import { MetricRow, sourceStates, StaleBadge } from "./metrics";
 import { Figure, LoadableBlock, ProjectSlug, StaleBanner, StaleTag, StateChip } from "./parts";
 import { ProjectDetail } from "./ProjectDetail";
 
@@ -24,6 +24,7 @@ export const staleSourceIds = (overview: OpsProjectOverview): Set<string> => new
 
 function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { overview: OpsProjectOverview; stale: boolean; onOpen: () => void; onOpenReport: (id: string) => void }) {
   const stale = staleSourceIds(overview);
+  const states = sourceStates(overview.sources);
   const metrics = overview.metrics.slice(0, CARD_METRICS);
   const ready = overview.sources.filter((source) => source.reason === null);
   const notReady = overview.sources.length - ready.length;
@@ -68,7 +69,7 @@ function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { ove
         ) : (
           <ul className="ops__rows">
             {metrics.map((metric, index) => (
-              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={stale.has(metric.sourceId)} />
+              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={stale.has(metric.sourceId)} sourceState={states.get(metric.sourceId)} />
             ))}
           </ul>
         )}

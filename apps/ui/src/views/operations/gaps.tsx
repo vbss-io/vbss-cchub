@@ -14,7 +14,7 @@ export function MissingDataBlock({ sources, projectNames }: MissingDataProps) {
   return (
     <Section title="Missing data">
       <p className="hint">
-        {sources.length === 1 ? "1 source is not delivering numbers." : `${sources.length} sources are not delivering numbers.`} The project cards leave them out.
+        {sources.length === 1 ? "1 source is not delivering numbers." : `${sources.length} sources are not delivering numbers.`} Their last collected numbers, if any, stay in the project views marked with the source state and Stale.
       </p>
       <ul className="ops__rows">
         {sources.map((source) => {
@@ -38,13 +38,13 @@ export function UnmatchedBlock({ series }: { series: OpsUnmatchedSeries[] }) {
   if (series.length === 0) return null;
   return (
     <Section title="Unmatched">
-      <p className="hint">These numbers name a project that no Hub project id or slug matches, so they are not in any project card.</p>
+      <p className="hint">These numbers name a project that no Hub project id or slug matches, or come from a source with no project dimension whose marked projects do not exist, so they are not in any project view.</p>
       <ul className="ops__rows">
         {series.map((entry, index) => (
           <li key={`${entry.sourceId}-${entry.metric.metric}-${entry.project}-${index}`} className="ops__row ops__row--wrap ops__metric">
             <span className="ops__metricname">
               <strong>{metricLabel(entry.metric.metric)}</strong>
-              <span className="chip">Project: {entry.project}</span>
+              <span className="chip">{entry.project === null ? "No project dimension" : `Project: ${entry.project}`}</span>
               {dimensionChips(entry.metric.dimensions, ["project"]).map((chip) => (
                 <span key={chip} className="chip">
                   {chip}
@@ -54,6 +54,7 @@ export function UnmatchedBlock({ series }: { series: OpsUnmatchedSeries[] }) {
             <span className="spacer" />
             <Headline metric={entry.metric} />
             <span className="muted small">Source {entry.sourceName}</span>
+            {entry.project === null && <span className="muted small">{entry.markedFor.length === 0 ? "Not marked for any project" : `Marked for ${entry.markedFor.join(", ")}, which no longer exist`}</span>}
           </li>
         ))}
       </ul>

@@ -90,6 +90,32 @@ describe("units", () => {
     expect(formatMetricValue(null, "ratio")).toBe("unknown");
   });
 
+  test("a nonzero ratio or percent is never shown as zero", () => {
+    expect(formatMetricValue(0.0004, "ratio")).toBe("0.04%");
+    expect(formatMetricValue(0.00049, "ratio")).toBe("0.05%");
+    expect(formatMetricValue(0.0005, "ratio")).toBe("0.05%");
+    expect(formatMetricValue(0.000004, "ratio")).toBe("<0.01%");
+    expect(formatMetricValue(-0.000004, "ratio")).toBe("-<0.01%");
+    expect(formatMetricValue(0.05, "percent")).toBe("0.05%");
+    expect(formatMetricValue(0.004, "%")).toBe("<0.01%");
+    expect(formatMetricValue(0.001, "ratio")).toBe("0.1%");
+    expect(formatMetricValue(0, "percent")).toBe("0%");
+  });
+
+  test("a tiny nonzero number keeps its significant digits", () => {
+    expect(formatMetricValue(0.004, "count")).toBe("0.004");
+    expect(formatMetricValue(0.0004, "")).toBe("0.0004");
+    expect(formatMetricValue(0.004, "ms")).toBe("0.004 ms");
+    expect(formatMetricValue(0.004, "points")).toBe("0.004 points");
+    expect(formatMetricValue(0.01, "count")).toBe("0.01");
+  });
+
+  test("currency codes are matched without regard to case", () => {
+    expect(formatMetricValue(1234.5, "usd")).toBe("$1,234.50");
+    expect(formatMetricValue(10, " Eur ")).toBe("€10.00");
+    expect(formatMetricValue(3, "req")).toBe("3 req");
+  });
+
   test("other units follow the number", () => {
     expect(formatMetricValue(12, "days")).toBe("12 days");
     expect(formatMetricValue(1500, "checks")).toBe("1,500 checks");
@@ -107,6 +133,10 @@ describe("delta views", () => {
     expect(describeDelta({ kind: "from_zero", pct: null, abs: 12.5, reason: null }, "USD")).toEqual({ text: "+$12.50 from 0", direction: "up", reason: null });
     expect(describeDelta({ kind: "from_zero", pct: null, abs: -3, reason: null }, "count")).toEqual({ text: "-3 from 0", direction: "down", reason: null });
     expect(describeDelta({ kind: "from_zero", pct: null, abs: 2048, reason: null }, "bytes")).toEqual({ text: "+2 KB from 0", direction: "up", reason: null });
+  });
+
+  test("a tiny rise from zero keeps its digits", () => {
+    expect(describeDelta({ kind: "from_zero", pct: null, abs: 0.004, reason: null }, "count").text).toBe("+0.004 from 0");
   });
 
   test("no change and unknown", () => {

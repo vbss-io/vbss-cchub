@@ -62,6 +62,26 @@ const BYTE_UNITS: ReadonlySet<string> = new Set(["bytes", "byte", "b"]);
 
 const PERCENT_UNITS: ReadonlySet<string> = new Set(["%", "percent", "pct"]);
 
+const significantFormat = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
+
+const preciseFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+const PRECISE_BELOW = 0.1;
+
+const TINY_BELOW = 0.01;
+
+function plainNumber(value: number): string {
+  const text = numberFormat.format(value);
+  return value !== 0 && Number(text.replace(/,/g, "")) === 0 ? significantFormat.format(value) : text;
+}
+
+function percentText(percent: number, format: Intl.NumberFormat): string {
+  const size = Math.abs(percent);
+  if (percent === 0) return "0%";
+  if (size < TINY_BELOW) return `${percent < 0 ? "-" : ""}<${TINY_BELOW}%`;
+  return `${(size < PRECISE_BELOW ? preciseFormat : format).format(percent)}%`;
+}
+
 export function formatBytes(value: number): string {
   let size = Math.abs(value);
   let step = 0;
@@ -76,13 +96,14 @@ export function formatMetricValue(value: number | null, unit: string): string {
   if (value === null || !Number.isFinite(value)) return UNKNOWN;
   const trimmed = unit.trim();
   const key = trimmed.toLowerCase();
-  if (trimmed.length === 0 || PLAIN_UNITS.has(key)) return numberFormat.format(value);
-  if (isCurrencyCode(trimmed)) return new Intl.NumberFormat("en-US", { style: "currency", currency: trimmed }).format(value);
-  if (PERCENT_UNITS.has(key)) return `${numberFormat.format(value)}%`;
-  if (key === "ratio") return `${ratioFormat.format(value * 100)}%`;
+  const code = trimmed.toUpperCase();
+  if (trimmed.length === 0 || PLAIN_UNITS.has(key)) return plainNumber(value);
+  if (isCurrencyCode(code)) return new Intl.NumberFormat("en-US", { style: "currency", currency: code }).format(value);
+  if (PERCENT_UNITS.has(key)) return percentText(value, numberFormat);
+  if (key === "ratio") return percentText(value * 100, ratioFormat);
   if (BYTE_UNITS.has(key)) return formatBytes(value);
-  if (key === "ms") return Math.abs(value) >= MS_PER_SECOND ? `${numberFormat.format(value / MS_PER_SECOND)} s` : `${numberFormat.format(value)} ms`;
-  return `${numberFormat.format(value)} ${trimmed}`;
+  if (key === "ms") return Math.abs(value) >= MS_PER_SECOND ? `${numberFormat.format(value / MS_PER_SECOND)} s` : `${plainNumber(value)} ms`;
+  return `${plainNumber(value)} ${trimmed}`;
 }
 
 const roundedDelta = (pct: number): number => Math.round(pct * 10) / 10;

@@ -7,7 +7,7 @@ import { agentName, dataOf, isStale, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sour
 import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
-import { CompletenessBadge, MetricRow, SharedGroups, StaleBadge } from "./metrics";
+import { CompletenessBadge, MetricRow, SharedGroups, sourceStates, StaleBadge } from "./metrics";
 import { ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StaleTag, StateChip } from "./parts";
 
 interface Props {
@@ -114,6 +114,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
   const detailData = dataOf(detail.value);
   const current = detailData ?? overview;
   const staleIds = new Set(current.sources.filter((source) => source.stale).map((source) => source.id));
+  const states = sourceStates(current.sources);
   const countStale = detailData === null ? isStale(state.projectOverviews) : isStale(detail.value);
 
   return (
@@ -174,11 +175,11 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         ) : (
           <ul className="ops__rows">
             {current.metrics.map((metric, index) => (
-              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={staleIds.has(metric.sourceId)} />
+              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={staleIds.has(metric.sourceId)} sourceState={states.get(metric.sourceId)} />
             ))}
           </ul>
         )}
-        <SharedGroups groups={current.shared} staleIds={staleIds} />
+        <SharedGroups groups={current.shared} staleIds={staleIds} states={states} />
       </Section>
 
       <Section title="Latest collections">
