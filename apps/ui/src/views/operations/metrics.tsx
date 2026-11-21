@@ -1,14 +1,13 @@
 import {
   COMPLETENESS_LABEL,
   COMPLETENESS_TONE,
-  deltaDirection,
+  describeDelta,
   dimensionChips,
-  formatDelta,
   formatMetricValue,
   metricLabel,
   periodText,
 } from "../../operations-format";
-import type { OpsCompleteness, OpsOverviewMetric } from "../../operations-types";
+import type { OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsSharedGroup } from "../../operations-types";
 import { StateChip } from "./parts";
 
 export function CompletenessBadge({ completeness }: { completeness: OpsCompleteness }) {
@@ -23,8 +22,70 @@ export function StaleBadge() {
   );
 }
 
-export function DeltaText({ pct }: { pct: number | null }) {
-  return <span className={`ops__delta ops__delta--${deltaDirection(pct)}`}>{formatDelta(pct)}</span>;
+export function DeltaText({ delta, unit }: { delta: OpsMetricDelta; unit: string }) {
+  const view = describeDelta(delta, unit);
+  return (
+    <>
+      <span className={`ops__delta ops__delta--${view.direction}`}>{view.text}</span>
+      {view.reason !== null && <span className="muted small"> ({view.reason})</span>}
+    </>
+  );
+}
+
+const periodOf = (point: OpsOverviewPoint): string => periodText(point.from, point.to);
+
+export function Headline({ metric }: { metric: OpsOverviewMetric }) {
+  const complete = metric.latestComplete;
+  if (complete !== null && complete.value !== null) {
+    return (
+      <>
+        <strong className="ops__value">{formatMetricValue(complete.value, metric.unit)}</strong>
+        <span className="muted small">{periodOf(complete)}</span>
+        <CompletenessBadge completeness={complete.completeness} />
+      </>
+    );
+  }
+  const partial = metric.current?.point ?? null;
+  if (partial !== null && partial.value !== null) {
+    return (
+      <>
+        <strong className="ops__value">{formatMetricValue(partial.value, metric.unit)}</strong>
+        <span className="muted small">{periodOf(partial)}</span>
+        <CompletenessBadge completeness={partial.completeness} />
+      </>
+    );
+  }
+  return (
+    <>
+      <strong className="ops__value">{formatMetricValue(null, metric.unit)}</strong>
+      <span className="muted small ops__why">{metric.missing === null ? "No reason reported." : metric.missing.detail}</span>
+    </>
+  );
+}
+
+function SoFar({ metric, showValue }: { metric: OpsOverviewMetric; showValue: boolean }) {
+  const current = metric.current;
+  if (current === null) return null;
+  const comparison = current.comparison;
+  return (
+    <span className="muted small ops__sofar">
+      {showValue ? (
+        <>
+          So far <strong>{formatMetricValue(current.point.value, metric.unit)}</strong> {periodOf(current.point)} <CompletenessBadge completeness={current.point.completeness} />
+        </>
+      ) : (
+        "Partial period."
+      )}
+      {comparison === null ? (
+        current.reason !== null && <> No change shown. {current.reason}</>
+      ) : (
+        <>
+          {" "}
+          <DeltaText delta={comparison.delta} unit={metric.unit} /> against the same {comparison.days} {comparison.days === 1 ? "day" : "days"} of the previous period (<strong>{formatMetricValue(comparison.previous.value, metric.unit)}</strong>)
+        </>
+      )}
+    </span>
+  );
 }
 
 interface MetricRowProps {
@@ -34,6 +95,7 @@ interface MetricRowProps {
 
 export function MetricRow({ metric, stale }: MetricRowProps) {
   const chips = dimensionChips(metric.dimensions, ["project"]);
+  const hasHeadline = metric.latestComplete !== null && metric.latestComplete.value !== null;
   return (
     <li className="ops__row ops__row--wrap ops__metric">
       <span className="ops__metricname">
@@ -45,23 +107,48 @@ export function MetricRow({ metric, stale }: MetricRowProps) {
         ))}
       </span>
       <span className="spacer" />
-      <strong className="ops__value">{formatMetricValue(metric.latest?.value ?? null, metric.unit)}</strong>
-      <span className="muted small">{periodText(metric.latest?.from ?? null, metric.latest?.to ?? null)}</span>
-      {metric.latest !== null && <CompletenessBadge completeness={metric.latest.completeness} />}
-      <span className="muted small ops__previous">
-        {metric.previous === null ? (
-          "Previous: unknown"
-        ) : (
-          <>
-            Previous <strong>{formatMetricValue(metric.previous.value, metric.unit)}</strong> {periodText(metric.previous.from, metric.previous.to)}
-          </>
-        )}
-      </span>
-      {metric.previous !== null && <CompletenessBadge completeness={metric.previous.completeness} />}
-      <span className="muted small">
-        Change <DeltaText pct={metric.deltaPct} />
-      </span>
+      <Headline metric={metric} />
+      {hasHeadline && (
+        <>
+          <span className="muted small ops__previous">
+            {metric.previousComplete === null ? (
+              "Previous: unknown"
+            ) : (
+              <>
+                Previous <strong>{formatMetricValue(metric.previousComplete.value, metric.unit)}</strong> {periodOf(metric.previousComplete)}
+              </>
+            )}
+          </span>
+          {metric.previousComplete !== null && <CompletenessBadge completeness={metric.previousComplete.completeness} />}
+          <span className="muted small">
+            Change <DeltaText delta={metric.completeDelta} unit={metric.unit} />
+          </span>
+        </>
+      )}
       {stale && <StaleBadge />}
+      {(hasHeadline || (metric.current !== null && metric.current.point.value !== null)) && <SoFar metric={metric} showValue={hasHeadline} />}
     </li>
+  );
+}
+
+export function SharedGroups({ groups, staleIds }: { groups: OpsSharedGroup[]; staleIds: ReadonlySet<string> }) {
+  if (groups.length === 0) return null;
+  return (
+    <div className="ops__stack" aria-label="Shared (source-level)">
+      <h3 className="ops__subhead">Shared (source-level)</h3>
+      <p className="hint">These numbers come from sources marked for this project but do not say which project they belong to. They are the source total, not this project's own numbers.</p>
+      {groups.map((group) => (
+        <div key={group.sourceId} className="ops__stack">
+          <h4 className="ops__subhead">
+            {group.sourceName} <span className="tag tag--muted">Shared</span>
+          </h4>
+          <ul className="ops__rows">
+            {group.metrics.map((metric, index) => (
+              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={staleIds.has(metric.sourceId)} />
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
   );
 }

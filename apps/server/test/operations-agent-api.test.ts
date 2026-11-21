@@ -134,10 +134,13 @@ describe("read endpoints", () => {
     const agent = store.createAgent("Reader", config({ sources: [own] }));
     const { token: valid } = analyzing(agent.id);
     const projects = await call("GET", "/projects", valid);
-    const list = projects.json as { project: { id: string }; sources: { id: string }[]; metrics: { sourceId: string }[] }[];
+    const list = projects.json as { project: { id: string }; sources: { id: string }[]; metrics: { sourceId: string }[]; shared: { sourceId: string; metrics: { metric: string; completeDelta: { kind: string } }[] }[] }[];
     assert.deepEqual(list.map((item) => item.project.id), ["alpha"]);
     assert.deepEqual(list[0]?.sources.map((source) => source.id), [own]);
     assert.ok(list[0]?.metrics.every((metric) => metric.sourceId === own));
+    assert.deepEqual(list[0]?.shared.map((group) => group.sourceId), [own]);
+    assert.deepEqual(list[0]?.shared[0]?.metrics.map((metric) => metric.metric), ["visits", "sales"]);
+    assert.equal(list[0]?.shared[0]?.metrics[0]?.completeDelta.kind, "unknown");
     const detail = await call("GET", "/projects/alpha/overview", valid);
     assert.equal(detail.status, 200);
     assert.deepEqual((detail.json as { snapshots: { sourceId: string }[] }).snapshots.map((snapshot) => snapshot.sourceId), [own]);

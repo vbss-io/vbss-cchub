@@ -3,7 +3,7 @@ import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { listCollectionRuns, listSnapshots } from "./collect-store.js";
 import { collectionGate, enqueueCollection, isCollecting, isCollectSource } from "./collector.js";
-import { projectOverview, projectsOverview } from "./overview.js";
+import { projectGaps, projectOverview, projectsOverview } from "./overview.js";
 import { getSource } from "./store.js";
 import { bad } from "./validation.js";
 
@@ -64,6 +64,8 @@ export function collectRouter(): Router {
   );
 
   router.get("/projects/overview", handle((_req, res) => void res.json(projectsOverview())));
+
+  router.get("/projects/gaps", handle((_req, res) => void res.json(projectGaps())));
 
   router.get("/projects/:id/overview", handle((req, res) => void res.json(projectOverview(String(req.params.id)))));
 

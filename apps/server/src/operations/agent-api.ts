@@ -107,6 +107,7 @@ function scopeOverview<T extends ProjectOverview>(overview: T, caller: Caller): 
     ...overview,
     sources: overview.sources.filter((source) => sources.has(source.id)),
     metrics: overview.metrics.filter((metric) => sources.has(metric.sourceId)),
+    shared: overview.shared.filter((group) => sources.has(group.sourceId)),
     latestReports: overview.latestReports.filter((report) => caller.visible.has(report.agentId)),
   };
 }

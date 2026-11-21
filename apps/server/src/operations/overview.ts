@@ -1,9 +1,10 @@
 import { NotFoundError } from "../delegation-launch.js";
-import { deltaPct } from "./collect-diff.js";
-import { countOpenDecisions, lastSuccessfulCollectionAt, latestSnapshot, type SnapshotRecord } from "./collect-store.js";
+import { countOpenDecisions, lastSuccessfulCollectionAt, latestSnapshot, listCollectionRuns, type SnapshotRecord } from "./collect-store.js";
 import { collectSettingsOf, isCollectSource } from "./collector.js";
+import { byPeriod, compareSeries, toPoint, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
+import { explainMissing, sourceProblem, type MissingReason } from "./metric-reason.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
-import type { Completeness, SnapshotPoint, SnapshotSeries } from "./source-contract.js";
+import type { SnapshotSeries } from "./source-contract.js";
 import { getProject, listAgents, listProjects, listReports, listSources } from "./store.js";
 import type { ProjectRecord, SourceRecord, SourceState } from "./types.js";
 
@@ -11,19 +12,15 @@ const HOUR_MS = 3_600_000;
 const STALE_FACTOR = 2;
 const LATEST_REPORTS = 5;
 
+export type { OverviewPoint } from "./metric-compare.js";
+
 export interface OverviewSource {
   id: string;
   name: string;
   state: SourceState;
   lastCollectedAt: number | null;
   stale: boolean;
-}
-
-export interface OverviewPoint {
-  from: string;
-  to: string;
-  value: number | null;
-  completeness: Completeness;
+  reason: string | null;
 }
 
 export interface OverviewMetric {
@@ -34,6 +31,38 @@ export interface OverviewMetric {
   latest: OverviewPoint | null;
   previous: OverviewPoint | null;
   deltaPct: number | null;
+  kind: SeriesKind;
+  latestComplete: OverviewPoint | null;
+  previousComplete: OverviewPoint | null;
+  completeDelta: MetricDelta;
+  current: CurrentPeriod | null;
+  missing: MissingReason | null;
+}
+
+export interface SharedGroup {
+  sourceId: string;
+  sourceName: string;
+  metrics: OverviewMetric[];
+}
+
+export interface UnmatchedSeries {
+  sourceId: string;
+  sourceName: string;
+  project: string;
+  metric: OverviewMetric;
+}
+
+export interface MissingSource {
+  id: string;
+  name: string;
+  state: SourceState;
+  reason: string;
+  projectIds: string[];
+}
+
+export interface ProjectGaps {
+  unmatched: UnmatchedSeries[];
+  missingSources: MissingSource[];
 }
 
 export interface OverviewReport {
@@ -48,6 +77,7 @@ export interface ProjectOverview {
   project: { id: string; name: string; slug: string };
   sources: OverviewSource[];
   metrics: OverviewMetric[];
+  shared: SharedGroup[];
   latestReports: OverviewReport[];
   openDecisions: number;
 }
@@ -70,6 +100,7 @@ export interface ProjectDetail extends ProjectOverview {
 interface TaggedSeries {
   series: SnapshotSeries;
   projects: string[];
+  explicit: boolean;
 }
 
 interface SourceData {
@@ -78,6 +109,7 @@ interface SourceData {
   stale: boolean;
   owners: string[];
   tagged: TaggedSeries[];
+  problem: MissingReason | null;
 }
 
 export function isStale(source: SourceRecord, now: number): boolean {
@@ -94,27 +126,40 @@ export const seriesProjects = (series: SnapshotSeries, source: SourceRecord, pro
 
 const seriesOf = (data: SourceData, projectId: string): SnapshotSeries[] => data.tagged.filter((entry) => entry.projects.includes(projectId)).map((entry) => entry.series);
 
+const ownSeriesOf = (data: SourceData, projectId: string): SnapshotSeries[] => data.tagged.filter((entry) => entry.explicit && entry.projects.includes(projectId)).map((entry) => entry.series);
+
+const sharedSeriesOf = (data: SourceData, projectId: string): SnapshotSeries[] => data.tagged.filter((entry) => !entry.explicit && entry.projects.includes(projectId)).map((entry) => entry.series);
+
 const belongs = (data: SourceData, projectId: string): boolean => data.owners.includes(projectId) || seriesOf(data, projectId).length > 0;
 
-const toPoint = (point: SnapshotPoint | undefined): OverviewPoint | null =>
-  point ? { from: point.from, to: point.to, value: point.value, completeness: point.completeness } : null;
+export interface MetricContext {
+  problem: MissingReason | null;
+  notes: readonly string[];
+}
 
-const byPeriod = (a: SnapshotPoint, b: SnapshotPoint): number => (a.from === b.from ? (a.to < b.to ? -1 : a.to > b.to ? 1 : 0) : a.from < b.from ? -1 : 1);
-
-export function metricOf(sourceId: string, series: SnapshotSeries): OverviewMetric {
+export function metricOf(sourceId: string, series: SnapshotSeries, context: MetricContext = { problem: null, notes: [] }): OverviewMetric {
   const points = [...series.points].sort(byPeriod);
-  const latest = toPoint(points[points.length - 1]);
-  const previous = toPoint(points[points.length - 2]);
+  const comparison = compareSeries(series);
+  const shown = comparison.latestComplete?.value ?? comparison.current?.point.value ?? null;
   return {
     sourceId,
     metric: series.metric,
     unit: series.unit,
     dimensions: series.dimensions,
-    latest,
-    previous,
-    deltaPct: latest && previous ? deltaPct(previous.value, latest.value) : null,
+    latest: toPoint(points[points.length - 1]),
+    previous: toPoint(points[points.length - 2]),
+    deltaPct: comparison.delta.pct,
+    kind: comparison.kind,
+    latestComplete: comparison.latestComplete,
+    previousComplete: comparison.previousComplete,
+    completeDelta: comparison.delta,
+    current: comparison.current,
+    missing: shown === null ? explainMissing(series, context.problem, context.notes) : null,
   };
 }
+
+const metricsOf = (entry: SourceData, series: SnapshotSeries[]): OverviewMetric[] =>
+  series.map((item) => metricOf(entry.source.id, item, { problem: entry.problem, notes: entry.snapshot?.notes ?? [] }));
 
 function latestReportsFor(projectId: string): OverviewReport[] {
   const agents = listAgents({ includeArchived: true }).filter((agent) => agent.config.projects.includes(projectId));
@@ -125,6 +170,11 @@ function latestReportsFor(projectId: string): OverviewReport[] {
     .map((report) => ({ id: report.id, agentId: report.agentId, title: report.title, createdAt: report.createdAt, read: report.readAt !== null }));
 }
 
+function lastFailure(source: SourceRecord): string | null {
+  const failed = isCollectSource(source) && source.state === "ready" && source.lastCollectionStatus === "failed";
+  return failed ? (listCollectionRuns(source.id, 1)[0]?.error ?? null) : null;
+}
+
 function sourceData(projects: readonly ProjectRecord[], now: number): SourceData[] {
   return listSources().map((source) => {
     const snapshot = latestSnapshot(source.id);
@@ -133,7 +183,8 @@ function sourceData(projects: readonly ProjectRecord[], now: number): SourceData
       snapshot,
       stale: isStale(source, now),
       owners: resolveProjectRefs(source.projects, projects),
-      tagged: (snapshot?.series ?? []).map((series) => ({ series, projects: seriesProjects(series, source, projects) })),
+      tagged: (snapshot?.series ?? []).map((series) => ({ series, projects: seriesProjects(series, source, projects), explicit: series.dimensions.project !== undefined })),
+      problem: sourceProblem(source, lastFailure(source)),
     };
   });
 }
@@ -142,8 +193,11 @@ function overviewOf(project: ProjectRecord, data: SourceData[], now: number): Pr
   const own = data.filter((entry) => belongs(entry, project.id));
   return {
     project: { id: project.id, name: project.name, slug: project.slug },
-    sources: own.map(({ source, stale }) => ({ id: source.id, name: source.name, state: source.state, lastCollectedAt: source.lastCollectedAt, stale })),
-    metrics: own.flatMap((entry) => seriesOf(entry, project.id).map((series) => metricOf(entry.source.id, series))),
+    sources: own.map(({ source, stale, problem }) => ({ id: source.id, name: source.name, state: source.state, lastCollectedAt: source.lastCollectedAt, stale, reason: problem?.detail ?? null })),
+    metrics: own.flatMap((entry) => metricsOf(entry, ownSeriesOf(entry, project.id))),
+    shared: own
+      .map((entry) => ({ sourceId: entry.source.id, sourceName: entry.source.name, metrics: metricsOf(entry, sharedSeriesOf(entry, project.id)) }))
+      .filter((group) => group.metrics.length > 0),
     latestReports: latestReportsFor(project.id),
     openDecisions: countOpenDecisions(project.id, now),
   };
@@ -153,6 +207,22 @@ export function projectsOverview(now: number = Date.now()): ProjectOverview[] {
   const projects = listProjects();
   const data = sourceData(projects, now);
   return projects.map((project) => overviewOf(project, data, now));
+}
+
+export function projectGaps(now: number = Date.now()): ProjectGaps {
+  const projects = listProjects();
+  const known = new Set(projects.map((project) => project.id));
+  const data = sourceData(projects, now);
+  return {
+    unmatched: data.flatMap((entry) =>
+      entry.tagged
+        .filter((item) => item.explicit && !item.projects.some((id) => known.has(id)))
+        .flatMap((item) => metricsOf(entry, [item.series]).map((metric) => ({ sourceId: entry.source.id, sourceName: entry.source.name, project: item.series.dimensions.project as string, metric }))),
+    ),
+    missingSources: data.flatMap((entry) =>
+      entry.problem === null ? [] : [{ id: entry.source.id, name: entry.source.name, state: entry.source.state, reason: entry.problem.detail, projectIds: entry.owners.filter((id) => known.has(id)) }],
+    ),
+  };
 }
 
 export function projectOverview(projectId: string, now: number = Date.now()): ProjectDetail {

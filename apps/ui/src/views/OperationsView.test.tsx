@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   fetchOpsReports: vi.fn<() => Promise<unknown>>(),
   fetchOpsProjectsOverview: vi.fn<() => Promise<unknown>>(),
   fetchOpsProjectDetail: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsProjectGaps: vi.fn<() => Promise<unknown>>(),
   fetchOpsDecisions: vi.fn<() => Promise<unknown>>(),
   fetchOpsProposals: vi.fn<() => Promise<unknown>>(),
   fetchOpsNotifications: vi.fn<() => Promise<unknown>>(),
@@ -51,6 +52,7 @@ beforeEach(() => {
   api.fetchOpsReports.mockResolvedValue([report()]);
   api.fetchOpsProjectsOverview.mockResolvedValue([projectOverview()]);
   api.fetchOpsProjectDetail.mockResolvedValue(projectDetail());
+  api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [] });
   api.fetchOpsDecisions.mockResolvedValue([decision()]);
   api.fetchOpsProposals.mockResolvedValue([proposal()]);
   api.fetchOpsNotifications.mockResolvedValue([notification()]);

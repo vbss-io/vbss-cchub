@@ -23,6 +23,7 @@ import type {
   OpsPauseResult,
   OpsProject,
   OpsProjectDetail,
+  OpsProjectGaps,
   OpsProjectOverview,
   OpsProposal,
   OpsProposalStatus,
@@ -94,6 +95,8 @@ export const exportOpsPack = (): Promise<OpsExportResult> => hubRequest("GET", `
 export const importOpsPack = (pack: unknown, dryRun: boolean): Promise<OpsImportResult> => hubRequest("POST", `${root}/pack/import`, { pack, dryRun });
 
 export const fetchOpsProjectsOverview = (): Promise<OpsProjectOverview[]> => hubRequest("GET", `${root}/projects/overview`);
+
+export const fetchOpsProjectGaps = (): Promise<OpsProjectGaps> => hubRequest("GET", `${root}/projects/gaps`);
 
 export const fetchOpsProjectDetail = (id: string): Promise<OpsProjectDetail> => hubRequest("GET", `${root}/projects/${enc(id)}/overview`);
 

@@ -8,6 +8,7 @@ import { ProjectsTab } from "./ProjectsTab";
 
 const api = vi.hoisted(() => ({
   fetchOpsProjectDetail: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsProjectGaps: vi.fn<() => Promise<unknown>>(),
   collectOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
   fetchOpsDecisions: vi.fn<(filter?: { status?: string; projectId?: string }) => Promise<unknown>>(),
@@ -19,6 +20,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
   api.fetchOpsProjectDetail.mockResolvedValue(projectDetail());
+  api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [] });
   api.collectOpsSource.mockResolvedValue({ sourceId: "s2", status: "running" });
   api.updateOpsDecision.mockResolvedValue(decision());
   api.fetchOpsDecisions.mockResolvedValue([decision()]);
@@ -63,63 +65,146 @@ test("the project view shows the slug too", () => {
   expect(screen.getByRole("button", { name: "Copy slug plat-form" })).toBeTruthy();
 });
 
-test("a key number shows currency, period, signed change and completeness, and hides the project dimension", () => {
+const NO_BASELINE = "A partial period is not compared with a complete one.";
+
+const point = (from: string, to: string, value: number | null, completeness: "complete" | "partial" | "unknown" = "complete") => ({ from, to, value, completeness });
+
+const row = (name: string) => within(card().getByText(name).closest("li") as HTMLElement);
+
+test("a key number shows the latest complete value, its period, signed change and completeness, and hides the project dimension", () => {
   setup();
-  expect(card().getByText("$1,250.50")).toBeTruthy();
-  expect(card().getByText("2026-11-01 to 2026-11-17")).toBeTruthy();
-  expect(card().getByText("+25.1%")).toBeTruthy();
-  expect(card().getByText("Partial")).toBeTruthy();
+  expect(card().getByText("$1,000.00")).toBeTruthy();
+  expect(card().getByText("2026-10-01 to 2026-10-31")).toBeTruthy();
+  expect(card().getByText("+25%")).toBeTruthy();
   expect(card().getByText("Channel: web")).toBeTruthy();
   expect(card().queryByText(/Project:/)).toBeNull();
 });
 
-test("a key number shows the previous value with its period and completeness next to the latest and the change", () => {
+test("the open period is shown apart as partial so far, with no change against a complete period", () => {
   setup();
-  const row = within(card().getByText("Net revenue").closest("li") as HTMLElement);
-  const previous = row.getByText(/^Previous/);
-  expect(previous.textContent).toBe("Previous $1,000.00 2026-10-01 to 2026-10-31");
-  expect(row.getByText("Complete")).toBeTruthy();
-  expect(row.getByText("Partial")).toBeTruthy();
-  expect(row.getByText("+25.1%")).toBeTruthy();
+  const sofar = row("Net revenue").getByText(/^So far/);
+  expect(sofar.textContent).toContain("$1,250.50");
+  expect(sofar.textContent).toContain("2026-11-01 to 2026-11-17");
+  expect(sofar.textContent).toContain(`No change shown. ${NO_BASELINE}`);
+  expect(within(sofar).getByText("Partial")).toBeTruthy();
+  expect(row("Net revenue").queryByText("+25.1%")).toBeNull();
 });
 
-test("a number with no previous period says the previous value is unknown", () => {
-  const first = metric({ previous: null, deltaPct: null });
+test("a key number shows the previous complete value with its period and completeness next to the latest and the change", () => {
+  setup();
+  const previous = row("Net revenue").getByText(/^Previous/);
+  expect(previous.textContent).toBe("Previous $800.00 2026-09-01 to 2026-09-30");
+  expect(row("Net revenue").getAllByText("Complete")).toHaveLength(2);
+  expect(row("Net revenue").getByText("+25%")).toBeTruthy();
+});
+
+test("a number with a single complete period says the previous value is unknown and why", () => {
+  const first = metric({ previousComplete: null, completeDelta: { kind: "unknown", pct: null, abs: null, reason: "Only one complete period so far." }, current: null });
   setup(baseState({ projectOverviews: [projectOverview({ metrics: [first] })] }));
-  const row = within(card().getByText("Net revenue").closest("li") as HTMLElement);
-  expect(row.getByText(/^Previous/).textContent).toBe("Previous: unknown");
-  expect(row.queryByText("Complete")).toBeNull();
-  expect(row.getByText("Partial")).toBeTruthy();
+  expect(row("Net revenue").getByText(/^Previous/).textContent).toBe("Previous: unknown");
+  expect(row("Net revenue").getByText("(Only one complete period so far.)")).toBeTruthy();
+  expect(row("Net revenue").getAllByText("Complete")).toHaveLength(1);
 });
 
 test("a negative change keeps its sign and a unit that is not a currency follows the number", () => {
-  const negative = metric({ metric: "page_views", unit: "views", deltaPct: -12.34, latest: { from: "2026-11-01", to: "2026-11-17", value: 980, completeness: "complete" }, dimensions: {} });
+  const negative = metric({
+    metric: "page_views",
+    unit: "views",
+    dimensions: {},
+    latestComplete: point("2026-10-01", "2026-10-31", 980),
+    previousComplete: point("2026-09-01", "2026-09-30", 1118),
+    completeDelta: { kind: "change", pct: -12.34, abs: -138, reason: null },
+    current: null,
+  });
   setup(baseState({ projectOverviews: [projectOverview({ metrics: [negative] })] }));
   expect(card().getByText("-12.3%")).toBeTruthy();
   expect(card().getByText("980 views")).toBeTruthy();
   expect(card().getAllByText("Complete")).toHaveLength(2);
 });
 
-test("unknown numbers read as unknown, never zero", () => {
-  const unknown = metric({ latest: { from: "2026-11-01", to: "2026-11-17", value: null, completeness: "unknown" }, previous: null, deltaPct: null });
-  const missing = metric({ metric: "refunds", latest: null, previous: null, deltaPct: null });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [unknown, missing] })] }));
+test("a rise from a zero baseline shows the absolute change, not unknown", () => {
+  const rose = metric({ unit: "count", latestComplete: point("2026-10-01", "2026-10-31", 12), previousComplete: point("2026-09-01", "2026-09-30", 0), completeDelta: { kind: "from_zero", pct: null, abs: 12, reason: null }, current: null });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [rose] })] }));
+  expect(row("Net revenue").getByText("+12 from 0")).toBeTruthy();
+});
+
+test("zero to zero reads as no change", () => {
+  const flat = metric({ unit: "count", latestComplete: point("2026-10-01", "2026-10-31", 0), previousComplete: point("2026-09-01", "2026-09-30", 0), completeDelta: { kind: "no_change", pct: 0, abs: 0, reason: null }, current: null });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [flat] })] }));
+  expect(row("Net revenue").getByText("No change")).toBeTruthy();
+  expect(row("Net revenue").getAllByText("0").length).toBeGreaterThan(0);
+});
+
+test("a daily series compares the month so far with the same days of the previous month", () => {
+  const daily = metric({
+    kind: "daily",
+    unit: "count",
+    current: {
+      point: point("2026-11-01", "2026-11-10", 20, "partial"),
+      comparison: { days: 9, current: point("2026-11-01", "2026-11-09", 18, "partial"), previous: point("2026-10-01", "2026-10-09", 9), delta: { kind: "change", pct: 100, abs: 9, reason: null } },
+      reason: null,
+    },
+  });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [daily] })] }));
+  const sofar = row("Net revenue").getByText(/^So far/);
+  expect(sofar.textContent).toContain("20");
+  expect(sofar.textContent).toContain("+100%");
+  expect(sofar.textContent).toContain("against the same 9 days of the previous period (9)");
+});
+
+test("a one day comparison is worded in the singular", () => {
+  const daily = metric({
+    kind: "daily",
+    unit: "count",
+    current: { point: point("2026-11-01", "2026-11-02", 5, "partial"), comparison: { days: 1, current: point("2026-11-01", "2026-11-01", 5, "partial"), previous: point("2026-10-01", "2026-10-01", 0), delta: { kind: "from_zero", pct: null, abs: 5, reason: null } }, reason: null },
+  });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [daily] })] }));
+  expect(row("Net revenue").getByText(/^So far/).textContent).toContain("+5 from 0 against the same 1 day of the previous period (0)");
+});
+
+test("a partial headline with no complete period yet is labelled partial with no change", () => {
+  const onlyPartial = metric({ latestComplete: null, previousComplete: null, completeDelta: { kind: "unknown", pct: null, abs: null, reason: "No complete period yet." } });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [onlyPartial] })] }));
+  const view = row("Net revenue");
+  expect(view.getByText("$1,250.50")).toBeTruthy();
+  expect(view.getByText("Partial")).toBeTruthy();
+  expect(view.getByText(/^Partial period\./).textContent).toContain(NO_BASELINE);
+  expect(view.queryByText(/^Previous/)).toBeNull();
+});
+
+test("unknown numbers read as unknown with the reason, never as zero", () => {
+  const unknown = metric({
+    latestComplete: null,
+    previousComplete: null,
+    current: { point: point("2026-11-01", "2026-11-17", null, "unknown"), comparison: null, reason: NO_BASELINE },
+    completeDelta: { kind: "unknown", pct: null, abs: null, reason: "No complete period yet." },
+    missing: { code: "source_not_ready", detail: "Source not set up: API key missing" },
+  });
+  const nothing = metric({ metric: "refunds", latest: null, previous: null, deltaPct: null, latestComplete: null, previousComplete: null, current: null, missing: { code: "no_points", detail: "The source returned no points for this series" } });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [unknown, nothing] })] }));
   const rows = within(card().getAllByRole("list")[1] as HTMLElement);
-  expect(rows.getAllByText("unknown")).toHaveLength(5);
-  expect(rows.getAllByText("Previous: unknown")).toHaveLength(2);
-  expect(rows.getByText("Completeness unknown")).toBeTruthy();
+  expect(rows.getAllByText("unknown")).toHaveLength(2);
+  expect(rows.getByText("Source not set up: API key missing")).toBeTruthy();
+  expect(rows.getByText("The source returned no points for this series")).toBeTruthy();
   expect(rows.queryByText("$0.00")).toBeNull();
   expect(rows.queryByText("0")).toBeNull();
+  expect(rows.queryByText(/^Previous/)).toBeNull();
+});
+
+test("a missing value without a reason from the server still says so", () => {
+  const bare = metric({ latestComplete: null, previousComplete: null, current: null, missing: null });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [bare] })] }));
+  expect(row("Net revenue").getByText("No reason reported.")).toBeTruthy();
 });
 
 test("a stale source is flagged on the source and on its numbers", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "degraded", lastCollectedAt: NOW - 9 * 86_400_000, stale: true }] })] }));
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "degraded", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
   expect(card().getAllByText("Stale")).toHaveLength(2);
   expect(card().getByText("Needs attention")).toBeTruthy();
 });
 
 test("a source that was never collected says so", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: null, stale: false }] })] }));
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: null, stale: false, reason: null }] })] }));
   expect(card().getByText("Not collected")).toBeTruthy();
 });
 
@@ -323,9 +408,9 @@ test("Collect now exists only for collect sources and starts the collection", as
   const user = userEvent.setup();
   const overview = projectOverview({
     sources: [
-      { id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 7_200_000, stale: false },
-      { id: "s1", name: "Billing server", state: "ready", lastCollectedAt: null, stale: false },
-      { id: "gone", name: "Removed source", state: "ready", lastCollectedAt: null, stale: false },
+      { id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 7_200_000, stale: false, reason: null },
+      { id: "s1", name: "Billing server", state: "ready", lastCollectedAt: null, stale: false, reason: null },
+      { id: "gone", name: "Removed source", state: "ready", lastCollectedAt: null, stale: false, reason: null },
     ],
   });
   const state = openDetail(baseState({ projectOverviews: [overview] })).state;
@@ -356,8 +441,8 @@ test("a refused collection shows the server message, then a fallback", async () 
 });
 
 test("the detail shows a stale source and its stale numbers", async () => {
-  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true }] }));
-  openDetail(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true }] })] }));
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] }));
+  openDetail(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
   await screen.findByText("Refunds are not included");
   expect(screen.getAllByText("Stale").length).toBeGreaterThanOrEqual(3);
 });

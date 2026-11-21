@@ -64,6 +64,7 @@ test("the F2 calls use the contract methods, URLs and bodies", async () => {
   const cases: [() => Promise<unknown>, string, string, unknown][] = [
     [() => ops.fetchOpsProjectsOverview(), "GET", "/projects/overview", undefined],
     [() => ops.fetchOpsProjectDetail("p/1"), "GET", "/projects/p%2F1/overview", undefined],
+    [() => ops.fetchOpsProjectGaps(), "GET", "/projects/gaps", undefined],
     [() => ops.collectOpsSource("s1"), "POST", "/sources/s1/collect", undefined],
     [() => ops.fetchOpsCollections("s1"), "GET", "/sources/s1/collections?limit=20", undefined],
     [() => ops.fetchOpsCollections("s1", 5), "GET", "/sources/s1/collections?limit=5", undefined],

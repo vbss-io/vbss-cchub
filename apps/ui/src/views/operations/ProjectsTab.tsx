@@ -1,7 +1,9 @@
-import type { OperationsState } from "../../operations-hooks";
+import { fetchOpsProjectGaps } from "../../operations-api";
+import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsProjectOverview } from "../../operations-types";
 import { relativeTime } from "../../time";
+import { MissingDataBlock, UnmatchedBlock } from "./gaps";
 import { MetricRow, StaleBadge } from "./metrics";
 import { Figure, LoadableBlock, ProjectSlug, StaleBanner, StaleTag, StateChip } from "./parts";
 import { ProjectDetail } from "./ProjectDetail";
@@ -23,6 +25,9 @@ export const staleSourceIds = (overview: OpsProjectOverview): Set<string> => new
 function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { overview: OpsProjectOverview; stale: boolean; onOpen: () => void; onOpenReport: (id: string) => void }) {
   const stale = staleSourceIds(overview);
   const metrics = overview.metrics.slice(0, CARD_METRICS);
+  const ready = overview.sources.filter((source) => source.reason === null);
+  const notReady = overview.sources.length - ready.length;
+  const sharedCount = overview.shared.reduce((total, group) => total + group.metrics.length, 0);
   return (
     <li className="ops__card" aria-label={overview.project.name}>
       <div className="ops__cardhead">
@@ -42,7 +47,7 @@ function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { ove
           <p className="hint">No sources for this project yet.</p>
         ) : (
           <ul className="ops__rows">
-            {overview.sources.map((source) => (
+            {ready.map((source) => (
               <li key={source.id} className="ops__row ops__row--wrap">
                 <strong className="ops__name">{source.name}</strong>
                 <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
@@ -53,6 +58,7 @@ function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { ove
             ))}
           </ul>
         )}
+        {notReady > 0 && <p className="hint">{notReady === 1 ? "1 source is not delivering numbers" : `${notReady} sources are not delivering numbers`}: see Missing data.</p>}
       </div>
 
       <div>
@@ -69,6 +75,11 @@ function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { ove
         {overview.metrics.length > CARD_METRICS && (
           <p className="hint">
             <Figure count={overview.metrics.length - CARD_METRICS} stale={dataStale} /> more in the project view.
+          </p>
+        )}
+        {sharedCount > 0 && (
+          <p className="hint">
+            <Figure count={sharedCount} stale={dataStale} /> shared source-level {sharedCount === 1 ? "number is" : "numbers are"} in the project view, not counted as this project's own.
           </p>
         )}
       </div>
@@ -95,6 +106,20 @@ function ProjectCard({ overview, stale: dataStale, onOpen, onOpenReport }: { ove
   );
 }
 
+function GapsSections({ version, names }: { version: number; names: ReadonlyMap<string, string> }) {
+  const gaps = useRemote(fetchOpsProjectGaps, "gaps", version, "Could not load the data gaps.");
+  return (
+    <LoadableBlock value={gaps.value} since={gaps.since} loading="Loading data gaps..." banner={false}>
+      {(data) => (
+        <>
+          <MissingDataBlock sources={data.missingSources} projectNames={names} />
+          <UnmatchedBlock series={data.unmatched} />
+        </>
+      )}
+    </LoadableBlock>
+  );
+}
+
 export function ProjectsTab({ state, now, selectedId, onSelect, onOpenReport }: Props) {
   const { projectOverviews, since } = state;
   const selected = selectedId === null ? null : ((dataOf(projectOverviews) ?? []).find((item) => item.project.id === selectedId) ?? null);
@@ -115,11 +140,14 @@ export function ProjectsTab({ state, now, selectedId, onSelect, onOpenReport }: 
           list.length === 0 ? (
             <p className="empty">No projects yet. Add projects in Settings, then link sources and agents to them.</p>
           ) : (
-            <ul className="ops__cards" aria-label="Projects">
-              {list.map((overview) => (
-                <ProjectCard key={overview.project.id} overview={overview} stale={stale} onOpen={() => onSelect(overview.project.id)} onOpenReport={onOpenReport} />
-              ))}
-            </ul>
+            <>
+              <GapsSections version={state.version} names={new Map(list.map((overview) => [overview.project.id, overview.project.name]))} />
+              <ul className="ops__cards" aria-label="Projects">
+                {list.map((overview) => (
+                  <ProjectCard key={overview.project.id} overview={overview} stale={stale} onOpen={() => onSelect(overview.project.id)} onOpenReport={onOpenReport} />
+                ))}
+              </ul>
+            </>
           )
         }
       </LoadableBlock>

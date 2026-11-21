@@ -336,6 +336,7 @@ export interface OpsOverviewSource {
   state: OpsSourceState;
   lastCollectedAt: number | null;
   stale: boolean;
+  reason: string | null;
 }
 
 export interface OpsOverviewPoint {
@@ -353,6 +354,69 @@ export interface OpsOverviewMetric {
   latest: OpsOverviewPoint | null;
   previous: OpsOverviewPoint | null;
   deltaPct: number | null;
+  kind: OpsSeriesKind;
+  latestComplete: OpsOverviewPoint | null;
+  previousComplete: OpsOverviewPoint | null;
+  completeDelta: OpsMetricDelta;
+  current: OpsCurrentPeriod | null;
+  missing: OpsMissingReason | null;
+}
+
+export type OpsSeriesKind = "periodic" | "daily" | "gauge";
+
+export type OpsDeltaKind = "change" | "from_zero" | "no_change" | "unknown";
+
+export interface OpsMetricDelta {
+  kind: OpsDeltaKind;
+  pct: number | null;
+  abs: number | null;
+  reason: string | null;
+}
+
+export interface OpsSameElapsed {
+  days: number;
+  current: OpsOverviewPoint;
+  previous: OpsOverviewPoint;
+  delta: OpsMetricDelta;
+}
+
+export interface OpsCurrentPeriod {
+  point: OpsOverviewPoint;
+  comparison: OpsSameElapsed | null;
+  reason: string | null;
+}
+
+export type OpsMissingCode = "source_not_ready" | "never_collected" | "collection_failed" | "unknown_by_source" | "period_withheld" | "no_points";
+
+export interface OpsMissingReason {
+  code: OpsMissingCode;
+  detail: string;
+}
+
+export interface OpsSharedGroup {
+  sourceId: string;
+  sourceName: string;
+  metrics: OpsOverviewMetric[];
+}
+
+export interface OpsUnmatchedSeries {
+  sourceId: string;
+  sourceName: string;
+  project: string;
+  metric: OpsOverviewMetric;
+}
+
+export interface OpsMissingSource {
+  id: string;
+  name: string;
+  state: OpsSourceState;
+  reason: string;
+  projectIds: string[];
+}
+
+export interface OpsProjectGaps {
+  unmatched: OpsUnmatchedSeries[];
+  missingSources: OpsMissingSource[];
 }
 
 export interface OpsOverviewReport {
@@ -367,6 +431,7 @@ export interface OpsProjectOverview {
   project: { id: string; name: string; slug: string };
   sources: OpsOverviewSource[];
   metrics: OpsOverviewMetric[];
+  shared: OpsSharedGroup[];
   latestReports: OpsOverviewReport[];
   openDecisions: number;
 }

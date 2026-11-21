@@ -416,6 +416,15 @@
   overflow-wrap: anywhere;
 }
 
+.ops__sofar,
+.ops__why {
+  overflow-wrap: anywhere;
+}
+
+.ops__sofar {
+  flex-basis: 100%;
+}
+
 .ops__delta {
   font-weight: 600;
 }
