@@ -1,6 +1,7 @@
 import { db } from "../db.js";
 import { BadRequestError } from "../delegation-launch.js";
 import {
+  clearProjectSlugs,
   createAgent,
   createSource,
   getAgent,
@@ -156,6 +157,12 @@ function uniqueIds<T extends { id: string }>(items: T[], path: string): T[] {
   return items;
 }
 
+interface FinalProject {
+  id: string;
+  name: string;
+  slug: string | null;
+}
+
 function parsedProjects(value: unknown): PackProject[] {
   const entries = uniqueIds(
     listOf(value, "pack.projects").map((item, index) => {
@@ -166,19 +173,26 @@ function parsedProjects(value: unknown): PackProject[] {
     "projects",
   );
   const incoming = new Set(entries.map((entry) => entry.id));
-  const owners = new Map<string, string>();
-  for (const project of listProjects()) if (!incoming.has(project.id)) owners.set(project.slug, project.name);
+  const kept: FinalProject[] = listProjects().filter((project) => !incoming.has(project.id));
+  const final: FinalProject[] = [...kept, ...entries.map((entry) => ({ id: entry.id, name: entry.name, slug: entry.slug ?? getProject(entry.id)?.slug ?? null }))];
+  const others = (id: string): FinalProject[] => final.filter((other) => other.id !== id);
   entries.forEach((entry, index) => {
-    if (entry.slug === null) return;
-    const holder = owners.get(entry.slug);
-    if (holder !== undefined) bad(`projects[${index}].slug "${entry.slug}" is already used by project "${holder}"`);
-    owners.set(entry.slug, entry.name);
+    if (entry.slug !== null) {
+      const usedBy = others(entry.id).find((other) => other.slug === entry.slug);
+      if (usedBy) bad(`projects[${index}].slug "${entry.slug}" is already used by project "${usedBy.name}"`);
+      const idOf = others(entry.id).find((other) => other.id.toLowerCase() === entry.slug);
+      if (idOf) bad(`projects[${index}].slug "${entry.slug}" is the id of project "${idOf.name}"`);
+    }
+    const slugOf = others(entry.id).find((other) => other.slug === entry.id.toLowerCase());
+    if (slugOf) bad(`projects[${index}].id "${entry.id}" is the slug of project "${slugOf.name}"`);
   });
-  return entries.map((entry) => {
-    if (entry.slug !== null) return { ...entry, slug: entry.slug };
-    const slug = getProject(entry.id)?.slug ?? uniqueSlug(slugify(entry.name), new Set(owners.keys()));
-    owners.set(slug, entry.name);
-    return { ...entry, slug };
+  const taken = new Set(final.flatMap((project) => (project.slug === null ? [] : [project.slug])));
+  return entries.map((entry, index) => {
+    const known = final[kept.length + index] as FinalProject;
+    if (known.slug !== null) return { id: entry.id, name: entry.name, slug: known.slug };
+    const slug = uniqueSlug(slugify(entry.name), new Set([...taken, ...others(entry.id).map((other) => other.id.toLowerCase())]));
+    taken.add(slug);
+    return { id: entry.id, name: entry.name, slug };
   });
 }
 
@@ -249,6 +263,12 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     timezone: { current: currentTimezone, next: pack.timezone, changed: pack.timezone !== (canonicalTimezone(currentTimezone) ?? currentTimezone) },
   };
   const steps: (() => void)[] = [];
+
+  const reslugged = pack.projects.filter((project) => {
+    const existing = getProject(project.id);
+    return existing !== null && existing.slug !== project.slug;
+  });
+  if (reslugged.length > 0) steps.push(() => clearProjectSlugs(reslugged.map((project) => project.id)));
 
   for (const project of pack.projects) {
     const existing = getProject(project.id);

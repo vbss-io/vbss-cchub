@@ -394,6 +394,37 @@ test("archiving asks for confirmation and reports failures", async () => {
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not archive the source."));
 });
 
+test("a source naming its project by slug or id in any case shows the project name in the list", () => {
+  setup(
+    operationsState({
+      projects: [project({ id: "p1", name: "Platform", slug: "plat-form" }), project({ id: "P2", name: "Growth", slug: "growth" })],
+      sources: [source({ id: "s1", name: "By slug", projects: ["  Plat-Form "] }), source({ id: "s2", name: "By id", projects: ["p2"] }), source({ id: "s3", name: "Unknown", projects: ["nope"] })],
+    }),
+  );
+  expect(screen.getByText(/Investigation · Platform$/)).toBeTruthy();
+  expect(screen.getByText(/Investigation · Growth$/)).toBeTruthy();
+  expect(screen.getByText(/Investigation · nope$/)).toBeTruthy();
+});
+
+test("the source form shows the chip of a project referenced by slug as selected, once, and saves ids after a toggle", async () => {
+  const user = userEvent.setup();
+  setup(
+    operationsState({
+      projects: [project({ id: "p1", name: "Platform", slug: "plat-form" }), project({ id: "p2", name: "Growth", slug: "growth" })],
+      sources: [source({ projects: ["plat-form", "P1", "ghost"] })],
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("region", { name: "Edit source" }));
+  expect((form.getByRole("checkbox", { name: "Platform" }) as HTMLInputElement).checked).toBe(true);
+  expect((form.getByRole("checkbox", { name: "Growth" }) as HTMLInputElement).checked).toBe(false);
+  expect(form.getAllByRole("checkbox", { name: "Platform" })).toHaveLength(1);
+  await user.click(form.getByRole("checkbox", { name: "Growth" }));
+  await user.click(form.getByRole("button", { name: /Save/ }));
+  await waitFor(() => expect(api.updateOpsSource).toHaveBeenCalledTimes(1));
+  expect((api.updateOpsSource.mock.calls[0]?.[1] as { projects: string[] }).projects).toEqual(["p1", "ghost", "p2"]);
+});
+
 test("projects that no longer exist show their id", () => {
   setup(operationsState({ projects: [project({ id: "zzz", name: "Zed" })] }));
   expect(screen.getByText(/Investigation · p1/)).toBeTruthy();

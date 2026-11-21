@@ -33,9 +33,9 @@ export function resolveProjectRef(reference: string, projects: readonly ProjectR
   const exact = projects.find((project) => project.id === text);
   if (exact) return exact.id;
   const lower = text.toLowerCase();
-  const bySlug = projects.find((project) => project.slug === lower);
-  if (bySlug) return bySlug.id;
-  return projects.find((project) => project.id.toLowerCase() === lower)?.id ?? reference;
+  const byId = projects.find((project) => project.id.toLowerCase() === lower);
+  if (byId) return byId.id;
+  return projects.find((project) => project.slug === lower)?.id ?? reference;
 }
 
 export const resolveProjectRefs = (references: readonly string[], projects: readonly ProjectRef[]): string[] => references.map((reference) => resolveProjectRef(reference, projects));

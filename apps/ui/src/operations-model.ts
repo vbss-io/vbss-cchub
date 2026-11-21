@@ -169,7 +169,17 @@ export const formatPeriod = (from: string | null, to: string | null): string => 
 
 export const healthValue = (value: OpsHealthValue): string => (value === null ? "-" : String(value));
 
-export const projectName = (projects: readonly OpsProject[], id: string): string => projects.find((project) => project.id === id)?.name ?? id;
+export function projectIdOf(projects: readonly OpsProject[], reference: string): string {
+  const text = reference.trim();
+  const lower = text.toLowerCase();
+  const found = projects.find((project) => project.id === text) ?? projects.find((project) => project.id.toLowerCase() === lower) ?? projects.find((project) => project.slug === lower);
+  return found?.id ?? reference;
+}
+
+export const projectName = (projects: readonly OpsProject[], reference: string): string => {
+  const id = projectIdOf(projects, reference);
+  return projects.find((project) => project.id === id)?.name ?? reference;
+};
 
 export const sourceName = (sources: readonly OpsSource[], id: string): string => sources.find((source) => source.id === id)?.name ?? id;
 

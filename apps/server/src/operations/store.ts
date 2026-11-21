@@ -121,11 +121,12 @@ if (!opsProjectColumns.has("slug")) db.exec(`ALTER TABLE ops_projects ADD COLUMN
 export function backfillProjectSlugs(): void {
   const rows = db.prepare(`SELECT id, name, slug FROM ops_projects ORDER BY created_at, rowid`).all() as { id: string; name: string; slug: string | null }[];
   const taken = new Set(rows.flatMap((row) => (row.slug ? [row.slug] : [])));
+  const otherIds = (id: string): string[] => rows.filter((row) => row.id !== id).map((row) => row.id.toLowerCase());
   const assign = db.prepare(`UPDATE ops_projects SET slug = ? WHERE id = ?`);
   db.transaction(() => {
     for (const row of rows) {
       if (row.slug) continue;
-      const slug = uniqueSlug(slugify(row.name), taken);
+      const slug = uniqueSlug(slugify(row.name), new Set([...taken, ...otherIds(row.id)]));
       taken.add(slug);
       assign.run(slug, row.id);
     }
@@ -266,13 +267,20 @@ export function getProject(id: string): ProjectRecord | null {
 }
 
 export function assertSlugFree(slug: string, ownerId: string | null): void {
-  const holder = db.prepare(`SELECT id, name FROM ops_projects WHERE slug = ? AND id IS NOT ?`).get(slug, ownerId) as { id: string; name: string } | undefined;
+  const holder = db.prepare(`SELECT name FROM ops_projects WHERE slug = ? AND id IS NOT ?`).get(slug, ownerId) as { name: string } | undefined;
   if (holder) throw new BadRequestError(`slug "${slug}" is already used by project "${holder.name}"`);
+  const identified = db.prepare(`SELECT name FROM ops_projects WHERE lower(id) = ? AND id IS NOT ?`).get(slug, ownerId) as { name: string } | undefined;
+  if (identified) throw new BadRequestError(`slug "${slug}" is the id of project "${identified.name}"`);
+}
+
+export function clearProjectSlugs(ids: readonly string[]): void {
+  const clear = db.prepare(`UPDATE ops_projects SET slug = NULL WHERE id = ?`);
+  for (const id of ids) clear.run(id);
 }
 
 export function derivedSlug(name: string, ownerId: string | null): string {
-  const rows = db.prepare(`SELECT slug FROM ops_projects WHERE id IS NOT ?`).all(ownerId) as { slug: string }[];
-  return uniqueSlug(slugify(name), new Set(rows.map((row) => row.slug)));
+  const rows = db.prepare(`SELECT id, slug FROM ops_projects WHERE id IS NOT ?`).all(ownerId) as { id: string; slug: string | null }[];
+  return uniqueSlug(slugify(name), new Set(rows.flatMap((row) => (row.slug ? [row.slug, row.id.toLowerCase()] : [row.id.toLowerCase()]))));
 }
 
 export function upsertProject(id: string, name: string, slug?: string): ProjectRecord {

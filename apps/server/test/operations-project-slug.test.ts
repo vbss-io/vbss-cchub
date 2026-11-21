@@ -55,8 +55,10 @@ describe("resolveProjectRef", () => {
     assert.equal(resolveProjectRef("BETA", projects), "Beta");
   });
 
-  it("lets an id win over another project's slug", () => {
+  it("lets an id win over another project's slug, ignoring case", () => {
     assert.equal(resolveProjectRef("acme-2", projects), "acme-2");
+    assert.equal(resolveProjectRef("ACME", [{ id: "b", slug: "acme" }, { id: "Acme", slug: "x" }]), "Acme");
+    assert.equal(resolveProjectRef("acme", [{ id: "b", slug: "acme" }, { id: "Acme", slug: "x" }]), "Acme");
   });
 
   it("keeps an unknown reference untouched", () => {

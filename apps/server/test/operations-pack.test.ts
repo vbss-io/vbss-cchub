@@ -343,12 +343,73 @@ describe("project slugs in packs", () => {
     assert.equal(store.getProject("acme-retail")?.slug, "retail");
   });
 
+  describe("final-state slug rules", () => {
+    const withProjects = (projects: Record<string, unknown>[]): Record<string, unknown> => edited((copy) => void (copy.projects = projects));
+    const slugsNow = (): Record<string, string> => Object.fromEntries(store.listProjects().map((project) => [project.id, project.slug]));
+    const seed = (): void => {
+      store.upsertProject("a", "Alpha", "one");
+      store.upsertProject("b", "Beta", "two");
+    };
+
+    it("applies a swap of slugs between existing projects whatever the entry order", () => {
+      for (const order of [["a", "b"], ["b", "a"]]) {
+        dbHandle.exec(`DELETE FROM ops_projects`);
+        seed();
+        const next: Record<string, Record<string, unknown>> = { a: { id: "a", name: "Alpha", slug: "two" }, b: { id: "b", name: "Beta", slug: "one" } };
+        const doc = withProjects(order.map((id) => next[id] as Record<string, unknown>));
+        const planned = pack.importPack(doc, { dryRun: true });
+        assert.deepEqual(slugsNow(), { a: "one", b: "two" });
+        assert.deepEqual([...planned.plan.projects.update].sort(), ["a", "b"]);
+        pack.importPack(doc, { dryRun: false });
+        assert.deepEqual(slugsNow(), { a: "two", b: "one" });
+        assert.deepEqual(counts(pack.importPack(doc, { dryRun: true }).plan.projects), [0, 0, 2]);
+      }
+    });
+
+    it("lets a new project take a slug that its current holder gives up, in either order", () => {
+      for (const order of [["a", "n"], ["n", "a"]]) {
+        dbHandle.exec(`DELETE FROM ops_projects`);
+        seed();
+        const next: Record<string, Record<string, unknown>> = { a: { id: "a", name: "Alpha", slug: "moved" }, n: { id: "n", name: "New", slug: "one" } };
+        pack.importPack(withProjects(order.map((id) => next[id] as Record<string, unknown>)), { dryRun: false });
+        assert.deepEqual(slugsNow(), { a: "moved", b: "two", n: "one" });
+      }
+    });
+
+    it("rejects a takeover of a slug that stays with its holder, identically in dry run and apply and for any order", () => {
+      for (const order of [["n", "b"], ["b", "n"]]) {
+        dbHandle.exec(`DELETE FROM ops_projects`);
+        seed();
+        const next: Record<string, Record<string, unknown>> = { b: { id: "b", name: "Beta" }, n: { id: "n", name: "New", slug: "two" } };
+        const doc = withProjects(order.map((id) => next[id] as Record<string, unknown>));
+        for (const dryRun of [true, false]) assert.throws(() => pack.importPack(doc, { dryRun }), /slug "two" is already used by project "Beta"/);
+        assert.deepEqual(slugsNow(), { a: "one", b: "two" });
+      }
+      assert.throws(() => pack.importPack(withProjects([{ id: "n", name: "New", slug: "one" }]), { dryRun: true }), /projects\[0\]\.slug "one" is already used by project "Alpha"/);
+    });
+
+    it("rejects a slug equal to another project's id and an id equal to another project's slug", () => {
+      seed();
+      for (const dryRun of [true, false]) {
+        assert.throws(() => pack.importPack(withProjects([{ id: "n", name: "New", slug: "B" }]), { dryRun }), /slug must be/);
+        assert.throws(() => pack.importPack(withProjects([{ id: "n", name: "New", slug: "b" }]), { dryRun }), /projects\[0\]\.slug "b" is the id of project "Beta"/);
+        assert.throws(() => pack.importPack(withProjects([{ id: "One", name: "Newer" }]), { dryRun }), /projects\[0\]\.id "One" is the slug of project "Alpha"/);
+      }
+      assert.deepEqual(slugsNow(), { a: "one", b: "two" });
+    });
+
+    it("skips ids when deriving slugs for a pack without them", () => {
+      const parsed = pack.parsePack(withProjects([{ id: "Acme", name: "Other" }, { id: "x", name: "Acme" }]));
+      assert.deepEqual(parsed.projects.map((project) => project.slug), ["other", "acme-2"]);
+    });
+  });
+
   it("rejects an invalid slug, a duplicate within the pack and one held by a project outside the pack", () => {
     const rejects = (change: (copy: Record<string, unknown>) => void, expected: RegExp): void => {
       assert.throws(() => pack.importPack(edited(change), { dryRun: true }), expected);
     };
     rejects((copy) => void (copy.projects = [{ id: "a", name: "A", slug: "Bad Slug" }]), /projects\[0\]\.slug must be/);
-    rejects((copy) => void (copy.projects = [{ id: "a", name: "A", slug: "x" }, { id: "b", name: "B", slug: "x" }]), /projects\[1\]\.slug "x" is already used by project "A"/);
+    rejects((copy) => void (copy.projects = [{ id: "a", name: "A", slug: "x" }, { id: "b", name: "B", slug: "x" }]), /projects\[0\]\.slug "x" is already used by project "B"/);
     store.upsertProject("keep", "Keep", "taken");
     rejects((copy) => void (copy.projects = [{ id: "a", name: "A", slug: "taken" }]), /projects\[0\]\.slug "taken" is already used by project "Keep"/);
   });

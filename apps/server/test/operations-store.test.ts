@@ -73,15 +73,26 @@ describe("projects", () => {
     assert.throws(() => store.updateProject("missing", { slug: "x" }), /project not found/);
   });
 
+  it("never uses another project's id as a slug, ignoring case, when deriving or editing", () => {
+    store.upsertProject("Acme", "Other thing", "other-thing");
+    const derived = store.createProject("Acme");
+    assert.equal(derived.slug, "acme-2");
+    const own = store.upsertProject("Mine", "Mine", "mine");
+    assert.throws(() => store.updateProject(own.id, { slug: "acme" }), /slug "acme" is the id of project "Other thing"/);
+    assert.equal(store.updateProject("Acme", { slug: "acme" }).slug, "acme");
+    assert.equal(store.getProject(own.id)?.slug, "mine");
+  });
+
   it("backfills missing slugs by creation order and leaves existing slugs alone", () => {
     const insert = dbHandle.prepare(`INSERT INTO ops_projects (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`);
     insert.run("late", "Acme", null, 30, 30);
     insert.run("early", "Acme", null, 10, 10);
     insert.run("kept", "Acme Kept", "acme-2", 20, 20);
     insert.run("mid", "Acme", null, 20, 20);
+    insert.run("ACME", "Zed", null, 40, 40);
     store.backfillProjectSlugs();
     const slugs = Object.fromEntries(store.listProjects().map((project) => [project.id, project.slug]));
-    assert.deepEqual(slugs, { early: "acme", kept: "acme-2", mid: "acme-3", late: "acme-4" });
+    assert.deepEqual(slugs, { ACME: "zed", early: "acme-3", kept: "acme-2", mid: "acme-4", late: "acme-5" });
     store.backfillProjectSlugs();
     assert.deepEqual(Object.fromEntries(store.listProjects().map((project) => [project.id, project.slug])), slugs);
   });
