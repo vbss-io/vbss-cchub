@@ -19,13 +19,15 @@ export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_inve
 export const TOOLS = [
   {
     name: "ops_list_projects",
-    description: "List the projects of this agent with sources state, key metrics, latest reports and open decisions.",
+    description:
+      "List the projects of this agent with sources state, key metrics, latest reports and open decisions. Per metric, read latestComplete, previousComplete and completeDelta for the honest change, average for daily series (7-day average against the 7 days before) and current for the open period, which has no change. latest and previous are the raw newest points: never pair a partial latest with a delta. Shared source-level numbers are under shared, not in metrics; metric.missing, pointMissing and current.missing say why a value is unknown.",
     inputSchema: schema({}),
     request: () => ({ method: "GET", path: "/projects" }),
   },
   {
     name: "ops_project_overview",
-    description: "Overview of one project of this agent, including the series of the latest snapshots of its sources.",
+    description:
+      "Overview of one project of this agent, including the series of the latest snapshots of its sources. Per metric, use latestComplete, previousComplete and completeDelta (kind change, from_zero, no_change or unknown with a reason), average for daily series and current for the open period; never compare a partial latest with a complete previous and never read deltaPct as the change of a partial period. Source-level numbers without a project are under shared, not the project's own; metric.missing, pointMissing and current.missing say why a value is unknown.",
     inputSchema: schema({ projectId: text("Project id") }, ["projectId"]),
     ids: ["projectId"],
     request: (args) => ({ method: "GET", path: `/projects/${segment(args.projectId)}/overview` }),

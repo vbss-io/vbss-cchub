@@ -144,7 +144,7 @@ const dailyMetric = (overrides: Parameters<typeof metric>[0] = {}) =>
     latestComplete: point("2026-11-14", "2026-11-14", 30),
     previousComplete: point("2026-11-13", "2026-11-13", 28),
     completeDelta: { kind: "change", pct: 200, abs: 20, reason: null },
-    current: { point: point("2026-11-15", "2026-11-15", 4, "partial"), reason: "A partial day is not compared." },
+    current: { point: point("2026-11-15", "2026-11-15", 4, "partial"), reason: "A partial day is not compared.", missing: null },
     average: { windowDays: 7, minKnown: 4, current: window7("2026-11-08", "2026-11-14", 30), previous: window7("2026-11-01", "2026-11-07", 10) },
     ...overrides,
   });
@@ -205,7 +205,7 @@ test("unknown numbers read as unknown with the reason, never as zero", () => {
   const unknown = metric({
     latestComplete: null,
     previousComplete: null,
-    current: { point: point("2026-11-01", "2026-11-17", null, "unknown"), reason: NO_BASELINE },
+    current: { point: point("2026-11-01", "2026-11-17", null, "unknown"), reason: NO_BASELINE, missing: { code: "source_not_ready", detail: "Source not set up: API key missing" } },
     completeDelta: { kind: "unknown", pct: null, abs: null, reason: "No complete period yet." },
     missing: { code: "source_not_ready", detail: "Source not set up: API key missing" },
   });
@@ -227,9 +227,9 @@ test("a missing value without a reason from the server still says so", () => {
 });
 
 test("a stale source is flagged on the source and on its numbers", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "degraded", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
   expect(card().getAllByText("Stale")).toHaveLength(2);
-  expect(card().getByText("Needs attention")).toBeTruthy();
+  expect(card().getByText("Ready")).toBeTruthy();
 });
 
 test("a source that was never collected says so", () => {

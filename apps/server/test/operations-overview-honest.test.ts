@@ -44,7 +44,7 @@ const monthly = (metric: string, dimensions: Record<string, string>, values: [nu
   metric,
   unit,
   dimensions,
-  points: values.map(([value, completeness], index) => ({ from: `2026-0${index + 1}-01`, to: `2026-0${index + 1}-28`, value, completeness })),
+  points: values.map(([value, completeness], index) => ({ from: `2026-0${index + 1}-01`, to: new Date(Date.UTC(2026, index + 1, 0)).toISOString().slice(0, 10), value, completeness })),
 });
 
 const snapshot = (series: SnapshotSeries[], notes: string[] = []): SourceSnapshot => ({
@@ -240,8 +240,107 @@ describe("daily series in the overview", () => {
     assert.equal(followers.average?.current.average, 30);
     assert.equal(followers.average?.previous.average, 10);
     assert.deepEqual(followers.completeDelta, { kind: "change", pct: 200, abs: 20, reason: null });
-    assert.equal(followers.deltaPct, 200);
+    assert.equal(followers.deltaPct, null, "latest is the partial day");
     assert.equal(followers.current?.point.value, 4);
     assert.equal(followers.missing, null);
+  });
+});
+
+describe("note matching", () => {
+  it("matches a note only at an exact metric name boundary and prefers the longest name", () => {
+    const names = ["clicks", "clicks_total", "rage_clicks", "visits"];
+    const notes = ["clicks_total: window outside retention", "rage_clicks@zone=a: sampled", "visits", "clicks: no rows", "see clicks_total_extra: other"];
+    assert.equal(reason.noteFor("clicks_total", names, notes), "clicks_total: window outside retention");
+    assert.equal(reason.noteFor("clicks", names, notes), "clicks: no rows");
+    assert.equal(reason.noteFor("rage_clicks", names, notes), "rage_clicks@zone=a: sampled");
+    assert.equal(reason.noteFor("visits", names, notes), "visits");
+    assert.equal(reason.noteFor("clicks_total_extra", names, notes), "see clicks_total_extra: other");
+    assert.equal(reason.noteFor("clicks_total", names, ["see clicks_total_extra: other"]), null);
+  });
+
+  it("does not match a name inside another word or without a delimiter after it", () => {
+    assert.equal(reason.noteFor("clicks", ["clicks"], ["rage_clicks: x", "clicks are low", "clicks.total: y", "xclicks: z"]), null);
+    assert.equal(reason.noteFor("a.b", ["a.b", "axb"], ["axb: other", "a.b: dotted"]), "a.b: dotted");
+    assert.equal(reason.noteFor("x", [], []), null);
+  });
+
+  it("uses the matching note in the overview and the generic text when none matches", () => {
+    const source = makeSource("notes2", []);
+    collected(source, [monthly("clicks", { project: "alpha" }, [[null, "unknown"]]), monthly("clicks_total", { project: "alpha" }, [[null, "unknown"]])], ["clicks_total: window outside retention"]);
+    const metrics = byProject(overview.projectsOverview(), "alpha").metrics;
+    assert.equal(find(metrics, "clicks_total").missing?.detail, "clicks_total: window outside retention");
+    assert.equal(find(metrics, "clicks").missing?.detail, "The source marked this value unknown");
+  });
+});
+
+describe("reasons for every displayed null point", () => {
+  it("gives the open null period its own reason although an earlier complete period exists", () => {
+    const source = makeSource("open", []);
+    collected(source, [monthly("visits", { project: "alpha" }, [[7, "complete"], [null, "unknown"]])], ["visits@site: no rows yet"]);
+    const visits = find(byProject(overview.projectsOverview(), "alpha").metrics, "visits");
+    assert.equal(visits.latestComplete?.value, 7);
+    assert.equal(visits.missing, null);
+    assert.deepEqual(visits.current?.missing, { code: "unknown_by_source", detail: "visits@site: no rows yet" });
+    assert.deepEqual(visits.pointMissing.latest, visits.current?.missing);
+    assert.equal(visits.pointMissing.latestComplete, null);
+    assert.equal(visits.pointMissing.previous, null);
+  });
+
+  it("explains a partial null point as withheld and a not-ready source ahead of both", () => {
+    const held = makeSource("held2", []);
+    collected(held, [monthly("a", { project: "alpha" }, [[1, "complete"], [null, "partial"]])]);
+    assert.equal(find(byProject(overview.projectsOverview(), "alpha").metrics, "a").current?.missing?.code, "period_withheld");
+    const down = makeSource("down2", [], "paused");
+    collected(down, [monthly("b", { project: "alpha" }, [[1, "complete"], [null, "unknown"]])]);
+    const b = find(byProject(overview.projectsOverview(), "alpha").metrics, "b");
+    assert.equal(b.current?.missing?.code, "source_not_ready");
+    assert.equal(b.pointMissing.latest?.code, "source_not_ready");
+  });
+
+  it("gives a trailing unknown day its reason in a daily series", () => {
+    const days = Array.from({ length: 16 }, (_, index) => {
+      const date = `2026-11-${String(index + 1).padStart(2, "0")}`;
+      const unknown = index === 15;
+      return { from: date, to: date, value: unknown ? null : 2, completeness: (unknown ? "unknown" : "complete") as Completeness };
+    });
+    collected(makeSource("trail", []), [{ metric: "followers", unit: "count", dimensions: { project: "alpha" }, points: days }], ["followers: api lag"]);
+    const followers = find(byProject(overview.projectsOverview(), "alpha").metrics, "followers");
+    assert.equal(followers.latestComplete?.from, "2026-11-15");
+    assert.equal(followers.current?.point.from, "2026-11-16");
+    assert.equal(followers.current?.missing?.detail, "followers: api lag");
+  });
+
+  it("keeps the legacy trio consistent: deltaPct only for comparable complete periods", () => {
+    const source = makeSource("legacy", []);
+    collected(source, [
+      monthly("ok", { project: "alpha" }, [[100, "complete"], [150, "complete"]]),
+      monthly("partial", { project: "alpha" }, [[100, "complete"], [150, "partial"]]),
+      { metric: "gap", unit: "count", dimensions: { project: "alpha" }, points: [{ from: "2026-01-01", to: "2026-01-31", value: 1, completeness: "complete" }, { from: "2026-03-01", to: "2026-03-31", value: 2, completeness: "complete" }] },
+      monthly("zero", { project: "alpha" }, [[0, "complete"], [5, "complete"]]),
+    ]);
+    const metrics = byProject(overview.projectsOverview(), "alpha").metrics;
+    assert.equal(find(metrics, "ok").deltaPct, 50);
+    assert.equal(find(metrics, "partial").deltaPct, null);
+    assert.equal(find(metrics, "partial").completeDelta.kind, "unknown");
+    assert.equal(find(metrics, "gap").deltaPct, null);
+    assert.equal(find(metrics, "zero").deltaPct, null);
+    assert.equal(find(metrics, "zero").completeDelta.kind, "from_zero");
+  });
+});
+
+describe("series nobody owns", () => {
+  it("lists a project-less series whose marked projects are gone, or that is not marked at all", () => {
+    const orphaned = makeSource("orphaned", ["gone-project"]);
+    const loose = makeSource("loose", []);
+    const fine = makeSource("fine2", ["alpha"]);
+    collected(orphaned, [monthly("total", {}, [[3, "complete"]])]);
+    collected(loose, [monthly("hits", {}, [[4, "complete"]])]);
+    collected(fine, [monthly("seen", {}, [[5, "complete"]])]);
+    const gaps = overview.projectGaps();
+    assert.deepEqual(gaps.unmatched.map((entry) => [entry.sourceId, entry.project, entry.markedFor, entry.metric.metric]), [
+      ["loose", null, [], "hits"],
+      ["orphaned", null, ["gone-project"], "total"],
+    ]);
+    assert.equal(byProject(overview.projectsOverview(), "alpha").shared.some((group) => group.sourceId === "fine2"), true);
   });
 });

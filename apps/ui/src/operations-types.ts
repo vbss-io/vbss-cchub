@@ -361,6 +361,7 @@ export interface OpsOverviewMetric {
   current: OpsCurrentPeriod | null;
   average: OpsAverageComparison | null;
   missing: OpsMissingReason | null;
+  pointMissing: OpsPointMissing;
 }
 
 export type OpsSeriesKind = "periodic" | "daily";
@@ -377,6 +378,14 @@ export interface OpsMetricDelta {
 export interface OpsCurrentPeriod {
   point: OpsOverviewPoint;
   reason: string | null;
+  missing: OpsMissingReason | null;
+}
+
+export interface OpsPointMissing {
+  latest: OpsMissingReason | null;
+  previous: OpsMissingReason | null;
+  latestComplete: OpsMissingReason | null;
+  previousComplete: OpsMissingReason | null;
 }
 
 export interface OpsAverageWindow {
@@ -409,7 +418,8 @@ export interface OpsSharedGroup {
 export interface OpsUnmatchedSeries {
   sourceId: string;
   sourceName: string;
-  project: string;
+  project: string | null;
+  markedFor: string[];
   metric: OpsOverviewMetric;
 }
 

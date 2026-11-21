@@ -7,20 +7,23 @@ import {
   metricLabel,
   periodText,
 } from "../../operations-format";
-import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsSharedGroup } from "../../operations-types";
+import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsOverviewSource, OpsSharedGroup, OpsSourceState } from "../../operations-types";
 import { StateChip } from "./parts";
 
 export function CompletenessBadge({ completeness }: { completeness: OpsCompleteness }) {
   return <StateChip label={COMPLETENESS_LABEL[completeness]} tone={COMPLETENESS_TONE[completeness]} />;
 }
 
-export function StaleBadge() {
+export function StaleBadge({ title = "The last successful collection is older than expected." }: { title?: string }) {
   return (
-    <span className="tag tag--hold" title="The last successful collection is older than expected.">
+    <span className="tag tag--hold" title={title}>
       Stale
     </span>
   );
 }
+
+export const sourceStates = (sources: readonly OpsOverviewSource[]): ReadonlyMap<string, OpsSourceState> => new Map(sources.map((source) => [source.id, source.state]));
 
 export function DeltaText({ delta, unit }: { delta: OpsMetricDelta; unit: string }) {
   const view = describeDelta(delta, unit);
@@ -87,6 +90,7 @@ function SoFar({ metric, showValue }: { metric: OpsOverviewMetric; showValue: bo
         "Partial period."
       )}
       {current.reason !== null && <> No change shown. {current.reason}</>}
+      {current.missing !== null && <> Why unknown: {current.missing.detail}</>}
     </span>
   );
 }
@@ -94,11 +98,13 @@ function SoFar({ metric, showValue }: { metric: OpsOverviewMetric; showValue: bo
 interface MetricRowProps {
   metric: OpsOverviewMetric;
   stale: boolean;
+  sourceState?: OpsSourceState;
 }
 
-export function MetricRow({ metric, stale }: MetricRowProps) {
+export function MetricRow({ metric, stale, sourceState = "ready" }: MetricRowProps) {
   const chips = dimensionChips(metric.dimensions, ["project"]);
   const hasHeadline = metric.latestComplete !== null && metric.latestComplete.value !== null;
+  const notReady = sourceState !== "ready";
   return (
     <li className="ops__row ops__row--wrap ops__metric">
       <span className="ops__metricname">
@@ -126,6 +132,7 @@ export function MetricRow({ metric, stale }: MetricRowProps) {
                 ) : (
                   <>
                     Previous <strong>{formatMetricValue(metric.previousComplete.value, metric.unit)}</strong> {periodOf(metric.previousComplete)}
+                    {metric.pointMissing.previousComplete !== null && <> ({metric.pointMissing.previousComplete.detail})</>}
                   </>
                 )}
               </span>
@@ -137,13 +144,14 @@ export function MetricRow({ metric, stale }: MetricRowProps) {
           </span>
         </>
       )}
-      {stale && <StaleBadge />}
+      {notReady && <StateChip label={SOURCE_STATE_LABEL[sourceState]} tone={SOURCE_STATE_TONE[sourceState]} />}
+      {notReady ? <StaleBadge title="The source is not ready: this is its last collected number." /> : stale && <StaleBadge />}
       {(hasHeadline || (metric.current !== null && metric.current.point.value !== null)) && <SoFar metric={metric} showValue={hasHeadline} />}
     </li>
   );
 }
 
-export function SharedGroups({ groups, staleIds }: { groups: OpsSharedGroup[]; staleIds: ReadonlySet<string> }) {
+export function SharedGroups({ groups, staleIds, states }: { groups: OpsSharedGroup[]; staleIds: ReadonlySet<string>; states: ReadonlyMap<string, OpsSourceState> }) {
   if (groups.length === 0) return null;
   return (
     <div className="ops__stack" aria-label="Shared (source-level)">
@@ -156,7 +164,7 @@ export function SharedGroups({ groups, staleIds }: { groups: OpsSharedGroup[]; s
           </h4>
           <ul className="ops__rows">
             {group.metrics.map((metric, index) => (
-              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={staleIds.has(metric.sourceId)} />
+              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={staleIds.has(metric.sourceId)} sourceState={states.get(metric.sourceId)} />
             ))}
           </ul>
         </div>

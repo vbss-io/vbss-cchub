@@ -43,7 +43,7 @@ const series = (metric: string, dimensions: Record<string, string>, values: (num
   metric,
   unit: "count",
   dimensions,
-  points: values.map((value, index) => ({ from: `2026-0${index + 1}-01`, to: `2026-0${index + 1}-28`, value, completeness: index === values.length - 1 ? "partial" : "complete" })),
+  points: values.map((value, index) => ({ from: `2026-0${index + 1}-01`, to: new Date(Date.UTC(2026, index + 1, 0)).toISOString().slice(0, 10), value, completeness: index === values.length - 1 ? "partial" : "complete" })),
 });
 
 const snapshot = (items: SnapshotSeries[], revision = "r1"): SourceSnapshot => ({
@@ -107,9 +107,9 @@ describe("project mapping and metrics", () => {
     assert.deepEqual(alpha.shared.map((group) => [group.sourceId, group.sourceName, group.metrics.map((metric) => metric.metric)]), [["shared", "Source shared", ["orders", "empty"]]]);
     const orders = alpha.shared[0]?.metrics[0];
     assert.deepEqual(orders?.latest, { from: "2026-02-01", to: "2026-02-28", value: 125, completeness: "partial" });
-    assert.deepEqual(orders?.previous, { from: "2026-01-01", to: "2026-01-28", value: 100, completeness: "complete" });
+    assert.deepEqual(orders?.previous, { from: "2026-01-01", to: "2026-01-31", value: 100, completeness: "complete" });
     assert.equal(orders?.deltaPct, null, "a partial period is never compared with a complete one");
-    assert.deepEqual(orders?.latestComplete, { from: "2026-01-01", to: "2026-01-28", value: 100, completeness: "complete" });
+    assert.deepEqual(orders?.latestComplete, { from: "2026-01-01", to: "2026-01-31", value: 100, completeness: "complete" });
     assert.equal(orders?.previousComplete, null);
     assert.equal(orders?.current?.point.value, 125);
     assert.deepEqual(orders?.dimensions, { region: "north" });
@@ -145,7 +145,8 @@ describe("project mapping and metrics", () => {
     assert.equal(metric.previous?.value, 15);
     assert.equal(metric.latestComplete?.value, 30);
     assert.equal(metric.previousComplete?.value, 20);
-    assert.equal(metric.deltaPct, 50);
+    assert.equal(metric.deltaPct, null, "the previous point is partial");
+    assert.equal(metric.completeDelta.pct, 50);
   });
 });
 
