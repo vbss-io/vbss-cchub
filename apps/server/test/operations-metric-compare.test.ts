@@ -7,13 +7,13 @@ const point = (from: string, to: string, value: number | null, completeness: Com
 
 const series = (unit: string, points: SnapshotPoint[]): SnapshotSeries => ({ metric: "m", unit, dimensions: {}, points });
 
-const pad = (value: number): string => String(value).padStart(2, "0");
+const dayAt = (start: string, offset: number): string => new Date(Date.parse(`${start}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
 
-const days = (month: string, count: number, value: (day: number) => number | null, partialFrom = Infinity): SnapshotPoint[] =>
-  Array.from({ length: count }, (_, index) => {
-    const day = index + 1;
-    const amount = value(day);
-    return point(`${month}-${pad(day)}`, `${month}-${pad(day)}`, amount, amount === null ? "unknown" : day >= partialFrom ? "partial" : "complete");
+const run = (start: string, values: (number | null)[], partialLast = false): SnapshotPoint[] =>
+  values.map((value, index) => {
+    const date = dayAt(start, index);
+    const last = index === values.length - 1;
+    return point(date, date, value, value === null ? "unknown" : partialLast && last ? "partial" : "complete");
   });
 
 describe("metricDelta", () => {
@@ -42,14 +42,12 @@ describe("metricDelta", () => {
 describe("seriesKind", () => {
   it("is periodic when any point spans several days", () => {
     assert.equal(seriesKind(series("count", [point("2026-10-01", "2026-10-31", 1)])), "periodic");
+    assert.equal(seriesKind(series("count", [point("2026-10-01", "2026-10-01", 1), point("2026-10-02", "2026-10-31", 1)])), "periodic");
   });
 
-  it("is daily for additive single-day points and gauge for non-additive units", () => {
-    assert.equal(seriesKind(series("count", [point("2026-10-01", "2026-10-01", 1)])), "daily");
-    assert.equal(seriesKind(series("USD", [point("2026-10-01", "2026-10-01", 1)])), "daily");
-    assert.equal(seriesKind(series("days", [point("2026-10-01", "2026-10-01", 1)])), "gauge");
-    assert.equal(seriesKind(series("Percent", [point("2026-10-01", "2026-10-01", 1)])), "gauge");
-    assert.equal(seriesKind(series("ratio", [point("2026-10-01", "2026-10-01", 1)])), "gauge");
+  it("is daily for single-day points whatever the unit", () => {
+    for (const unit of ["count", "USD", "days", "Percent", "ratio", "ms", "bytes"]) assert.equal(seriesKind(series(unit, [point("2026-10-01", "2026-10-01", 1)])), "daily", unit);
+    assert.equal(seriesKind(series("count", [])), "daily");
   });
 });
 
@@ -64,7 +62,6 @@ describe("periodic series", () => {
     assert.deepEqual(result.delta, { kind: "change", pct: 50, abs: 40, reason: null });
     assert.deepEqual(result.current, {
       point: { from: "2026-11-01", to: "2026-11-10", value: 30, completeness: "partial" },
-      comparison: null,
       reason: "A partial period is not compared with a complete one.",
     });
   });
@@ -109,105 +106,120 @@ describe("periodic series", () => {
 });
 
 describe("daily series", () => {
-  it("compares the open month with the same number of complete days of the previous month", () => {
-    const result = compareSeries(
-      series("count", [...days("2026-09", 30, () => 1), ...days("2026-10", 31, () => 1), ...days("2026-11", 10, () => 2, 10)]),
-    );
+  const FIRST = "2026-11-01";
+
+  it("takes the last complete day as the headline and compares the 7-day average with the 7 days before", () => {
+    const values = [...Array.from({ length: 7 }, () => 10), ...Array.from({ length: 7 }, () => 20), 5];
+    const result = compareSeries(series("count", run(FIRST, values, true)));
     assert.equal(result.kind, "daily");
-    assert.deepEqual(result.latestComplete, { from: "2026-10-01", to: "2026-10-31", value: 31, completeness: "complete" });
-    assert.deepEqual(result.previousComplete, { from: "2026-09-01", to: "2026-09-30", value: 30, completeness: "complete" });
-    assert.equal(result.delta.kind, "change");
-    assert.equal(result.delta.abs, 1);
-    assert.deepEqual(result.current?.point, { from: "2026-11-01", to: "2026-11-10", value: 20, completeness: "partial" });
-    assert.deepEqual(result.current?.comparison, {
-      days: 9,
-      current: { from: "2026-11-01", to: "2026-11-09", value: 18, completeness: "partial" },
-      previous: { from: "2026-10-01", to: "2026-10-09", value: 9, completeness: "complete" },
-      delta: { kind: "change", pct: 100, abs: 9, reason: null },
+    assert.deepEqual(result.latestComplete, { from: "2026-11-14", to: "2026-11-14", value: 20, completeness: "complete" });
+    assert.deepEqual(result.previousComplete, { from: "2026-11-13", to: "2026-11-13", value: 20, completeness: "complete" });
+    assert.deepEqual(result.average, {
+      windowDays: 7,
+      minKnown: 4,
+      current: { from: "2026-11-08", to: "2026-11-14", known: 7, average: 20 },
+      previous: { from: "2026-11-01", to: "2026-11-07", known: 7, average: 10 },
     });
-    assert.equal(result.current?.reason, null);
+    assert.deepEqual(result.delta, { kind: "change", pct: 100, abs: 10, reason: null });
+    assert.deepEqual(result.current, { point: { from: "2026-11-15", to: "2026-11-15", value: 5, completeness: "partial" }, reason: "A partial day is not compared." });
   });
 
-  it("never compares the open month with the whole previous month", () => {
-    const result = compareSeries(series("count", [...days("2026-10", 31, () => 10), ...days("2026-11", 5, () => 10)]));
-    assert.equal(result.current?.comparison?.delta.kind, "no_change");
-    assert.equal(result.current?.comparison?.previous.value, 50);
-    assert.equal(result.current?.comparison?.current.value, 50);
+  it("never sums a stock series: a constant balance averages to itself and reads as no change", () => {
+    const result = compareSeries(series("count", run(FIRST, Array.from({ length: 14 }, () => 1000))));
+    assert.equal(result.average?.current.average, 1000);
+    assert.equal(result.average?.previous.average, 1000);
+    assert.deepEqual(result.delta, { kind: "no_change", pct: 0, abs: 0, reason: null });
+    assert.equal(result.latestComplete?.value, 1000);
+    assert.equal(result.current, null);
   });
 
-  it("shows an absolute rise from a zero baseline for the elapsed days", () => {
-    const result = compareSeries(series("count", [...days("2026-10", 31, () => 0), ...days("2026-11", 4, () => 3)]));
-    assert.deepEqual(result.current?.comparison?.delta, { kind: "from_zero", pct: null, abs: 12, reason: null });
+  it("works the same for point-in-time series in any unit", () => {
+    const result = compareSeries(series("days", run(FIRST, [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17])));
+    assert.equal(result.average?.current.average, 20);
+    assert.equal(result.average?.previous.average, 27);
+    assert.equal(result.delta.kind, "change");
+    assert.equal(result.delta.pct, -25.93);
+    assert.equal(result.latestComplete?.value, 17);
+  });
+
+  it("needs at least 4 known days in each window and says there is not enough history", () => {
+    const thin = compareSeries(series("count", run(FIRST, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((value, index) => (index >= 7 && index < 11 ? null : value)))));
+    assert.equal(thin.average?.current.known, 3);
+    assert.equal(thin.average?.current.average, null);
+    assert.equal(thin.average?.previous.average, 4);
+    assert.equal(thin.delta.kind, "unknown");
+    assert.match(thin.delta.reason ?? "", /^Not enough history/);
+    const exact = compareSeries(series("count", run(FIRST, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((value, index) => (index >= 7 && index < 10 ? null : value)))));
+    assert.equal(exact.average?.current.known, 4);
+    assert.equal(exact.average?.current.average, 12.5);
+    assert.equal(exact.delta.kind, "change");
+  });
+
+  it("is not enough history while only one window of days exists", () => {
+    const result = compareSeries(series("count", run(FIRST, [5, 5, 5, 5, 5, 5, 5])));
+    assert.equal(result.average?.current.average, 5);
+    assert.equal(result.average?.previous.known, 0);
+    assert.equal(result.average?.previous.average, null);
+    assert.match(result.delta.reason ?? "", /^Not enough history/);
+    assert.equal(result.latestComplete?.value, 5);
+  });
+
+  it("counts calendar windows, so missing days and unknown days are not known days", () => {
+    const points = run(FIRST, Array.from({ length: 14 }, () => 10)).filter((_, index) => ![2, 9, 10, 11].includes(index));
+    const result = compareSeries(series("count", points));
+    assert.equal(result.average?.previous.known, 6);
+    assert.equal(result.average?.current.known, 4);
+    assert.equal(result.delta.kind, "no_change");
+    const unknown = compareSeries(series("count", run(FIRST, Array.from({ length: 14 }, (_, index) => (index >= 7 ? null : 3)))));
+    assert.equal(unknown.latestComplete?.from, "2026-11-07");
+    assert.equal(unknown.average?.previous.known, 0);
+    assert.match(unknown.delta.reason ?? "", /^Not enough history/);
+  });
+
+  it("shows an absolute rise from a zero baseline of averages", () => {
+    const result = compareSeries(series("count", run(FIRST, [...Array.from({ length: 7 }, () => 0), ...Array.from({ length: 7 }, () => 5)])));
+    assert.deepEqual(result.delta, { kind: "from_zero", pct: null, abs: 5, reason: null });
   });
 
   it("shows zero to zero as no change", () => {
-    const result = compareSeries(series("count", [...days("2026-10", 31, () => 0), ...days("2026-11", 4, () => 0)]));
-    assert.deepEqual(result.current?.comparison?.delta, { kind: "no_change", pct: 0, abs: 0, reason: null });
+    const result = compareSeries(series("count", run(FIRST, Array.from({ length: 14 }, () => 0))));
+    assert.deepEqual(result.delta, { kind: "no_change", pct: 0, abs: 0, reason: null });
   });
 
-  it("labels the open month partial without a change when the previous month is missing or incomplete", () => {
-    const alone = compareSeries(series("count", days("2026-11", 6, () => 1)));
-    assert.equal(alone.latestComplete, null);
-    assert.equal(alone.current?.point.value, 6);
-    assert.equal(alone.current?.comparison, null);
-    assert.equal(alone.current?.reason, "The previous period has no data to compare with.");
-    const truncated = compareSeries(series("count", [...days("2026-10", 31, () => 1).slice(10), ...days("2026-11", 6, () => 1)]));
-    assert.equal(truncated.current?.comparison, null);
-    assert.equal(truncated.current?.reason, "The previous period lacks complete data for its first 6 days.");
-  });
-
-  it("keeps the open month without a change while no day of it is complete", () => {
-    const result = compareSeries(series("count", [...days("2026-10", 31, () => 1), ...days("2026-11", 3, () => 1, 1)]));
-    assert.equal(result.current?.comparison, null);
-    assert.equal(result.current?.reason, "No complete day in the open period yet.");
-    assert.equal(result.current?.point.value, 3);
-  });
-
-  it("keeps an unknown day unknown: the sum is unknown and no change is claimed", () => {
-    const result = compareSeries(series("count", [...days("2026-10", 31, () => 1), ...days("2026-11", 5, (day) => (day === 3 ? null : 1))]));
-    assert.equal(result.current?.point.value, null);
-    assert.equal(result.current?.point.completeness, "unknown");
-    assert.equal(result.current?.comparison?.days, 2);
-  });
-
-  it("does not call a month complete when a day is missing", () => {
-    const result = compareSeries(series("count", [...days("2026-09", 30, () => 1).filter((entry) => entry.from !== "2026-09-15"), ...days("2026-10", 31, () => 1)]));
-    assert.equal(result.latestComplete?.from, "2026-10-01");
+  it("keeps the partial day apart when nothing complete exists yet", () => {
+    const result = compareSeries(series("count", run(FIRST, [4], true)));
+    assert.equal(result.latestComplete, null);
     assert.equal(result.previousComplete, null);
+    assert.equal(result.average, null);
+    assert.deepEqual(result.delta, unknownDelta("No complete period yet."));
+    assert.equal(result.current?.point.value, 4);
+    const empty = compareSeries(series("count", []));
+    assert.equal(empty.latestComplete, null);
+    assert.equal(empty.current, null);
+    assert.equal(empty.average, null);
   });
 
-  it("refuses a comparison when the previous month is shorter than the elapsed days", () => {
-    const result = compareSeries(series("count", [...days("2027-02", 28, () => 1), ...days("2027-03", 30, () => 1, 30)]));
-    assert.equal(result.current?.comparison, null);
-    assert.equal(result.current?.reason, "The previous period is shorter than the elapsed days.");
+  it("keeps an unknown partial day unknown", () => {
+    const points = [...run(FIRST, Array.from({ length: 14 }, () => 2)), point("2026-11-15", "2026-11-15", null, "unknown")];
+    const result = compareSeries(series("count", points));
+    assert.equal(result.current?.point.value, null);
+    assert.equal(result.latestComplete?.from, "2026-11-14");
   });
 
-  it("handles a year boundary and a complete newest month", () => {
-    const result = compareSeries(series("count", [...days("2026-12", 31, () => 2), ...days("2027-01", 3, () => 2)]));
-    assert.equal(result.current?.comparison?.previous.from, "2026-12-01");
-    const closed = compareSeries(series("count", [...days("2026-11", 30, () => 1), ...days("2026-12", 31, () => 2)]));
-    assert.equal(closed.current, null);
-    assert.equal(closed.delta.pct, 106.67);
-  });
-});
-
-describe("gauge series", () => {
-  const gauge = (points: SnapshotPoint[]): SnapshotSeries => series("days", points);
-
-  it("compares the last two complete points by date and keeps a partial newest reading apart", () => {
-    const result = compareSeries(
-      gauge([point("2026-11-03", "2026-11-03", 25), point("2026-11-01", "2026-11-01", 27), point("2026-11-02", "2026-11-02", 26), point("2026-11-04", "2026-11-04", 24, "partial")]),
-    );
-    assert.equal(result.kind, "gauge");
-    assert.equal(result.latestComplete?.value, 25);
-    assert.equal(result.previousComplete?.value, 26);
-    assert.deepEqual(result.delta, { kind: "change", pct: -3.85, abs: -1, reason: null });
-    assert.equal(result.current?.point.value, 24);
-    assert.equal(result.current?.comparison, null);
+  it("lets the later point win when a day is repeated and sorts unordered input", () => {
+    const points = [...run(FIRST, Array.from({ length: 14 }, () => 1))].reverse();
+    points.push(point("2026-11-14", "2026-11-14", 8));
+    const result = compareSeries(series("count", points));
+    assert.equal(result.latestComplete?.value, 8);
+    assert.equal(result.average?.current.average, (6 + 8) / 7);
   });
 
-  it("reports from zero for a gauge that rose from 0", () => {
-    const result = compareSeries(series("ratio", [point("2026-11-01", "2026-11-01", 0), point("2026-11-02", "2026-11-02", 0.4)]));
-    assert.deepEqual(result.delta, { kind: "from_zero", pct: null, abs: 0.4, reason: null });
+  it("builds the window bounds across a year boundary", () => {
+    const result = compareSeries(series("count", run("2026-12-20", Array.from({ length: 14 }, () => 1))));
+    assert.deepEqual([result.average?.current.from, result.average?.current.to, result.average?.previous.from, result.average?.previous.to], ["2026-12-27", "2027-01-02", "2026-12-20", "2026-12-26"]);
+  });
+
+  it("does not use averages for periodic series", () => {
+    assert.equal(compareSeries(series("count", [point("2026-10-01", "2026-10-31", 1)])).average, null);
   });
 });

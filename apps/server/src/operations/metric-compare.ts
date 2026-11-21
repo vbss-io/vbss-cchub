@@ -8,7 +8,7 @@ export interface OverviewPoint {
   completeness: Completeness;
 }
 
-export type SeriesKind = "periodic" | "daily" | "gauge";
+export type SeriesKind = "periodic" | "daily";
 
 export type DeltaKind = "change" | "from_zero" | "no_change" | "unknown";
 
@@ -19,17 +19,23 @@ export interface MetricDelta {
   reason: string | null;
 }
 
-export interface SameElapsed {
-  days: number;
-  current: OverviewPoint;
-  previous: OverviewPoint;
-  delta: MetricDelta;
-}
-
 export interface CurrentPeriod {
   point: OverviewPoint;
-  comparison: SameElapsed | null;
   reason: string | null;
+}
+
+export interface AverageWindow {
+  from: string;
+  to: string;
+  known: number;
+  average: number | null;
+}
+
+export interface AverageComparison {
+  windowDays: number;
+  minKnown: number;
+  current: AverageWindow;
+  previous: AverageWindow;
 }
 
 export interface MetricComparison {
@@ -38,21 +44,24 @@ export interface MetricComparison {
   previousComplete: OverviewPoint | null;
   delta: MetricDelta;
   current: CurrentPeriod | null;
+  average: AverageComparison | null;
 }
 
-const DAY_MS = 86_400_000;
+export const AVERAGE_WINDOW_DAYS = 7;
 
-const NON_ADDITIVE_UNITS: ReadonlySet<string> = new Set(["percent", "%", "pct", "ratio", "ms", "s", "seconds", "day", "days"]);
+export const AVERAGE_MIN_KNOWN = 4;
+
+const DAY_MS = 86_400_000;
 
 const day = (value: string): string => value.slice(0, 10);
 
 const dayIndex = (value: string): number => Math.round(Date.parse(`${day(value)}T00:00:00Z`) / DAY_MS);
 
+const dayText = (index: number): string => new Date(index * DAY_MS).toISOString().slice(0, 10);
+
 const spanDays = (point: SnapshotPoint): number => dayIndex(point.to) - dayIndex(point.from);
 
 const round = (value: number): number => Math.round(value * 1_000_000) / 1_000_000;
-
-const pad = (value: number): string => String(value).padStart(2, "0");
 
 export const toPoint = (point: SnapshotPoint | undefined): OverviewPoint | null =>
   point ? { from: point.from, to: point.to, value: point.value, completeness: point.completeness } : null;
@@ -72,8 +81,7 @@ export function metricDelta(previous: number | null, current: number | null): Me
 }
 
 export function seriesKind(series: SnapshotSeries): SeriesKind {
-  if (series.points.some((point) => spanDays(point) > 0)) return "periodic";
-  return NON_ADDITIVE_UNITS.has(series.unit.trim().toLowerCase()) ? "gauge" : "daily";
+  return series.points.some((point) => spanDays(point) > 0) ? "periodic" : "daily";
 }
 
 function baselineDelta(latest: OverviewPoint | null, previous: OverviewPoint | null): MetricDelta {
@@ -82,9 +90,7 @@ function baselineDelta(latest: OverviewPoint | null, previous: OverviewPoint | n
   return metricDelta(previous.value, latest.value);
 }
 
-const PARTIAL_NO_BASELINE = "A partial period is not compared with a complete one.";
-
-function compareDirect(kind: SeriesKind, sorted: SnapshotPoint[]): MetricComparison {
+function comparePeriodic(sorted: SnapshotPoint[]): MetricComparison {
   const completeIndexes = sorted.flatMap((point, index) => (point.completeness === "complete" ? [index] : []));
   const latestIndex = completeIndexes[completeIndexes.length - 1];
   const previousIndex = completeIndexes[completeIndexes.length - 2];
@@ -94,111 +100,55 @@ function compareDirect(kind: SeriesKind, sorted: SnapshotPoint[]): MetricCompari
   const newest = sorted[newestIndex];
   const open = newest !== undefined && (latestIndex === undefined || newestIndex > latestIndex);
   return {
-    kind,
+    kind: "periodic",
     latestComplete,
     previousComplete,
     delta: baselineDelta(latestComplete, previousComplete),
-    current: open ? { point: toPoint(newest) as OverviewPoint, comparison: null, reason: PARTIAL_NO_BASELINE } : null,
+    current: open ? { point: toPoint(newest) as OverviewPoint, reason: "A partial period is not compared with a complete one." } : null,
+    average: null,
   };
 }
 
-interface DayEntry {
-  value: number | null;
-  completeness: Completeness;
-}
-
-type MonthDays = Map<number, DayEntry>;
-
-const monthKey = (value: string): string => day(value).slice(0, 7);
-
-const daysIn = (key: string): number => new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)), 0)).getUTCDate();
-
-const previousKey = (key: string): string => {
-  const date = new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 2, 1));
-  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}`;
-};
-
-const solid = (entry: DayEntry | undefined): entry is DayEntry & { value: number } => entry !== undefined && entry.completeness === "complete" && entry.value !== null;
-
-function groupMonths(sorted: SnapshotPoint[]): Map<string, MonthDays> {
-  const months = new Map<string, MonthDays>();
-  for (const point of sorted) {
-    const key = monthKey(point.from);
-    const days = months.get(key) ?? new Map<number, DayEntry>();
-    days.set(Number(day(point.from).slice(8, 10)), { value: point.value, completeness: point.completeness });
-    months.set(key, days);
+function averageWindow(byDay: ReadonlyMap<number, SnapshotPoint>, from: number, to: number): AverageWindow {
+  const known: number[] = [];
+  for (let index = from; index <= to; index += 1) {
+    const point = byDay.get(index);
+    if (point !== undefined && point.completeness === "complete" && point.value !== null) known.push(point.value);
   }
-  return months;
-}
-
-function monthPoint(key: string, days: MonthDays): OverviewPoint {
-  const numbers = [...days.keys()].sort((a, b) => a - b);
-  const entries = numbers.map((number) => days.get(number) as DayEntry);
-  const unknown = entries.some((entry) => entry.value === null);
-  const value = unknown ? null : round(entries.reduce((sum, entry) => sum + (entry.value as number), 0));
-  const complete = numbers.length === daysIn(key) && entries.every((entry) => solid(entry));
-  return {
-    from: `${key}-${pad(numbers[0] as number)}`,
-    to: `${key}-${pad(numbers[numbers.length - 1] as number)}`,
-    value,
-    completeness: complete ? "complete" : value === null ? "unknown" : "partial",
-  };
-}
-
-function sumDays(days: MonthDays, count: number): number | null {
-  let total = 0;
-  for (let number = 1; number <= count; number += 1) {
-    const entry = days.get(number);
-    if (!solid(entry)) return null;
-    total += entry.value;
-  }
-  return round(total);
-}
-
-function sameElapsed(key: string, days: MonthDays, months: Map<string, MonthDays>): { comparison: SameElapsed | null; reason: string | null } {
-  let elapsed = 0;
-  while (solid(days.get(elapsed + 1))) elapsed += 1;
-  if (elapsed === 0) return { comparison: null, reason: "No complete day in the open period yet." };
-  const before = previousKey(key);
-  const beforeDays = months.get(before);
-  if (beforeDays === undefined) return { comparison: null, reason: "The previous period has no data to compare with." };
-  if (elapsed > daysIn(before)) return { comparison: null, reason: "The previous period is shorter than the elapsed days." };
-  const previousSum = sumDays(beforeDays, elapsed);
-  if (previousSum === null) return { comparison: null, reason: `The previous period lacks complete data for its first ${elapsed} days.` };
-  const currentSum = sumDays(days, elapsed) as number;
-  return {
-    comparison: {
-      days: elapsed,
-      current: { from: `${key}-01`, to: `${key}-${pad(elapsed)}`, value: currentSum, completeness: "partial" },
-      previous: { from: `${before}-01`, to: `${before}-${pad(elapsed)}`, value: previousSum, completeness: "complete" },
-      delta: metricDelta(previousSum, currentSum),
-    },
-    reason: null,
-  };
+  const average = known.length >= AVERAGE_MIN_KNOWN ? round(known.reduce((sum, value) => sum + value, 0) / known.length) : null;
+  return { from: dayText(from), to: dayText(to), known: known.length, average };
 }
 
 function compareDaily(sorted: SnapshotPoint[]): MetricComparison {
-  const months = groupMonths(sorted);
-  const keys = [...months.keys()].sort();
-  const points = keys.map((key) => ({ key, point: monthPoint(key, months.get(key) as MonthDays) }));
-  const complete = points.filter((entry) => entry.point.completeness === "complete");
-  const latestComplete = complete[complete.length - 1]?.point ?? null;
-  const previousComplete = complete[complete.length - 2]?.point ?? null;
-  const newest = points[points.length - 1];
-  const open = newest !== undefined && newest.point.completeness !== "complete";
-  if (!open) return { kind: "daily", latestComplete, previousComplete, delta: baselineDelta(latestComplete, previousComplete), current: null };
-  const { comparison, reason } = sameElapsed(newest.key, months.get(newest.key) as MonthDays, months);
-  return {
-    kind: "daily",
-    latestComplete,
-    previousComplete,
-    delta: baselineDelta(latestComplete, previousComplete),
-    current: { point: newest.point, comparison, reason },
+  const byDay = new Map<number, SnapshotPoint>();
+  for (const point of sorted) byDay.set(dayIndex(point.from), point);
+  const days = [...byDay.keys()].sort((a, b) => a - b);
+  const completeDays = days.filter((index) => (byDay.get(index) as SnapshotPoint).completeness === "complete");
+  const latestDay = completeDays[completeDays.length - 1];
+  const previousDay = completeDays[completeDays.length - 2];
+  const newestDay = days[days.length - 1];
+  const open = newestDay !== undefined && (latestDay === undefined || newestDay > latestDay);
+  const base = {
+    kind: "daily" as const,
+    latestComplete: toPoint(latestDay === undefined ? undefined : byDay.get(latestDay)),
+    previousComplete: toPoint(previousDay === undefined ? undefined : byDay.get(previousDay)),
+    current: open ? { point: toPoint(byDay.get(newestDay)) as OverviewPoint, reason: "A partial day is not compared." } : null,
   };
+  if (latestDay === undefined) return { ...base, delta: unknownDelta("No complete period yet."), average: null };
+  const average: AverageComparison = {
+    windowDays: AVERAGE_WINDOW_DAYS,
+    minKnown: AVERAGE_MIN_KNOWN,
+    current: averageWindow(byDay, latestDay - AVERAGE_WINDOW_DAYS + 1, latestDay),
+    previous: averageWindow(byDay, latestDay - 2 * AVERAGE_WINDOW_DAYS + 1, latestDay - AVERAGE_WINDOW_DAYS),
+  };
+  const delta =
+    average.current.average === null || average.previous.average === null
+      ? unknownDelta(`Not enough history: at least ${AVERAGE_MIN_KNOWN} known days are needed in each ${AVERAGE_WINDOW_DAYS}-day window.`)
+      : metricDelta(average.previous.average, average.current.average);
+  return { ...base, delta, average };
 }
 
 export function compareSeries(series: SnapshotSeries): MetricComparison {
-  const kind = seriesKind(series);
   const sorted = [...series.points].sort(byPeriod);
-  return kind === "daily" ? compareDaily(sorted) : compareDirect(kind, sorted);
+  return seriesKind(series) === "daily" ? compareDaily(sorted) : comparePeriodic(sorted);
 }

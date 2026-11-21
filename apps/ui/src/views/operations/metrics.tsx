@@ -7,7 +7,7 @@ import {
   metricLabel,
   periodText,
 } from "../../operations-format";
-import type { OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsSharedGroup } from "../../operations-types";
+import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsSharedGroup } from "../../operations-types";
 import { StateChip } from "./parts";
 
 export function CompletenessBadge({ completeness }: { completeness: OpsCompleteness }) {
@@ -63,10 +63,20 @@ export function Headline({ metric }: { metric: OpsOverviewMetric }) {
   );
 }
 
+export const DAILY_AVERAGE_LABEL = "7-day average vs previous 7 days";
+
+function AverageValue({ window, unit, days }: { window: OpsAverageWindow; unit: string; days: number }) {
+  return (
+    <>
+      <strong>{formatMetricValue(window.average, unit)}</strong> {periodText(window.from, window.to)}
+      {window.average === null && ` (${window.known} of ${days} days known)`}
+    </>
+  );
+}
+
 function SoFar({ metric, showValue }: { metric: OpsOverviewMetric; showValue: boolean }) {
   const current = metric.current;
   if (current === null) return null;
-  const comparison = current.comparison;
   return (
     <span className="muted small ops__sofar">
       {showValue ? (
@@ -76,14 +86,7 @@ function SoFar({ metric, showValue }: { metric: OpsOverviewMetric; showValue: bo
       ) : (
         "Partial period."
       )}
-      {comparison === null ? (
-        current.reason !== null && <> No change shown. {current.reason}</>
-      ) : (
-        <>
-          {" "}
-          <DeltaText delta={comparison.delta} unit={metric.unit} /> against the same {comparison.days} {comparison.days === 1 ? "day" : "days"} of the previous period (<strong>{formatMetricValue(comparison.previous.value, metric.unit)}</strong>)
-        </>
-      )}
+      {current.reason !== null && <> No change shown. {current.reason}</>}
     </span>
   );
 }
@@ -110,16 +113,25 @@ export function MetricRow({ metric, stale }: MetricRowProps) {
       <Headline metric={metric} />
       {hasHeadline && (
         <>
-          <span className="muted small ops__previous">
-            {metric.previousComplete === null ? (
-              "Previous: unknown"
-            ) : (
-              <>
-                Previous <strong>{formatMetricValue(metric.previousComplete.value, metric.unit)}</strong> {periodOf(metric.previousComplete)}
-              </>
-            )}
-          </span>
-          {metric.previousComplete !== null && <CompletenessBadge completeness={metric.previousComplete.completeness} />}
+          {metric.kind === "daily" && metric.average !== null ? (
+            <span className="muted small ops__previous">
+              {DAILY_AVERAGE_LABEL}: <AverageValue window={metric.average.current} unit={metric.unit} days={metric.average.windowDays} /> vs{" "}
+              <AverageValue window={metric.average.previous} unit={metric.unit} days={metric.average.windowDays} />
+            </span>
+          ) : (
+            <>
+              <span className="muted small ops__previous">
+                {metric.previousComplete === null ? (
+                  "Previous: unknown"
+                ) : (
+                  <>
+                    Previous <strong>{formatMetricValue(metric.previousComplete.value, metric.unit)}</strong> {periodOf(metric.previousComplete)}
+                  </>
+                )}
+              </span>
+              {metric.previousComplete !== null && <CompletenessBadge completeness={metric.previousComplete.completeness} />}
+            </>
+          )}
           <span className="muted small">
             Change <DeltaText delta={metric.completeDelta} unit={metric.unit} />
           </span>

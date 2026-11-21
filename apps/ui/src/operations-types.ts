@@ -359,10 +359,11 @@ export interface OpsOverviewMetric {
   previousComplete: OpsOverviewPoint | null;
   completeDelta: OpsMetricDelta;
   current: OpsCurrentPeriod | null;
+  average: OpsAverageComparison | null;
   missing: OpsMissingReason | null;
 }
 
-export type OpsSeriesKind = "periodic" | "daily" | "gauge";
+export type OpsSeriesKind = "periodic" | "daily";
 
 export type OpsDeltaKind = "change" | "from_zero" | "no_change" | "unknown";
 
@@ -373,17 +374,23 @@ export interface OpsMetricDelta {
   reason: string | null;
 }
 
-export interface OpsSameElapsed {
-  days: number;
-  current: OpsOverviewPoint;
-  previous: OpsOverviewPoint;
-  delta: OpsMetricDelta;
-}
-
 export interface OpsCurrentPeriod {
   point: OpsOverviewPoint;
-  comparison: OpsSameElapsed | null;
   reason: string | null;
+}
+
+export interface OpsAverageWindow {
+  from: string;
+  to: string;
+  known: number;
+  average: number | null;
+}
+
+export interface OpsAverageComparison {
+  windowDays: number;
+  minKnown: number;
+  current: OpsAverageWindow;
+  previous: OpsAverageWindow;
 }
 
 export type OpsMissingCode = "source_not_ready" | "never_collected" | "collection_failed" | "unknown_by_source" | "period_withheld" | "no_points";

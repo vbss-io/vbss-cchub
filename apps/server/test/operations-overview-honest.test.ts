@@ -114,7 +114,7 @@ describe("shared versus own series", () => {
     const hits = find(detail.shared[0]?.metrics ?? [], "hits");
     assert.deepEqual(hits.completeDelta, { kind: "from_zero", pct: null, abs: 8, reason: null });
     assert.equal(hits.current?.point.value, 3);
-    assert.equal(hits.current?.comparison, null);
+    assert.equal(hits.average, null);
     assert.equal(hits.deltaPct, null);
   });
 });
@@ -221,5 +221,27 @@ describe("reasons for a missing value", () => {
     store.recordSourceCheck(investigation.id, "ready", { ok: true, checkedAt: Date.now(), summary: "ok", tools: [], health: null, problems: [] });
     assert.equal(reason.sourceProblem(store.getSource("docs") as NonNullable<ReturnType<typeof store.getSource>>, null), null);
     assert.deepEqual(overview.projectGaps().missingSources, []);
+  });
+});
+
+describe("daily series in the overview", () => {
+  it("headlines the last complete day, averages 7 days against the 7 before and keeps today apart", async () => {
+    const days = Array.from({ length: 15 }, (_, index) => {
+      const date = `2026-11-${String(index + 1).padStart(2, "0")}`;
+      return { from: date, to: date, value: index < 7 ? 10 : index < 14 ? 30 : 4, completeness: (index === 14 ? "partial" : "complete") as Completeness };
+    });
+    collected(makeSource("daily", []), [{ metric: "followers", unit: "count", dimensions: { project: "alpha" }, points: days }]);
+    const res = await s1Request(web.base, "GET", "/ops/projects/alpha/overview");
+    assert.equal(res.status, 200, res.text);
+    const followers = find((res.json as ProjectOverview).metrics, "followers");
+    assert.equal(followers.kind, "daily");
+    assert.equal(followers.latestComplete?.value, 30);
+    assert.equal(followers.latestComplete?.from, "2026-11-14");
+    assert.equal(followers.average?.current.average, 30);
+    assert.equal(followers.average?.previous.average, 10);
+    assert.deepEqual(followers.completeDelta, { kind: "change", pct: 200, abs: 20, reason: null });
+    assert.equal(followers.deltaPct, 200);
+    assert.equal(followers.current?.point.value, 4);
+    assert.equal(followers.missing, null);
   });
 });
