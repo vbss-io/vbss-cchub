@@ -505,3 +505,14 @@
     white-space: normal;
   }
 }
+
+.ops__slug {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ops__slug code {
+  overflow-wrap: anywhere;
+}

@@ -80,6 +80,24 @@ test("lists sources that need attention with friendly state labels", () => {
   expect(rows.getByText("Timed out")).toBeTruthy();
 });
 
+test("sources needing attention list why: the summary and the problems, capped with +N more", () => {
+  const problems = ["p1", "p2", "p3", "p4", "p5", "p6"];
+  setup(
+    operationsState({
+      sources: [
+        source({ id: "s4", name: "Flaky", state: "degraded", lastCheck: { ok: false, checkedAt: NOW, summary: "Timed out", tools: [], health: null, problems } }),
+        source({ id: "s5", name: "Waiting", state: "waiting-file", lastCheck: { ok: true, checkedAt: NOW, summary: "Waiting for the first file", tools: [], health: null, problems: [] } }),
+      ],
+    }),
+  );
+  const rows = within(screen.getByRole("region", { name: "Sources needing attention" }));
+  const reasons = within(rows.getByRole("region", { name: "Why it needs attention" }));
+  expect(reasons.getByText("Timed out")).toBeTruthy();
+  expect(reasons.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["p1", "p2", "p3", "p4", "p5", "+1 more"]);
+  expect(rows.getByText("Waiting for the first file")).toBeTruthy();
+  expect(rows.getAllByRole("region", { name: "Why it needs attention" })).toHaveLength(1);
+});
+
 test("pause all asks first and can also cancel running work", async () => {
   const user = userEvent.setup();
   const { state } = setup();

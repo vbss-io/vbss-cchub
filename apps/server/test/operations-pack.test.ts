@@ -308,6 +308,52 @@ describe("importPack validation", () => {
   });
 });
 
+describe("project slugs in packs", () => {
+  it("derives slugs for a pack without them, keeping the slug of a project that already exists", () => {
+    const doc = edited((copy) => {
+      copy.projects = [{ id: "p1", name: "Acme Shop" }, { id: "p2", name: "Acme  shop" }, { id: "p3", name: "Other" }];
+    });
+    assert.deepEqual(pack.parsePack(doc).projects.map((project) => project.slug), ["acme-shop", "acme-shop-2", "other"]);
+    pack.importPack(doc, { dryRun: false });
+    assert.deepEqual(store.listProjects().map((project) => [project.id, project.slug]).sort(), [["p1", "acme-shop"], ["p2", "acme-shop-2"], ["p3", "other"]]);
+    const renamed = edited((copy) => void (copy.projects = [{ id: "p1", name: "Renamed" }]));
+    const result = pack.importPack(renamed, { dryRun: false });
+    assert.deepEqual(result.plan.projects.update, ["p1"]);
+    assert.equal(store.getProject("p1")?.slug, "acme-shop");
+    const fresh = pack.parsePack(edited((copy) => void (copy.projects = [{ id: "p4", name: "Acme Shop" }])));
+    assert.equal(fresh.projects[0]?.slug, "acme-shop-3");
+  });
+
+  it("round-trips: export carries the slug and importing it elsewhere restores it", () => {
+    pack.importPack(edited((copy) => void (copy.projects = [{ id: "p1", name: "Acme Shop", slug: "shop" }])), { dryRun: false });
+    const exported = pack.exportPack();
+    assert.deepEqual(exported.projects, [{ id: "p1", name: "Acme Shop", slug: "shop" }]);
+    dbHandle.exec(`DELETE FROM ops_projects`);
+    const again = pack.importPack(exported, { dryRun: false });
+    assert.deepEqual(again.plan.projects.create, ["p1"]);
+    assert.equal(store.getProject("p1")?.slug, "shop");
+    assert.deepEqual(counts(pack.importPack(exported, { dryRun: false }).plan.projects), [0, 0, 1]);
+  });
+
+  it("plans an update when only the slug changed", () => {
+    pack.importPack(loadPack(), { dryRun: false });
+    const doc = edited((copy) => void (copy.projects = [{ id: "acme-retail", name: "Acme Retail", slug: "retail" }]));
+    assert.deepEqual(pack.importPack(doc, { dryRun: true }).plan.projects.update, ["acme-retail"]);
+    pack.importPack(doc, { dryRun: false });
+    assert.equal(store.getProject("acme-retail")?.slug, "retail");
+  });
+
+  it("rejects an invalid slug, a duplicate within the pack and one held by a project outside the pack", () => {
+    const rejects = (change: (copy: Record<string, unknown>) => void, expected: RegExp): void => {
+      assert.throws(() => pack.importPack(edited(change), { dryRun: true }), expected);
+    };
+    rejects((copy) => void (copy.projects = [{ id: "a", name: "A", slug: "Bad Slug" }]), /projects\[0\]\.slug must be/);
+    rejects((copy) => void (copy.projects = [{ id: "a", name: "A", slug: "x" }, { id: "b", name: "B", slug: "x" }]), /projects\[1\]\.slug "x" is already used by project "A"/);
+    store.upsertProject("keep", "Keep", "taken");
+    rejects((copy) => void (copy.projects = [{ id: "a", name: "A", slug: "taken" }]), /projects\[0\]\.slug "taken" is already used by project "Keep"/);
+  });
+});
+
 describe("exportPack", () => {
   it("exports the current revision of non-archived agents without check data", () => {
     pack.importPack(loadPack(), { dryRun: false });
@@ -321,7 +367,7 @@ describe("exportPack", () => {
     assert.equal(typeof exported.timezone, "string");
     assert.deepEqual(exported.agents.map((agent) => agent.id), ["weekly-review"]);
     assert.equal(exported.agents[0]?.config.objective, "Summarise the fortnight");
-    assert.deepEqual(exported.projects, [{ id: "acme-retail", name: "Acme Retail" }]);
+    assert.deepEqual(exported.projects, [{ id: "acme-retail", name: "Acme Retail", slug: "acme-retail" }]);
     assert.deepEqual(exported.audiences.map((audience) => audience.id), ["board"]);
     const text = JSON.stringify(exported);
     assert.equal(text.includes("lastCheck"), false);

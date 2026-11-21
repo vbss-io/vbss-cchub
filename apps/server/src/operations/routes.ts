@@ -32,14 +32,14 @@ import {
   listRevisions,
   listSources,
   markReportRead,
-  renameProject,
   setGlobalLimits,
   setPaused,
   updateAgent,
+  updateProject,
   updateSource,
 } from "./store.js";
 import type { AgentConfig } from "./types.js";
-import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSourceInput } from "./validation.js";
+import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSlug, parseSourceInput } from "./validation.js";
 
 const notifyChanged = (): void => broadcast("operations", { changedAt: Date.now() });
 
@@ -86,7 +86,10 @@ function projectsRouter(): Router {
   router.put(
     "/projects/:id",
     handle((req, res) => {
-      const project = renameProject(idOf(req), parseName(bodyOf(req).name, "name"));
+      const body = bodyOf(req);
+      const slug = body.slug === undefined ? undefined : parseSlug(body.slug, "slug");
+      const name = slug !== undefined && body.name === undefined ? undefined : parseName(body.name, "name");
+      const project = updateProject(idOf(req), { name, slug });
       notifyChanged();
       res.json(project);
     }),

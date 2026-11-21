@@ -104,6 +104,7 @@ export interface OpsSourceInput {
 export interface OpsProject {
   id: string;
   name: string;
+  slug: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -363,7 +364,7 @@ export interface OpsOverviewReport {
 }
 
 export interface OpsProjectOverview {
-  project: { id: string; name: string };
+  project: { id: string; name: string; slug: string };
   sources: OpsOverviewSource[];
   metrics: OpsOverviewMetric[];
   latestReports: OpsOverviewReport[];

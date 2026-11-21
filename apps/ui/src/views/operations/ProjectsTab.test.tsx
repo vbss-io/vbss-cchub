@@ -50,6 +50,19 @@ test("a card shows the project, its open decisions, sources and key numbers", ()
   expect(card().getByText("Net revenue")).toBeTruthy();
 });
 
+test("a card shows the project slug with the sources hint", () => {
+  setup(baseState({ projectOverviews: [projectOverview({ project: { id: "p1", name: "Platform", slug: "plat-form" } })] }));
+  expect(card().getByText(/Use in sources:/)).toBeTruthy();
+  expect(card().getByText("plat-form")).toBeTruthy();
+  expect(card().getByRole("button", { name: "Copy slug plat-form" })).toBeTruthy();
+});
+
+test("the project view shows the slug too", () => {
+  setup(baseState({ projectOverviews: [projectOverview({ project: { id: "p1", name: "Platform", slug: "plat-form" } })] }), "p1");
+  expect(screen.getByText("plat-form")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy slug plat-form" })).toBeTruthy();
+});
+
 test("a key number shows currency, period, signed change and completeness, and hides the project dimension", () => {
   setup();
   expect(card().getByText("$1,250.50")).toBeTruthy();

@@ -257,6 +257,57 @@ test("editing a workspace source whose workspace vanished keeps it selectable", 
   expect([...select.options].map((option) => option.textContent)).toEqual(["main", "other", "gone"]);
 });
 
+const manyProblems = (count: number) => Array.from({ length: count }, (_, index) => `Problem ${index + 1}`);
+
+test("a source whose last check failed shows the summary and the problems from that check", () => {
+  const health = { ok: false, checkedAt: "2026-11-18T12:00:00Z", credential: { state: "valid" as const, expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: {}, problems: ["Token expired", "Shared problem"] };
+  setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "The source reported problems (2)", problems: ["Shared problem", "Missing tool"], health }) })] }));
+  const reasons = within(screen.getByRole("region", { name: "Why it needs attention" }));
+  expect(reasons.getByText("The source reported problems (2)")).toBeTruthy();
+  expect(reasons.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Shared problem", "Missing tool", "Token expired"]);
+  expect(reasons.queryByText(/more$/)).toBeNull();
+  expect(screen.getByText(/Checked 10m ago/).textContent).not.toContain("The source reported problems");
+});
+
+test("more than five problems are capped with a +N more line", () => {
+  setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Many problems", problems: manyProblems(8) }) })] }));
+  const reasons = within(screen.getByRole("region", { name: "Why it needs attention" }));
+  expect(reasons.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Problem 1", "Problem 2", "Problem 3", "Problem 4", "Problem 5", "+3 more"]);
+});
+
+test("a failed check with no problems shows only the summary, and passing, unchecked or missing checks show no reasons", () => {
+  setup(
+    operationsState({
+      sources: [
+        source({ id: "s1", name: "Bare", state: "not-configured", lastCheck: check({ ok: false, summary: "Not configured yet", problems: [] }) }),
+        source({ id: "s2", name: "Fine", lastCheck: check({ summary: "Server answered with 3 tools" }) }),
+        source({ id: "s3", name: "Fresh", state: "not-configured", lastCheck: null, lastCheckAt: null }),
+      ],
+    }),
+  );
+  const regions = screen.getAllByRole("region", { name: "Why it needs attention" });
+  expect(regions).toHaveLength(1);
+  expect(within(regions[0] as HTMLElement).getByText("Not configured yet")).toBeTruthy();
+  expect(within(regions[0] as HTMLElement).queryByRole("list")).toBeNull();
+  expect(screen.getByText(/Server answered with 3 tools/)).toBeTruthy();
+  expect(screen.getByText("Never checked")).toBeTruthy();
+});
+
+test("after Test the fresh result replaces the earlier reasons and is capped the same way", async () => {
+  const user = userEvent.setup();
+  api.testOpsSource.mockResolvedValue({ source: source({ state: "degraded" }), check: check({ ok: false, summary: "Still failing", problems: manyProblems(6) }) });
+  setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Old failure", problems: ["Old problem"] }) })] }));
+  expect(screen.getByText("Old problem")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Test" }));
+  const result = within(await screen.findByRole("region", { name: "Test result" }));
+  expect(result.getByText(/Still failing/)).toBeTruthy();
+  expect(result.getByText("Problem 5")).toBeTruthy();
+  expect(result.queryByText("Problem 6")).toBeNull();
+  expect(result.getByText("+1 more")).toBeTruthy();
+  expect(screen.queryByText("Old problem")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Why it needs attention" })).toBeNull();
+});
+
 test("cancel leaves the form", async () => {
   const user = userEvent.setup();
   setup();

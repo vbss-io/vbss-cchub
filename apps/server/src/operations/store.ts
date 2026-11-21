@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
-import { NotFoundError } from "../delegation-launch.js";
+import { BadRequestError, NotFoundError } from "../delegation-launch.js";
+import { slugify, uniqueSlug } from "./project-slug.js";
 import type { SourceInput } from "./validation.js";
 import {
   DEFAULT_GLOBAL_LIMITS,
@@ -114,6 +115,26 @@ const opsSourceColumns = new Set((db.prepare(`PRAGMA table_info(ops_sources)`).a
 if (!opsSourceColumns.has("last_collected_at")) db.exec(`ALTER TABLE ops_sources ADD COLUMN last_collected_at INTEGER`);
 if (!opsSourceColumns.has("last_collection_status")) db.exec(`ALTER TABLE ops_sources ADD COLUMN last_collection_status TEXT`);
 
+const opsProjectColumns = new Set((db.prepare(`PRAGMA table_info(ops_projects)`).all() as { name: string }[]).map((column) => column.name));
+if (!opsProjectColumns.has("slug")) db.exec(`ALTER TABLE ops_projects ADD COLUMN slug TEXT`);
+
+export function backfillProjectSlugs(): void {
+  const rows = db.prepare(`SELECT id, name, slug FROM ops_projects ORDER BY created_at, rowid`).all() as { id: string; name: string; slug: string | null }[];
+  const taken = new Set(rows.flatMap((row) => (row.slug ? [row.slug] : [])));
+  const assign = db.prepare(`UPDATE ops_projects SET slug = ? WHERE id = ?`);
+  db.transaction(() => {
+    for (const row of rows) {
+      if (row.slug) continue;
+      const slug = uniqueSlug(slugify(row.name), taken);
+      taken.add(slug);
+      assign.run(slug, row.id);
+    }
+  })();
+}
+
+backfillProjectSlugs();
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_ops_projects_slug ON ops_projects(slug)`);
+
 const REPORT_LIMIT_DEFAULT = 50;
 const REPORT_LIMIT_MAX = 200;
 const RECENT_REPORTS = 5;
@@ -121,6 +142,7 @@ const RECENT_REPORTS = 5;
 interface ProjectRow {
   id: string;
   name: string;
+  slug: string;
   created_at: number;
   updated_at: number;
 }
@@ -175,7 +197,7 @@ interface ReportRow {
   read_at: number | null;
 }
 
-const toProject = (row: ProjectRow): ProjectRecord => ({ id: row.id, name: row.name, createdAt: row.created_at, updatedAt: row.updated_at });
+const toProject = (row: ProjectRow): ProjectRecord => ({ id: row.id, name: row.name, slug: row.slug, createdAt: row.created_at, updatedAt: row.updated_at });
 
 function sourceConfigOf(raw: string): SourceConfig {
   const parsed = JSON.parse(raw) as SourceConfig;
@@ -232,7 +254,7 @@ const toReport = (row: ReportRow): ReportRecord => ({
   readAt: row.read_at,
 });
 
-const projectColumns = `id, name, created_at, updated_at`;
+const projectColumns = `id, name, slug, created_at, updated_at`;
 
 export function listProjects(): ProjectRecord[] {
   return (db.prepare(`SELECT ${projectColumns} FROM ops_projects ORDER BY name COLLATE NOCASE, id`).all() as ProjectRow[]).map(toProject);
@@ -243,20 +265,37 @@ export function getProject(id: string): ProjectRecord | null {
   return row ? toProject(row) : null;
 }
 
-export function upsertProject(id: string, name: string): ProjectRecord {
-  const now = Date.now();
-  db.prepare(
-    `INSERT INTO ops_projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
-  ).run(id, name, now, now);
+export function assertSlugFree(slug: string, ownerId: string | null): void {
+  const holder = db.prepare(`SELECT id, name FROM ops_projects WHERE slug = ? AND id IS NOT ?`).get(slug, ownerId) as { id: string; name: string } | undefined;
+  if (holder) throw new BadRequestError(`slug "${slug}" is already used by project "${holder.name}"`);
+}
+
+export function derivedSlug(name: string, ownerId: string | null): string {
+  const rows = db.prepare(`SELECT slug FROM ops_projects WHERE id IS NOT ?`).all(ownerId) as { slug: string }[];
+  return uniqueSlug(slugify(name), new Set(rows.map((row) => row.slug)));
+}
+
+export function upsertProject(id: string, name: string, slug?: string): ProjectRecord {
+  const apply = db.transaction((): void => {
+    const existing = getProject(id);
+    const next = slug ?? existing?.slug ?? derivedSlug(name, id);
+    assertSlugFree(next, id);
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO ops_projects (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, slug = excluded.slug, updated_at = excluded.updated_at`,
+    ).run(id, name, next, now, now);
+  });
+  apply();
   return getProject(id) as ProjectRecord;
 }
 
 export const createProject = (name: string): ProjectRecord => upsertProject(randomUUID(), name);
 
-export function renameProject(id: string, name: string): ProjectRecord {
-  if (!getProject(id)) throw new NotFoundError("project not found");
-  return upsertProject(id, name);
+export function updateProject(id: string, patch: { name?: string; slug?: string }): ProjectRecord {
+  const current = getProject(id);
+  if (!current) throw new NotFoundError("project not found");
+  return upsertProject(id, patch.name ?? current.name, patch.slug);
 }
 
 export function deleteProject(id: string): void {

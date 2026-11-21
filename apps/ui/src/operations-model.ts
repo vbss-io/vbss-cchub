@@ -15,6 +15,7 @@ import type {
   OpsRunStatus,
   OpsRunTrigger,
   OpsSource,
+  OpsSourceCheck,
   OpsSourceInput,
   OpsSourceKind,
   OpsSourceConfig,
@@ -182,6 +183,27 @@ export const CREDENTIAL_LABEL: Readonly<Record<OpsCredentialState, string>> = {
 };
 
 export const needsAttention = (source: OpsSource): boolean => source.state !== "ready";
+
+export const MAX_REASONS = 5;
+
+export interface CheckReasons {
+  shown: string[];
+  more: number;
+}
+
+export function checkReasons(check: OpsSourceCheck): CheckReasons {
+  const all = [...new Set([...check.problems, ...(check.health?.problems ?? [])])];
+  return { shown: all.slice(0, MAX_REASONS), more: Math.max(all.length - MAX_REASONS, 0) };
+}
+
+export const failedCheck = (source: OpsSource): OpsSourceCheck | null => (source.lastCheck !== null && !source.lastCheck.ok ? source.lastCheck : null);
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const SLUG_MAX = 40;
+
+export function validateSlug(value: string): string | null {
+  return SLUG_RE.test(value.trim()) ? null : `The slug can have up to ${SLUG_MAX} lowercase letters, digits or hyphens, and must start with a letter or digit.`;
+}
 
 export const toggleItem = (items: readonly string[], item: string): string[] => (items.includes(item) ? items.filter((entry) => entry !== item) : [...items, item]);
 

@@ -8,6 +8,7 @@ import {
   AGENT_ACCESS_MODES,
   buildSourcePayload,
   isSnapshotsOnly,
+  checkReasons,
   cleanList,
   countOf,
   CREDENTIAL_LABEL,
@@ -15,6 +16,7 @@ import {
   dataOf,
   emptySourceForm,
   errorOf,
+  failedCheck,
   failedOf,
   isLoaded,
   isStale,
@@ -44,8 +46,9 @@ import {
   stopReasonLabel,
   toggleItem,
   TRIGGER_LABEL,
+  validateSlug,
 } from "./operations-model";
-import { agent, agentConfig, collectSource, source } from "./test-support/operations-fixtures";
+import { agent, agentConfig, check, collectSource, source } from "./test-support/operations-fixtures";
 
 describe("labels", () => {
   test("source states use friendly wording", () => {
@@ -119,6 +122,28 @@ describe("lookups and lists", () => {
     expect(toggleItem(["a"], "b")).toEqual(["a", "b"]);
     expect(toggleItem(["a", "b"], "a")).toEqual(["b"]);
     expect(cleanList([" a ", "", "  ", "b"])).toEqual(["a", "b"]);
+  });
+
+  test("check reasons merge the check and health problems without repeats and cap at five", () => {
+    const health = { ok: false, checkedAt: "x", credential: { state: "valid" as const, expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: {}, problems: ["b", "c"] };
+    expect(checkReasons(check({ ok: false, problems: ["a", "b"], health }))).toEqual({ shown: ["a", "b", "c"], more: 0 });
+    expect(checkReasons(check({ ok: false, problems: [], health: null }))).toEqual({ shown: [], more: 0 });
+    const many = ["1", "2", "3", "4", "5", "6", "7"];
+    expect(checkReasons(check({ ok: false, problems: many }))).toEqual({ shown: ["1", "2", "3", "4", "5"], more: 2 });
+    expect(checkReasons(check({ ok: false, problems: many.slice(0, 5) })).more).toBe(0);
+  });
+
+  test("a failed check is the last check only when it is not ok", () => {
+    const bad = check({ ok: false });
+    expect(failedCheck(source({ lastCheck: bad }))).toBe(bad);
+    expect(failedCheck(source({ lastCheck: check({ ok: true }) }))).toBeNull();
+    expect(failedCheck(source({ lastCheck: null }))).toBeNull();
+  });
+
+  test("slugs follow the server pattern", () => {
+    expect(validateSlug("acme-1")).toBeNull();
+    expect(validateSlug("  acme ")).toBeNull();
+    for (const bad of ["", "-a", "Acme", "a b", "a_b", "a".repeat(41)]) expect(validateSlug(bad)).toMatch(/lowercase letters, digits or hyphens/);
   });
 
   test("limit fields", () => {

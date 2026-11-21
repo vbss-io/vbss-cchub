@@ -3,13 +3,13 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
 import type { OperationsState } from "../../operations-hooks";
 import { pauseOperations, resumeOperations } from "../../operations-api";
-import { agentName, dataOf, isStale, needsAttention, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { agentName, dataOf, failedCheck, isStale, needsAttention, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { pendingProposals, unreadNotifications } from "../../operations-collab";
 import { DecisionsPreview } from "./DecisionsInbox";
 import { PendingProposalsPreview, UnreadNotifications } from "./NeedsYou";
-import { ErrorLine, Figure, LoadableBlock, Section, StaleBanner, StateChip } from "./parts";
+import { CheckReasons, ErrorLine, Figure, LoadableBlock, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
   state: OperationsState;
@@ -166,13 +166,17 @@ export function OverviewTab({ state, now, onOpenAgent, onOpenReport, onOpenSourc
               <p className="hint">{list.length === 0 ? "No sources yet." : "Every source is ready."}</p>
             ) : (
               <ul className="ops__rows">
-                {attention.map((source) => (
-                  <li key={source.id} className="ops__row">
-                    <strong className="ops__name">{source.name}</strong>
-                    <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
-                    {source.lastCheck !== null && <span className="muted small">{source.lastCheck.summary}</span>}
-                  </li>
-                ))}
+                {attention.map((source) => {
+                  const failed = failedCheck(source);
+                  return (
+                    <li key={source.id} className="ops__row ops__row--wrap">
+                      <strong className="ops__name">{source.name}</strong>
+                      <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
+                      {source.lastCheck !== null && failed === null && <span className="muted small">{source.lastCheck.summary}</span>}
+                      {failed !== null && <CheckReasons check={failed} />}
+                    </li>
+                  );
+                })}
               </ul>
             );
           }}

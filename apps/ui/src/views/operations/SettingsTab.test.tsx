@@ -12,11 +12,14 @@ const api = vi.hoisted(() => ({
   exportOpsPack: vi.fn<() => Promise<unknown>>(),
   importOpsPack: vi.fn<(pack: unknown, dryRun: boolean) => Promise<unknown>>(),
   createOpsProject: vi.fn<(name: string) => Promise<unknown>>(),
-  renameOpsProject: vi.fn<(id: string, name: string) => Promise<unknown>>(),
+  updateOpsProject: vi.fn<(id: string, patch: { name: string; slug: string }) => Promise<unknown>>(),
   deleteOpsProject: vi.fn<(id: string) => Promise<unknown>>(),
 }));
 
+const clipboard = vi.hoisted(() => ({ copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true) }));
+
 vi.mock("../../operations-api", () => api);
+vi.mock("../../memory-clipboard", () => clipboard);
 
 const plan = (): OpsImportPlan => ({
   projects: { create: ["p2"], update: [], unchanged: ["p1"] },
@@ -35,7 +38,8 @@ beforeEach(() => {
   api.exportOpsPack.mockResolvedValue({ format: "cchub-operations-pack", version: 1, timezone: "UTC", projects: [], sources: [], agents: [], audiences: [], warnings: [] });
   api.importOpsPack.mockResolvedValue({ dryRun: true, plan: plan() });
   api.createOpsProject.mockResolvedValue(project());
-  api.renameOpsProject.mockResolvedValue(project());
+  api.updateOpsProject.mockResolvedValue(project());
+  clipboard.copyText.mockClear();
   api.deleteOpsProject.mockResolvedValue({ ok: true });
 });
 
@@ -301,7 +305,7 @@ test("invalid json is refused before any request and server errors are shown", a
   await waitFor(() => expect(pack.getByRole("alert").textContent).toBe("Could not import the pack."));
 });
 
-test("projects can be added, renamed and deleted", async () => {
+test("projects can be added, edited and deleted", async () => {
   const user = userEvent.setup();
   const state = setup();
   const projects = section("Projects");
@@ -314,11 +318,11 @@ test("projects can be added, renamed and deleted", async () => {
   await waitFor(() => expect(state.reload).toHaveBeenCalled());
   expect((projects.getByLabelText("New project name") as HTMLInputElement).value).toBe("");
 
-  await user.click(projects.getByRole("button", { name: "Rename" }));
+  await user.click(projects.getByRole("button", { name: "Edit" }));
   await user.clear(projects.getByLabelText("Name of Platform"));
   await user.type(projects.getByLabelText("Name of Platform"), "Core");
   await user.click(projects.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(api.renameOpsProject).toHaveBeenCalledWith("p1", "Core"));
+  await waitFor(() => expect(api.updateOpsProject).toHaveBeenCalledWith("p1", { name: "Core", slug: "platform" }));
 
   await user.click(projects.getByRole("button", { name: "Delete" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
@@ -328,18 +332,60 @@ test("projects can be added, renamed and deleted", async () => {
   await waitFor(() => expect(api.deleteOpsProject).toHaveBeenCalledWith("p1"));
 });
 
-test("cancelling a rename restores the name and an empty name cannot be saved", async () => {
+test("cancelling an edit restores the name and slug and an empty name cannot be saved", async () => {
   const user = userEvent.setup();
   setup();
   const projects = section("Projects");
-  await user.click(projects.getByRole("button", { name: "Rename" }));
+  await user.click(projects.getByRole("button", { name: "Edit" }));
   await user.clear(projects.getByLabelText("Name of Platform"));
   expect((projects.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   await user.type(projects.getByLabelText("Name of Platform"), "Temp");
+  await user.clear(projects.getByLabelText("Slug of Platform"));
+  await user.type(projects.getByLabelText("Slug of Platform"), "temp");
   await user.click(projects.getByRole("button", { name: "Cancel" }));
   expect(projects.getByText("Platform")).toBeTruthy();
-  await user.click(projects.getByRole("button", { name: "Rename" }));
+  await user.click(projects.getByRole("button", { name: "Edit" }));
   expect((projects.getByLabelText("Name of Platform") as HTMLInputElement).value).toBe("Platform");
+  expect((projects.getByLabelText("Slug of Platform") as HTMLInputElement).value).toBe("platform");
+});
+
+test("each project shows its slug with the sources hint and a copy button", async () => {
+  const user = userEvent.setup();
+  setup(operationsState({ projects: [project(), project({ id: "p2", name: "Growth", slug: "growth-2" })] }));
+  const projects = section("Projects");
+  expect(projects.getByText("platform")).toBeTruthy();
+  expect(projects.getByText("growth-2")).toBeTruthy();
+  expect(projects.getAllByText(/Use in sources:/)).toHaveLength(2);
+  await user.click(projects.getByRole("button", { name: "Copy slug growth-2" }));
+  expect(clipboard.copyText).toHaveBeenCalledWith("growth-2");
+  expect(await projects.findByRole("button", { name: "Copy slug growth-2" })).toHaveProperty("textContent", "Copied");
+});
+
+test("copy stays on Copy when the clipboard refuses", async () => {
+  const user = userEvent.setup();
+  clipboard.copyText.mockResolvedValueOnce(false);
+  setup();
+  await user.click(section("Projects").getByRole("button", { name: "Copy slug platform" }));
+  expect(clipboard.copyText).toHaveBeenCalledWith("platform");
+  expect(section("Projects").getByRole("button", { name: "Copy slug platform" }).textContent).toBe("Copy");
+});
+
+test("the slug is edited with the name, validated before saving and a server clash is shown inline", async () => {
+  const user = userEvent.setup();
+  api.updateOpsProject.mockRejectedValueOnce(new Error('slug "core" is already used by project "Core"'));
+  setup();
+  const projects = section("Projects");
+  await user.click(projects.getByRole("button", { name: "Edit" }));
+  const slug = projects.getByLabelText("Slug of Platform");
+  await user.clear(slug);
+  await user.type(slug, "Bad Slug");
+  expect((projects.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(projects.getByText(/The slug can have up to 40 lowercase letters/)).toBeTruthy();
+  await user.clear(slug);
+  await user.type(slug, " core ");
+  await user.click(projects.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(api.updateOpsProject).toHaveBeenCalledWith("p1", { name: "Platform", slug: "core" }));
+  expect((await projects.findByRole("alert")).textContent).toBe('slug "core" is already used by project "Core"');
 });
 
 test("project errors are shown inline and an empty list says so", async () => {
