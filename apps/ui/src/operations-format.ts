@@ -1,5 +1,5 @@
 import type { Tone } from "./operations-model";
-import type { OpsChangeItem, OpsChangeSummary, OpsCollectionStatus, OpsCompleteness, OpsSource } from "./operations-types";
+import type { OpsChangeItem, OpsChangeSummary, OpsCollectionStatus, OpsCompleteness, OpsMetricDelta, OpsMissingCode, OpsSource } from "./operations-types";
 
 export const UNKNOWN = "unknown";
 
@@ -48,12 +48,40 @@ export function isCurrencyCode(unit: string): boolean {
   return /^[A-Z]{3}$/.test(unit) && (CURRENCIES === null || CURRENCIES.has(unit));
 }
 
+const ratioFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+const BYTE_STEPS = ["B", "KB", "MB", "GB", "TB"] as const;
+
+const BYTE_BASE = 1024;
+
+const MS_PER_SECOND = 1000;
+
+const PLAIN_UNITS: ReadonlySet<string> = new Set(["count", "number"]);
+
+const BYTE_UNITS: ReadonlySet<string> = new Set(["bytes", "byte", "b"]);
+
+const PERCENT_UNITS: ReadonlySet<string> = new Set(["%", "percent", "pct"]);
+
+export function formatBytes(value: number): string {
+  let size = Math.abs(value);
+  let step = 0;
+  while (size >= BYTE_BASE && step < BYTE_STEPS.length - 1) {
+    size /= BYTE_BASE;
+    step += 1;
+  }
+  return `${value < 0 ? "-" : ""}${numberFormat.format(size)} ${BYTE_STEPS[step]}`;
+}
+
 export function formatMetricValue(value: number | null, unit: string): string {
   if (value === null || !Number.isFinite(value)) return UNKNOWN;
   const trimmed = unit.trim();
-  if (trimmed.length === 0) return numberFormat.format(value);
+  const key = trimmed.toLowerCase();
+  if (trimmed.length === 0 || PLAIN_UNITS.has(key)) return numberFormat.format(value);
   if (isCurrencyCode(trimmed)) return new Intl.NumberFormat("en-US", { style: "currency", currency: trimmed }).format(value);
-  if (trimmed === "%") return `${numberFormat.format(value)}%`;
+  if (PERCENT_UNITS.has(key)) return `${numberFormat.format(value)}%`;
+  if (key === "ratio") return `${ratioFormat.format(value * 100)}%`;
+  if (BYTE_UNITS.has(key)) return formatBytes(value);
+  if (key === "ms") return Math.abs(value) >= MS_PER_SECOND ? `${numberFormat.format(value / MS_PER_SECOND)} s` : `${numberFormat.format(value)} ms`;
   return `${numberFormat.format(value)} ${trimmed}`;
 }
 
@@ -71,6 +99,30 @@ export function deltaDirection(pct: number | null): "up" | "down" | "flat" | "un
   const rounded = roundedDelta(pct);
   return rounded > 0 ? "up" : rounded < 0 ? "down" : "flat";
 }
+
+export interface DeltaView {
+  text: string;
+  direction: "up" | "down" | "flat" | "unknown";
+  reason: string | null;
+}
+
+export function describeDelta(delta: OpsMetricDelta, unit: string): DeltaView {
+  if (delta.kind === "change") return { text: formatDelta(delta.pct), direction: deltaDirection(delta.pct), reason: null };
+  if (delta.kind === "no_change") return { text: "No change", direction: "flat", reason: null };
+  if (delta.kind === "from_zero" && delta.abs !== null && Number.isFinite(delta.abs)) {
+    return { text: `${delta.abs > 0 ? "+" : "-"}${formatMetricValue(Math.abs(delta.abs), unit)} from 0`, direction: delta.abs > 0 ? "up" : "down", reason: null };
+  }
+  return { text: UNKNOWN, direction: "unknown", reason: delta.reason };
+}
+
+export const MISSING_LABEL: Readonly<Record<OpsMissingCode, string>> = {
+  source_not_ready: "Source not ready",
+  never_collected: "Never collected",
+  collection_failed: "Collection failed",
+  unknown_by_source: "Unknown at the source",
+  period_withheld: "Period withheld or partial",
+  no_points: "No data points",
+};
 
 export function metricLabel(metric: string): string {
   const spaced = metric

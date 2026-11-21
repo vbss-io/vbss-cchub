@@ -103,24 +103,30 @@ describe("project mapping and metrics", () => {
     assert.deepEqual(list.map((entry) => entry.project), [{ id: "alpha", name: "Alpha", slug: "alpha" }, { id: "beta", name: "Beta", slug: "beta" }]);
     const alpha = byProject(list, "alpha");
     assert.deepEqual(alpha.sources.map((source) => source.id).sort(), ["shared", "tagged"]);
-    assert.deepEqual(alpha.metrics.map((metric) => `${metric.sourceId}:${metric.metric}`), ["shared:orders", "shared:empty", "tagged:signups", "tagged:single"]);
-    const orders = alpha.metrics[0];
+    assert.deepEqual(alpha.metrics.map((metric) => `${metric.sourceId}:${metric.metric}`), ["tagged:signups", "tagged:single"]);
+    assert.deepEqual(alpha.shared.map((group) => [group.sourceId, group.sourceName, group.metrics.map((metric) => metric.metric)]), [["shared", "Source shared", ["orders", "empty"]]]);
+    const orders = alpha.shared[0]?.metrics[0];
     assert.deepEqual(orders?.latest, { from: "2026-02-01", to: "2026-02-28", value: 125, completeness: "partial" });
     assert.deepEqual(orders?.previous, { from: "2026-01-01", to: "2026-01-28", value: 100, completeness: "complete" });
-    assert.equal(orders?.deltaPct, 25);
+    assert.equal(orders?.deltaPct, null, "a partial period is never compared with a complete one");
+    assert.deepEqual(orders?.latestComplete, { from: "2026-01-01", to: "2026-01-28", value: 100, completeness: "complete" });
+    assert.equal(orders?.previousComplete, null);
+    assert.equal(orders?.current?.point.value, 125);
+    assert.equal(orders?.current?.comparison, null);
     assert.deepEqual(orders?.dimensions, { region: "north" });
     assert.equal(orders?.unit, "count");
-    const empty = alpha.metrics[1];
+    const empty = alpha.shared[0]?.metrics[1];
     assert.equal(empty?.latest, null);
     assert.equal(empty?.previous, null);
     assert.equal(empty?.deltaPct, null);
-    assert.equal(alpha.metrics[2]?.deltaPct, null, "previous null");
-    assert.equal(alpha.metrics[3]?.previous, null);
-    assert.equal(alpha.metrics[3]?.deltaPct, null, "previous missing");
+    assert.equal(alpha.metrics[0]?.deltaPct, null, "previous null");
+    assert.equal(alpha.metrics[1]?.previous, null);
+    assert.equal(alpha.metrics[1]?.deltaPct, null, "previous missing");
     const beta = byProject(list, "beta");
     assert.deepEqual(beta.sources.map((source) => source.id), ["shared"]);
-    assert.deepEqual(beta.metrics.map((metric) => metric.metric), ["orders", "visits", "empty"]);
-    assert.equal(beta.metrics[1]?.deltaPct, null, "previous 0");
+    assert.deepEqual(beta.metrics.map((metric) => metric.metric), ["visits"]);
+    assert.deepEqual(beta.shared[0]?.metrics.map((metric) => metric.metric), ["orders", "empty"]);
+    assert.equal(beta.metrics[0]?.deltaPct, null, "no previous complete period");
     assert.equal(beta.openDecisions, 0);
   });
 
@@ -138,7 +144,9 @@ describe("project mapping and metrics", () => {
     });
     assert.equal(metric.latest?.value, 30);
     assert.equal(metric.previous?.value, 15);
-    assert.equal(metric.deltaPct, 100);
+    assert.equal(metric.latestComplete?.value, 30);
+    assert.equal(metric.previousComplete?.value, 20);
+    assert.equal(metric.deltaPct, 50);
   });
 });
 
@@ -163,7 +171,7 @@ describe("stale flag", () => {
     const failingSource = alpha.sources.find((source) => source.id === failing);
     assert.equal(failingSource?.lastCollectedAt, now - HOUR);
     assert.equal(failingSource?.state, "not-configured");
-    assert.equal(alpha.metrics.find((metric) => metric.sourceId === failing)?.latest?.value, 1, "the previous snapshot is still shown");
+    assert.equal(alpha.shared.find((group) => group.sourceId === failing)?.metrics[0]?.latest?.value, 1, "the previous snapshot is still shown");
   });
 });
 
@@ -215,9 +223,11 @@ describe("project slugs", () => {
     const alpha = byProject(list, "alpha");
     const beta = byProject(list, "beta");
     assert.deepEqual(alpha.sources.map((source) => source.id).sort(), ["by-slug", "tagged"]);
-    assert.deepEqual(alpha.metrics.map((metric) => metric.metric).sort(), ["a", "orders"]);
+    assert.deepEqual(alpha.metrics.map((metric) => metric.metric), ["a"]);
+    assert.deepEqual(alpha.shared.flatMap((group) => group.metrics.map((metric) => metric.metric)), ["orders"]);
     assert.deepEqual(beta.sources.map((source) => source.id).sort(), ["by-id", "tagged"]);
-    assert.deepEqual(beta.metrics.map((metric) => metric.metric).sort(), ["b", "c", "hits"]);
+    assert.deepEqual(beta.metrics.map((metric) => metric.metric).sort(), ["b", "c"]);
+    assert.deepEqual(beta.shared.flatMap((group) => group.metrics.map((metric) => metric.metric)), ["hits"]);
     assert.equal([...alpha.metrics, ...beta.metrics].some((metric) => metric.metric === "d"), false);
     const detail = overview.projectOverview("alpha", now);
     assert.deepEqual(detail.snapshots.flatMap((entry) => entry.series.map((item) => item.metric)).sort(), ["a", "orders"]);
@@ -253,8 +263,8 @@ describe("project detail", () => {
     const detail = res.json as ProjectDetail;
     assert.deepEqual(detail.project, { id: "alpha", name: "Alpha", slug: "alpha" });
     assert.deepEqual(detail.sources.map((source) => source.id), ["shared", "silent"]);
-    assert.equal(detail.metrics.length, 1);
-    assert.equal(detail.metrics[0]?.latest?.value, 10);
+    assert.equal(detail.metrics.length, 0);
+    assert.equal(detail.shared[0]?.metrics[0]?.latest?.value, 10);
     assert.equal(detail.snapshots.length, 1);
     const [latest] = detail.snapshots;
     assert.equal(latest?.sourceId, shared);
@@ -265,7 +275,7 @@ describe("project detail", () => {
     assert.deepEqual(latest?.notes, ["demo"]);
     assert.deepEqual(latest?.series.map((item) => item.metric), ["orders"]);
     assert.equal(latest?.series[0]?.points.length, 2);
-    assert.deepEqual(Object.keys(detail).sort(), ["latestReports", "metrics", "openDecisions", "project", "snapshots", "sources"]);
+    assert.deepEqual(Object.keys(detail).sort(), ["latestReports", "metrics", "openDecisions", "project", "shared", "snapshots", "sources"]);
     const missing = await s1Request(web.base, "GET", "/ops/projects/missing/overview");
     assert.equal(missing.status, 404);
   });

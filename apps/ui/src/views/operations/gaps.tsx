@@ -1,0 +1,62 @@
+import { dimensionChips, metricLabel } from "../../operations-format";
+import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import type { OpsMissingSource, OpsUnmatchedSeries } from "../../operations-types";
+import { Headline } from "./metrics";
+import { Section, StateChip } from "./parts";
+
+interface MissingDataProps {
+  sources: OpsMissingSource[];
+  projectNames: ReadonlyMap<string, string>;
+}
+
+export function MissingDataBlock({ sources, projectNames }: MissingDataProps) {
+  if (sources.length === 0) return null;
+  return (
+    <Section title="Missing data">
+      <p className="hint">
+        {sources.length === 1 ? "1 source is not delivering numbers." : `${sources.length} sources are not delivering numbers.`} The project cards leave them out.
+      </p>
+      <ul className="ops__rows">
+        {sources.map((source) => {
+          const names = source.projectIds.map((id) => projectNames.get(id) ?? id);
+          return (
+            <li key={source.id} className="ops__row ops__row--wrap">
+              <strong className="ops__name">{source.name}</strong>
+              <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
+              <span className="muted small">{source.reason}</span>
+              <span className="spacer" />
+              <span className="muted small">{names.length === 0 ? "Not marked for any project" : `For ${names.join(", ")}`}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
+export function UnmatchedBlock({ series }: { series: OpsUnmatchedSeries[] }) {
+  if (series.length === 0) return null;
+  return (
+    <Section title="Unmatched">
+      <p className="hint">These numbers name a project that no Hub project id or slug matches, so they are not in any project card.</p>
+      <ul className="ops__rows">
+        {series.map((entry, index) => (
+          <li key={`${entry.sourceId}-${entry.metric.metric}-${entry.project}-${index}`} className="ops__row ops__row--wrap ops__metric">
+            <span className="ops__metricname">
+              <strong>{metricLabel(entry.metric.metric)}</strong>
+              <span className="chip">Project: {entry.project}</span>
+              {dimensionChips(entry.metric.dimensions, ["project"]).map((chip) => (
+                <span key={chip} className="chip">
+                  {chip}
+                </span>
+              ))}
+            </span>
+            <span className="spacer" />
+            <Headline metric={entry.metric} />
+            <span className="muted small">Source {entry.sourceName}</span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}

@@ -4,12 +4,15 @@ import {
   COMPLETENESS_LABEL,
   deltaDirection,
   describeChange,
+  describeDelta,
   dimensionChips,
+  formatBytes,
   formatDelta,
   formatMetricValue,
   formatPointPeriod,
   isCollectSource,
   isCurrencyCode,
+  MISSING_LABEL,
   metricLabel,
   periodText,
   summarizeChanges,
@@ -42,6 +45,78 @@ describe("metric values", () => {
     expect(isCurrencyCode("usd")).toBe(false);
     expect(isCurrencyCode("US")).toBe(false);
     expect(isCurrencyCode("REQ")).toBe(false);
+  });
+});
+
+describe("units", () => {
+  test("a count and a bare number get thousands separators and no unit word", () => {
+    expect(formatMetricValue(1234567, "count")).toBe("1,234,567");
+    expect(formatMetricValue(1234.5, "Count")).toBe("1,234.5");
+    expect(formatMetricValue(1000, "number")).toBe("1,000");
+    expect(formatMetricValue(0, "count")).toBe("0");
+  });
+
+  test("currency codes are formatted as money with separators", () => {
+    expect(formatMetricValue(1234567.891, "BRL")).toBe("R$1,234,567.89");
+    expect(formatMetricValue(0.5, "USD")).toBe("$0.50");
+  });
+
+  test("bytes become KB, MB, GB and TB with 1024 steps", () => {
+    expect(formatMetricValue(0, "bytes")).toBe("0 B");
+    expect(formatMetricValue(512, "bytes")).toBe("512 B");
+    expect(formatMetricValue(1024, "bytes")).toBe("1 KB");
+    expect(formatMetricValue(1536, "B")).toBe("1.5 KB");
+    expect(formatMetricValue(5 * 1024 * 1024, "bytes")).toBe("5 MB");
+    expect(formatMetricValue(3.25 * 1024 ** 3, "bytes")).toBe("3.25 GB");
+    expect(formatMetricValue(2048 * 1024 ** 4, "bytes")).toBe("2,048 TB");
+    expect(formatMetricValue(-2048, "bytes")).toBe("-2 KB");
+    expect(formatBytes(1023)).toBe("1,023 B");
+    expect(formatMetricValue(null, "bytes")).toBe("unknown");
+  });
+
+  test("milliseconds switch to seconds from one second", () => {
+    expect(formatMetricValue(850, "ms")).toBe("850 ms");
+    expect(formatMetricValue(999.5, "ms")).toBe("999.5 ms");
+    expect(formatMetricValue(1000, "ms")).toBe("1 s");
+    expect(formatMetricValue(12345, "MS")).toBe("12.35 s");
+  });
+
+  test("percent values keep their number and ratios are shown as percentages", () => {
+    expect(formatMetricValue(99.5, "percent")).toBe("99.5%");
+    expect(formatMetricValue(12, "pct")).toBe("12%");
+    expect(formatMetricValue(0.5234, "ratio")).toBe("52.3%");
+    expect(formatMetricValue(0, "ratio")).toBe("0%");
+    expect(formatMetricValue(1, "ratio")).toBe("100%");
+    expect(formatMetricValue(null, "ratio")).toBe("unknown");
+  });
+
+  test("other units follow the number", () => {
+    expect(formatMetricValue(12, "days")).toBe("12 days");
+    expect(formatMetricValue(1500, "checks")).toBe("1,500 checks");
+  });
+});
+
+describe("delta views", () => {
+  test("a percentage change carries its sign", () => {
+    expect(describeDelta({ kind: "change", pct: 25, abs: 5, reason: null }, "count")).toEqual({ text: "+25%", direction: "up", reason: null });
+    expect(describeDelta({ kind: "change", pct: -10, abs: -5, reason: null }, "count")).toEqual({ text: "-10%", direction: "down", reason: null });
+  });
+
+  test("a rise from zero shows the absolute change in the unit of the series", () => {
+    expect(describeDelta({ kind: "from_zero", pct: null, abs: 12, reason: null }, "count")).toEqual({ text: "+12 from 0", direction: "up", reason: null });
+    expect(describeDelta({ kind: "from_zero", pct: null, abs: 12.5, reason: null }, "USD")).toEqual({ text: "+$12.50 from 0", direction: "up", reason: null });
+    expect(describeDelta({ kind: "from_zero", pct: null, abs: -3, reason: null }, "count")).toEqual({ text: "-3 from 0", direction: "down", reason: null });
+    expect(describeDelta({ kind: "from_zero", pct: null, abs: 2048, reason: null }, "bytes")).toEqual({ text: "+2 KB from 0", direction: "up", reason: null });
+  });
+
+  test("no change and unknown", () => {
+    expect(describeDelta({ kind: "no_change", pct: 0, abs: 0, reason: null }, "count")).toEqual({ text: "No change", direction: "flat", reason: null });
+    expect(describeDelta({ kind: "unknown", pct: null, abs: null, reason: "No complete period yet." }, "count")).toEqual({ text: "unknown", direction: "unknown", reason: "No complete period yet." });
+    expect(describeDelta({ kind: "from_zero", pct: null, abs: null, reason: null }, "count")).toEqual({ text: "unknown", direction: "unknown", reason: null });
+  });
+
+  test("every missing-value code has a label", () => {
+    expect(Object.keys(MISSING_LABEL).sort()).toEqual(["collection_failed", "never_collected", "no_points", "period_withheld", "source_not_ready", "unknown_by_source"]);
   });
 });
 

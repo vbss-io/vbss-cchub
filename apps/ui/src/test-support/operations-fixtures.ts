@@ -237,13 +237,20 @@ export const metric = (overrides: Partial<OpsOverviewMetric> = {}): OpsOverviewM
   latest: { from: "2026-11-01", to: "2026-11-17", value: 1250.5, completeness: "partial" },
   previous: { from: "2026-10-01", to: "2026-10-31", value: 1000, completeness: "complete" },
   deltaPct: 25.05,
+  kind: "periodic",
+  latestComplete: { from: "2026-10-01", to: "2026-10-31", value: 1000, completeness: "complete" },
+  previousComplete: { from: "2026-09-01", to: "2026-09-30", value: 800, completeness: "complete" },
+  completeDelta: { kind: "change", pct: 25, abs: 200, reason: null },
+  current: { point: { from: "2026-11-01", to: "2026-11-17", value: 1250.5, completeness: "partial" }, comparison: null, reason: "A partial period is not compared with a complete one." },
+  missing: null,
   ...overrides,
 });
 
 export const projectOverview = (overrides: Partial<OpsProjectOverview> = {}): OpsProjectOverview => ({
   project: { id: "p1", name: "Platform", slug: "platform" },
-  sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 7_200_000, stale: false }],
+  sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 7_200_000, stale: false, reason: null }],
   metrics: [metric()],
+  shared: [],
   latestReports: [{ id: "rep1", agentId: "a1", title: "Weekly cost review", createdAt: NOW - 3_600_000, read: false }],
   openDecisions: 2,
   ...overrides,

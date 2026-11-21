@@ -7,7 +7,7 @@ import { agentName, dataOf, isStale, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sour
 import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
-import { CompletenessBadge, MetricRow, StaleBadge } from "./metrics";
+import { CompletenessBadge, MetricRow, SharedGroups, StaleBadge } from "./metrics";
 import { ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StaleTag, StateChip } from "./parts";
 
 interface Props {
@@ -154,6 +154,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
                   <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
                   {source.stale && <StaleBadge />}
                   <span className="muted small">{source.lastCollectedAt === null ? "Not collected" : `Collected ${relativeTime(source.lastCollectedAt)}`}</span>
+                  {source.reason !== null && <span className="muted small">{source.reason}</span>}
                   <span className="spacer" />
                   {full !== undefined && isCollectSource(full) && (
                     <button type="button" className="act" disabled={busy !== null} onClick={() => void collect(source.id)}>
@@ -177,6 +178,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
             ))}
           </ul>
         )}
+        <SharedGroups groups={current.shared} staleIds={staleIds} />
       </Section>
 
       <Section title="Latest collections">
