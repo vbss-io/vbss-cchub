@@ -117,6 +117,10 @@ describe("projects", () => {
     const taken = await hub.http("PUT", `${BASE}/projects/${one.id}`, { slug: "two" });
     assert.equal(taken.status, 400);
     assert.match(errorOf(taken.json), /slug "two" is already used by project "Two"/);
+    const two = ((await hub.http("GET", `${BASE}/projects`)).json as { id: string; name: string }[]).find((entry) => entry.name === "Two");
+    const asId = await hub.http("PUT", `${BASE}/projects/${one.id}`, { slug: (two?.id ?? "").toLowerCase() });
+    assert.equal(asId.status, 400);
+    assert.match(errorOf(asId.json), /is the id of project "Two"/);
     assert.equal((await hub.http("PUT", `${BASE}/projects/${one.id}`, {})).status, 400);
     assert.equal((await hub.http("PUT", `${BASE}/projects/missing`, { slug: "x" })).status, 404);
     assert.equal(operationsEvents(), 0);

@@ -36,6 +36,7 @@ import {
   needsAttention,
   parseLimitField,
   parsePackText,
+  projectIdOf,
   projectName,
   RUN_STATUS_LABEL,
   SOURCE_STATE_LABEL,
@@ -122,6 +123,19 @@ describe("lookups and lists", () => {
     expect(toggleItem(["a"], "b")).toEqual(["a", "b"]);
     expect(toggleItem(["a", "b"], "a")).toEqual(["b"]);
     expect(cleanList([" a ", "", "  ", "b"])).toEqual(["a", "b"]);
+  });
+
+  test("project references resolve by exact id, id ignoring case, then slug", () => {
+    const list = [
+      { id: "P1", name: "Platform", slug: "plat", createdAt: 0, updatedAt: 0 },
+      { id: "p2", name: "Growth", slug: "p1", createdAt: 0, updatedAt: 0 },
+    ];
+    expect(projectIdOf(list, "p2")).toBe("p2");
+    expect(projectIdOf(list, "p1")).toBe("P1");
+    expect(projectIdOf(list, " PLAT ")).toBe("P1");
+    expect(projectIdOf(list, "ghost")).toBe("ghost");
+    expect(projectName(list, "plat")).toBe("Platform");
+    expect(projectName(list, "ghost")).toBe("ghost");
   });
 
   test("check reasons merge the check and health problems without repeats and cap at five", () => {

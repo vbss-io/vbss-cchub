@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { WorkspaceRecord } from "../../delegation";
-import { AGENT_ACCESS_LABEL, AGENT_ACCESS_MODES, buildSourcePayload, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
+import { AGENT_ACCESS_LABEL, AGENT_ACCESS_MODES, buildSourcePayload, projectIdOf, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
 import type { OpsAgentAccess, OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode } from "../../operations-types";
 import { ChipPicker, EnvEditor, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 
@@ -55,7 +55,7 @@ export function SourceForm({ initial, editing, projects, projectsNote, stale, wo
           <span>Name</span>
           <input className="in" value={form.name} onChange={(event) => patch({ name: event.target.value })} />
         </label>
-        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty={projectsNote ?? "No projects yet. Add them in Settings."} onChange={(next) => patch({ projects: next })} />
+        <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={[...new Set(form.projects.map((reference) => projectIdOf(projects, reference)))]} empty={projectsNote ?? "No projects yet. Add them in Settings."} onChange={(next) => patch({ projects: next })} />
 
         {form.kind === "mcp" && (
           <>

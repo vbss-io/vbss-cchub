@@ -225,7 +225,7 @@ describe("project slugs", () => {
 
   it("lets a project id win over another project's slug", () => {
     store.upsertProject("shop", "Zeta");
-    store.updateProject("alpha", { slug: "shop" });
+    db.prepare(`UPDATE ops_projects SET slug = 'shop' WHERE id = 'alpha'`).run();
     const source = makeSource("clash", []);
     collected(source, Date.now() - HOUR, "ok", [series("x", { project: "shop" }, [1, 2])]);
     const list = overview.projectsOverview();
