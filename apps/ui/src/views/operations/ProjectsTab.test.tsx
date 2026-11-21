@@ -135,31 +135,60 @@ test("zero to zero reads as no change", () => {
   expect(row("Net revenue").getAllByText("0").length).toBeGreaterThan(0);
 });
 
-test("a daily series compares the month so far with the same days of the previous month", () => {
-  const daily = metric({
+const window7 = (from: string, to: string, average: number | null, known = 7) => ({ from, to, known, average });
+
+const dailyMetric = (overrides: Parameters<typeof metric>[0] = {}) =>
+  metric({
     kind: "daily",
     unit: "count",
-    current: {
-      point: point("2026-11-01", "2026-11-10", 20, "partial"),
-      comparison: { days: 9, current: point("2026-11-01", "2026-11-09", 18, "partial"), previous: point("2026-10-01", "2026-10-09", 9), delta: { kind: "change", pct: 100, abs: 9, reason: null } },
-      reason: null,
-    },
+    latestComplete: point("2026-11-14", "2026-11-14", 30),
+    previousComplete: point("2026-11-13", "2026-11-13", 28),
+    completeDelta: { kind: "change", pct: 200, abs: 20, reason: null },
+    current: { point: point("2026-11-15", "2026-11-15", 4, "partial"), reason: "A partial day is not compared." },
+    average: { windowDays: 7, minKnown: 4, current: window7("2026-11-08", "2026-11-14", 30), previous: window7("2026-11-01", "2026-11-07", 10) },
+    ...overrides,
   });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [daily] })] }));
-  const sofar = row("Net revenue").getByText(/^So far/);
-  expect(sofar.textContent).toContain("20");
-  expect(sofar.textContent).toContain("+100%");
-  expect(sofar.textContent).toContain("against the same 9 days of the previous period (9)");
+
+test("a daily series headlines the last complete day and compares the 7-day average with the 7 days before", () => {
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [dailyMetric()] })] }));
+  const view = row("Net revenue");
+  expect(view.getAllByText("30")).toHaveLength(2);
+  expect(view.getByText("2026-11-14")).toBeTruthy();
+  const average = view.getByText(/^7-day average vs previous 7 days/);
+  expect(average.textContent).toBe("7-day average vs previous 7 days: 30 2026-11-08 to 2026-11-14 vs 10 2026-11-01 to 2026-11-07");
+  expect(view.getByText("+200%")).toBeTruthy();
+  expect(view.queryByText(/^Previous/)).toBeNull();
 });
 
-test("a one day comparison is worded in the singular", () => {
-  const daily = metric({
-    kind: "daily",
-    unit: "count",
-    current: { point: point("2026-11-01", "2026-11-02", 5, "partial"), comparison: { days: 1, current: point("2026-11-01", "2026-11-01", 5, "partial"), previous: point("2026-10-01", "2026-10-01", 0), delta: { kind: "from_zero", pct: null, abs: 5, reason: null } }, reason: null },
+test("a daily series keeps today apart as partial with no change", () => {
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [dailyMetric()] })] }));
+  const sofar = row("Net revenue").getByText(/^So far/);
+  expect(sofar.textContent).toContain("4");
+  expect(sofar.textContent).toContain("2026-11-15");
+  expect(sofar.textContent).toContain("No change shown. A partial day is not compared.");
+  expect(within(sofar).getByText("Partial")).toBeTruthy();
+});
+
+test("a daily series without enough history shows the unknown averages and the reason", () => {
+  const thin = dailyMetric({
+    completeDelta: { kind: "unknown", pct: null, abs: null, reason: "Not enough history: at least 4 known days are needed in each 7-day window." },
+    average: { windowDays: 7, minKnown: 4, current: window7("2026-11-08", "2026-11-14", null, 3), previous: window7("2026-11-01", "2026-11-07", 10) },
+    current: null,
   });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [daily] })] }));
-  expect(row("Net revenue").getByText(/^So far/).textContent).toContain("+5 from 0 against the same 1 day of the previous period (0)");
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [thin] })] }));
+  const view = row("Net revenue");
+  expect(view.getByText(/^7-day average vs previous 7 days/).textContent).toContain("unknown 2026-11-08 to 2026-11-14 (3 of 7 days known)");
+  expect(view.getByText(/Not enough history/)).toBeTruthy();
+  expect(view.queryByText(/^So far/)).toBeNull();
+});
+
+test("a rise of the 7-day average from zero shows the absolute change", () => {
+  const rose = dailyMetric({
+    completeDelta: { kind: "from_zero", pct: null, abs: 5, reason: null },
+    average: { windowDays: 7, minKnown: 4, current: window7("2026-11-08", "2026-11-14", 5), previous: window7("2026-11-01", "2026-11-07", 0) },
+  });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [rose] })] }));
+  expect(row("Net revenue").getByText("+5 from 0")).toBeTruthy();
 });
 
 test("a partial headline with no complete period yet is labelled partial with no change", () => {
@@ -176,7 +205,7 @@ test("unknown numbers read as unknown with the reason, never as zero", () => {
   const unknown = metric({
     latestComplete: null,
     previousComplete: null,
-    current: { point: point("2026-11-01", "2026-11-17", null, "unknown"), comparison: null, reason: NO_BASELINE },
+    current: { point: point("2026-11-01", "2026-11-17", null, "unknown"), reason: NO_BASELINE },
     completeDelta: { kind: "unknown", pct: null, abs: null, reason: "No complete period yet." },
     missing: { code: "source_not_ready", detail: "Source not set up: API key missing" },
   });

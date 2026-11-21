@@ -1,7 +1,7 @@
 import { NotFoundError } from "../delegation-launch.js";
 import { countOpenDecisions, lastSuccessfulCollectionAt, latestSnapshot, listCollectionRuns, type SnapshotRecord } from "./collect-store.js";
 import { collectSettingsOf, isCollectSource } from "./collector.js";
-import { byPeriod, compareSeries, toPoint, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
+import { byPeriod, compareSeries, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
 import { explainMissing, sourceProblem, type MissingReason } from "./metric-reason.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
 import type { SnapshotSeries } from "./source-contract.js";
@@ -36,6 +36,7 @@ export interface OverviewMetric {
   previousComplete: OverviewPoint | null;
   completeDelta: MetricDelta;
   current: CurrentPeriod | null;
+  average: AverageComparison | null;
   missing: MissingReason | null;
 }
 
@@ -154,6 +155,7 @@ export function metricOf(sourceId: string, series: SnapshotSeries, context: Metr
     previousComplete: comparison.previousComplete,
     completeDelta: comparison.delta,
     current: comparison.current,
+    average: comparison.average,
     missing: shown === null ? explainMissing(series, context.problem, context.notes) : null,
   };
 }

@@ -112,7 +112,6 @@ describe("project mapping and metrics", () => {
     assert.deepEqual(orders?.latestComplete, { from: "2026-01-01", to: "2026-01-28", value: 100, completeness: "complete" });
     assert.equal(orders?.previousComplete, null);
     assert.equal(orders?.current?.point.value, 125);
-    assert.equal(orders?.current?.comparison, null);
     assert.deepEqual(orders?.dimensions, { region: "north" });
     assert.equal(orders?.unit, "count");
     const empty = alpha.shared[0]?.metrics[1];
