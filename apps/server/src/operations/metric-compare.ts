@@ -1,4 +1,3 @@
-import { deltaPct } from "./collect-diff.js";
 import type { MissingReason } from "./metric-reason.js";
 import type { Completeness, SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 
@@ -63,12 +62,14 @@ const dayText = (index: number): string => new Date(index * DAY_MS).toISOString(
 
 const spanDays = (point: SnapshotPoint): number => dayIndex(point.to) - dayIndex(point.from);
 
-const round = (value: number): number => Math.round(value * 1_000_000) / 1_000_000;
+const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 export const toPoint = (point: SnapshotPoint | undefined): OverviewPoint | null =>
   point ? { from: point.from, to: point.to, value: point.value, completeness: point.completeness } : null;
 
 export const byPeriod = (a: SnapshotPoint, b: SnapshotPoint): number => (a.from === b.from ? (a.to < b.to ? -1 : a.to > b.to ? 1 : 0) : a.from < b.from ? -1 : 1);
+
+const TOO_LARGE = "The change is too large to show.";
 
 export const unknownDelta = (reason: string): MetricDelta => ({ kind: "unknown", pct: null, abs: null, reason });
 
@@ -76,14 +77,23 @@ export function metricDelta(previous: number | null, current: number | null): Me
   if (previous === null && current === null) return unknownDelta("Both values are unknown.");
   if (previous === null) return unknownDelta("The previous value is unknown.");
   if (current === null) return unknownDelta("The current value is unknown.");
-  const abs = round(current - previous);
-  if (abs === 0) return { kind: "no_change", pct: 0, abs: 0, reason: null };
-  if (previous === 0) return { kind: "from_zero", pct: null, abs, reason: null };
-  return { kind: "change", pct: deltaPct(previous, current), abs, reason: null };
+  if (previous === current) return { kind: "no_change", pct: 0, abs: 0, reason: null };
+  const abs = current - previous;
+  if (previous === 0) return Number.isFinite(abs) ? { kind: "from_zero", pct: null, abs, reason: null } : unknownDelta(TOO_LARGE);
+  const raw = (abs / Math.abs(previous)) * 100;
+  if (!Number.isFinite(abs) || !Number.isFinite(raw)) return unknownDelta(TOO_LARGE);
+  const rounded = round2(raw);
+  return { kind: "change", pct: rounded !== 0 ? rounded : raw, abs, reason: null };
 }
 
 export function seriesKind(series: SnapshotSeries): SeriesKind {
-  return series.points.some((point) => spanDays(point) > 1) ? "periodic" : "daily";
+  const seen = new Set<number>();
+  for (const point of series.points) {
+    const index = dayIndex(point.from);
+    if (spanDays(point) > 0 || seen.has(index)) return "periodic";
+    seen.add(index);
+  }
+  return "daily";
 }
 
 export const NOT_COMPARABLE = "The periods are not comparable.";
@@ -95,12 +105,19 @@ const daysInMonth = (key: string): number => new Date(Date.UTC(Number(key.slice(
 const isWholeMonth = (point: OverviewPoint): boolean =>
   monthKey(point.from) === monthKey(point.to) && day(point.from).slice(8, 10) === "01" && Number(day(point.to).slice(8, 10)) === daysInMonth(monthKey(point.to));
 
-const lengthOf = (point: OverviewPoint): number => dayIndex(point.to) - dayIndex(point.from);
+const lengthOf = (point: OverviewPoint): number => dayIndex(point.to) - dayIndex(point.from) + 1;
+
+const LONG_PERIOD_DAYS = 28;
+
+const LONG_PERIOD_TOLERANCE_DAYS = 3;
 
 export function periodsComparable(previous: OverviewPoint, latest: OverviewPoint): string | null {
   if (dayIndex(previous.to) + 1 !== dayIndex(latest.from)) return NOT_COMPARABLE;
   if (isWholeMonth(previous) && isWholeMonth(latest)) return null;
-  return Math.abs(lengthOf(previous) - lengthOf(latest)) <= 1 ? null : NOT_COMPARABLE;
+  const before = lengthOf(previous);
+  const after = lengthOf(latest);
+  if (before === after) return null;
+  return before >= LONG_PERIOD_DAYS && after >= LONG_PERIOD_DAYS && Math.abs(before - after) <= LONG_PERIOD_TOLERANCE_DAYS ? null : NOT_COMPARABLE;
 }
 
 function baselineDelta(latest: OverviewPoint | null, previous: OverviewPoint | null): MetricDelta {
@@ -142,7 +159,9 @@ function averageWindow(byDay: ReadonlyMap<number, SnapshotPoint>, from: number, 
     const point = byDay.get(index);
     if (point !== undefined && point.completeness === "complete" && point.value !== null) known.push(point.value);
   }
-  const average = known.length >= AVERAGE_MIN_KNOWN ? round(known.reduce((sum, value) => sum + value, 0) / known.length) : null;
+  const first = known[0];
+  const flat = known.every((value) => value === first);
+  const average = known.length < AVERAGE_MIN_KNOWN ? null : flat ? (first as number) : known.reduce((sum, value) => sum + value, 0) / known.length;
   return { from: dayText(from), to: dayText(to), known: known.length, average };
 }
 

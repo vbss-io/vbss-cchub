@@ -5,7 +5,7 @@ import { collectSettingsOf, isCollectSource } from "./collector.js";
 import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
 import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
-import type { SnapshotSeries } from "./source-contract.js";
+import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 import { getProject, listAgents, listProjects, listReports, listSources } from "./store.js";
 import type { ProjectRecord, SourceRecord, SourceState } from "./types.js";
 
@@ -58,6 +58,7 @@ export interface SharedGroup {
 export interface UnmatchedSeries {
   sourceId: string;
   sourceName: string;
+  sourceState: SourceState;
   project: string | null;
   markedFor: string[];
   metric: OverviewMetric;
@@ -93,6 +94,14 @@ export interface ProjectOverview {
   openDecisions: number;
 }
 
+export interface AnnotatedPoint extends SnapshotPoint {
+  missing: MissingReason | null;
+}
+
+export interface AnnotatedSeries extends Omit<SnapshotSeries, "points"> {
+  points: AnnotatedPoint[];
+}
+
 export interface OverviewSnapshot {
   sourceId: string;
   snapshotId: string;
@@ -100,7 +109,7 @@ export interface OverviewSnapshot {
   periodFrom: string | null;
   periodTo: string | null;
   revision: string;
-  series: SnapshotSeries[];
+  series: AnnotatedSeries[];
   notes: string[];
 }
 
@@ -121,6 +130,7 @@ interface SourceData {
   owners: string[];
   tagged: TaggedSeries[];
   problem: MissingReason | null;
+  projects: readonly ProjectRecord[];
 }
 
 export function isStale(source: SourceRecord, now: number): boolean {
@@ -145,7 +155,7 @@ const belongs = (data: SourceData, projectId: string): boolean => data.owners.in
 
 export type MetricContext = ReasonContext;
 
-const NO_CONTEXT: MetricContext = { problem: null, notes: [], names: [] };
+const NO_CONTEXT: MetricContext = { problem: null, notes: [], names: [], projects: [] };
 
 const isComplete = (point: OverviewPoint | null): point is OverviewPoint => point !== null && point.completeness === "complete";
 
@@ -158,7 +168,7 @@ export function metricOf(sourceId: string, series: SnapshotSeries, context: Metr
   const points = [...series.points].sort(byPeriod);
   const latest = toPoint(points[points.length - 1]);
   const previous = toPoint(points[points.length - 2]);
-  const reasonFor = (point: OverviewPoint | null): MissingReason | null => (point !== null && point.value === null ? explainPoint(point, series.metric, context) : null);
+  const reasonFor = (point: OverviewPoint | null): MissingReason | null => (point !== null && point.value === null ? explainPoint(point, series, context) : null);
   const comparison = compareSeries(series, (point) => reasonFor(point));
   const shown = comparison.latestComplete?.value ?? comparison.current?.point.value ?? null;
   return {
@@ -185,8 +195,19 @@ export function metricOf(sourceId: string, series: SnapshotSeries, context: Metr
   };
 }
 
-const metricsOf = (entry: SourceData, series: SnapshotSeries[]): OverviewMetric[] =>
-  series.map((item) => metricOf(entry.source.id, item, { problem: entry.problem, notes: entry.snapshot?.notes ?? [], names: (entry.snapshot?.series ?? []).map((other) => other.metric) }));
+const contextOf = (entry: SourceData): MetricContext => ({
+  problem: entry.problem,
+  notes: entry.snapshot?.notes ?? [],
+  names: (entry.snapshot?.series ?? []).map((other) => other.metric),
+  projects: entry.projects,
+});
+
+const metricsOf = (entry: SourceData, series: SnapshotSeries[]): OverviewMetric[] => series.map((item) => metricOf(entry.source.id, item, contextOf(entry)));
+
+function annotate(entry: SourceData, series: SnapshotSeries): AnnotatedSeries {
+  const context = contextOf(entry);
+  return { ...series, points: series.points.map((point) => ({ ...point, missing: point.value === null ? explainPoint(point, series, context) : null })) };
+}
 
 function latestReportsFor(projectId: string): OverviewReport[] {
   const agents = listAgents({ includeArchived: true }).filter((agent) => agent.config.projects.includes(projectId));
@@ -212,6 +233,7 @@ function sourceData(projects: readonly ProjectRecord[], now: number): SourceData
       owners: resolveProjectRefs(source.projects, projects),
       tagged: (snapshot?.series ?? []).map((series) => ({ series, projects: seriesProjects(series, source, projects), explicit: series.dimensions.project !== undefined })),
       problem: sourceProblem(source, lastFailure(source)),
+      projects,
     };
   });
 }
@@ -248,6 +270,7 @@ export function projectGaps(now: number = Date.now()): ProjectGaps {
           metricsOf(entry, [item.series]).map((metric) => ({
             sourceId: entry.source.id,
             sourceName: entry.source.name,
+            sourceState: entry.source.state,
             project: item.explicit ? (item.series.dimensions.project as string) : null,
             markedFor: item.explicit ? [] : entry.source.projects,
             metric,
@@ -276,7 +299,7 @@ export function projectOverview(projectId: string, now: number = Date.now()): Pr
         periodFrom: snapshot.periodFrom,
         periodTo: snapshot.periodTo,
         revision: snapshot.revision,
-        series: seriesOf(entry, project.id),
+        series: seriesOf(entry, project.id).map((series) => annotate(entry, series)),
         notes: snapshot.notes,
       };
     });

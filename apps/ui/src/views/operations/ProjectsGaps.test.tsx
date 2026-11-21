@@ -87,8 +87,8 @@ test("Unmatched lists series whose project matches nothing, with source and valu
   });
   api.fetchOpsProjectGaps.mockResolvedValue({
     unmatched: [
-      { sourceId: "s2", sourceName: "Cloud account", project: "account", metric: orphan },
-      { sourceId: "s3", sourceName: "CI minutes", project: "ghost", metric: empty },
+      { sourceId: "s2", sourceName: "Cloud account", sourceState: "ready" as const, project: "account", metric: orphan },
+      { sourceId: "s3", sourceName: "CI minutes", sourceState: "ready" as const, project: "ghost", metric: empty },
     ],
     missingSources: [],
   });
@@ -252,8 +252,8 @@ test("Unmatched explains a series with no project dimension from a source whose 
   const total = metric({ metric: "total", unit: "count", dimensions: {}, latestComplete: point("2026-10-01", "2026-10-31", 9), previousComplete: null, current: null });
   api.fetchOpsProjectGaps.mockResolvedValue({
     unmatched: [
-      { sourceId: "s2", sourceName: "Edge traffic", project: null, markedFor: ["gone-project"], metric: total },
-      { sourceId: "s3", sourceName: "Loose source", project: null, markedFor: [], metric: { ...total, metric: "hits" } },
+      { sourceId: "s2", sourceName: "Edge traffic", sourceState: "ready" as const, project: null, markedFor: ["gone-project"], metric: total },
+      { sourceId: "s3", sourceName: "Loose source", sourceState: "ready" as const, project: null, markedFor: [], metric: { ...total, metric: "hits" } },
     ],
     missingSources: [],
   });
@@ -263,4 +263,23 @@ test("Unmatched explains a series with no project dimension from a source whose 
   expect(block.getByText("Marked for gone-project, which no longer exist")).toBeTruthy();
   expect(block.getByText("Not marked for any project")).toBeTruthy();
   expect(block.queryByText(/^Project:/)).toBeNull();
+});
+
+test("Unmatched rows of a source that is not ready show its state and a stale label, ready ones show neither", async () => {
+  const orphan = (name: string) => metric({ metric: name, unit: "count", dimensions: { project: "ghost" }, latestComplete: point("2026-10-01", "2026-10-31", 2), previousComplete: null, current: null });
+  api.fetchOpsProjectGaps.mockResolvedValue({
+    unmatched: [
+      { sourceId: "s2", sourceName: "Down source", sourceState: "credential-expired", project: "ghost", markedFor: [], metric: orphan("alpha_total") },
+      { sourceId: "s3", sourceName: "Fine source", sourceState: "ready", project: "ghost", markedFor: [], metric: orphan("beta_total") },
+    ],
+    missingSources: [],
+  });
+  setup();
+  const block = within(await screen.findByRole("region", { name: "Unmatched" }));
+  const down = within(block.getByText("Alpha total").closest("li") as HTMLElement);
+  expect(down.getByText("Sign-in expired")).toBeTruthy();
+  expect(down.getByText("Stale")).toBeTruthy();
+  const fine = within(block.getByText("Beta total").closest("li") as HTMLElement);
+  expect(fine.queryByText("Stale")).toBeNull();
+  expect(fine.queryByText("Ready")).toBeNull();
 });

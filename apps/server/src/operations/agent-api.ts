@@ -6,7 +6,7 @@ import { listSnapshots } from "./collect-store.js";
 import { CollabRefused, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
 import { listDecisions, parseDecisionStatus } from "./decision-store.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
-import { projectOverview, projectsOverview, type ProjectOverview } from "./overview.js";
+import { projectGaps, projectOverview, projectsOverview, type ProjectOverview } from "./overview.js";
 import { RUN_TOKEN_HEADER, runOfToken } from "./run-token.js";
 import { ANSWER_BODY_MAX } from "./runner.js";
 import { getAgent, getRevision, listAgents, listReports } from "./store.js";
@@ -130,6 +130,14 @@ function readRouter(router: Router): void {
     handle((_req, res, caller) => {
       const own = new Set(caller.config.projects);
       res.json(projectsOverview().filter((overview) => own.has(overview.project.id)).map((overview) => scopeOverview(overview, caller)));
+    }),
+  );
+
+  router.get(
+    "/unmatched",
+    handle((_req, res, caller) => {
+      const sources = new Set(caller.config.sources);
+      res.json(projectGaps().unmatched.filter((entry) => sources.has(entry.sourceId)));
     }),
   );
 

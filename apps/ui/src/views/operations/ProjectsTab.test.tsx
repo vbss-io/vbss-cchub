@@ -367,10 +367,24 @@ test("the detail table has one row per point with currency, period, completeness
   const older = rows[2] as HTMLElement;
   expect(within(latest).getByText("2026-11-01 to 2026-11-17")).toBeTruthy();
   expect(within(latest).getByText("unknown")).toBeTruthy();
+  expect(within(latest).getByText("net_revenue: no rows yet")).toBeTruthy();
   expect(within(latest).getByText("Completeness unknown")).toBeTruthy();
   expect(within(older).getByText("$1,000.00")).toBeTruthy();
   expect(within(older).getByText("Complete")).toBeTruthy();
   expect(within(older).getByText("Channel: web")).toBeTruthy();
+  expect(within(older).queryByText(/no rows yet/)).toBeNull();
+});
+
+test("a null point without a reason from an older server still reads unknown", async () => {
+  const detail = projectDetail();
+  const snapshot = detail.snapshots[0];
+  if (snapshot === undefined) throw new Error("fixture");
+  const bare = { ...snapshot, series: [{ metric: "refunds", unit: "count", dimensions: {}, points: [{ from: "2026-11-01", to: "2026-11-17", value: null, completeness: "unknown" as const }] }] };
+  api.fetchOpsProjectDetail.mockResolvedValue({ ...detail, snapshots: [bare] });
+  openDetail();
+  const table = within(await screen.findByRole("table", { name: "Numbers from Metrics server" }));
+  expect(table.getByText("unknown")).toBeTruthy();
+  expect(table.queryByText(/no rows/)).toBeNull();
 });
 
 test("a series with no points and no dimensions is still listed", async () => {

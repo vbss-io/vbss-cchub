@@ -135,6 +135,12 @@ describe("delta views", () => {
     expect(describeDelta({ kind: "from_zero", pct: null, abs: 2048, reason: null }, "bytes")).toEqual({ text: "+2 KB from 0", direction: "up", reason: null });
   });
 
+  test("a change with no usable percentage is unknown with a reason", () => {
+    expect(describeDelta({ kind: "change", pct: null, abs: 3, reason: null }, "count")).toEqual({ text: "unknown", direction: "unknown", reason: "The change could not be computed." });
+    expect(describeDelta({ kind: "change", pct: Number.POSITIVE_INFINITY, abs: 3, reason: null }, "count").reason).toBe("The change could not be computed.");
+    expect(describeDelta({ kind: "change", pct: 0.0003, abs: 1, reason: null }, "count")).toEqual({ text: "+<0.1%", direction: "up", reason: null });
+  });
+
   test("a tiny rise from zero keeps its digits", () => {
     expect(describeDelta({ kind: "from_zero", pct: null, abs: 0.004, reason: null }, "count").text).toBe("+0.004 from 0");
   });
@@ -159,7 +165,12 @@ describe("deltas", () => {
 
   test("zero and unknown", () => {
     expect(formatDelta(0)).toBe("0%");
-    expect(formatDelta(0.01)).toBe("0%");
+    expect(formatDelta(0.01)).toBe("+<0.1%");
+    expect(formatDelta(-0.04)).toBe("-<0.1%");
+    expect(formatDelta(0.049)).toBe("+<0.1%");
+    expect(formatDelta(0.05)).toBe("+0.1%");
+    expect(formatDelta(0.000001)).toBe("+<0.1%");
+    expect(formatDelta(10)).toBe("+10%");
     expect(formatDelta(null)).toBe("unknown");
     expect(formatDelta(Number.NaN)).toBe("unknown");
   });

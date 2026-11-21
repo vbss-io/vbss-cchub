@@ -110,15 +110,15 @@ const roundedDelta = (pct: number): number => Math.round(pct * 10) / 10;
 
 export function formatDelta(pct: number | null): string {
   if (pct === null || !Number.isFinite(pct)) return UNKNOWN;
+  if (pct === 0) return "0%";
   const rounded = roundedDelta(pct);
-  if (rounded === 0) return "0%";
+  if (rounded === 0) return `${pct > 0 ? "+" : "-"}<0.1%`;
   return `${rounded > 0 ? "+" : "-"}${deltaFormat.format(Math.abs(rounded))}%`;
 }
 
 export function deltaDirection(pct: number | null): "up" | "down" | "flat" | "unknown" {
   if (pct === null || !Number.isFinite(pct)) return "unknown";
-  const rounded = roundedDelta(pct);
-  return rounded > 0 ? "up" : rounded < 0 ? "down" : "flat";
+  return pct > 0 ? "up" : pct < 0 ? "down" : "flat";
 }
 
 export interface DeltaView {
@@ -128,7 +128,10 @@ export interface DeltaView {
 }
 
 export function describeDelta(delta: OpsMetricDelta, unit: string): DeltaView {
-  if (delta.kind === "change") return { text: formatDelta(delta.pct), direction: deltaDirection(delta.pct), reason: null };
+  if (delta.kind === "change") {
+    if (delta.pct === null || !Number.isFinite(delta.pct)) return { text: UNKNOWN, direction: "unknown", reason: "The change could not be computed." };
+    return { text: formatDelta(delta.pct), direction: deltaDirection(delta.pct), reason: null };
+  }
   if (delta.kind === "no_change") return { text: "No change", direction: "flat", reason: null };
   if (delta.kind === "from_zero" && delta.abs !== null && Number.isFinite(delta.abs)) {
     return { text: `${delta.abs > 0 ? "+" : "-"}${formatMetricValue(Math.abs(delta.abs), unit)} from 0`, direction: delta.abs > 0 ? "up" : "down", reason: null };

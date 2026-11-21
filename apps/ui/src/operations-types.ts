@@ -265,6 +265,7 @@ export interface OpsSnapshotPoint {
   to: string;
   value: number | null;
   completeness: OpsCompleteness;
+  missing?: OpsMissingReason | null;
 }
 
 export interface OpsSnapshotSeries {
@@ -418,6 +419,7 @@ export interface OpsSharedGroup {
 export interface OpsUnmatchedSeries {
   sourceId: string;
   sourceName: string;
+  sourceState: OpsSourceState;
   project: string | null;
   markedFor: string[];
   metric: OpsOverviewMetric;

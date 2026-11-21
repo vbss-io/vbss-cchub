@@ -13,21 +13,21 @@ const text = (description) => ({ type: "string", description });
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const segment = (value) => encodeURIComponent(String(value));
 
-export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask"];
+export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series"];
 export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"];
 
 export const TOOLS = [
   {
     name: "ops_list_projects",
     description:
-      "List the projects of this agent with sources state, key metrics, latest reports and open decisions. Per metric, read latestComplete, previousComplete and completeDelta for the honest change, average for daily series (7-day average against the 7 days before) and current for the open period, which has no change. latest and previous are the raw newest points: never pair a partial latest with a delta. Shared source-level numbers are under shared, not in metrics; metric.missing, pointMissing and current.missing say why a value is unknown.",
+      "List the projects of this agent with sources state, key metrics, latest reports and open decisions. Per metric, read latestComplete, previousComplete and completeDelta for the honest change; for kind daily, completeDelta compares the two 7-day averages (average.current against average.previous), not previousComplete against latestComplete. current is the open period, which has no change. latest and previous are the raw newest points: never pair a partial latest with a delta. Shared source-level numbers are under shared, not in metrics; metric.missing, pointMissing and current.missing say why a value is unknown.",
     inputSchema: schema({}),
     request: () => ({ method: "GET", path: "/projects" }),
   },
   {
     name: "ops_project_overview",
     description:
-      "Overview of one project of this agent, including the series of the latest snapshots of its sources. Per metric, use latestComplete, previousComplete and completeDelta (kind change, from_zero, no_change or unknown with a reason), average for daily series and current for the open period; never compare a partial latest with a complete previous and never read deltaPct as the change of a partial period. Source-level numbers without a project are under shared, not the project's own; metric.missing, pointMissing and current.missing say why a value is unknown.",
+      "Overview of one project of this agent, including the series of the latest snapshots of its sources. Per metric, use latestComplete, previousComplete and completeDelta (kind change, from_zero, no_change or unknown with a reason); for kind daily, completeDelta compares the two 7-day averages (average.current against average.previous), not previousComplete against latestComplete; current is the open period; never compare a partial latest with a complete previous and never read deltaPct as the change of a partial period. Source-level numbers without a project are under shared, not the project's own; metric.missing, pointMissing and current.missing say why a value is unknown.",
     inputSchema: schema({ projectId: text("Project id") }, ["projectId"]),
     ids: ["projectId"],
     request: (args) => ({ method: "GET", path: `/projects/${segment(args.projectId)}/overview` }),
@@ -64,6 +64,13 @@ export const TOOLS = [
     inputSchema: schema({ agentId: text("Agent to ask"), question: text("The question"), projectId: text("Optional project id") }, ["agentId", "question"]),
     ids: ["agentId", "projectId"],
     request: (args) => ({ method: "POST", path: "/ask", body: { agentId: args.agentId, question: args.question, projectId: args.projectId } }),
+  },
+  {
+    name: "ops_unmatched_series",
+    description:
+      "Series of this agent's sources that belong to no project: their project dimension names no Hub project id or slug, or a series without a project dimension comes from a source whose marked projects do not exist. Each entry has the source, its state, the project it names (null when none) and the metric with its own latest values and reasons. These are not part of any project's numbers.",
+    inputSchema: schema({}),
+    request: () => ({ method: "GET", path: "/unmatched" }),
   },
   {
     name: "ops_create_decision",
