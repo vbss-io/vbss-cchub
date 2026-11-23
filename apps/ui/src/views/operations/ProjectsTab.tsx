@@ -13,6 +13,7 @@ interface Props {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onOpenReport: (id: string) => void;
+  inlineBack?: boolean;
 }
 
 const CARD_NUMBERS = 3;
@@ -45,14 +46,14 @@ function ProjectCard({ overview, stale, onOpen }: { overview: OpsProjectOverview
   );
 }
 
-export function ProjectsTab({ state, now, selectedId, onSelect, onOpenReport }: Props) {
+export function ProjectsTab({ state, now, selectedId, onSelect, onOpenReport, inlineBack = true }: Props) {
   const { projectOverviews, since } = state;
   const selected = selectedId === null ? null : ((dataOf(projectOverviews) ?? []).find((item) => item.project.id === selectedId) ?? null);
   if (selected !== null) {
     return (
       <div className="ops__stack">
         {projectOverviews.status === "failed" && <StaleBanner since={since.projectOverviews} error={projectOverviews.error} />}
-        <ProjectDetail key={selected.project.id} overview={selected} state={state} now={now} onBack={() => onSelect(null)} onOpenReport={onOpenReport} />
+        <ProjectDetail key={selected.project.id} overview={selected} state={state} now={now} onBack={inlineBack ? () => onSelect(null) : null} onOpenReport={onOpenReport} />
       </div>
     );
   }

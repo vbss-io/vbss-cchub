@@ -75,3 +75,32 @@ test("a busy card cannot be approved or rejected", () => {
   expect((card().getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
   expect((card().getByRole("button", { name: "Reject" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("a pending proposal shows its status", () => {
+  setup();
+  expect(card().getByText("Pending")).toBeTruthy();
+});
+
+test("an approved proposal shows the task id and when, and has no actions", () => {
+  setup(proposal({ status: "approved", taskId: "task-42", decidedAt: NOW - 3_600_000 }));
+  expect(card().getByText("Approved")).toBeTruthy();
+  expect(card().getByText("task-42")).toBeTruthy();
+  expect(card().getByText(/Approved 1h ago/)).toBeTruthy();
+  expect(card().queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(card().queryByRole("button", { name: "Reject" })).toBeNull();
+});
+
+test("an approved proposal without a recorded task or time still reads cleanly", () => {
+  setup(proposal({ status: "approved", taskId: null, decidedAt: null }));
+  expect(card().getByText("not recorded")).toBeTruthy();
+});
+
+test("a rejected proposal says when and that nothing was started", () => {
+  setup(proposal({ status: "rejected", decidedAt: NOW - 120_000 }));
+  expect(card().getByText(/Rejected 2m ago. Nothing was started./)).toBeTruthy();
+});
+
+test("a rejected proposal without a decision time still reads cleanly", () => {
+  setup(proposal({ status: "rejected", decidedAt: null }));
+  expect(card().getByText(/Nothing was started/)).toBeTruthy();
+});

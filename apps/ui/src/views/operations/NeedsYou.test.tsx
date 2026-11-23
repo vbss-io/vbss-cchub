@@ -3,14 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import { failedOf, LOADING } from "../../operations-model";
+import type { OpsDecision, OpsDecisionStatus } from "../../operations-types";
 import { decision, notification, NOW, operationsState, project, proposal } from "../../test-support/operations-fixtures";
-import { NeedsYou } from "./NeedsYou";
+import { NeedsAll, NeedsYou } from "./NeedsYou";
 
 const api = vi.hoisted(() => ({
   approveOpsProposal: vi.fn<(id: string) => Promise<unknown>>(),
   rejectOpsProposal: vi.fn<(id: string) => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
   markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: { status?: OpsDecisionStatus; projectId?: string }) => Promise<OpsDecision[]>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -21,13 +23,14 @@ beforeEach(() => {
   api.rejectOpsProposal.mockReset().mockResolvedValue(proposal({ status: "rejected" }));
   api.updateOpsDecision.mockReset().mockResolvedValue({});
   api.markOpsNotificationRead.mockReset().mockResolvedValue({});
+  api.fetchOpsDecisions.mockReset().mockResolvedValue([]);
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-const setup = (state: OperationsState, onSeeAll: (() => void) | null = vi.fn()) => {
+const setup = (state: OperationsState, onSeeAll: () => void = vi.fn()) => {
   const onOpenReport = vi.fn();
   const onOpenAgent = vi.fn();
   const view = render(<NeedsYou state={state} now={NOW} onSeeAll={onSeeAll} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />);
@@ -51,8 +54,8 @@ const mixed = () =>
   });
 
 test("merges decisions, proposals and notifications, newest first", () => {
-  setup(mixed(), null);
-  expect(titles()).toEqual(["Newest note", "Second note", "Middle proposal", "Oldest decision?"]);
+  setup(mixed());
+  expect(titles()).toEqual(["Newest note", "Second note", "Middle proposal"]);
 });
 
 test("shows at most three items and See all (N) counts the whole list", async () => {
@@ -64,17 +67,18 @@ test("shows at most three items and See all (N) counts the whole list", async ()
   expect(onSeeAll).toHaveBeenCalledTimes(1);
 });
 
-test("three items or fewer have no See all", () => {
-  setup(operationsState({ notifications: [notification({ id: "a" }), notification({ id: "b" }), notification({ id: "c" })] }));
-  expect(items()).toHaveLength(3);
-  expect(screen.queryByRole("button", { name: /See all/ })).toBeNull();
+test("See all is always offered, so the past and the non-open items stay reachable", async () => {
+  const user = userEvent.setup();
+  const { onSeeAll } = setup(operationsState({ notifications: [notification({ id: "a" })] }));
+  expect(items()).toHaveLength(1);
+  await user.click(section().getByRole("button", { name: "See all (1)" }));
+  expect(onSeeAll).toHaveBeenCalledTimes(1);
 });
 
-test("the full list shows everything and no See all", () => {
-  setup(mixed(), null);
-  expect(items()).toHaveLength(4);
-  expect(screen.getByText("Oldest decision?")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /See all/ })).toBeNull();
+test("Home lists open decisions only", () => {
+  setup(operationsState({ decisions: [decision({ id: "d1", question: "Open one?" })] }));
+  expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
+  expect(titles()).toEqual(["Open one?"]);
 });
 
 test("is hidden when nothing needs the person, also while loading", () => {
@@ -246,4 +250,155 @@ test("sections that failed after a good load keep their items under a banner eac
   expect(banners).toContain("Showing the proposals from Today 11:00; refresh failed: proposals down");
   expect(banners).toContain("Showing the notifications from Today 11:00; refresh failed: notes down");
   expect(items()).toHaveLength(3);
+});
+
+const setupAll = (state: OperationsState) => {
+  const onOpenReport = vi.fn();
+  const onOpenAgent = vi.fn();
+  const view = render(<NeedsAll state={state} now={NOW} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />);
+  return { state, onOpenReport, onOpenAgent, ...view };
+};
+
+const part = (name: string) => within(screen.getByRole("region", { name }));
+
+const allDecisions = [
+  decision({ id: "d1", question: "Open one?", status: "open" }),
+  decision({ id: "d2", question: "Seen one?", status: "acknowledged" }),
+  decision({ id: "d3", question: "Later one?", status: "snoozed", snoozedUntil: NOW + 86_400_000 }),
+  decision({ id: "d4", question: "Done one?", status: "resolved", resolution: "Done" }),
+  decision({ id: "d5", question: "Loose one?", status: "open", projects: [] }),
+];
+
+const serveDecisions = () => api.fetchOpsDecisions.mockImplementation(async (filter = {}) => allDecisions.filter((item) => filter.status === undefined || item.status === filter.status));
+
+test("the full view has Decisions, Proposals and Notifications in that order", async () => {
+  serveDecisions();
+  setupAll(operationsState({ projects: [project()], proposals: [proposal()], notifications: [notification()] }));
+  await screen.findByText("Open one?");
+  const names = screen
+    .getAllByRole("region")
+    .map((region) => region.getAttribute("aria-label"))
+    .filter((name) => name === "Decisions" || name === "Proposals" || name === "Notifications");
+  expect(names).toEqual(["Decisions", "Proposals", "Notifications"]);
+  expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
+});
+
+test("Decisions is the full inbox: Open by default, then Acknowledged, Snoozed and Resolved", async () => {
+  const user = userEvent.setup();
+  serveDecisions();
+  setupAll(operationsState({ projects: [project()] }));
+  expect(await part("Decisions").findByText("Open one?")).toBeTruthy();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open" });
+  expect(part("Decisions").queryByText("Seen one?")).toBeNull();
+  for (const [pill, question] of [
+    [/^Acknowledged/, "Seen one?"],
+    [/^Snoozed/, "Later one?"],
+    [/^Resolved/, "Done one?"],
+  ] as const) {
+    await user.click(part("Decisions").getByRole("button", { name: pill }));
+    expect(await part("Decisions").findByText(question)).toBeTruthy();
+  }
+});
+
+test("a decision with no project is reachable and can be reopened from Resolved", async () => {
+  const user = userEvent.setup();
+  serveDecisions();
+  const { state } = setupAll(operationsState({ projects: [project()] }));
+  expect(await part("Decisions").findByText("Loose one?")).toBeTruthy();
+  expect(api.fetchOpsDecisions).not.toHaveBeenCalledWith(expect.objectContaining({ projectId: expect.anything() }));
+  await user.click(part("Decisions").getByRole("button", { name: /^Resolved/ }));
+  await user.click(await within(await screen.findByRole("listitem", { name: "Done one?" })).findByRole("button", { name: "Reopen" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d4", { status: "open" }));
+  expect(state.reload).toHaveBeenCalled();
+});
+
+test("Proposals shows the pending ones first, with Approve and Reject", async () => {
+  const user = userEvent.setup();
+  serveDecisions();
+  const { state } = setupAll(operationsState({ proposals: [proposal({ id: "a", title: "Older pending", createdAt: NOW - 5_000 }), proposal({ id: "b", title: "Newer pending", createdAt: NOW - 1_000 })] }));
+  const list = part("Proposals").getByRole("list", { name: "Pending proposals" });
+  expect(Array.from(list.children).map((item) => item.getAttribute("aria-label"))).toEqual(["Older pending", "Newer pending"]);
+  await user.click(within(list.children[1] as HTMLElement).getByRole("button", { name: "Reject" }));
+  await waitFor(() => expect(api.rejectOpsProposal).toHaveBeenCalledWith("b"));
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+  await user.click(within(list.children[0] as HTMLElement).getByRole("button", { name: "Approve" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Approve and start" }));
+  await waitFor(() => expect(api.approveOpsProposal).toHaveBeenCalledWith("a"));
+});
+
+test("past proposals sit in a collapsed Past proposals (N) with the full cards, task id included", () => {
+  serveDecisions();
+  setupAll(
+    operationsState({
+      proposals: [
+        proposal({ id: "p1" }),
+        proposal({ id: "p2", title: "Approved one", status: "approved", taskId: "task-42", decidedAt: NOW - 3_600_000 }),
+        proposal({ id: "p3", title: "Refused one", status: "rejected", decidedAt: NOW - 120_000 }),
+      ],
+    }),
+  );
+  const details = screen.getByText("Past proposals (2)").closest("details") as HTMLDetailsElement;
+  expect(details.open).toBe(false);
+  const past = within(details);
+  expect(past.getByText("task-42")).toBeTruthy();
+  expect(past.getByText(/Approved 1h ago/)).toBeTruthy();
+  expect(past.getByText(/Rejected 2m ago. Nothing was started./)).toBeTruthy();
+  expect(past.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(Array.from(past.getByRole("list", { name: "Past proposals" }).children).map((item) => item.getAttribute("aria-label"))).toEqual(["Refused one", "Approved one"]);
+  expect(within(part("Proposals").getByRole("list", { name: "Pending proposals" })).getAllByRole("listitem")).toHaveLength(1);
+});
+
+test("without past proposals there is no Past proposals, and without pending ones it says so", () => {
+  serveDecisions();
+  const none = setupAll(operationsState({ proposals: [] }));
+  expect(screen.queryByText(/Past proposals/)).toBeNull();
+  expect(part("Proposals").getByText("No proposals waiting for approval.")).toBeTruthy();
+  none.unmount();
+  setupAll(operationsState({ proposals: [proposal({ status: "approved" })] }));
+  expect(part("Proposals").getByText("No proposals waiting for approval.")).toBeTruthy();
+  expect(screen.getByText("Past proposals (1)")).toBeTruthy();
+});
+
+test("Notifications lists the unread ones with Mark read and says so when there are none", async () => {
+  const user = userEvent.setup();
+  serveDecisions();
+  const first = setupAll(operationsState({ notifications: [notification(), notification({ id: "n2", title: "Old news", readAt: NOW })] }));
+  expect(part("Notifications").queryByText("Old news")).toBeNull();
+  await user.click(part("Notifications").getByRole("button", { name: "Mark read" }));
+  await waitFor(() => expect(api.markOpsNotificationRead).toHaveBeenCalledWith("n1"));
+  first.unmount();
+  setupAll(operationsState({ notifications: [] }));
+  expect(part("Notifications").getByText("No unread notifications.")).toBeTruthy();
+});
+
+test("a refused action in the full view shows the message", async () => {
+  const user = userEvent.setup();
+  serveDecisions();
+  api.markOpsNotificationRead.mockRejectedValueOnce(new Error("notification not found"));
+  setupAll(operationsState({ notifications: [notification()] }));
+  await user.click(part("Notifications").getByRole("button", { name: "Mark read" }));
+  expect((await screen.findByText("notification not found")).getAttribute("role")).toBe("alert");
+});
+
+test("the proposals and notifications sections show their own loading, error and stale states", () => {
+  serveDecisions();
+  const loading = setupAll(operationsState({ proposals: LOADING, notifications: LOADING }));
+  expect(part("Proposals").getByText("Loading the proposals...")).toBeTruthy();
+  expect(part("Notifications").getByText("Loading the notifications...")).toBeTruthy();
+  loading.unmount();
+  const failed = setupAll(operationsState({ proposals: failedOf("proposals down"), notifications: failedOf("notes down") }));
+  expect(part("Proposals").getByRole("alert").textContent).toBe("proposals down");
+  expect(part("Notifications").getByRole("alert").textContent).toBe("notes down");
+  failed.unmount();
+  setupAll(operationsState({ proposals: failedOf("proposals down", [proposal()]) }));
+  expect(part("Proposals").getByRole("status").textContent).toContain("refresh failed: proposals down");
+  expect(part("Proposals").getByRole("listitem", { name: "Cap the batch size" })).toBeTruthy();
+});
+
+test("the proposing agent opens from a card in the full view", async () => {
+  const user = userEvent.setup();
+  serveDecisions();
+  const { onOpenAgent } = setupAll(operationsState({ proposals: [proposal()] }));
+  await user.click(part("Proposals").getByRole("button", { name: "Cost watcher" }));
+  expect(onOpenAgent).toHaveBeenCalledWith("a1");
 });

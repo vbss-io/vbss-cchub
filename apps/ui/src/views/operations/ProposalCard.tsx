@@ -1,7 +1,8 @@
-import { promptPreview, shortId } from "../../operations-collab";
+import { promptPreview, PROPOSAL_STATUS_LABEL, PROPOSAL_STATUS_TONE, shortId } from "../../operations-collab";
 import { agentName } from "../../operations-model";
 import type { OpsAgent, OpsProposal } from "../../operations-types";
 import { relativeTime } from "../../time";
+import { StateChip } from "./parts";
 
 export interface ProposalCardProps {
   proposal: OpsProposal;
@@ -18,14 +19,19 @@ export function ProposalCard({ proposal, agents, busy, onApprove, onReject, onOp
     <li className="ops__card" aria-label={proposal.title}>
       <div className="ops__cardhead">
         <strong className="ops__name">{proposal.title}</strong>
+        <StateChip label={PROPOSAL_STATUS_LABEL[proposal.status]} tone={PROPOSAL_STATUS_TONE[proposal.status]} />
         <span className="chip">Workspace: {proposal.workspace}</span>
         <span className="spacer" />
-        <button type="button" className="act act--ghost" disabled={busy} onClick={onReject}>
-          Reject
-        </button>
-        <button type="button" className="act act--focus" disabled={busy} onClick={onApprove}>
-          Approve
-        </button>
+        {proposal.status === "pending" && (
+          <>
+            <button type="button" className="act act--ghost" disabled={busy} onClick={onReject}>
+              Reject
+            </button>
+            <button type="button" className="act act--focus" disabled={busy} onClick={onApprove}>
+              Approve
+            </button>
+          </>
+        )}
       </div>
       <p className="ops__text">{preview}</p>
       {preview !== proposal.prompt && (
@@ -42,6 +48,12 @@ export function ProposalCard({ proposal, agents, busy, onApprove, onReject, onOp
         {relativeTime(proposal.createdAt)}
         {proposal.runId !== null && <> · Run {shortId(proposal.runId)}</>}
       </p>
+      {proposal.status === "approved" && (
+        <p className="ops__meta">
+          Approved {proposal.decidedAt === null ? "" : relativeTime(proposal.decidedAt)} · Task <span className="chip">{proposal.taskId ?? "not recorded"}</span>
+        </p>
+      )}
+      {proposal.status === "rejected" && <p className="ops__meta">Rejected {proposal.decidedAt === null ? "" : relativeTime(proposal.decidedAt)}. Nothing was started.</p>}
     </li>
   );
 }

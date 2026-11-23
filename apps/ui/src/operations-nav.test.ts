@@ -3,8 +3,9 @@ import {
   agentAt,
   AREAS,
   gapsAt,
-  hasOwnBack,
   investigationAt,
+  placeLabel,
+  samePlace,
   needsAt,
   projectAt,
   reportAt,
@@ -50,11 +51,24 @@ describe("operations navigation", () => {
     expect(needsAt({ ...START, reportId: "r1" })).toMatchObject({ area: "home", home: "needs", reportId: null });
   });
 
-  test("only the Home sub views and a report bring their own Back", () => {
-    expect(hasOwnBack(START)).toBe(false);
-    expect(hasOwnBack(needsAt(START))).toBe(true);
-    expect(hasOwnBack(showHomeView(START, "history"))).toBe(true);
-    expect(hasOwnBack(reportAt(START, "r1"))).toBe(true);
-    expect(hasOwnBack({ ...projectAt(START, "p1"), home: "needs" })).toBe(false);
+  test("places are compared by value", () => {
+    expect(samePlace(START, { ...START })).toBe(true);
+    expect(samePlace(START, reportAt(START, "r1"))).toBe(false);
+  });
+
+  test("a place is named for the Back control", () => {
+    expect(placeLabel(START)).toBe("Home");
+    expect(placeLabel(needsAt(START))).toBe("Needs you");
+    expect(placeLabel(showHomeView(START, "history"))).toBe("History");
+    expect(placeLabel(reportAt(START, "r1"))).toBe("report");
+    expect(placeLabel(showArea(START, "projects"))).toBe("Projects");
+    expect(placeLabel(projectAt(START, "p1"))).toBe("project");
+    expect(placeLabel(sourcesAt(START, null))).toBe("Sources");
+    expect(placeLabel(showSetup(sourcesAt(START, null), "activity"))).toBe("Activity");
+    expect(placeLabel(showSetup(sourcesAt(START, null), "gaps"))).toBe("Data gaps");
+    expect(placeLabel(showSetup(sourcesAt(START, null), "settings"))).toBe("Settings");
+    expect(placeLabel(agentAt(START, "a1"))).toBe("agent");
+    expect(placeLabel(agentAt(START, null))).toBe("Agents");
+    expect(placeLabel(investigationAt(START, "inv1"))).toBe("investigation");
   });
 });

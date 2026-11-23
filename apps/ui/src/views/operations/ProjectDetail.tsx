@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { errorText } from "../../hub-request";
-import { collectOpsSource, fetchOpsProjectDetail } from "../../operations-api";
+import { collectOpsSource, fetchOpsDecisions, fetchOpsProjectDetail } from "../../operations-api";
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { agentName, dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
@@ -8,13 +8,13 @@ import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-ty
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
 import { CompletenessBadge, MetricRow, SharedGroups, sourceStates, StaleBadge } from "./metrics";
-import { ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StateChip } from "./parts";
+import { BackBar, ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
   overview: OpsProjectOverview;
   state: OperationsState;
   now: number;
-  onBack: () => void;
+  onBack: (() => void) | null;
   onOpenReport: (id: string) => void;
 }
 
@@ -99,6 +99,8 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
 
   const detail = useRemote(() => fetchOpsProjectDetail(id), id, `${version}|${refresh}`, "Could not load the project.");
 
+  const everyDecision = useRemote(() => fetchOpsDecisions({ projectId: id }), `decisions-any|${id}`, version, "Could not load the decisions.");
+
   const collect = async (sourceId: string) => {
     setBusy(sourceId);
     setError(null);
@@ -121,11 +123,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
 
   return (
     <div className="ops__stack">
-      <div className="ops__crumbs">
-        <button type="button" className="act act--ghost" onClick={onBack}>
-          Back to projects
-        </button>
-      </div>
+      {onBack !== null && <BackBar onBack={onBack} label="Back to projects" />}
       <div className="ops__cardhead">
         <h2 className="ops__title">{current.project.name}</h2>
         <ProjectSlug slug={current.project.slug} />
@@ -155,7 +153,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         <SharedGroups groups={current.shared} staleIds={staleIds} states={states} />
       </Section>
 
-      {current.openDecisions > 0 && (
+      {(current.openDecisions > 0 || (dataOf(everyDecision.value)?.length ?? 0) > 0) && (
         <Section title="Decisions">
           <DecisionsInbox agents={agents} projects={projects} now={now} version={version} projectId={id} onChanged={reload} onOpenReport={onOpenReport} />
         </Section>

@@ -7,11 +7,12 @@ import {
   agentAt,
   AREAS,
   gapsAt,
-  hasOwnBack,
   investigationAt,
   needsAt,
+  placeLabel,
   projectAt,
   reportAt,
+  samePlace,
   showArea,
   showHomeView,
   showSetup,
@@ -41,7 +42,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const state = useOperations(subscribe, enabled);
   const pause = usePauseControls(dataOf(state.overview)?.paused ?? null, state.reload);
   const [place, setPlace] = useState<Place>(START);
-  const [back, setBack] = useState<Place | null>(null);
+  const [trail, setTrail] = useState<readonly Place[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -53,22 +54,20 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
 
   const needs = needsYouCount(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications));
   const needsStale = isStale(state.decisions) || isStale(state.proposals) || isStale(state.notifications);
+  const origin = trail[trail.length - 1];
   const go = (next: Place) => {
-    setBack(place);
+    if (samePlace(place, next)) return;
+    setTrail([...trail, place]);
     setPlace(next);
   };
   const goBack = () => {
-    if (back === null) return;
-    setPlace(back);
-    setBack(null);
+    if (origin === undefined) return;
+    setPlace(origin);
+    setTrail(trail.slice(0, -1));
   };
   const pickArea = (area: Area) => {
-    setBack(null);
+    setTrail([]);
     setPlace(showArea(place, area));
-  };
-  const closeHome = () => {
-    if (back !== null) goBack();
-    else setPlace(showHomeView(place, "main"));
   };
 
   return (
@@ -86,10 +85,11 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
         ))}
       </div>
       <StatusLine state={state} onOpenSources={(filter) => go(sourcesAt(place, filter))} />
+      {state.overview.status === "failed" && state.overview.last === null && <ErrorLine text={state.overview.error} />}
       <PausedBanner pause={pause} />
       <ErrorLine text={pause.error} />
       <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${place.area}`} className="ops__panel">
-        {back !== null && !hasOwnBack(place) && <BackBar onBack={goBack} />}
+        {origin !== undefined && <BackBar onBack={goBack} label={`Back to ${placeLabel(origin)}`} />}
         {place.area === "home" && (
           <HomeTab
             state={state}
@@ -97,7 +97,8 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             view={place.home}
             reportId={place.reportId}
             onView={(view) => setPlace(showHomeView(place, view))}
-            onBack={closeHome}
+            inlineBack={origin === undefined}
+            onBack={() => setPlace(showHomeView(place, "main"))}
             onOpenReport={(id) => go(reportAt(place, id))}
             onOpenAgent={(id) => go(agentAt(place, id))}
             onOpenProject={(id) => go(projectAt(place, id))}
@@ -106,7 +107,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
           />
         )}
         {place.area === "projects" && (
-          <ProjectsTab state={state} now={now} selectedId={place.projectId} onSelect={(id) => setPlace({ ...place, projectId: id })} onOpenReport={(id) => go(reportAt(place, id))} />
+          <ProjectsTab state={state} now={now} selectedId={place.projectId} inlineBack={origin === undefined} onSelect={(id) => setPlace({ ...place, projectId: id })} onOpenReport={(id) => go(reportAt(place, id))} />
         )}
         {place.area === "setup" && (
           <SetupArea
@@ -115,6 +116,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             now={now}
             pause={pause}
             tab={place.setup}
+            inlineBack={origin === undefined}
             sourceFilter={place.sourceFilter}
             agentId={place.agentId}
             investigationId={place.investigationId}

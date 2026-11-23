@@ -1,5 +1,5 @@
 import { periodText } from "./operations-format";
-import type { OpsMetricDelta, OpsOverviewMetric, OpsProjectOverview } from "./operations-types";
+import type { OpsMetricDelta, OpsOverviewMetric, OpsOverviewSource, OpsProjectOverview, OpsSourceState } from "./operations-types";
 
 export const CHANGE_LIMIT = 6;
 
@@ -12,6 +12,8 @@ export interface ChangeItem {
   scope: ChangeScope;
   metric: OpsOverviewMetric;
   sourceName: string;
+  sourceState: OpsSourceState;
+  sourceStale: boolean;
   value: number;
   period: string;
   delta: OpsMetricDelta;
@@ -44,13 +46,13 @@ function magnitudeOf(delta: OpsMetricDelta, value: number): number | null {
 
 const dimensionKey = (metric: OpsOverviewMetric): string => JSON.stringify(Object.entries(metric.dimensions).sort(([a], [b]) => a.localeCompare(b)));
 
-function candidate(metric: OpsOverviewMetric, scope: ChangeScope, sourceName: string): ChangeItem | null {
+function candidate(metric: OpsOverviewMetric, scope: ChangeScope, source: OpsOverviewSource | undefined, sourceName: string): ChangeItem | null {
   const reading = changeReading(metric);
   if (reading === null) return null;
   const magnitude = magnitudeOf(metric.completeDelta, reading.value);
   if (magnitude === null) return null;
   const owner = scope.kind === "project" ? `project:${scope.projectId}` : `shared:${scope.sourceId}`;
-  return { key: `${owner}|${metric.sourceId}|${metric.metric}|${dimensionKey(metric)}`, scope, metric, sourceName, value: reading.value, period: reading.period, delta: metric.completeDelta, magnitude };
+  return { key: `${owner}|${metric.sourceId}|${metric.metric}|${dimensionKey(metric)}`, scope, metric, sourceName, sourceState: source?.state ?? "ready", sourceStale: source?.stale ?? false, value: reading.value, period: reading.period, delta: metric.completeDelta, magnitude };
 }
 
 const rank = (items: readonly ChangeItem[]): ChangeItem[] =>
@@ -60,11 +62,12 @@ const rank = (items: readonly ChangeItem[]): ChangeItem[] =>
     return aGroup !== bGroup ? aGroup - bGroup : b.magnitude - a.magnitude;
   });
 
-const sourceNameOf = (overview: OpsProjectOverview, sourceId: string): string => overview.sources.find((source) => source.id === sourceId)?.name ?? sourceId;
-
 function ownChanges(overview: OpsProjectOverview): ChangeItem[] {
   const scope: ChangeScope = { kind: "project", projectId: overview.project.id, projectName: overview.project.name };
-  return overview.metrics.flatMap((metric) => candidate(metric, scope, sourceNameOf(overview, metric.sourceId)) ?? []);
+  return overview.metrics.flatMap((metric) => {
+    const source = overview.sources.find((item) => item.id === metric.sourceId);
+    return candidate(metric, scope, source, source?.name ?? metric.sourceId) ?? [];
+  });
 }
 
 export const projectChangesOf = (overview: OpsProjectOverview): ChangeItem[] => rank(ownChanges(overview));
@@ -81,7 +84,8 @@ export function changesOf(overviews: readonly OpsProjectOverview[], limit: numbe
     ownChanges(overview).forEach(add);
     for (const group of overview.shared) {
       const scope: ChangeScope = { kind: "shared", sourceId: group.sourceId, sourceName: group.sourceName };
-      for (const metric of group.metrics) add(candidate(metric, scope, group.sourceName));
+      const source = overview.sources.find((item) => item.id === group.sourceId);
+      for (const metric of group.metrics) add(candidate(metric, scope, source, group.sourceName));
     }
   }
   return rank(items).slice(0, limit);

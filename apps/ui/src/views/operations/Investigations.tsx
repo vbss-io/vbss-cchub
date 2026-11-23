@@ -13,7 +13,7 @@ import { useRemote } from "../../operations-hooks";
 import { agentName } from "../../operations-model";
 import type { OpsAgent, OpsInvestigation, OpsInvestigationDetail, OpsMessage } from "../../operations-types";
 import { relativeTime } from "../../time";
-import { LoadableBlock, Section, StateChip } from "./parts";
+import { BackBar, LoadableBlock, Section, StateChip } from "./parts";
 
 interface ListProps {
   agents: OpsAgent[];
@@ -26,7 +26,7 @@ interface DetailProps {
   id: string;
   agents: OpsAgent[];
   version: number;
-  onBack: () => void;
+  onBack: (() => void) | null;
   onOpenReport: (id: string) => void;
 }
 
@@ -156,11 +156,7 @@ export function InvestigationDetail({ id, agents, version, onBack, onOpenReport 
   const { value, since } = useRemote(() => fetchOpsInvestigation(id), `investigation|${id}`, version, "Could not load the investigation.");
   return (
     <div className="ops__stack">
-      <div className="ops__crumbs">
-        <button type="button" className="act act--ghost" onClick={onBack}>
-          Back to activity
-        </button>
-      </div>
+      {onBack !== null && <BackBar onBack={onBack} label="Back to activity" />}
       <LoadableBlock value={value} since={since} loading="Loading the investigation...">
         {(detail) => <InvestigationBody detail={detail} agents={agents} onOpenReport={onOpenReport} />}
       </LoadableBlock>

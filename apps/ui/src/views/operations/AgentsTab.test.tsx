@@ -627,3 +627,9 @@ test("the pause buttons and Next runs belong to the list, not to an open agent",
   expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Next runs" })).toBeNull();
 });
+
+test("the inner Back to agents is hidden when the Back moved to the Operations bar", async () => {
+  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls()} inlineBack={false} selectedId="a1" onSelect={vi.fn()} />);
+  await screen.findByRole("button", { name: "Edit" });
+  expect(screen.queryByRole("button", { name: "Back to agents" })).toBeNull();
+});
