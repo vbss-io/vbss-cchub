@@ -629,3 +629,15 @@ test("an overview that failed after a good load keeps the banner away from the s
   await waitFor(() => expect(api.fetchOpsOverview).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("blip")).toBeNull();
 });
+
+test("with nothing open the History link still reaches the complete Needs you view", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsDecisions.mockResolvedValue([]);
+  api.fetchOpsProposals.mockResolvedValue([proposal({ status: "approved", taskId: "t1", decidedAt: NOW })]);
+  api.fetchOpsNotifications.mockResolvedValue([]);
+  setup();
+  await loaded();
+  await user.click(await within(screen.getByRole("region", { name: "History" })).findByRole("button", { name: "Decisions and proposals" }));
+  expect(screen.getByRole("region", { name: "Decisions" })).toBeTruthy();
+  expect(screen.getByText("Past proposals (1)")).toBeTruthy();
+});

@@ -95,6 +95,10 @@ function NotificationCard({ notification, agents, busy, onMarkRead }: { notifica
   );
 }
 
+const failuresOf = (state: OperationsState): string[] => [state.decisions, state.proposals, state.notifications].flatMap((value) => (value.status === "failed" && value.last === null ? [value.error] : []));
+
+export const needsHidden = (state: OperationsState): boolean => needsYouItems(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications)).length === 0 && failuresOf(state).length === 0;
+
 export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: PreviewProps) {
   const { decisions, proposals, notifications, agents, projects, since } = state;
   const agentList = dataOf(agents) ?? [];
@@ -103,8 +107,8 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
   const [reviewing, setReviewing] = useState<readonly string[]>([]);
 
   const items = needsYouItems(dataOf(decisions), dataOf(proposals), dataOf(notifications));
-  const failures = [decisions, proposals, notifications].flatMap((value) => (value.status === "failed" && value.last === null ? [value.error] : []));
-  if (items.length === 0 && failures.length === 0 && actions.error === null) return null;
+  const failures = failuresOf(state);
+  if (needsHidden(state) && actions.error === null) return null;
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
