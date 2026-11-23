@@ -341,3 +341,35 @@ test("a follow-up link inside a report opens the parent report", async () => {
   await user.click(screen.getByRole("button", { name: "Original review" }));
   expect(onOpenReport).toHaveBeenCalledWith("rep0");
 });
+
+test("when Needs you is hidden the History header offers a muted Decisions and proposals link to the full view", async () => {
+  const user = userEvent.setup();
+  const { onView } = setup(operationsState({ decisions: [], proposals: [], notifications: [] }));
+  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+  await user.click(history().getByRole("button", { name: "Decisions and proposals" }));
+  expect(onView).toHaveBeenCalledWith("needs");
+});
+
+test("the Decisions and proposals link stays while the reports load or fail", () => {
+  const loading = setup(operationsState({ decisions: [], proposals: [], notifications: [], reports: LOADING }));
+  expect(history().getByRole("button", { name: "Decisions and proposals" })).toBeTruthy();
+  loading.unmount();
+  setup(operationsState({ decisions: [], proposals: [], notifications: [], reports: failedOf("reports down") }));
+  expect(history().getByRole("button", { name: "Decisions and proposals" })).toBeTruthy();
+});
+
+test("when Needs you is visible only its See all shows and the muted link does not", () => {
+  setup(operationsState({ notifications: [notification()] }));
+  expect(screen.getByRole("button", { name: "See all (1)" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Decisions and proposals" })).toBeNull();
+});
+
+test("a Needs you section that only has a failure counts as visible, so no muted link", () => {
+  setup(operationsState({ proposals: failedOf("proposals down") }));
+  expect(screen.queryByRole("button", { name: "Decisions and proposals" })).toBeNull();
+});
+
+test("the full history view has no Decisions and proposals link", () => {
+  setup(operationsState({ decisions: [], proposals: [], notifications: [] }), { view: "history" });
+  expect(screen.queryByRole("button", { name: "Decisions and proposals" })).toBeNull();
+});

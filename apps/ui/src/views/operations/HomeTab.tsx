@@ -3,7 +3,7 @@ import { dataOf } from "../../operations-model";
 import type { HomeView } from "../../operations-nav";
 import { WhatChanged } from "./changes";
 import { History } from "./History";
-import { NeedsAll, NeedsYou } from "./NeedsYou";
+import { NeedsAll, needsHidden, NeedsYou } from "./NeedsYou";
 import { BackBar, StaleBanner } from "./parts";
 import { ReportDetail } from "./ReportDetail";
 
@@ -62,7 +62,7 @@ export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenRepo
     <div className="ops__stack">
       <WhatChanged state={state} onOpenProject={onOpenProject} onOpenSources={onOpenSources} onOpenGaps={onOpenGaps} />
       <NeedsYou state={state} now={now} onSeeAll={() => onView("needs")} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />
-      <History state={state} onSeeAll={() => onView("history")} onOpenReport={onOpenReport} />
+      <History state={state} onSeeAll={() => onView("history")} onOpenReport={onOpenReport} onOpenNeeds={needsHidden(state) ? () => onView("needs") : null} />
     </div>
   );
 }
