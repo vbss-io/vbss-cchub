@@ -3,12 +3,12 @@ import { errorText } from "../../hub-request";
 import { collectOpsSource, fetchOpsProjectDetail } from "../../operations-api";
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
-import { agentName, dataOf, isStale, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
+import { agentName, dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
 import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
 import { CompletenessBadge, MetricRow, SharedGroups, sourceStates, StaleBadge } from "./metrics";
-import { ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StaleTag, StateChip } from "./parts";
+import { ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
   overview: OpsProjectOverview;
@@ -118,7 +118,6 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
   const current = detailData ?? overview;
   const staleIds = new Set(current.sources.filter((source) => source.stale).map((source) => source.id));
   const states = sourceStates(current.sources);
-  const countStale = detailData === null ? isStale(state.projectOverviews) : isStale(detail.value);
 
   return (
     <div className="ops__stack">
@@ -130,8 +129,6 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
       <div className="ops__cardhead">
         <h2 className="ops__title">{current.project.name}</h2>
         <ProjectSlug slug={current.project.slug} />
-        <StateChip label={current.openDecisions === 0 ? "No open decisions" : `${current.openDecisions} open decisions`} tone={current.openDecisions === 0 ? "muted" : "hold"} />
-        {countStale && <StaleTag />}
         <span className="spacer" />
         <button type="button" className="act" onClick={() => setRefresh((value) => value + 1)}>
           Refresh
@@ -144,33 +141,6 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
           {notice}
         </p>
       )}
-
-      <Section title="Sources">
-        {current.sources.length === 0 ? (
-          <p className="hint">No sources for this project yet.</p>
-        ) : (
-          <ul className="ops__rows">
-            {current.sources.map((source) => {
-              const full = sources.find((item) => item.id === source.id);
-              return (
-                <li key={source.id} className="ops__row ops__row--wrap">
-                  <strong className="ops__name">{source.name}</strong>
-                  <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
-                  {source.stale && <StaleBadge />}
-                  <span className="muted small">{source.lastCollectedAt === null ? "Not collected" : `Collected ${relativeTime(source.lastCollectedAt)}`}</span>
-                  {source.reason !== null && <span className="muted small">{source.reason}</span>}
-                  <span className="spacer" />
-                  {full !== undefined && isCollectSource(full) && (
-                    <button type="button" className="act" disabled={busy !== null} onClick={() => void collect(source.id)}>
-                      Collect now
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Section>
 
       <Section title="Key numbers">
         {current.metrics.length === 0 ? (
@@ -185,25 +155,11 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         <SharedGroups groups={current.shared} staleIds={staleIds} states={states} />
       </Section>
 
-      <Section title="Latest collections">
-        <LoadableBlock value={detail.value} since={detail.since} loading="Loading the full series..." banner={false}>
-          {(data) =>
-            data.snapshots.length === 0 ? (
-              <p className="hint">Nothing has been collected for this project yet.</p>
-            ) : (
-              <>
-                {data.snapshots.map((snapshot) => (
-                  <SnapshotTable key={snapshot.snapshotId} snapshot={snapshot} name={sourceName(sources, snapshot.sourceId)} stale={staleIds.has(snapshot.sourceId)} />
-                ))}
-              </>
-            )
-          }
-        </LoadableBlock>
-      </Section>
-
-      <Section title="Decisions">
-        <DecisionsInbox agents={agents} projects={projects} now={now} version={version} projectId={id} onChanged={reload} onOpenReport={onOpenReport} />
-      </Section>
+      {current.openDecisions > 0 && (
+        <Section title="Decisions">
+          <DecisionsInbox agents={agents} projects={projects} now={now} version={version} projectId={id} onChanged={reload} onOpenReport={onOpenReport} />
+        </Section>
+      )}
 
       <Section title="Latest reports">
         {current.latestReports.length === 0 ? (
@@ -223,6 +179,48 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
           </ul>
         )}
       </Section>
+
+      <Section title="Sources">
+        {current.sources.length === 0 ? (
+          <p className="hint">No sources for this project yet.</p>
+        ) : (
+          <ul className="ops__rows">
+            {current.sources.map((source) => {
+              const full = sources.find((item) => item.id === source.id);
+              return (
+                <li key={source.id} className="ops__row ops__row--wrap">
+                  <strong className="ops__name">{source.name}</strong>
+                  <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
+                  {source.stale && <StaleBadge />}
+                  <span className="spacer" />
+                  {full !== undefined && isCollectSource(full) && (
+                    <button type="button" className="act" disabled={busy !== null} onClick={() => void collect(source.id)}>
+                      Collect now
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
+
+      <details className="ops__details">
+        <summary>See raw data</summary>
+        <LoadableBlock value={detail.value} since={detail.since} loading="Loading the full series..." banner={false}>
+          {(data) =>
+            data.snapshots.length === 0 ? (
+              <p className="hint">Nothing has been collected for this project yet.</p>
+            ) : (
+              <>
+                {data.snapshots.map((snapshot) => (
+                  <SnapshotTable key={snapshot.snapshotId} snapshot={snapshot} name={sourceName(sources, snapshot.sourceId)} stale={staleIds.has(snapshot.sourceId)} />
+                ))}
+              </>
+            )
+          }
+        </LoadableBlock>
+      </details>
     </div>
   );
 }

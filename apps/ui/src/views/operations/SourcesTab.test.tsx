@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 const setup = (state: OperationsState = operationsState()) => {
-  render(<SourcesTab state={state} workspaces={workspaces} />);
+  render(<SourcesTab state={state} workspaces={workspaces} filter={null} onShowAll={vi.fn()} />);
   return state;
 };
 
@@ -428,4 +428,50 @@ test("the source form shows the chip of a project referenced by slug as selected
 test("projects that no longer exist show their id", () => {
   setup(operationsState({ projects: [project({ id: "zzz", name: "Zed" })] }));
   expect(screen.getByText(/Investigation · p1/)).toBeTruthy();
+});
+
+const filterSetup = (filter: "attention" | "waiting" | null) => {
+  const onShowAll = vi.fn();
+  const state = operationsState({
+    sources: [
+      source({ id: "s1", name: "Ready one", state: "ready" }),
+      source({ id: "s2", name: "Flaky one", state: "degraded" }),
+      source({ id: "s3", name: "Unset one", state: "not-configured" }),
+    ],
+  });
+  render(<SourcesTab state={state} workspaces={workspaces} filter={filter} onShowAll={onShowAll} />);
+  return { onShowAll };
+};
+
+test("without a filter every source shows and there is no Show all", () => {
+  filterSetup(null);
+  expect(screen.getByText("Ready one")).toBeTruthy();
+  expect(screen.getByText("Flaky one")).toBeTruthy();
+  expect(screen.getByText("Unset one")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+test("the attention filter shows only the sources that need attention and Show all clears it", async () => {
+  const user = userEvent.setup();
+  const { onShowAll } = filterSetup("attention");
+  expect(screen.getByText("Showing the sources that need attention.")).toBeTruthy();
+  expect(screen.getByText("Flaky one")).toBeTruthy();
+  expect(screen.queryByText("Ready one")).toBeNull();
+  expect(screen.queryByText("Unset one")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show all" }));
+  expect(onShowAll).toHaveBeenCalledTimes(1);
+});
+
+test("the waiting filter shows only the sources that are waiting", () => {
+  filterSetup("waiting");
+  expect(screen.getByText("Showing the sources that are waiting.")).toBeTruthy();
+  expect(screen.getByText("Unset one")).toBeTruthy();
+  expect(screen.queryByText("Flaky one")).toBeNull();
+  expect(screen.queryByText("Ready one")).toBeNull();
+});
+
+test("a filter that matches nothing says so and keeps Show all", () => {
+  render(<SourcesTab state={operationsState({ sources: [source({ state: "ready" })] })} workspaces={workspaces} filter="attention" onShowAll={vi.fn()} />);
+  expect(screen.getByText("No source matches this filter.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
 });

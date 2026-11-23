@@ -16,7 +16,7 @@ import {
   snoozePatch,
 } from "../../operations-decisions";
 import { agentName, dataOf, isStale, projectName } from "../../operations-model";
-import type { Loadable, OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
+import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { ErrorLine, Figure, LoadableBlock, StateChip } from "./parts";
@@ -29,11 +29,6 @@ interface Shared {
   onOpenReport: (id: string) => void;
 }
 
-interface PreviewProps extends Shared {
-  decisions: Loadable<OpsDecision[]>;
-  since: number | null;
-}
-
 interface InboxProps extends Shared {
   version: number;
   projectId?: string;
@@ -42,11 +37,9 @@ interface InboxProps extends Shared {
 interface ListProps extends Shared {
   items: OpsDecision[];
   shown: OpsDecisionStatus;
-  limit?: number;
-  stale?: boolean;
 }
 
-interface CardProps {
+export interface DecisionCardProps {
   decision: OpsDecision;
   agents: OpsAgent[];
   projects: OpsProject[];
@@ -56,9 +49,7 @@ interface CardProps {
   onOpenReport: (id: string) => void;
 }
 
-const OPEN_LIMIT = 5;
-
-function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenReport }: CardProps) {
+export function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenReport }: DecisionCardProps) {
   const [resolving, setResolving] = useState(false);
   const [note, setNote] = useState("");
   const [snoozeKey, setSnoozeKey] = useState(DEFAULT_SNOOZE_KEY);
@@ -143,11 +134,10 @@ function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenRe
   );
 }
 
-function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenReport, limit, stale = false }: ListProps) {
+function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenReport }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const all = decisionsWithStatus(items, shown);
-  const visible = limit === undefined ? all : all.slice(0, limit);
+  const visible = decisionsWithStatus(items, shown);
 
   const patch = async (decision: OpsDecision, change: OpsDecisionPatch) => {
     setBusy(decision.id);
@@ -174,22 +164,7 @@ function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenRe
           ))}
         </ul>
       )}
-      {limit !== undefined && all.length > limit && (
-        <p className="hint">
-          <Figure count={all.length - limit} stale={stale} /> more in Reports.
-        </p>
-      )}
     </>
-  );
-}
-
-export function DecisionsPreview({ decisions, since, ...shared }: PreviewProps) {
-  return (
-    <div className="ops__stack">
-      <LoadableBlock value={decisions} since={since} loading="Loading decisions...">
-        {(items, stale) => <DecisionList items={items} shown="open" limit={OPEN_LIMIT} stale={stale} {...shared} />}
-      </LoadableBlock>
-    </div>
   );
 }
 

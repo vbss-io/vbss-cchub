@@ -1,18 +1,32 @@
 import { useEffect, useState } from "react";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import type { WorkspaceRecord } from "../delegation";
-import { pendingProposals } from "../operations-collab";
-import { useOperations } from "../operations-hooks";
+import { usePauseControls, useOperations } from "../operations-hooks";
 import { dataOf, isStale } from "../operations-model";
+import {
+  agentAt,
+  AREAS,
+  gapsAt,
+  hasOwnBack,
+  investigationAt,
+  needsAt,
+  projectAt,
+  reportAt,
+  showArea,
+  showHomeView,
+  showSetup,
+  sourcesAt,
+  START,
+  type Area,
+  type Place,
+} from "../operations-nav";
+import { needsYouCount } from "../operations-needs";
 import type { OpsSubscribe } from "../operations-types";
-import { Figure } from "./operations/parts";
-import { ActivityTab } from "./operations/ActivityTab";
-import { AgentsTab } from "./operations/AgentsTab";
-import { OverviewTab } from "./operations/OverviewTab";
+import { HomeTab } from "./operations/HomeTab";
+import { BackBar, ErrorLine, Figure } from "./operations/parts";
 import { ProjectsTab } from "./operations/ProjectsTab";
-import { ProposalsTab } from "./operations/ProposalsTab";
-import { ReportsTab } from "./operations/ReportsTab";
-import { SettingsTab } from "./operations/SettingsTab";
-import { SourcesTab } from "./operations/SourcesTab";
+import { SetupArea } from "./operations/SetupArea";
+import { PausedBanner, StatusLine } from "./operations/StatusLine";
 import "../operations.css";
 
 interface Props {
@@ -21,28 +35,13 @@ interface Props {
   enabled: boolean;
 }
 
-type TabKey = "overview" | "projects" | "agents" | "sources" | "reports" | "activity" | "proposals" | "settings";
-
-const TABS: readonly { key: TabKey; label: string }[] = [
-  { key: "overview", label: "Overview" },
-  { key: "projects", label: "Projects" },
-  { key: "agents", label: "Agents" },
-  { key: "sources", label: "Sources" },
-  { key: "reports", label: "Reports" },
-  { key: "activity", label: "Activity" },
-  { key: "proposals", label: "Proposals" },
-  { key: "settings", label: "Settings" },
-];
-
 const NOW_TICK_MS = 60_000;
 
 export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const state = useOperations(subscribe, enabled);
-  const [tab, setTab] = useState<TabKey>("overview");
-  const [agentId, setAgentId] = useState<string | null>(null);
-  const [reportId, setReportId] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const [investigationId, setInvestigationId] = useState<string | null>(null);
+  const pause = usePauseControls(dataOf(state.overview)?.paused ?? null, state.reload);
+  const [place, setPlace] = useState<Place>(START);
+  const [back, setBack] = useState<Place | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -52,66 +51,92 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
 
   if (!enabled) return <p className="empty">The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.</p>;
 
-  const unread = dataOf(state.overview)?.counts.unreadReports ?? null;
-  const unreadShown = unread === null || unread > 0;
-  const proposalList = dataOf(state.proposals);
-  const pending = proposalList === null ? null : pendingProposals(proposalList).length;
-  const pendingShown = pending === null || pending > 0;
-  const openReport = (id: string) => {
-    setReportId(id);
-    setTab("reports");
+  const needs = needsYouCount(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications));
+  const needsStale = isStale(state.decisions) || isStale(state.proposals) || isStale(state.notifications);
+  const go = (next: Place) => {
+    setBack(place);
+    setPlace(next);
   };
-  const openAgent = (id: string) => {
-    setAgentId(id);
-    setTab("agents");
+  const goBack = () => {
+    if (back === null) return;
+    setPlace(back);
+    setBack(null);
+  };
+  const pickArea = (area: Area) => {
+    setBack(null);
+    setPlace(showArea(place, area));
+  };
+  const closeHome = () => {
+    if (back !== null) goBack();
+    else setPlace(showHomeView(place, "main"));
   };
 
   return (
     <div className="view ops">
       <div className="ops__tabs" role="tablist" aria-label="Operations sections">
-        {TABS.map((item) => (
-          <button key={item.key} type="button" role="tab" id={`ops-tab-${item.key}`} aria-selected={tab === item.key} aria-controls="ops-panel" className={`pill ${tab === item.key ? "pill--on" : ""}`} onClick={() => setTab(item.key)}>
+        {AREAS.map((item) => (
+          <button key={item.key} type="button" role="tab" id={`ops-tab-${item.key}`} aria-selected={place.area === item.key} aria-controls="ops-panel" className={`pill ${place.area === item.key ? "pill--on" : ""}`} onClick={() => pickArea(item.key)}>
             {item.label}
-            {item.key === "reports" && unreadShown && (
+            {item.key === "home" && (needs === null || needs > 0) && (
               <span className="pill__count">
-                <Figure count={unread} stale={isStale(state.overview)} />
-              </span>
-            )}
-            {item.key === "proposals" && pendingShown && (
-              <span className="pill__count">
-                <Figure count={pending} stale={isStale(state.proposals)} />
+                <Figure count={needs} stale={needsStale} />
               </span>
             )}
           </button>
         ))}
       </div>
-      <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${tab}`} className="ops__panel">
-        {tab === "overview" && (
-          <OverviewTab
+      <StatusLine state={state} onOpenSources={(filter) => go(sourcesAt(place, filter))} />
+      <PausedBanner pause={pause} />
+      <ErrorLine text={pause.error} />
+      <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${place.area}`} className="ops__panel">
+        {back !== null && !hasOwnBack(place) && <BackBar onBack={goBack} />}
+        {place.area === "home" && (
+          <HomeTab
             state={state}
             now={now}
-            onOpenAgent={openAgent}
-            onOpenReport={openReport}
-            onOpenSources={() => setTab("sources")}
-            onOpenProposals={() => setTab("proposals")}
+            view={place.home}
+            reportId={place.reportId}
+            onView={(view) => setPlace(showHomeView(place, view))}
+            onBack={closeHome}
+            onOpenReport={(id) => go(reportAt(place, id))}
+            onOpenAgent={(id) => go(agentAt(place, id))}
+            onOpenProject={(id) => go(projectAt(place, id))}
+            onOpenSources={() => go(sourcesAt(place, null))}
+            onOpenGaps={() => go(gapsAt(place))}
           />
         )}
-        {tab === "projects" && (
-          <ProjectsTab
+        {place.area === "projects" && (
+          <ProjectsTab state={state} now={now} selectedId={place.projectId} onSelect={(id) => setPlace({ ...place, projectId: id })} onOpenReport={(id) => go(reportAt(place, id))} />
+        )}
+        {place.area === "setup" && (
+          <SetupArea
             state={state}
+            workspaces={workspaces}
             now={now}
-            selectedId={projectId}
-            onSelect={setProjectId}
-            onOpenReport={openReport}
+            pause={pause}
+            tab={place.setup}
+            sourceFilter={place.sourceFilter}
+            agentId={place.agentId}
+            investigationId={place.investigationId}
+            onTab={(tab) => setPlace(showSetup(place, tab))}
+            onShowAllSources={() => setPlace({ ...place, sourceFilter: null })}
+            onSelectAgent={(id) => setPlace(agentAt(place, id))}
+            onSelectInvestigation={(id) => setPlace(investigationAt(place, id))}
+            onOpenReport={(id) => go(reportAt(place, id))}
+            onOpenProposals={() => go(needsAt(place))}
           />
         )}
-        {tab === "agents" && <AgentsTab state={state} selectedId={agentId} onSelect={setAgentId} />}
-        {tab === "sources" && <SourcesTab state={state} workspaces={workspaces} />}
-        {tab === "reports" && <ReportsTab state={state} now={now} selectedId={reportId} onSelect={setReportId} />}
-        {tab === "activity" && <ActivityTab state={state} selectedId={investigationId} onSelect={setInvestigationId} onOpenReport={openReport} onOpenProposals={() => setTab("proposals")} />}
-        {tab === "proposals" && <ProposalsTab state={state} onOpenAgent={openAgent} />}
-        {tab === "settings" && <SettingsTab state={state} />}
       </div>
+      {pause.confirming && (
+        <ConfirmDialog
+          title="Pause all agents?"
+          body="No new runs start until you resume. Runs already in progress finish unless you choose to cancel them."
+          confirmLabel="Pause all"
+          checkbox={{ label: "Also cancel running" }}
+          onCancel={pause.cancel}
+          onConfirm={(cancelActive) => void pause.pause(cancelActive)}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useOperations, useRemote } from "./operations-hooks";
+import { useOperations, usePauseControls, useRemote } from "./operations-hooks";
 import { dataOf, isLoaded } from "./operations-model";
 import { agent, decision, notification, overview, project, projectOverview, proposal, report, source } from "./test-support/operations-fixtures";
 
@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   fetchOpsDecisions: vi.fn<(filter?: { status?: string }) => Promise<unknown>>(),
   fetchOpsProposals: vi.fn<(filter?: { limit?: number }) => Promise<unknown>>(),
   fetchOpsNotifications: vi.fn<(filter?: { unread?: boolean; limit?: number }) => Promise<unknown>>(),
+  pauseOperations: vi.fn<(cancelActive: boolean) => Promise<unknown>>(),
+  resumeOperations: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock("./operations-api", () => api);
@@ -50,6 +52,8 @@ beforeEach(() => {
   api.fetchOpsDecisions.mockResolvedValue([decision()]);
   api.fetchOpsProposals.mockResolvedValue([proposal()]);
   api.fetchOpsNotifications.mockResolvedValue([notification()]);
+  api.pauseOperations.mockResolvedValue({ paused: true, cancelled: 0 });
+  api.resumeOperations.mockResolvedValue({ paused: false, cancelled: 0 });
 });
 
 afterEach(() => {
@@ -245,4 +249,47 @@ test("useRemote ignores a failure that arrives after unmount", async () => {
   unmount();
   await act(async () => fail(new Error("late")));
   expect(result.current.value).toEqual({ status: "loading" });
+});
+
+test("pausing asks first, then pauses with the cancel choice and reloads", async () => {
+  const reload = vi.fn(async () => undefined);
+  const { result } = renderHook(() => usePauseControls(false, reload));
+  expect(result.current.paused).toBe(false);
+  expect(result.current.confirming).toBe(false);
+  act(() => result.current.ask());
+  expect(result.current.confirming).toBe(true);
+  act(() => result.current.cancel());
+  expect(result.current.confirming).toBe(false);
+  expect(api.pauseOperations).not.toHaveBeenCalled();
+  act(() => result.current.ask());
+  await act(async () => result.current.pause(true));
+  expect(api.pauseOperations).toHaveBeenCalledWith(true);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(result.current.confirming).toBe(false);
+  expect(result.current.busy).toBe(false);
+  expect(result.current.error).toBeNull();
+});
+
+test("resuming calls the hub and reloads", async () => {
+  const reload = vi.fn(async () => undefined);
+  const { result } = renderHook(() => usePauseControls(true, reload));
+  await act(async () => result.current.resume());
+  expect(api.resumeOperations).toHaveBeenCalledTimes(1);
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test("a refused pause or resume keeps the server message, then a fallback, and does not reload", async () => {
+  const reload = vi.fn(async () => undefined);
+  api.pauseOperations.mockRejectedValueOnce(new Error("hub busy"));
+  api.resumeOperations.mockRejectedValueOnce("nope");
+  const { result } = renderHook(() => usePauseControls(false, reload));
+  await act(async () => result.current.pause(false));
+  expect(result.current.error).toBe("hub busy");
+  await act(async () => result.current.resume());
+  expect(result.current.error).toBe("Could not resume Operations.");
+  expect(reload).not.toHaveBeenCalled();
+  api.pauseOperations.mockRejectedValueOnce("nope");
+  await act(async () => result.current.pause(false));
+  expect(result.current.error).toBe("Could not pause Operations.");
+  expect(result.current.busy).toBe(false);
 });

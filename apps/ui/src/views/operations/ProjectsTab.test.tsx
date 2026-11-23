@@ -42,26 +42,70 @@ const setup = (state: OperationsState = baseState(), selectedId: string | null =
 
 const card = () => within(screen.getByRole("listitem", { name: "Platform" }));
 
-test("a card shows the project, its open decisions, sources and key numbers", () => {
+const showDetail = (overview = projectOverview(), id = "p1") => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  return setup(baseState({ projectOverviews: [overview] }), id);
+};
+
+const numbers = () => within(screen.getByRole("region", { name: "Key numbers" }));
+
+test("a card shows the project, its open decisions chip and its numbers, and nothing else", () => {
   setup();
   expect(card().getByRole("heading", { name: "Platform" })).toBeTruthy();
   expect(card().getByText("2 open decisions")).toBeTruthy();
-  expect(card().getByText("Metrics server")).toBeTruthy();
-  expect(card().getByText("Ready")).toBeTruthy();
-  expect(card().getByText("Collected 2h ago")).toBeTruthy();
   expect(card().getByText("Net revenue")).toBeTruthy();
+  expect(card().getByRole("button", { name: "Open project" })).toBeTruthy();
+  expect(card().queryByText("Metrics server")).toBeNull();
+  expect(card().queryByText(/Slug:/)).toBeNull();
+  expect(card().queryByText("platform")).toBeNull();
+  expect(card().queryByText("Weekly cost review")).toBeNull();
+  expect(card().queryByRole("heading", { name: "Sources" })).toBeNull();
+  expect(card().queryByRole("heading", { name: "Latest reports" })).toBeNull();
 });
 
-test("a card shows the project slug with the sources hint", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ project: { id: "p1", name: "Platform", slug: "plat-form" } })] }));
-  expect(card().getByText(/Use in sources:/)).toBeTruthy();
-  expect(card().getByText("plat-form")).toBeTruthy();
-  expect(card().getByRole("button", { name: "Copy slug plat-form" })).toBeTruthy();
+test("the project list has no data gaps block", () => {
+  setup();
+  expect(api.fetchOpsProjectGaps).not.toHaveBeenCalled();
+  expect(screen.queryByRole("region", { name: "Missing data" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Unmatched" })).toBeNull();
 });
 
-test("the project view shows the slug too", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ project: { id: "p1", name: "Platform", slug: "plat-form" } })] }), "p1");
-  expect(screen.getByText("plat-form")).toBeTruthy();
+test("the open decisions chip shows only when there are decisions and reads in the singular for one", () => {
+  const one = setup(baseState({ projectOverviews: [projectOverview({ openDecisions: 1 })] }));
+  expect(card().getByText("1 open decision")).toBeTruthy();
+  one.unmount();
+  setup(baseState({ projectOverviews: [projectOverview({ openDecisions: 0 })] }));
+  expect(card().queryByText(/open decision/)).toBeNull();
+  expect(card().queryByText("No open decisions")).toBeNull();
+});
+
+test("a card shows the changed numbers of the project first, three at most, strongest first", () => {
+  const changes = [10, 20, 30, 40, 50].map((pct, index) => metric({ metric: `m${index}`, completeDelta: { kind: "change", pct, abs: pct, reason: null } }));
+  const quiet = metric({ metric: "quiet", completeDelta: { kind: "change", pct: 2, abs: 2, reason: null } });
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: [quiet, ...changes] })] }));
+  const lines = within(card().getByRole("list", { name: "Numbers for Platform" })).getAllByRole("listitem");
+  expect(lines.map((line) => line.querySelector("strong")?.textContent)).toEqual(["M4", "M3", "M2"]);
+  expect(card().getByText("+50%")).toBeTruthy();
+  expect(card().queryByText("Quiet")).toBeNull();
+});
+
+test("with nothing that changed a card shows its first three key numbers", () => {
+  const many = Array.from({ length: 5 }, (_, index) => metric({ metric: `m${index}`, completeDelta: { kind: "no_change", pct: 0, abs: 0, reason: null } }));
+  setup(baseState({ projectOverviews: [projectOverview({ metrics: many })] }));
+  const lines = within(card().getByRole("list", { name: "Numbers for Platform" })).getAllByRole("listitem");
+  expect(lines.map((line) => line.querySelector("strong")?.textContent)).toEqual(["M0", "M1", "M2"]);
+  expect(card().getAllByText("$1,000.00")).toHaveLength(3);
+});
+
+test("a card with no numbers says so", () => {
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [], metrics: [], latestReports: [], openDecisions: 0 })] }));
+  expect(card().getByText("No numbers collected yet.")).toBeTruthy();
+});
+
+test("the project view shows the slug small as Slug with Copy", () => {
+  showDetail(projectOverview({ project: { id: "p1", name: "Platform", slug: "plat-form" } }));
+  expect(screen.getByText(/Slug:/)).toBeTruthy();
+  expect(screen.getByText("plat-form").tagName).toBe("CODE");
   expect(screen.getByRole("button", { name: "Copy slug plat-form" })).toBeTruthy();
 });
 
@@ -69,19 +113,19 @@ const NO_BASELINE = "A partial period is not compared with a complete one.";
 
 const point = (from: string, to: string, value: number | null, completeness: "complete" | "partial" | "unknown" = "complete") => ({ from, to, value, completeness });
 
-const row = (name: string) => within(card().getByText(name).closest("li") as HTMLElement);
+const row = (name: string) => within(numbers().getByText(name).closest("li") as HTMLElement);
 
 test("a key number shows the latest complete value, its period, signed change and completeness, and hides the project dimension", () => {
-  setup();
-  expect(card().getByText("$1,000.00")).toBeTruthy();
-  expect(card().getByText("2026-10-01 to 2026-10-31")).toBeTruthy();
-  expect(card().getByText("+25%")).toBeTruthy();
-  expect(card().getByText("Channel: web")).toBeTruthy();
-  expect(card().queryByText(/Project:/)).toBeNull();
+  showDetail();
+  expect(numbers().getByText("$1,000.00")).toBeTruthy();
+  expect(numbers().getByText("2026-10-01 to 2026-10-31")).toBeTruthy();
+  expect(numbers().getByText("+25%")).toBeTruthy();
+  expect(numbers().getByText("Channel: web")).toBeTruthy();
+  expect(numbers().queryByText(/Project:/)).toBeNull();
 });
 
 test("the open period is shown apart as partial so far, with no change against a complete period", () => {
-  setup();
+  showDetail();
   const sofar = row("Net revenue").getByText(/^So far/);
   expect(sofar.textContent).toContain("$1,250.50");
   expect(sofar.textContent).toContain("2026-11-01 to 2026-11-17");
@@ -91,7 +135,7 @@ test("the open period is shown apart as partial so far, with no change against a
 });
 
 test("a key number shows the previous complete value with its period and completeness next to the latest and the change", () => {
-  setup();
+  showDetail();
   const previous = row("Net revenue").getByText(/^Previous/);
   expect(previous.textContent).toBe("Previous $800.00 2026-09-01 to 2026-09-30");
   expect(row("Net revenue").getAllByText("Complete")).toHaveLength(2);
@@ -100,7 +144,7 @@ test("a key number shows the previous complete value with its period and complet
 
 test("a number with a single complete period says the previous value is unknown and why", () => {
   const first = metric({ previousComplete: null, completeDelta: { kind: "unknown", pct: null, abs: null, reason: "Only one complete period so far." }, current: null });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [first] })] }));
+  showDetail(projectOverview({ metrics: [first] }));
   expect(row("Net revenue").getByText(/^Previous/).textContent).toBe("Previous: unknown");
   expect(row("Net revenue").getByText("(Only one complete period so far.)")).toBeTruthy();
   expect(row("Net revenue").getAllByText("Complete")).toHaveLength(1);
@@ -116,21 +160,21 @@ test("a negative change keeps its sign and a unit that is not a currency follows
     completeDelta: { kind: "change", pct: -12.34, abs: -138, reason: null },
     current: null,
   });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [negative] })] }));
-  expect(card().getByText("-12.3%")).toBeTruthy();
-  expect(card().getByText("980 views")).toBeTruthy();
-  expect(card().getAllByText("Complete")).toHaveLength(2);
+  showDetail(projectOverview({ metrics: [negative] }));
+  expect(numbers().getByText("-12.3%")).toBeTruthy();
+  expect(numbers().getByText("980 views")).toBeTruthy();
+  expect(numbers().getAllByText("Complete")).toHaveLength(2);
 });
 
 test("a rise from a zero baseline shows the absolute change, not unknown", () => {
   const rose = metric({ unit: "count", latestComplete: point("2026-10-01", "2026-10-31", 12), previousComplete: point("2026-09-01", "2026-09-30", 0), completeDelta: { kind: "from_zero", pct: null, abs: 12, reason: null }, current: null });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [rose] })] }));
+  showDetail(projectOverview({ metrics: [rose] }));
   expect(row("Net revenue").getByText("+12 from 0")).toBeTruthy();
 });
 
 test("zero to zero reads as no change", () => {
   const flat = metric({ unit: "count", latestComplete: point("2026-10-01", "2026-10-31", 0), previousComplete: point("2026-09-01", "2026-09-30", 0), completeDelta: { kind: "no_change", pct: 0, abs: 0, reason: null }, current: null });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [flat] })] }));
+  showDetail(projectOverview({ metrics: [flat] }));
   expect(row("Net revenue").getByText("No change")).toBeTruthy();
   expect(row("Net revenue").getAllByText("0").length).toBeGreaterThan(0);
 });
@@ -150,7 +194,7 @@ const dailyMetric = (overrides: Parameters<typeof metric>[0] = {}) =>
   });
 
 test("a daily series headlines the last complete day and compares the 7-day average with the 7 days before", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [dailyMetric()] })] }));
+  showDetail(projectOverview({ metrics: [dailyMetric()] }));
   const view = row("Net revenue");
   expect(view.getAllByText("30")).toHaveLength(2);
   expect(view.getByText("2026-11-14")).toBeTruthy();
@@ -161,7 +205,7 @@ test("a daily series headlines the last complete day and compares the 7-day aver
 });
 
 test("a daily series keeps today apart as partial with no change", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [dailyMetric()] })] }));
+  showDetail(projectOverview({ metrics: [dailyMetric()] }));
   const sofar = row("Net revenue").getByText(/^So far/);
   expect(sofar.textContent).toContain("4");
   expect(sofar.textContent).toContain("2026-11-15");
@@ -175,7 +219,7 @@ test("a daily series without enough history shows the unknown averages and the r
     average: { windowDays: 7, minKnown: 4, current: window7("2026-11-08", "2026-11-14", null, 3), previous: window7("2026-11-01", "2026-11-07", 10) },
     current: null,
   });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [thin] })] }));
+  showDetail(projectOverview({ metrics: [thin] }));
   const view = row("Net revenue");
   expect(view.getByText(/^7-day average vs previous 7 days/).textContent).toContain("unknown 2026-11-08 to 2026-11-14 (3 of 7 days known)");
   expect(view.getByText(/Not enough history/)).toBeTruthy();
@@ -187,13 +231,13 @@ test("a rise of the 7-day average from zero shows the absolute change", () => {
     completeDelta: { kind: "from_zero", pct: null, abs: 5, reason: null },
     average: { windowDays: 7, minKnown: 4, current: window7("2026-11-08", "2026-11-14", 5), previous: window7("2026-11-01", "2026-11-07", 0) },
   });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [rose] })] }));
+  showDetail(projectOverview({ metrics: [rose] }));
   expect(row("Net revenue").getByText("+5 from 0")).toBeTruthy();
 });
 
 test("a partial headline with no complete period yet is labelled partial with no change", () => {
   const onlyPartial = metric({ latestComplete: null, previousComplete: null, completeDelta: { kind: "unknown", pct: null, abs: null, reason: "No complete period yet." } });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [onlyPartial] })] }));
+  showDetail(projectOverview({ metrics: [onlyPartial] }));
   const view = row("Net revenue");
   expect(view.getByText("$1,250.50")).toBeTruthy();
   expect(view.getByText("Partial")).toBeTruthy();
@@ -210,8 +254,8 @@ test("unknown numbers read as unknown with the reason, never as zero", () => {
     missing: { code: "source_not_ready", detail: "Source not set up: API key missing" },
   });
   const nothing = metric({ metric: "refunds", latest: null, previous: null, deltaPct: null, latestComplete: null, previousComplete: null, current: null, missing: { code: "no_points", detail: "The source returned no points for this series" } });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [unknown, nothing] })] }));
-  const rows = within(card().getAllByRole("list")[1] as HTMLElement);
+  showDetail(projectOverview({ metrics: [unknown, nothing] }));
+  const rows = numbers();
   expect(rows.getAllByText("unknown")).toHaveLength(2);
   expect(rows.getByText("Source not set up: API key missing")).toBeTruthy();
   expect(rows.getByText("The source returned no points for this series")).toBeTruthy();
@@ -222,44 +266,42 @@ test("unknown numbers read as unknown with the reason, never as zero", () => {
 
 test("a missing value without a reason from the server still says so", () => {
   const bare = metric({ latestComplete: null, previousComplete: null, current: null, missing: null });
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: [bare] })] }));
+  showDetail(projectOverview({ metrics: [bare] }));
   expect(row("Net revenue").getByText("No reason reported.")).toBeTruthy();
 });
 
-test("a stale source is flagged on the source and on its numbers", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
-  expect(card().getAllByText("Stale")).toHaveLength(2);
-  expect(card().getByText("Ready")).toBeTruthy();
+test("a stale source is flagged on the source and on its numbers in the project view", () => {
+  showDetail(projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] }));
+  expect(screen.getAllByText("Stale")).toHaveLength(2);
 });
 
-test("a source that was never collected says so", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: null, stale: false, reason: null }] })] }));
-  expect(card().getByText("Not collected")).toBeTruthy();
+test("a card carries a Stale tag when one of its sources is stale and none otherwise", () => {
+  const stale = setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
+  expect(card().getByText("Stale")).toBeTruthy();
+  stale.unmount();
+  setup();
+  expect(card().queryByText("Stale")).toBeNull();
+  expect(card().queryByText("stale")).toBeNull();
 });
 
-test("a card with nothing collected explains the gaps", () => {
-  setup(baseState({ projectOverviews: [projectOverview({ sources: [], metrics: [], latestReports: [], openDecisions: 0 })] }));
-  expect(card().getByText("No open decisions")).toBeTruthy();
-  expect(card().getByText("No sources for this project yet.")).toBeTruthy();
-  expect(card().getByText("No numbers collected yet.")).toBeTruthy();
-  expect(card().getByText("No reports for this project yet.")).toBeTruthy();
+test("the project view lists the sources as a compact line with name and state only", () => {
+  showDetail(projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "degraded", lastCollectedAt: NOW - 7_200_000, stale: false, reason: "Last check failed" }] }));
+  const sources = within(screen.getByRole("region", { name: "Sources" }));
+  expect(sources.getByText("Metrics server")).toBeTruthy();
+  expect(sources.getByText("Needs attention")).toBeTruthy();
+  expect(sources.queryByText(/Collected/)).toBeNull();
+  expect(sources.queryByText("Last check failed")).toBeNull();
 });
 
-test("only six numbers show on a card, with a pointer to the rest", () => {
-  const many = Array.from({ length: 8 }, (_, index) => metric({ metric: `m${index}` }));
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: many })] }));
-  expect(card().getAllByText(/^M\d$/)).toHaveLength(6);
-  expect(card().getByText("2 more in the project view.")).toBeTruthy();
-});
-
-test("the latest reports are links, unread ones in bold, at most three", async () => {
+test("the latest reports of the project view are links with the agent, unread ones in bold", async () => {
   const user = userEvent.setup();
   const reports = Array.from({ length: 4 }, (_, index) => ({ id: `r${index}`, agentId: "a1", title: `Report ${index}`, createdAt: NOW - 1000 * index, read: index > 0 }));
-  const { onOpenReport } = setup(baseState({ projectOverviews: [projectOverview({ latestReports: reports })] }));
-  expect(card().queryByText("Report 3")).toBeNull();
-  expect(card().getByRole("button", { name: "Report 0" }).className).toContain("ops__unread");
-  expect(card().getByRole("button", { name: "Report 1" }).className).not.toContain("ops__unread");
-  await user.click(card().getByRole("button", { name: "Report 2" }));
+  const { onOpenReport } = showDetail(projectOverview({ latestReports: reports }));
+  const region = within(screen.getByRole("region", { name: "Latest reports" }));
+  expect(region.getAllByRole("button")).toHaveLength(4);
+  expect(region.getByRole("button", { name: "Report 0" }).className).toContain("ops__unread");
+  expect(region.getByRole("button", { name: "Report 1" }).className).not.toContain("ops__unread");
+  await user.click(region.getByRole("button", { name: "Report 2" }));
   expect(onOpenReport).toHaveBeenCalledWith("r2");
 });
 
@@ -308,39 +350,12 @@ test("an open project whose overview went stale shows the banner above the detai
   expect(await screen.findByText("Refunds are not included")).toBeTruthy();
 });
 
-test("counts from stale project data carry the stale badge on the card", () => {
-  const many = Array.from({ length: 8 }, (_, index) => metric({ metric: `m${index}` }));
-  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview({ metrics: many })]) }));
+test("a card carries the stale tag when the project data is stale and none when it is fresh", () => {
+  const stale = setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview()]) }));
   expect(within(card().getByText("2 open decisions").parentElement as HTMLElement).getByText("stale")).toBeTruthy();
-  expect(card().getByText("2 more in the project view.", { exact: false }).textContent).toContain("stale");
-});
-
-test("counts from fresh project data carry no stale badge", () => {
-  const many = Array.from({ length: 8 }, (_, index) => metric({ metric: `m${index}` }));
-  setup(baseState({ projectOverviews: [projectOverview({ metrics: many })] }));
+  stale.unmount();
+  setup(baseState({ projectOverviews: [projectOverview()] }));
   expect(card().queryByText("stale")).toBeNull();
-});
-
-test("an open project shows the open decisions chip as stale while only the overview is stale", async () => {
-  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview()]) }), "p1");
-  const chip = (await screen.findByText("2 open decisions")).parentElement as HTMLElement;
-  await screen.findByText("Refunds are not included");
-  expect(within(chip).queryByText("stale")).toBeNull();
-});
-
-test("an open project shows the chip as stale before the detail loads, while the overview is stale", () => {
-  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
-  setup(baseState({ projectOverviews: failedOf("overview down", [projectOverview()]) }), "p1");
-  expect(within(screen.getByText("2 open decisions").parentElement as HTMLElement).getByText("stale")).toBeTruthy();
-});
-
-test("an open project shows the chip as stale when the detail refresh fails after a good load", async () => {
-  const user = userEvent.setup();
-  setup(baseState(), "p1");
-  await screen.findByText("Refunds are not included");
-  api.fetchOpsProjectDetail.mockRejectedValue(new Error("blip"));
-  await user.click(screen.getByRole("button", { name: "Refresh" }));
-  await waitFor(() => expect(within(screen.getByText("2 open decisions").parentElement as HTMLElement).getByText("stale")).toBeTruthy());
 });
 
 test("a selected id that is not in the overview falls back to the list", () => {
@@ -355,7 +370,7 @@ test("the detail loads the project overview and lists sources, key numbers and n
   expect(await screen.findByText("Refunds are not included")).toBeTruthy();
   expect(api.fetchOpsProjectDetail).toHaveBeenCalledWith("p1");
   expect(screen.getByRole("heading", { name: "Platform" })).toBeTruthy();
-  expect(screen.getByText("2 open decisions")).toBeTruthy();
+  expect(screen.queryByText("2 open decisions")).toBeNull();
 });
 
 test("the detail table has one row per point with currency, period, completeness, and unknown for a missing value", async () => {
@@ -518,7 +533,50 @@ test("the detail with no sources or reports explains it, and Back returns to the
   expect(screen.getByText("No sources for this project yet.")).toBeTruthy();
   expect(screen.getByText("No numbers collected yet.")).toBeTruthy();
   expect(screen.getByText("No reports for this project yet.")).toBeTruthy();
-  expect(screen.getByText("No open decisions")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Decisions" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Back to projects" }));
   expect(onSelect).toHaveBeenCalledWith(null);
+});
+
+test("the project view orders header, Key numbers, Decisions, Latest reports, Sources and raw data", async () => {
+  openDetail();
+  await screen.findByText("Refunds are not included");
+  const names = screen
+    .getAllByRole("region")
+    .map((region) => region.getAttribute("aria-label"))
+    .filter((name) => ["Key numbers", "Decisions", "Latest reports", "Sources"].includes(name ?? ""));
+  expect(names).toEqual(["Key numbers", "Decisions", "Latest reports", "Sources"]);
+  const raw = screen.getByText("See raw data").closest("details") as HTMLElement;
+  const last = screen.getByRole("region", { name: "Sources" });
+  expect(last.compareDocumentPosition(raw) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Latest collections" })).toBeNull();
+});
+
+test("the per-collection tables sit inside a collapsed See raw data", async () => {
+  openDetail();
+  const table = await screen.findByRole("table", { name: "Numbers from Metrics server" });
+  const raw = screen.getByText("See raw data").closest("details") as HTMLDetailsElement;
+  expect(raw.open).toBe(false);
+  expect(raw.contains(table)).toBe(true);
+  expect(raw.tagName).toBe("DETAILS");
+});
+
+test("the Decisions section is hidden for a project with no open decisions and shown with them", async () => {
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 0 }));
+  const none = openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 0 })] }));
+  await screen.findByText("Refunds are not included");
+  expect(screen.queryByRole("region", { name: "Decisions" })).toBeNull();
+  expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
+  none.unmount();
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 1 }));
+  openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 1 })] }));
+  expect(await screen.findByRole("region", { name: "Decisions" })).toBeTruthy();
+});
+
+test("the project view header has the name, the slug and Refresh, and no decisions chip", () => {
+  showDetail();
+  const header = screen.getByRole("heading", { name: "Platform" }).parentElement as HTMLElement;
+  expect(within(header).getByText(/Slug:/)).toBeTruthy();
+  expect(within(header).getByRole("button", { name: "Refresh" })).toBeTruthy();
+  expect(within(header).queryByText(/open decision/)).toBeNull();
 });

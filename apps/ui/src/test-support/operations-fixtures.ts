@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { OperationsSection, OperationsSections, OperationsState } from "../operations-hooks";
+import type { OperationsSection, OperationsSections, OperationsState, PauseControls } from "../operations-hooks";
 import { loadedOf } from "../operations-model";
 import type {
   Loadable,
@@ -406,3 +406,17 @@ export const proposal = (overrides: Partial<OpsProposal> = {}): OpsProposal => (
   taskId: null,
   ...overrides,
 });
+
+export const pauseControls = (overrides: Partial<PauseControls> = {}): PauseControls => ({
+  paused: false,
+  busy: false,
+  error: null,
+  confirming: false,
+  ask: vi.fn(),
+  cancel: vi.fn(),
+  pause: vi.fn(async () => undefined),
+  resume: vi.fn(async () => undefined),
+  ...overrides,
+});
+
+export const withoutNextRuns = (state: OperationsState): OperationsState => ({ ...state, overview: loadedOf(overview({ nextRuns: [] })) });

@@ -9,12 +9,12 @@ export function StateChip({ label, tone }: { label: string; tone: Tone }) {
   return <span className={`tag tag--${tone}`}>{label}</span>;
 }
 
-export function ProjectSlug({ slug }: { slug: string }) {
+export function ProjectSlug({ slug, label = "Slug:" }: { slug: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className="ops__slug">
       <span className="muted small">
-        Use in sources: <code>{slug}</code>
+        {label} <code>{slug}</code>
       </span>
       <button
         type="button"
@@ -51,6 +51,16 @@ export function CheckReasons({ check }: { check: OpsSourceCheck }) {
     <div className="ops__check" role="region" aria-label="Why it needs attention">
       <p>{check.summary}</p>
       <CheckProblems check={check} />
+    </div>
+  );
+}
+
+export function BackBar({ onBack, label = "Back" }: { onBack: () => void; label?: string }) {
+  return (
+    <div className="ops__crumbs">
+      <button type="button" className="act act--ghost" onClick={onBack}>
+        {label}
+      </button>
     </div>
   );
 }

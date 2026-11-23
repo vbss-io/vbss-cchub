@@ -261,7 +261,7 @@ function ProjectRow({ project, busy, onSave, onDelete }: { project: OpsProject; 
   return (
     <li className="ops__row ops__row--wrap">
       <strong className="ops__name">{project.name}</strong>
-      <ProjectSlug slug={project.slug} />
+      <ProjectSlug slug={project.slug} label="Use in sources:" />
       <span className="spacer" />
       <button type="button" className="act" disabled={busy} onClick={() => setEditing(true)}>
         Edit

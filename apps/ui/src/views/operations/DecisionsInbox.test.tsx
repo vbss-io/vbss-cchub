@@ -2,9 +2,8 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OpsDecision, OpsDecisionStatus } from "../../operations-types";
-import { failedOf, LOADING, loadedOf } from "../../operations-model";
-import { agent, decision, NOW, project, SINCE } from "../../test-support/operations-fixtures";
-import { DecisionsInbox, DecisionsPreview } from "./DecisionsInbox";
+import { agent, decision, NOW, project } from "../../test-support/operations-fixtures";
+import { DecisionsInbox } from "./DecisionsInbox";
 
 type Filter = { status?: OpsDecisionStatus; projectId?: string };
 
@@ -261,54 +260,6 @@ test("a refused update shows the server message, then a fallback, and does not r
   await user.click(card("Keep the item?").getByRole("button", { name: "Acknowledge" }));
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not update the decision."));
   expect(onChanged).not.toHaveBeenCalled();
-});
-
-const previewProps = () => ({ agents: [agent()], projects: [project()], now: NOW, since: SINCE, onChanged: vi.fn(async () => undefined), onOpenReport: vi.fn() });
-
-test("the preview lists only open decisions, no filter, no request, at most five with a pointer to the rest", () => {
-  const many = Array.from({ length: 7 }, (_, index) => decision({ id: `o${index}`, question: `Question ${index}`, updatedAt: index }));
-  render(<DecisionsPreview decisions={loadedOf([...many, decision({ id: "z", question: "Resolved one", status: "resolved" })])} {...previewProps()} />);
-  expect(screen.queryByRole("group", { name: "Decision status" })).toBeNull();
-  expect(screen.getAllByRole("listitem", { name: /^Question/ })).toHaveLength(5);
-  expect(screen.queryByText("Resolved one")).toBeNull();
-  expect(screen.getByText("2 more in Reports.")).toBeTruthy();
-  expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
-});
-
-test("the pointer to the rest of the decisions is stale when the list is", () => {
-  const many = Array.from({ length: 7 }, (_, index) => decision({ id: `o${index}`, question: `Question ${index}`, updatedAt: index }));
-  render(<DecisionsPreview decisions={failedOf("hub down", many)} {...previewProps()} />);
-  expect(screen.getByText(/more in Reports\./).textContent).toBe("2 stale more in Reports.");
-});
-
-test("the preview loaded and empty says nothing is open", () => {
-  render(<DecisionsPreview decisions={loadedOf([decision({ status: "resolved" })])} {...previewProps()} />);
-  expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
-});
-
-test("the preview still loading shows a loading line, not an empty list", () => {
-  render(<DecisionsPreview decisions={LOADING} {...previewProps()} />);
-  expect(screen.getByText("Loading decisions...")).toBeTruthy();
-  expect(screen.queryByText(/No open decisions/)).toBeNull();
-});
-
-test("the preview failed with nothing earlier shows only the error", () => {
-  render(<DecisionsPreview decisions={failedOf("Could not load the decisions.")} {...previewProps()} />);
-  expect(screen.getByRole("alert").textContent).toBe("Could not load the decisions.");
-  expect(screen.queryByText(/No open decisions/)).toBeNull();
-  expect(screen.queryByText("Loading decisions...")).toBeNull();
-});
-
-test("the preview failed with earlier data keeps the data under a stale banner", () => {
-  render(<DecisionsPreview decisions={failedOf("hub down", [decision()])} {...previewProps()} />);
-  expect(screen.getByRole("status").textContent).toBe("Showing data from Today 11:00; refresh failed: hub down");
-  expect(screen.getByText("Keep the item?")).toBeTruthy();
-});
-
-test("the preview failed after an empty load keeps the empty list under a stale banner", () => {
-  render(<DecisionsPreview decisions={failedOf("hub down", [])} {...previewProps()} />);
-  expect(screen.getByRole("status").textContent).toContain("refresh failed: hub down");
-  expect(screen.getByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
 });
 
 test("the inbox shows a loading line and an unknown count until the tab answers", async () => {

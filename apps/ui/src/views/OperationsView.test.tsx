@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceRecord } from "../delegation";
-import { activityItem, agent, agentDetail, decision, investigation, investigationDetail, notification, NOW, overview, project, projectDetail, projectOverview, proposal, report, source, stats } from "../test-support/operations-fixtures";
+import { activityItem, agent, agentDetail, decision, investigation, investigationDetail, metric, notification, NOW, overview, project, projectDetail, projectOverview, proposal, report, source, stats } from "../test-support/operations-fixtures";
 import { OperationsView } from "./OperationsView";
 
 const api = vi.hoisted(() => ({
@@ -74,229 +74,354 @@ afterEach(() => {
 
 const setup = (props: Partial<Parameters<typeof OperationsView>[0]> = {}) => render(<OperationsView workspaces={workspaces} subscribe={subscribe} enabled {...props} />);
 
+const loaded = async () => screen.findByRole("region", { name: "What changed" });
+
+const status = () => within(screen.getByRole("group", { name: "Status" }));
+
+const reloadFromStream = async () => {
+  await act(async () => {
+    listeners.forEach((listener) => listener());
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+};
+
+const mixedSources = () => [
+  source({ id: "s1", name: "Ready one", state: "ready", lastCollectedAt: NOW - 3_600_000 }),
+  source({ id: "s2", name: "Flaky one", state: "degraded" }),
+  source({ id: "s3", name: "Unset one", state: "not-configured" }),
+  source({ id: "s4", name: "Files one", state: "waiting-file" }),
+];
+
 test("when the hub is not running or in sample mode the view says so", () => {
   setup({ enabled: false });
   expect(screen.getByText("The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.")).toBeTruthy();
   expect(api.fetchOpsOverview).not.toHaveBeenCalled();
 });
 
-test("renders the eight tabs and the overview first", async () => {
+test("renders three areas, Home first, with What changed on it", async () => {
   setup();
   const tabs = within(screen.getByRole("tablist", { name: "Operations sections" })).getAllByRole("tab");
-  expect(tabs.map((tab) => tab.textContent?.replace(/(\d+|unknown)$/, ""))).toEqual(["Overview", "Projects", "Agents", "Sources", "Reports", "Activity", "Proposals", "Settings"]);
+  expect(tabs.map((tab) => tab.textContent?.replace(/(\d+|unknown)$/, ""))).toEqual(["Home", "Projects", "Setup"]);
   expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
-  expect(await screen.findByRole("list", { name: "Counts" })).toBeTruthy();
+  expect(await loaded()).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: "Reports" })).toBeNull();
+  expect(screen.queryByRole("tab", { name: "Proposals" })).toBeNull();
 });
 
-test("the Reports tab shows the unread count", async () => {
+test("the Home badge counts the open decisions, pending proposals and unread notifications", async () => {
   setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports4");
+  await loaded();
+  expect(screen.getByRole("tab", { name: /Home/ }).textContent).toBe("Home3");
+  expect(screen.getByRole("tab", { name: "Projects" }).textContent).toBe("Projects");
+  expect(screen.getByRole("tab", { name: "Setup" }).textContent).toBe("Setup");
 });
 
-test("each tab renders its content", async () => {
+test("the Home badge reads unknown while loading and is absent when nothing needs the person", async () => {
+  api.fetchOpsDecisions.mockReturnValue(new Promise(() => undefined));
+  const view = setup();
+  expect(screen.getByRole("tab", { name: /Home/ }).textContent).toBe("Homeunknown");
+  view.unmount();
+  api.fetchOpsDecisions.mockResolvedValue([]);
+  api.fetchOpsProposals.mockResolvedValue([]);
+  api.fetchOpsNotifications.mockResolvedValue([]);
+  setup();
+  await loaded();
+  expect(screen.getByRole("tab", { name: /Home/ }).textContent).toBe("Home");
+});
+
+test("the Home badge goes stale when a refresh fails after a good load", async () => {
+  setup();
+  await loaded();
+  api.fetchOpsProposals.mockRejectedValue(new Error("blip"));
+  await reloadFromStream();
+  await waitFor(() => expect(screen.getByRole("tab", { name: /Home/ }).textContent).toBe("Home3 stale"));
+});
+
+test("Setup has its own sub navigation and Sources comes first", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
-  await user.click(screen.getByRole("tab", { name: "Projects" }));
-  expect(screen.getByRole("list", { name: "Projects" })).toBeTruthy();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
+  const sub = within(screen.getByRole("tablist", { name: "Setup sections" })).getAllByRole("tab");
+  expect(sub.map((tab) => tab.textContent)).toEqual(["Sources", "Agents", "Activity", "Data gaps", "Settings"]);
+  expect(sub[0]?.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("button", { name: "New source" })).toBeTruthy();
+});
+
+test("each Setup section renders today's component for it", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
   await user.click(screen.getByRole("tab", { name: "Agents" }));
   expect(screen.getByRole("button", { name: "New agent" })).toBeTruthy();
-  await user.click(screen.getByRole("tab", { name: "Sources" }));
-  expect(screen.getByRole("button", { name: "New source" })).toBeTruthy();
-  await user.click(screen.getByRole("tab", { name: /Reports/ }));
-  expect(screen.getByRole("list", { name: "Report list" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Next runs" })).toBeTruthy();
   await user.click(screen.getByRole("tab", { name: "Activity" }));
   expect(await screen.findByRole("list", { name: "Timeline" })).toBeTruthy();
-  await user.click(screen.getByRole("tab", { name: /Proposals/ }));
-  expect(screen.getByRole("list", { name: "Proposals" })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Data gaps" }));
+  expect(await screen.findByText("Every number has data.")).toBeTruthy();
   await user.click(screen.getByRole("tab", { name: "Settings" }));
   expect(screen.getByRole("region", { name: "Global limits" })).toBeTruthy();
   expect(screen.getByRole("region", { name: "Projects" })).toBeTruthy();
-  await user.click(screen.getByRole("tab", { name: "Overview" }));
-  expect(screen.getByRole("list", { name: "Counts" })).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Sources" }));
+  expect(screen.getByRole("button", { name: "New source" })).toBeTruthy();
 });
 
-test("the overview links open the agent, the report and the sources tab", async () => {
+test("the Projects area lists the projects", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
-  await user.click(screen.getByRole("button", { name: "Cost watcher" }));
-  expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe("true");
-  expect(await screen.findByRole("button", { name: "Back to agents" })).toBeTruthy();
-  await user.click(screen.getByRole("tab", { name: "Overview" }));
-  await user.click(screen.getByRole("button", { name: "Weekly cost review" }));
-  expect(await screen.findByRole("button", { name: "Back to reports" })).toBeTruthy();
-  await waitFor(() => expect(api.markOpsReportRead).toHaveBeenCalledWith("rep1"));
-  await user.click(screen.getByRole("tab", { name: "Overview" }));
-  await user.click(screen.getByRole("button", { name: "All sources" }));
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  expect(screen.getByRole("list", { name: "Projects" })).toBeTruthy();
+});
+
+test("the status line shows the source counts and the last collection above every area", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsSources.mockResolvedValue(mixedSources());
+  setup();
+  await loaded();
+  await waitFor(() => expect(status().getByText("1 source ready")).toBeTruthy());
+  expect(status().getByRole("button", { name: "1 needs attention" })).toBeTruthy();
+  expect(status().getByRole("button", { name: "2 waiting" })).toBeTruthy();
+  expect(status().getByText("Last collection 1h ago")).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  expect(status().getByText("1 source ready")).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
+  expect(status().getByText("1 source ready")).toBeTruthy();
+});
+
+test("need attention opens Setup, Sources, filtered, and Show all clears the filter", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsSources.mockResolvedValue(mixedSources());
+  setup();
+  await loaded();
+  await user.click(await status().findByRole("button", { name: "1 needs attention" }));
+  expect(screen.getByRole("tab", { name: "Setup" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByText("Showing the sources that need attention.")).toBeTruthy();
+  expect(screen.getByText("Flaky one")).toBeTruthy();
+  expect(screen.queryByText("Ready one")).toBeNull();
+  expect(screen.queryByText("Unset one")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show all" }));
+  expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+  expect(screen.getByText("Ready one")).toBeTruthy();
+  expect(screen.getByText("Unset one")).toBeTruthy();
 });
 
-test("refreshes when the stream says operations or routines changed", async () => {
+test("waiting opens the sources that are not ready and not failed", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsSources.mockResolvedValue(mixedSources());
   setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(api.fetchOpsOverview).toHaveBeenCalledTimes(1);
+  await loaded();
+  await user.click(await status().findByRole("button", { name: "2 waiting" }));
+  expect(screen.getByText("Showing the sources that are waiting.")).toBeTruthy();
+  expect(screen.getByText("Unset one")).toBeTruthy();
+  expect(screen.getByText("Files one")).toBeTruthy();
+  expect(screen.queryByText("Flaky one")).toBeNull();
+});
+
+test("picking another Setup section drops the source filter", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsSources.mockResolvedValue(mixedSources());
+  setup();
+  await loaded();
+  await user.click(await status().findByRole("button", { name: "2 waiting" }));
+  await user.click(screen.getByRole("tab", { name: "Agents" }));
+  await user.click(screen.getByRole("tab", { name: "Sources" }));
+  expect(screen.queryByText("Showing the sources that are waiting.")).toBeNull();
+  expect(screen.getByText("Flaky one")).toBeTruthy();
+});
+
+test("Back after the status line returns to Home", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsSources.mockResolvedValue(mixedSources());
+  setup();
+  await loaded();
+  await user.click(await status().findByRole("button", { name: "1 needs attention" }));
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  expect(await loaded()).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+});
+
+test("a paused hub shows one banner under the status line with Resume, and no Pause all on Home", async () => {
+  const user = userEvent.setup();
   api.fetchOpsOverview.mockResolvedValue(overview({ paused: true }));
-  expect(listeners.size).toBe(1);
-  await act(async () => {
-    listeners.forEach((listener) => listener());
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  });
-  await waitFor(() => expect(api.fetchOpsOverview).toHaveBeenCalledTimes(2));
-  expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
-});
-
-test("a failed overview shows its error in the overview sections and an unknown unread count", async () => {
-  api.fetchOpsOverview.mockRejectedValue(new Error("hub down"));
   setup();
-  expect((await screen.findAllByText("hub down")).length).toBe(1);
-  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reportsunknown");
-  expect(screen.queryByText(/Nothing is scheduled|No reports yet/)).toBeNull();
+  await loaded();
+  const banner = await screen.findByText("Operations are paused.");
+  expect(banner.closest("[role=status]")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+  api.fetchOpsOverview.mockResolvedValue(overview({ paused: false }));
+  await user.click(screen.getByRole("button", { name: "Resume" }));
+  await waitFor(() => expect(api.resumeOperations).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByText("Operations are paused.")).toBeNull());
 });
 
-test("a failed reload after a good load keeps the data, a banner and a stale unread count", async () => {
-  setup();
-  await screen.findByRole("list", { name: "Counts" });
-  api.fetchOpsOverview.mockRejectedValue(new Error("blip"));
-  await act(async () => {
-    listeners.forEach((listener) => listener());
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  });
-  await waitFor(() => expect(screen.getByText(/refresh failed: blip/)).toBeTruthy());
-  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports4 stale");
-  expect(screen.getByRole("button", { name: "Cost watcher" })).toBeTruthy();
-});
-
-test("the unread count reads unknown while loading and is absent when nothing is unread", async () => {
-  api.fetchOpsOverview.mockReturnValue(new Promise(() => undefined));
-  const view = setup();
-  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reportsunknown");
-  view.unmount();
-  api.fetchOpsOverview.mockResolvedValue(overview({ counts: { agents: 0, activeAgents: 0, sources: 0, readySources: 0, unreadReports: 0 } }));
-  setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(screen.getByRole("tab", { name: /Reports/ }).textContent).toBe("Reports");
-});
-
-test("unsubscribes on unmount", async () => {
-  const view = setup();
-  await screen.findByRole("list", { name: "Counts" });
-  view.unmount();
-  expect(listeners.size).toBe(0);
-});
-
-test("the clock ticks every minute so next runs stay current", async () => {
-  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: NOW });
-  setup();
-  await act(async () => undefined);
-  await act(async () => {
-    vi.advanceTimersByTime(60_000);
-  });
-  expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy();
-});
-
-test("the Projects tab opens a project and goes back", async () => {
+test("a running hub shows no banner and Pause all lives in the Agents header with its confirm dialog", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
+  await loaded();
+  expect(screen.queryByText("Operations are paused.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
+  await user.click(screen.getByRole("tab", { name: "Agents" }));
+  await user.click(screen.getByRole("button", { name: "Pause all" }));
+  const dialog = screen.getByRole("dialog", { name: "Pause all agents?" });
+  await user.click(within(dialog).getByRole("checkbox", { name: "Also cancel running" }));
+  await user.click(within(dialog).getByRole("button", { name: "Pause all" }));
+  await waitFor(() => expect(api.pauseOperations).toHaveBeenCalledWith(true));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("cancelling the Pause all dialog pauses nothing, and a refused pause shows the message", async () => {
+  const user = userEvent.setup();
+  api.pauseOperations.mockRejectedValueOnce(new Error("hub busy"));
+  setup();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
+  await user.click(screen.getByRole("tab", { name: "Agents" }));
+  await user.click(screen.getByRole("button", { name: "Pause all" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.pauseOperations).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Pause all" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause all" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("hub busy");
+});
+
+test("when paused the Agents header offers Resume", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsOverview.mockResolvedValue(overview({ paused: true }));
+  setup();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
+  await user.click(screen.getByRole("tab", { name: "Agents" }));
+  expect(screen.getAllByRole("button", { name: "Resume" })).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
+});
+
+test("a History report opens inside Home with Back, marks it read, and Back returns to Home", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  await user.click(within(screen.getByRole("region", { name: "History" })).getByRole("button", { name: "Weekly cost review" }));
+  expect(await screen.findByRole("heading", { name: "Weekly cost review" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  await waitFor(() => expect(api.markOpsReportRead).toHaveBeenCalledWith("rep1"));
+  expect(screen.getAllByRole("button", { name: "Back" })).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await loaded()).toBeTruthy();
+});
+
+test("History See all opens the full list inside Home and Back returns to Home", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsReports.mockResolvedValue(Array.from({ length: 12 }, (_, index) => report({ id: `r${index}`, title: `Report ${index}`, createdAt: NOW - index * 1000, readAt: NOW })));
+  setup();
+  await loaded();
+  await user.click(within(await screen.findByRole("region", { name: "History" })).getByRole("button", { name: "See all" }));
+  expect(Array.from(screen.getByRole("list", { name: "Report list" }).children)).toHaveLength(12);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await loaded()).toBeTruthy();
+  expect(Array.from(screen.getByRole("list", { name: "Report list" }).children)).toHaveLength(10);
+});
+
+test("a report opened from the full history goes Back to the full history", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsReports.mockResolvedValue(Array.from({ length: 12 }, (_, index) => report({ id: `r${index}`, title: `Report ${index}`, createdAt: NOW - index * 1000, readAt: NOW })));
+  setup();
+  await loaded();
+  await user.click(within(await screen.findByRole("region", { name: "History" })).getByRole("button", { name: "See all" }));
+  await user.click(screen.getByRole("button", { name: "Report 11" }));
+  expect(await screen.findByRole("heading", { name: "Report 11" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(Array.from(screen.getByRole("list", { name: "Report list" }).children)).toHaveLength(12);
+});
+
+test("Needs you See all opens the full merged list inside Home and Back returns", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsNotifications.mockResolvedValue([notification({ id: "a" }), notification({ id: "b", title: "Second note" })]);
+  setup();
+  await loaded();
+  const needs = within(await screen.findByRole("region", { name: "Needs you" }));
+  await user.click(needs.getByRole("button", { name: "See all (4)" }));
+  expect(Array.from(screen.getByRole("list", { name: "Needs you list" }).children)).toHaveLength(4);
+  expect(screen.queryByRole("region", { name: "What changed" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await loaded()).toBeTruthy();
+});
+
+test("Open project on a what-changed card lands in the project and Back returns to Home", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  await user.click(await within(screen.getByRole("region", { name: "What changed" })).findByRole("button", { name: "Open project" }));
+  expect(screen.getByRole("tab", { name: "Projects" }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("button", { name: "Back to projects" })).toBeTruthy();
+  expect(api.fetchOpsProjectDetail).toHaveBeenCalledWith("p1");
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  expect(await loaded()).toBeTruthy();
+});
+
+test("the Projects area opens a project, goes back to the list and keeps the global Back away", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
   await user.click(screen.getByRole("tab", { name: "Projects" }));
   await user.click(screen.getByRole("button", { name: "Open project" }));
   expect(await screen.findByRole("button", { name: "Back to projects" })).toBeTruthy();
-  expect(api.fetchOpsProjectDetail).toHaveBeenCalledWith("p1");
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Back to projects" }));
   expect(screen.getByRole("list", { name: "Projects" })).toBeTruthy();
 });
 
-test("a report opened from a project card lands in the Reports tab", async () => {
+test("a report opened from a project lands in Home and Back returns to that project", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
+  await loaded();
   await user.click(screen.getByRole("tab", { name: "Projects" }));
-  await user.click(within(screen.getByRole("listitem", { name: "Platform" })).getByRole("button", { name: "Weekly cost review" }));
-  expect(await screen.findByRole("button", { name: "Back to reports" })).toBeTruthy();
-  expect(screen.getByRole("tab", { name: /Reports/ }).getAttribute("aria-selected")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Open project" }));
+  await user.click(within(await screen.findByRole("region", { name: "Latest reports" })).getByRole("button", { name: "Weekly cost review" }));
+  expect(await screen.findByRole("heading", { name: "Weekly cost review" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("tab", { name: "Projects" }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("button", { name: "Back to projects" })).toBeTruthy();
 });
 
-test("the overview lists the open decisions and counts them", async () => {
-  setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(within(screen.getByRole("list", { name: "Counts" })).getByText("Open decisions")).toBeTruthy();
-  expect(screen.getByRole("list", { name: "Open decisions" })).toBeTruthy();
-  expect(screen.getByText("Keep the item?")).toBeTruthy();
-});
-
-test("a decisions failure is shown without breaking the rest", async () => {
-  api.fetchOpsDecisions.mockRejectedValue(new Error("decisions down"));
-  setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(await screen.findByText("decisions down")).toBeTruthy();
-  expect(screen.getByRole("list", { name: "Counts" })).toBeTruthy();
-});
-
-test("the Proposals tab shows the pending count", async () => {
-  setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(screen.getByRole("tab", { name: /Proposals/ }).textContent).toBe("Proposals1");
-});
-
-test("the Proposals pill reads unknown while the proposals load", () => {
-  api.fetchOpsProposals.mockReturnValue(new Promise(() => undefined));
-  setup();
-  expect(screen.getByRole("tab", { name: /Proposals/ }).textContent).toBe("Proposalsunknown");
-});
-
-test("the Proposals pill is absent when nothing is pending and stale when the proposals failed after a good load", async () => {
-  api.fetchOpsProposals.mockResolvedValue([proposal({ status: "approved" })]);
-  const view = setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(screen.getByRole("tab", { name: /Proposals/ }).textContent).toBe("Proposals");
-  view.unmount();
-  api.fetchOpsProposals.mockResolvedValue([proposal()]);
-  setup();
-  await screen.findByRole("list", { name: "Counts" });
-  api.fetchOpsProposals.mockRejectedValue(new Error("blip"));
-  await act(async () => {
-    listeners.forEach((listener) => listener());
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  });
-  await waitFor(() => expect(screen.getByRole("tab", { name: /Proposals/ }).textContent).toBe("Proposals1 stale"));
-});
-
-test("Needs you in the overview leads to the Proposals tab", async () => {
+test("a proposal's agent opens in Setup, Agents, and Back returns to Home", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
-  await user.click(within(screen.getByRole("list", { name: "Pending proposals" })).getByRole("button", { name: "Review" }));
-  expect(screen.getByRole("tab", { name: /Proposals/ }).getAttribute("aria-selected")).toBe("true");
-  expect(screen.getByRole("list", { name: "Proposals" })).toBeTruthy();
-});
-
-test("a proposal's agent opens the agent detail from the Proposals tab", async () => {
-  const user = userEvent.setup();
-  setup();
-  await screen.findByRole("list", { name: "Counts" });
-  await user.click(screen.getByRole("tab", { name: /Proposals/ }));
+  await loaded();
+  const needs = within(await screen.findByRole("region", { name: "Needs you" }));
+  await user.click(needs.getByRole("listitem", { name: "Cap the batch size" }).querySelector("button") as HTMLElement);
   await user.click(within(screen.getByRole("listitem", { name: "Cap the batch size" })).getByRole("button", { name: "Cost watcher" }));
+  expect(screen.getByRole("tab", { name: "Setup" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByRole("button", { name: "Back to agents" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  expect(await loaded()).toBeTruthy();
 });
 
-test("approving a proposal asks first and reloads the proposals", async () => {
+test("approving a proposal from Needs you asks first and reloads the proposals", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
-  await user.click(screen.getByRole("tab", { name: /Proposals/ }));
+  await loaded();
+  const needs = within(await screen.findByRole("region", { name: "Needs you" }));
+  await user.click(within(needs.getByRole("listitem", { name: "Cap the batch size" })).getByRole("button", { name: "Review" }));
   await user.click(within(screen.getByRole("listitem", { name: "Cap the batch size" })).getByRole("button", { name: "Approve" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Approve and start" }));
   await waitFor(() => expect(api.approveOpsProposal).toHaveBeenCalledWith("pr1"));
   await waitFor(() => expect(api.fetchOpsProposals).toHaveBeenCalledTimes(2));
 });
 
-test("the Activity tab opens an investigation and goes back, keeping the tab", async () => {
+test("the Activity section opens an investigation, goes back inside Setup and keeps the section", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
   await user.click(screen.getByRole("tab", { name: "Activity" }));
   await user.click(await screen.findByRole("button", { name: "Open investigation" }));
   expect(await screen.findByRole("heading", { name: "Why did spend grow?" })).toBeTruthy();
@@ -305,30 +430,103 @@ test("the Activity tab opens an investigation and goes back, keeping the tab", a
   expect(await screen.findByRole("list", { name: "Timeline" })).toBeTruthy();
 });
 
-test("a report opened from the Activity tab lands in the Reports tab", async () => {
+test("a report opened from Activity lands in Home and Back returns to Setup, Activity", async () => {
   const user = userEvent.setup();
   setup();
-  await screen.findByRole("list", { name: "Counts" });
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
   await user.click(screen.getByRole("tab", { name: "Activity" }));
   await user.click(await screen.findByRole("button", { name: "Open report" }));
-  expect(await screen.findByRole("button", { name: "Back to reports" })).toBeTruthy();
-  expect(screen.getByRole("tab", { name: /Reports/ }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("heading", { name: "Weekly cost review" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("tab", { name: "Setup" }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("list", { name: "Timeline" })).toBeTruthy();
 });
 
-test("the Activity tab sends the user to Proposals from a proposal event", async () => {
+test("the Activity proposal link opens the Needs you list in Home and Back returns to Activity", async () => {
   const user = userEvent.setup();
   api.fetchOpsActivity.mockResolvedValue([activityItem({ kind: "proposal", id: "pr1", title: "Cap the batch size", status: "pending", refs: { workspace: "main" } })]);
   setup();
-  await screen.findByRole("list", { name: "Counts" });
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
   await user.click(screen.getByRole("tab", { name: "Activity" }));
   await user.click(await screen.findByRole("button", { name: "Open proposals" }));
-  expect(screen.getByRole("tab", { name: /Proposals/ }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("list", { name: "Needs you list" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("true");
 });
 
-test("a notifications failure is shown inside Needs you without breaking the rest", async () => {
-  api.fetchOpsNotifications.mockRejectedValue(new Error("notifications down"));
+test("See data gaps on Home opens Setup, Data gaps, and Back returns to Home", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [{ id: "m1", name: "Payments API", state: "not-configured", reason: "Not set up", projectIds: ["p1"] }] });
   setup();
-  await screen.findByRole("list", { name: "Counts" });
-  expect(await screen.findByText("notifications down")).toBeTruthy();
-  expect(screen.getByRole("list", { name: "Counts" })).toBeTruthy();
+  await loaded();
+  await user.click(await screen.findByRole("button", { name: "See data gaps" }));
+  expect(screen.getByRole("tab", { name: "Data gaps" }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("region", { name: "Missing data" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(await loaded()).toBeTruthy();
+});
+
+test("Open source on a shared change opens Setup, Sources", async () => {
+  const user = userEvent.setup();
+  const shared = [{ sourceId: "s9", sourceName: "Billing server", metrics: [metric({ sourceId: "s9", completeDelta: { kind: "change", pct: 60, abs: 5, reason: null } })] }];
+  api.fetchOpsProjectsOverview.mockResolvedValue([projectOverview({ metrics: [], shared })]);
+  setup();
+  await loaded();
+  await user.click(await within(screen.getByRole("region", { name: "What changed" })).findByRole("button", { name: "Open source" }));
+  expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+});
+
+test("picking an area tab clears the Back and Home returns to its main view", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  await user.click(within(screen.getByRole("region", { name: "History" })).getByRole("button", { name: "Weekly cost review" }));
+  await screen.findByRole("heading", { name: "Weekly cost review" });
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: /Home/ }));
+  expect(await loaded()).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Weekly cost review" })).toBeNull();
+});
+
+test("refreshes when the stream says operations or routines changed", async () => {
+  setup();
+  await loaded();
+  expect(api.fetchOpsOverview).toHaveBeenCalledTimes(1);
+  api.fetchOpsOverview.mockResolvedValue(overview({ paused: true }));
+  expect(listeners.size).toBe(1);
+  await reloadFromStream();
+  await waitFor(() => expect(api.fetchOpsOverview).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
+});
+
+test("a failed reload after a good load keeps the data and shows a banner", async () => {
+  setup();
+  await loaded();
+  api.fetchOpsProjectsOverview.mockRejectedValue(new Error("blip"));
+  await reloadFromStream();
+  await waitFor(() => expect(screen.getByText(/refresh failed: blip/)).toBeTruthy());
+  expect(within(screen.getByRole("region", { name: "What changed" })).getByRole("listitem", { name: "Platform" })).toBeTruthy();
+});
+
+test("unsubscribes on unmount", async () => {
+  const view = setup();
+  await loaded();
+  view.unmount();
+  expect(listeners.size).toBe(0);
+});
+
+test("the clock ticks every minute so relative times stay current", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: NOW });
+  setup();
+  await act(async () => undefined);
+  await act(async () => {
+    vi.advanceTimersByTime(60_000);
+  });
+  expect(screen.getByRole("tab", { name: /Home/ })).toBeTruthy();
 });

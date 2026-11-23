@@ -33,7 +33,9 @@ import {
   formFromTemplate,
   healthValue,
   limitField,
-  needsAttention,
+  filterSources,
+  SOURCE_BUCKET,
+  summarizeSources,
   parseLimitField,
   parsePackText,
   projectIdOf,
@@ -117,9 +119,7 @@ describe("lookups and lists", () => {
     expect(agentName([], "a9")).toBe("Unknown agent");
   });
 
-  test("attention, toggling and cleaning", () => {
-    expect(needsAttention(source({ state: "ready" }))).toBe(false);
-    expect(needsAttention(source({ state: "degraded" }))).toBe(true);
+  test("toggling and cleaning", () => {
     expect(toggleItem(["a"], "b")).toEqual(["a", "b"]);
     expect(toggleItem(["a", "b"], "a")).toEqual(["b"]);
     expect(cleanList([" a ", "", "  ", "b"])).toEqual(["a", "b"]);
@@ -538,5 +538,44 @@ describe("loadable helpers", () => {
     expect(loadNote(failedOf("down"), "sources")).toBe("down");
     expect(loadNote(failedOf("down", []), "sources")).toBeNull();
     expect(loadNote(loadedOf([]), "sources")).toBeNull();
+  });
+});
+
+describe("source summary", () => {
+  test("every source state maps to exactly one bucket: errors need attention, the rest that is not ready waits", () => {
+    expect(SOURCE_BUCKET).toEqual({
+      ready: "ready",
+      degraded: "attention",
+      "credential-expired": "attention",
+      "not-configured": "waiting",
+      "waiting-file": "waiting",
+      paused: "waiting",
+    });
+  });
+
+  test("counts each bucket, skips archived sources and reports the newest collection", () => {
+    const summary = summarizeSources([
+      source({ id: "a", state: "ready", lastCollectedAt: 100 }),
+      source({ id: "b", state: "ready", lastCollectedAt: 300 }),
+      source({ id: "c", state: "degraded", lastCollectedAt: 200 }),
+      source({ id: "d", state: "credential-expired" }),
+      source({ id: "e", state: "not-configured" }),
+      source({ id: "f", state: "waiting-file" }),
+      source({ id: "g", state: "paused" }),
+      source({ id: "h", state: "degraded", archivedAt: 5, lastCollectedAt: 999 }),
+    ]);
+    expect(summary).toEqual({ ready: 2, attention: 2, waiting: 3, lastCollectedAt: 300 });
+  });
+
+  test("no sources and never collected sources leave the last collection unknown", () => {
+    expect(summarizeSources([])).toEqual({ ready: 0, attention: 0, waiting: 0, lastCollectedAt: null });
+    expect(summarizeSources([source({ lastCollectedAt: null })]).lastCollectedAt).toBeNull();
+  });
+
+  test("filters by bucket and keeps everything without a filter", () => {
+    const list = [source({ id: "a", state: "ready" }), source({ id: "b", state: "degraded" }), source({ id: "c", state: "not-configured" })];
+    expect(filterSources(list, null).map((item) => item.id)).toEqual(["a", "b", "c"]);
+    expect(filterSources(list, "attention").map((item) => item.id)).toEqual(["b"]);
+    expect(filterSources(list, "waiting").map((item) => item.id)).toEqual(["c"]);
   });
 });
