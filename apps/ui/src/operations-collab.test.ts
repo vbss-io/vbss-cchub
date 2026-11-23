@@ -9,7 +9,10 @@ import {
   linkedReportIds,
   linkedRunIds,
   MESSAGE_KIND_LABEL,
+  pastProposals,
   pendingProposals,
+  PROPOSAL_STATUS_LABEL,
+  PROPOSAL_STATUS_TONE,
   PERMISSION_EXPLANATION,
   PERMISSION_LABEL,
   PERMISSION_LEVELS,
@@ -48,11 +51,13 @@ describe("activity labels", () => {
     expect(statusTone(null)).toBe("muted");
   });
 
-  test("investigation, message and severity vocabularies are complete", () => {
+  test("investigation, message, proposal and severity vocabularies are complete", () => {
     expect(Object.values(INVESTIGATION_STATUS_LABEL)).toEqual(["Open", "Answered", "Partial", "Closed"]);
     expect(INVESTIGATION_STATUS_TONE.partial).toBe("hold");
     expect(MESSAGE_KIND_LABEL["decision-request"]).toBe("Decision request");
     expect(Object.keys(MESSAGE_KIND_LABEL)).toHaveLength(6);
+    expect(Object.values(PROPOSAL_STATUS_LABEL)).toEqual(["Pending", "Approved", "Rejected"]);
+    expect(PROPOSAL_STATUS_TONE.approved).toBe("go");
     expect(Object.values(SEVERITY_LABEL)).toEqual(["Info", "Warning", "Critical"]);
     expect(SEVERITY_TONE.critical).toBe("hold");
   });
@@ -123,6 +128,16 @@ describe("talked with and links", () => {
 });
 
 describe("proposals, notifications and run queueing", () => {
+  test("past proposals are the decided ones, the most recently decided first", () => {
+    const past = pastProposals([
+      proposal({ id: "pending" }),
+      proposal({ id: "old", status: "approved", decidedAt: NOW - 500, createdAt: NOW - 900 }),
+      proposal({ id: "new", status: "rejected", decidedAt: NOW - 100, createdAt: NOW - 800 }),
+      proposal({ id: "undated", status: "rejected", decidedAt: null, createdAt: NOW - 300 }),
+    ]);
+    expect(past.map((item) => item.id)).toEqual(["new", "undated", "old"]);
+  });
+
   test("pending proposals and unread notifications are filtered", () => {
     expect(pendingProposals([proposal({ id: "a" }), proposal({ id: "b", status: "rejected" })]).map((item) => item.id)).toEqual(["a"]);
     expect(unreadNotifications([notification({ id: "a" }), notification({ id: "b", readAt: NOW })]).map((item) => item.id)).toEqual(["a"]);

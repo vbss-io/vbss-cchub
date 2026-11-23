@@ -13,13 +13,14 @@ interface Props {
   state: OperationsState;
   now: number;
   pause: PauseControls;
+  inlineBack?: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }
 
 type Mode = { kind: "list" } | { kind: "pick" } | { kind: "new"; templateKey: string | null } | { kind: "edit"; agent: OpsAgent };
 
-export function AgentsTab({ state, now, pause, selectedId, onSelect }: Props) {
+export function AgentsTab({ state, now, pause, inlineBack = true, selectedId, onSelect }: Props) {
   const { agents, sources, projects, overview, since, reload, version } = state;
   const agentList = dataOf(agents);
   const sourceList = dataOf(sources) ?? [];
@@ -111,7 +112,7 @@ export function AgentsTab({ state, now, pause, selectedId, onSelect }: Props) {
     return (
       <div className="ops__stack">
         {agents.status === "failed" && <StaleBanner since={since.agents} error={agents.error} />}
-        <AgentDetail agent={selected} agents={agentList ?? []} sources={sourceList} projects={projectList} version={version} onBack={() => onSelect(null)} onEdit={() => setMode({ kind: "edit", agent: selected })} onChanged={reload} />
+        <AgentDetail agent={selected} agents={agentList ?? []} sources={sourceList} projects={projectList} version={version} onBack={inlineBack ? () => onSelect(null) : null} onEdit={() => setMode({ kind: "edit", agent: selected })} onChanged={reload} />
       </div>
     );
   }

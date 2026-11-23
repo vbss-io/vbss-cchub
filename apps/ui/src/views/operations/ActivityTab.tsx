@@ -14,6 +14,7 @@ interface Props {
   onSelect: (id: string | null) => void;
   onOpenReport: (id: string) => void;
   onOpenProposals: () => void;
+  inlineBack?: boolean;
 }
 
 type View = "timeline" | "investigations";
@@ -56,7 +57,7 @@ function ActivityRow({ item, agents, onOpenInvestigation, onOpenReport, onOpenPr
   );
 }
 
-export function ActivityTab({ state, selectedId, onSelect, onOpenReport, onOpenProposals }: Props) {
+export function ActivityTab({ state, selectedId, onSelect, onOpenReport, onOpenProposals, inlineBack = true }: Props) {
   const { agents, projects, since, version } = state;
   const agentList = dataOf(agents) ?? [];
   const projectList = dataOf(projects) ?? [];
@@ -72,7 +73,7 @@ export function ActivityTab({ state, selectedId, onSelect, onOpenReport, onOpenP
   );
 
   if (selectedId !== null) {
-    return <InvestigationDetail key={selectedId} id={selectedId} agents={agentList} version={version} onBack={() => onSelect(null)} onOpenReport={onOpenReport} />;
+    return <InvestigationDetail key={selectedId} id={selectedId} agents={agentList} version={version} onBack={inlineBack ? () => onSelect(null) : null} onOpenReport={onOpenReport} />;
   }
 
   const filtered = agentId !== "" || projectId !== "";

@@ -22,7 +22,7 @@ import { isQueued, PERMISSION_LABEL, talkedRows } from "../../operations-collab"
 import type { OpsAgent, OpsAgentState, OpsProject, OpsSource, OpsStats } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
-import { ErrorLine, Figure, LoadableBlock, Section, StateChip } from "./parts";
+import { BackBar, ErrorLine, Figure, LoadableBlock, Section, StateChip } from "./parts";
 import { QuestionBox } from "./QuestionBox";
 
 interface Props {
@@ -31,7 +31,7 @@ interface Props {
   sources: OpsSource[];
   projects: OpsProject[];
   version: number;
-  onBack: () => void;
+  onBack: (() => void) | null;
   onEdit: () => void;
   onChanged: () => Promise<void>;
 }
@@ -152,11 +152,7 @@ export function AgentDetail({ agent, agents, sources, projects, version, onBack,
 
   return (
     <div className="ops__stack">
-      <div className="ops__crumbs">
-        <button type="button" className="act act--ghost" onClick={onBack}>
-          Back to agents
-        </button>
-      </div>
+      {onBack !== null && <BackBar onBack={onBack} label="Back to agents" />}
       <div className="ops__cardhead">
         <h2 className="ops__title">{agent.name}</h2>
         <StateChip label={AGENT_STATE_LABEL[agent.state]} tone={AGENT_STATE_TONE[agent.state]} />

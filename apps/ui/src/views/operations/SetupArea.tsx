@@ -14,6 +14,7 @@ interface Props {
   now: number;
   pause: PauseControls;
   tab: SetupTab;
+  inlineBack: boolean;
   sourceFilter: SourceFilter | null;
   agentId: string | null;
   investigationId: string | null;
@@ -25,7 +26,7 @@ interface Props {
   onOpenProposals: () => void;
 }
 
-export function SetupArea({ state, workspaces, now, pause, tab, sourceFilter, agentId, investigationId, onTab, onShowAllSources, onSelectAgent, onSelectInvestigation, onOpenReport, onOpenProposals }: Props) {
+export function SetupArea({ state, workspaces, now, pause, tab, inlineBack, sourceFilter, agentId, investigationId, onTab, onShowAllSources, onSelectAgent, onSelectInvestigation, onOpenReport, onOpenProposals }: Props) {
   return (
     <div className="ops__stack">
       <div className="ops__tabs ops__tabs--sub" role="tablist" aria-label="Setup sections">
@@ -37,8 +38,8 @@ export function SetupArea({ state, workspaces, now, pause, tab, sourceFilter, ag
       </div>
       <div id="ops-setup-panel" role="tabpanel" aria-labelledby={`ops-setup-tab-${tab}`} className="ops__panel">
         {tab === "sources" && <SourcesTab state={state} workspaces={workspaces} filter={sourceFilter} onShowAll={onShowAllSources} />}
-        {tab === "agents" && <AgentsTab state={state} now={now} pause={pause} selectedId={agentId} onSelect={onSelectAgent} />}
-        {tab === "activity" && <ActivityTab state={state} selectedId={investigationId} onSelect={onSelectInvestigation} onOpenReport={onOpenReport} onOpenProposals={onOpenProposals} />}
+        {tab === "agents" && <AgentsTab state={state} now={now} pause={pause} inlineBack={inlineBack} selectedId={agentId} onSelect={onSelectAgent} />}
+        {tab === "activity" && <ActivityTab state={state} selectedId={investigationId} onSelect={onSelectInvestigation} onOpenReport={onOpenReport} onOpenProposals={onOpenProposals} inlineBack={inlineBack} />}
         {tab === "gaps" && <GapsTab state={state} />}
         {tab === "settings" && <SettingsTab state={state} />}
       </div>

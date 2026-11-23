@@ -277,7 +277,8 @@ test("a stale source is flagged on the source and on its numbers in the project 
 
 test("a card carries a Stale tag when one of its sources is stale and none otherwise", () => {
   const stale = setup(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
-  expect(card().getByText("Stale")).toBeTruthy();
+  expect(within(card().getByRole("heading", { name: "Platform" }).parentElement as HTMLElement).getByText("Stale")).toBeTruthy();
+  expect(card().getAllByText("Stale")).toHaveLength(2);
   stale.unmount();
   setup();
   expect(card().queryByText("Stale")).toBeNull();
@@ -561,12 +562,13 @@ test("the per-collection tables sit inside a collapsed See raw data", async () =
   expect(raw.tagName).toBe("DETAILS");
 });
 
-test("the Decisions section is hidden for a project with no open decisions and shown with them", async () => {
+test("the Decisions section is hidden for a project with no decisions and shown with open ones", async () => {
   api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 0 }));
+  api.fetchOpsDecisions.mockResolvedValue([]);
   const none = openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 0 })] }));
   await screen.findByText("Refunds are not included");
   expect(screen.queryByRole("region", { name: "Decisions" })).toBeNull();
-  expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ projectId: "p1" });
   none.unmount();
   api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 1 }));
   openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 1 })] }));
@@ -579,4 +581,19 @@ test("the project view header has the name, the slug and Refresh, and no decisio
   expect(within(header).getByText(/Slug:/)).toBeTruthy();
   expect(within(header).getByRole("button", { name: "Refresh" })).toBeTruthy();
   expect(within(header).queryByText(/open decision/)).toBeNull();
+});
+
+test("the Decisions section shows for a project whose decisions are all past the open status", async () => {
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 0 }));
+  api.fetchOpsDecisions.mockImplementation(async (filter) => (filter?.status === undefined ? [decision({ id: "d9", status: "resolved", resolution: "Done" })] : []));
+  openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 0 })] }));
+  expect(await screen.findByRole("region", { name: "Decisions" })).toBeTruthy();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ projectId: "p1" });
+});
+
+test("the inner Back to projects is hidden when the Back moved to the Operations bar", async () => {
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail());
+  render(<ProjectsTab state={baseState()} now={NOW} selectedId="p1" onSelect={vi.fn()} onOpenReport={vi.fn()} inlineBack={false} />);
+  await screen.findByText("Refunds are not included");
+  expect(screen.queryByRole("button", { name: "Back to projects" })).toBeNull();
 });

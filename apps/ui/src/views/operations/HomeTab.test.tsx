@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   followUpOpsReport: vi.fn<(id: string, question: string) => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
   markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -26,6 +27,7 @@ beforeEach(() => {
   api.followUpOpsReport.mockResolvedValue({ run: {} });
   api.updateOpsDecision.mockResolvedValue({});
   api.markOpsNotificationRead.mockResolvedValue({});
+  api.fetchOpsDecisions.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -35,11 +37,12 @@ afterEach(() => {
 interface Options {
   view?: HomeView;
   reportId?: string | null;
+  inlineBack?: boolean;
 }
 
-const setup = (state: OperationsState = operationsState({ projectOverviews: [projectOverview()] }), { view = "main", reportId = null }: Options = {}) => {
+const setup = (state: OperationsState = operationsState({ projectOverviews: [projectOverview()] }), { view = "main", reportId = null, inlineBack }: Options = {}) => {
   const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenGaps: vi.fn() };
-  const rendered = render(<HomeTab state={state} now={NOW} view={view} reportId={reportId} {...handlers} />);
+  const rendered = render(<HomeTab state={state} now={NOW} view={view} reportId={reportId} inlineBack={inlineBack} {...handlers} />);
   return { state, ...handlers, ...rendered };
 };
 
@@ -147,7 +150,7 @@ test("a muted line counts the numbers with no data and links to the data gaps", 
   const user = userEvent.setup();
   api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [unmatched("a")], missingSources: [missing("m1"), missing("m2")] });
   const { onOpenGaps } = setup();
-  expect(await changed().findByText(/3 numbers have no data\./)).toBeTruthy();
+  expect(await changed().findByText(/3 data gaps\./)).toBeTruthy();
   await user.click(changed().getByRole("button", { name: "See data gaps" }));
   expect(onOpenGaps).toHaveBeenCalledTimes(1);
 });
@@ -155,7 +158,7 @@ test("a muted line counts the numbers with no data and links to the data gaps", 
 test("a single missing number reads in the singular", async () => {
   api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [missing("m1")] });
   setup();
-  expect(await changed().findByText(/1 number has no data\./)).toBeTruthy();
+  expect(await changed().findByText(/1 data gap\./)).toBeTruthy();
 });
 
 test("the gaps line is absent when nothing is missing, while loading and when the gaps fail", async () => {
@@ -194,14 +197,54 @@ test("Needs you shows three items and See all (N) opens the full list view", asy
   expect(onView).toHaveBeenCalledWith("needs");
 });
 
-test("the full Needs you view lists everything with a Back button", async () => {
+test("the full Needs you view has Decisions, Proposals and Notifications with a Back button", async () => {
   const user = userEvent.setup();
+  api.fetchOpsDecisions.mockResolvedValue([decision()]);
   const { onBack } = setup(operationsState({ decisions: [decision()], proposals: [proposal()], notifications: [notification({ id: "a" }), notification({ id: "b", title: "Second note" })] }), { view: "needs" });
   expect(screen.queryByRole("region", { name: "What changed" })).toBeNull();
   expect(screen.queryByRole("region", { name: "History" })).toBeNull();
-  expect(Array.from(screen.getByRole("list", { name: "Needs you list" }).children)).toHaveLength(4);
+  expect(screen.getByRole("region", { name: "Decisions" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Proposals" })).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Notifications" })).getAllByRole("listitem")).toHaveLength(2);
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(onBack).toHaveBeenCalledTimes(1);
+});
+
+test("with the Back moved to the Operations bar the inner Back is hidden everywhere in Home", () => {
+  const needs = setup(operationsState(), { view: "needs", inlineBack: false });
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  needs.unmount();
+  const hist = setup(operationsState(), { view: "history", inlineBack: false });
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  hist.unmount();
+  const rep = setup(operationsState({ reports: [report({ readAt: NOW })] }), { reportId: "rep1", inlineBack: false });
+  expect(screen.getByRole("heading", { name: "Weekly cost review" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+  rep.unmount();
+  setup(operationsState(), { reportId: "gone", inlineBack: false });
+  expect(screen.getByText("The report is not available.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+});
+
+test("a what-changed card of a source that is stale or not ready says so but stays listed", () => {
+  const sources = [{ id: "s2", name: "Metrics server", state: "ready" as const, lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }];
+  const stale = setup(operationsState({ projectOverviews: [projectOverview({ sources })] }));
+  expect(within(changed().getByRole("listitem", { name: "Platform" })).getByText("Stale")).toBeTruthy();
+  expect(within(changed().getByRole("listitem", { name: "Platform" })).queryByText("Ready")).toBeNull();
+  stale.unmount();
+  const down = [{ id: "s2", name: "Metrics server", state: "credential-expired" as const, lastCollectedAt: NOW - 86_400_000, stale: false, reason: "Source credential expired" }];
+  setup(operationsState({ projectOverviews: [projectOverview({ sources: down })] }));
+  const card = within(changed().getByRole("listitem", { name: "Platform" }));
+  expect(card.getByText("Sign-in expired")).toBeTruthy();
+  expect(card.getByText("Stale").getAttribute("title")).toBe("The source is not ready: this is its last collected number.");
+  expect(card.getByText("+25%")).toBeTruthy();
+});
+
+test("a what-changed card of a healthy source carries no badge", () => {
+  setup();
+  const card = within(changed().getByRole("listitem", { name: "Platform" }));
+  expect(card.queryByText("Stale")).toBeNull();
+  expect(card.queryByText("Sign-in expired")).toBeNull();
 });
 
 test("History lists the ten newest reports with the agent, relative time and unread in bold", async () => {

@@ -33,7 +33,19 @@ export interface Place {
 
 export const START: Place = { area: "home", setup: "sources", home: "main", reportId: null, projectId: null, agentId: null, investigationId: null, sourceFilter: null };
 
-export const hasOwnBack = (place: Place): boolean => place.area === "home" && (place.home !== "main" || place.reportId !== null);
+export const samePlace = (a: Place, b: Place): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+const SETUP_LABEL: Readonly<Record<SetupTab, string>> = { sources: "Sources", agents: "Agents", activity: "Activity", gaps: "Data gaps", settings: "Settings" };
+
+const HOME_LABEL: Readonly<Record<HomeView, string>> = { main: "Home", needs: "Needs you", history: "History" };
+
+export function placeLabel(place: Place): string {
+  if (place.area === "home") return place.reportId !== null ? "report" : HOME_LABEL[place.home];
+  if (place.area === "projects") return place.projectId !== null ? "project" : "Projects";
+  if (place.setup === "agents" && place.agentId !== null) return "agent";
+  if (place.setup === "activity" && place.investigationId !== null) return "investigation";
+  return SETUP_LABEL[place.setup];
+}
 
 export const showArea = (place: Place, area: Area): Place => (area === "home" ? { ...place, area, home: "main", reportId: null } : { ...place, area });
 

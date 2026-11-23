@@ -2,31 +2,34 @@ import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
 import { approveOpsProposal, markOpsNotificationRead, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
-import { promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE } from "../../operations-collab";
+import { pastProposals, pendingProposals, promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE, unreadNotifications } from "../../operations-collab";
 import type { OperationsState } from "../../operations-hooks";
 import { NEEDS_PREVIEW, needsYouItems, type NeedsItem } from "../../operations-needs";
 import { agentName, dataOf, staleInfo } from "../../operations-model";
-import type { OpsDecision, OpsDecisionPatch, OpsNotification, OpsProposal } from "../../operations-types";
+import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsNotification, OpsProposal } from "../../operations-types";
 import { relativeTime } from "../../time";
-import { DecisionCard } from "./DecisionsInbox";
-import { ErrorLine, Section, StaleBanners, StateChip } from "./parts";
+import { DecisionCard, DecisionsInbox } from "./DecisionsInbox";
+import { ErrorLine, LoadableBlock, Section, StaleBanners, StateChip } from "./parts";
 import { ProposalCard } from "./ProposalCard";
 
-interface Props {
+interface PreviewProps {
   state: OperationsState;
   now: number;
-  onSeeAll: (() => void) | null;
+  onSeeAll: () => void;
   onOpenReport: (id: string) => void;
   onOpenAgent: (id: string) => void;
 }
 
-export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Props) {
-  const { decisions, proposals, notifications, agents, projects, since, reload } = state;
-  const agentList = dataOf(agents) ?? [];
-  const projectList = dataOf(projects) ?? [];
+interface AllProps {
+  state: OperationsState;
+  now: number;
+  onOpenReport: (id: string) => void;
+  onOpenAgent: (id: string) => void;
+}
+
+function useNeedsActions(reload: () => Promise<void>) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [reviewing, setReviewing] = useState<readonly string[]>([]);
   const [confirming, setConfirming] = useState<OpsProposal | null>(null);
 
   const act = async (key: string, action: () => Promise<unknown>, fallback: string) => {
@@ -42,23 +45,75 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
     }
   };
 
+  return {
+    busy: busy !== null,
+    error,
+    confirming,
+    ask: setConfirming,
+    patchDecision: (decision: OpsDecision, change: OpsDecisionPatch) => void act(`decision:${decision.id}`, () => updateOpsDecision(decision.id, change), "Could not update the decision."),
+    markRead: (notification: OpsNotification) => void act(`notification:${notification.id}`, () => markOpsNotificationRead(notification.id), "Could not mark the notification as read."),
+    approve: (proposal: OpsProposal) => void act(`proposal:${proposal.id}`, () => approveOpsProposal(proposal.id), "Could not approve the proposal."),
+    reject: (proposal: OpsProposal) => void act(`proposal:${proposal.id}`, () => rejectOpsProposal(proposal.id), "Could not reject the proposal."),
+  };
+}
+
+type Actions = ReturnType<typeof useNeedsActions>;
+
+function ApproveDialog({ actions }: { actions: Actions }) {
+  const proposal = actions.confirming;
+  if (proposal === null) return null;
+  return (
+    <ConfirmDialog
+      title={`Approve "${proposal.title}"?`}
+      body={PROPOSAL_APPROVAL_WARNING(proposal.workspace)}
+      confirmLabel="Approve and start"
+      onCancel={() => actions.ask(null)}
+      onConfirm={() => {
+        actions.ask(null);
+        actions.approve(proposal);
+      }}
+    />
+  );
+}
+
+function NotificationCard({ notification, agents, busy, onMarkRead }: { notification: OpsNotification; agents: OpsAgent[]; busy: boolean; onMarkRead: () => void }) {
+  return (
+    <li className="ops__card" aria-label={notification.title}>
+      <div className="ops__cardhead">
+        <StateChip label={SEVERITY_LABEL[notification.severity]} tone={SEVERITY_TONE[notification.severity]} />
+        <strong className="ops__name">{notification.title}</strong>
+        <span className="spacer" />
+        <button type="button" className="act" disabled={busy} onClick={onMarkRead}>
+          Mark read
+        </button>
+      </div>
+      {notification.body.length > 0 && <p className="ops__text ops__preline">{notification.body}</p>}
+      <span className="muted small">
+        {agentName(agents, notification.agentId)} · {relativeTime(notification.createdAt)}
+      </span>
+    </li>
+  );
+}
+
+export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: PreviewProps) {
+  const { decisions, proposals, notifications, agents, projects, since } = state;
+  const agentList = dataOf(agents) ?? [];
+  const projectList = dataOf(projects) ?? [];
+  const actions = useNeedsActions(state.reload);
+  const [reviewing, setReviewing] = useState<readonly string[]>([]);
+
   const items = needsYouItems(dataOf(decisions), dataOf(proposals), dataOf(notifications));
   const failures = [decisions, proposals, notifications].flatMap((value) => (value.status === "failed" && value.last === null ? [value.error] : []));
-  if (items.length === 0 && failures.length === 0 && error === null) return null;
-  const shown = onSeeAll === null ? items : items.slice(0, NEEDS_PREVIEW);
-
-  const patchDecision = (decision: OpsDecision, change: OpsDecisionPatch) => void act(`decision:${decision.id}`, () => updateOpsDecision(decision.id, change), "Could not update the decision.");
-  const markRead = (notification: OpsNotification) => void act(`notification:${notification.id}`, () => markOpsNotificationRead(notification.id), "Could not mark the notification as read.");
-  const decide = (proposal: OpsProposal, action: (id: string) => Promise<unknown>, fallback: string) => void act(`proposal:${proposal.id}`, () => action(proposal.id), fallback);
+  if (items.length === 0 && failures.length === 0 && actions.error === null) return null;
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
-      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={busy !== null} onPatch={(change) => patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
+      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "proposal") {
       const proposal = item.proposal;
       if (reviewing.includes(item.key)) {
-        return <ProposalCard key={item.key} proposal={proposal} agents={agentList} busy={busy !== null} onApprove={() => setConfirming(proposal)} onReject={() => decide(proposal, rejectOpsProposal, "Could not reject the proposal.")} onOpenAgent={onOpenAgent} />;
+        return <ProposalCard key={item.key} proposal={proposal} agents={agentList} busy={actions.busy} onApprove={() => actions.ask(proposal)} onReject={() => actions.reject(proposal)} onOpenAgent={onOpenAgent} />;
       }
       return (
         <li key={item.key} className="ops__card" aria-label={proposal.title}>
@@ -75,37 +130,19 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
         </li>
       );
     }
-    const notification = item.notification;
-    return (
-      <li key={item.key} className="ops__card" aria-label={notification.title}>
-        <div className="ops__cardhead">
-          <StateChip label={SEVERITY_LABEL[notification.severity]} tone={SEVERITY_TONE[notification.severity]} />
-          <strong className="ops__name">{notification.title}</strong>
-          <span className="spacer" />
-          <button type="button" className="act" disabled={busy !== null} onClick={() => markRead(notification)}>
-            Mark read
-          </button>
-        </div>
-        {notification.body.length > 0 && <p className="ops__text ops__preline">{notification.body}</p>}
-        <span className="muted small">
-          {agentName(agentList, notification.agentId)} · {relativeTime(notification.createdAt)}
-        </span>
-      </li>
-    );
+    return <NotificationCard key={item.key} notification={item.notification} agents={agentList} busy={actions.busy} onMarkRead={() => actions.markRead(item.notification)} />;
   };
 
   return (
     <Section
       title="Needs you"
       actions={
-        onSeeAll !== null && items.length > NEEDS_PREVIEW ? (
-          <button type="button" className="act act--ghost" onClick={onSeeAll}>
-            See all ({items.length})
-          </button>
-        ) : undefined
+        <button type="button" className="act act--ghost" onClick={onSeeAll}>
+          See all ({items.length})
+        </button>
       }
     >
-      <ErrorLine text={error} />
+      <ErrorLine text={actions.error} />
       {failures.map((failure) => (
         <ErrorLine key={failure} text={failure} />
       ))}
@@ -116,24 +153,80 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
           { what: "the notifications", info: staleInfo(notifications, since.notifications) },
         ]}
       />
-      {shown.length > 0 && (
+      {items.length > 0 && (
         <ul className="ops__cards" aria-label="Needs you list">
-          {shown.map(render)}
+          {items.slice(0, NEEDS_PREVIEW).map(render)}
         </ul>
       )}
-      {confirming !== null && (
-        <ConfirmDialog
-          title={`Approve "${confirming.title}"?`}
-          body={PROPOSAL_APPROVAL_WARNING(confirming.workspace)}
-          confirmLabel="Approve and start"
-          onCancel={() => setConfirming(null)}
-          onConfirm={() => {
-            const proposal = confirming;
-            setConfirming(null);
-            decide(proposal, approveOpsProposal, "Could not approve the proposal.");
-          }}
-        />
-      )}
+      <ApproveDialog actions={actions} />
     </Section>
+  );
+}
+
+export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
+  const { proposals, notifications, agents, projects, since, version, reload } = state;
+  const agentList = dataOf(agents) ?? [];
+  const projectList = dataOf(projects) ?? [];
+  const actions = useNeedsActions(reload);
+
+  return (
+    <div className="ops__stack">
+      <h2 className="ops__title">Needs you</h2>
+      <ErrorLine text={actions.error} />
+
+      <Section title="Decisions">
+        <DecisionsInbox agents={agentList} projects={projectList} now={now} version={version} onChanged={reload} onOpenReport={onOpenReport} />
+      </Section>
+
+      <Section title="Proposals">
+        <LoadableBlock value={proposals} since={since.proposals} loading="Loading the proposals...">
+          {(items) => {
+            const pending = pendingProposals(items);
+            const past = pastProposals(items);
+            return (
+              <>
+                {pending.length === 0 ? (
+                  <p className="hint">No proposals waiting for approval.</p>
+                ) : (
+                  <ul className="ops__cards" aria-label="Pending proposals">
+                    {pending.map((proposal) => (
+                      <ProposalCard key={proposal.id} proposal={proposal} agents={agentList} busy={actions.busy} onApprove={() => actions.ask(proposal)} onReject={() => actions.reject(proposal)} onOpenAgent={onOpenAgent} />
+                    ))}
+                  </ul>
+                )}
+                {past.length > 0 && (
+                  <details className="ops__details">
+                    <summary>Past proposals ({past.length})</summary>
+                    <ul className="ops__cards" aria-label="Past proposals">
+                      {past.map((proposal) => (
+                        <ProposalCard key={proposal.id} proposal={proposal} agents={agentList} busy={actions.busy} onApprove={() => actions.ask(proposal)} onReject={() => actions.reject(proposal)} onOpenAgent={onOpenAgent} />
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </>
+            );
+          }}
+        </LoadableBlock>
+      </Section>
+
+      <Section title="Notifications">
+        <LoadableBlock value={notifications} since={since.notifications} loading="Loading the notifications...">
+          {(items) => {
+            const unread = unreadNotifications(items);
+            return unread.length === 0 ? (
+              <p className="hint">No unread notifications.</p>
+            ) : (
+              <ul className="ops__cards" aria-label="Unread notifications">
+                {unread.map((notification) => (
+                  <NotificationCard key={notification.id} notification={notification} agents={agentList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} />
+                ))}
+              </ul>
+            );
+          }}
+        </LoadableBlock>
+      </Section>
+      <ApproveDialog actions={actions} />
+    </div>
   );
 }

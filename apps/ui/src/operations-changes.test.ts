@@ -179,3 +179,25 @@ describe("a project's own changes", () => {
     expect(items.every((item) => item.scope.kind === "project")).toBe(true);
   });
 });
+
+describe("the source behind a change", () => {
+  test("a change carries the state and staleness of its source", () => {
+    const sources = [{ id: "s2", name: "Metrics server", state: "degraded" as const, lastCollectedAt: null, stale: true, reason: null }];
+    const item = changesOf([overviewOf([change(30)], { sources })])[0];
+    expect(item?.sourceState).toBe("degraded");
+    expect(item?.sourceStale).toBe(true);
+  });
+
+  test("a change from a source the overview does not list reads as ready and fresh", () => {
+    const item = changesOf([overviewOf([change(30, { sourceId: "s404" })])])[0];
+    expect(item?.sourceState).toBe("ready");
+    expect(item?.sourceStale).toBe(false);
+  });
+
+  test("a shared change carries the state of its source when the overview lists it", () => {
+    const sources = [{ id: "s9", name: "Billing server", state: "paused" as const, lastCollectedAt: null, stale: false, reason: null }];
+    const shared = [{ sourceId: "s9", sourceName: "Billing server", metrics: [change(50, { sourceId: "s9", metric: "refunds", dimensions: {} })] }];
+    const item = changesOf([overviewOf([], { shared, sources })])[0];
+    expect(item?.sourceState).toBe("paused");
+  });
+});

@@ -6,7 +6,7 @@ import type { OperationsState } from "../../operations-hooks";
 import { agentName, dataOf, formatPeriod, sourceName } from "../../operations-model";
 import type { OpsReport, OpsSource } from "../../operations-types";
 import { relativeTime } from "../../time";
-import { ErrorLine, Section } from "./parts";
+import { BackBar, ErrorLine, Section } from "./parts";
 import { QuestionBox } from "./QuestionBox";
 
 const CONFIDENCE_TONE = { low: "hold", medium: "pend", high: "go" } as const;
@@ -111,7 +111,7 @@ function StructuredSections({ report, sources }: { report: OpsReport; sources: O
   );
 }
 
-export function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; state: OperationsState; onBack: () => void; onOpen: (id: string) => void }) {
+export function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; state: OperationsState; onBack: (() => void) | null; onOpen: (id: string) => void }) {
   const { reload } = state;
   const agents = dataOf(state.agents) ?? [];
   const sources = dataOf(state.sources) ?? [];
@@ -136,11 +136,7 @@ export function ReportDetail({ report, state, onBack, onOpen }: { report: OpsRep
 
   return (
     <div className="ops__stack">
-      <div className="ops__crumbs">
-        <button type="button" className="act act--ghost" onClick={onBack}>
-          Back
-        </button>
-      </div>
+      {onBack !== null && <BackBar onBack={onBack} />}
       <div className="ops__cardhead">
         <h2 className="ops__title">{report.title}</h2>
         <span className="spacer" />

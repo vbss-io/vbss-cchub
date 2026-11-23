@@ -355,3 +355,9 @@ test("switching between Timeline and Investigations keeps the agent filter and t
   expect(await screen.findByRole("list", { name: "Timeline" })).toBeTruthy();
   expect(screen.getByLabelText("Project")).toBeTruthy();
 });
+
+test("the inner Back to activity is hidden when the Back moved to the Operations bar", async () => {
+  render(<ActivityTab state={base()} selectedId="inv1" inlineBack={false} onSelect={vi.fn()} onOpenReport={vi.fn()} onOpenProposals={vi.fn()} />);
+  expect(await screen.findByRole("heading", { name: "Why did spend grow?" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back to activity" })).toBeNull();
+});

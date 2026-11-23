@@ -2,10 +2,10 @@ import { fetchOpsProjectGaps } from "../../operations-api";
 import { changesOf, type ChangeItem } from "../../operations-changes";
 import { dimensionChips, formatMetricValue, metricLabel } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
-import { dataOf } from "../../operations-model";
+import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsOverviewMetric } from "../../operations-types";
-import { DeltaText, Headline } from "./metrics";
-import { LoadableBlock, Section } from "./parts";
+import { DeltaText, Headline, StaleBadge } from "./metrics";
+import { LoadableBlock, Section, StateChip } from "./parts";
 
 interface Props {
   state: OperationsState;
@@ -22,6 +22,8 @@ export function ChangeLine({ item }: { item: ChangeItem }) {
       <strong className="ops__value">{formatMetricValue(item.value, item.metric.unit)}</strong>
       <DeltaText delta={item.delta} unit={item.metric.unit} />
       <span className="muted small">{item.period}</span>
+      {item.sourceState !== "ready" && <StateChip label={SOURCE_STATE_LABEL[item.sourceState]} tone={SOURCE_STATE_TONE[item.sourceState]} />}
+      {item.sourceState !== "ready" ? <StaleBadge title="The source is not ready: this is its last collected number." /> : item.sourceStale && <StaleBadge />}
     </li>
   );
 }
@@ -76,7 +78,7 @@ function GapsNote({ version, onOpenGaps }: { version: number; onOpenGaps: () => 
   if (count === 0) return null;
   return (
     <p className="muted small ops__gapsnote">
-      {count === 1 ? "1 number has no data." : `${count} numbers have no data.`}{" "}
+      {count === 1 ? "1 data gap." : `${count} data gaps.`}{" "}
       <button type="button" className="act act--ghost ops__link" onClick={onOpenGaps}>
         See data gaps
       </button>
