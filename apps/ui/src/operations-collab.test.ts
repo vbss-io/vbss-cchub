@@ -14,13 +14,10 @@ import {
   PERMISSION_LABEL,
   PERMISSION_LEVELS,
   PROPOSAL_APPROVAL_WARNING,
-  PROPOSAL_STATUS_LABEL,
-  PROPOSAL_STATUS_TONE,
   promptPreview,
   SEVERITY_LABEL,
   SEVERITY_TONE,
   shortId,
-  sortProposals,
   statusLabel,
   statusTone,
   talkedRows,
@@ -51,13 +48,11 @@ describe("activity labels", () => {
     expect(statusTone(null)).toBe("muted");
   });
 
-  test("investigation, message, proposal and severity vocabularies are complete", () => {
+  test("investigation, message and severity vocabularies are complete", () => {
     expect(Object.values(INVESTIGATION_STATUS_LABEL)).toEqual(["Open", "Answered", "Partial", "Closed"]);
     expect(INVESTIGATION_STATUS_TONE.partial).toBe("hold");
     expect(MESSAGE_KIND_LABEL["decision-request"]).toBe("Decision request");
     expect(Object.keys(MESSAGE_KIND_LABEL)).toHaveLength(6);
-    expect(Object.values(PROPOSAL_STATUS_LABEL)).toEqual(["Pending", "Approved", "Rejected"]);
-    expect(PROPOSAL_STATUS_TONE.approved).toBe("go");
     expect(Object.values(SEVERITY_LABEL)).toEqual(["Info", "Warning", "Critical"]);
     expect(SEVERITY_TONE.critical).toBe("hold");
   });
@@ -128,22 +123,6 @@ describe("talked with and links", () => {
 });
 
 describe("proposals, notifications and run queueing", () => {
-  test("pending proposals come first, newest first within each group", () => {
-    const sorted = sortProposals([
-      proposal({ id: "old-done", status: "approved", createdAt: NOW - 1 }),
-      proposal({ id: "old-pending", createdAt: NOW - 100 }),
-      proposal({ id: "new-pending", createdAt: NOW - 50 }),
-      proposal({ id: "rejected", status: "rejected", createdAt: NOW - 500 }),
-    ]);
-    expect(sorted.map((item) => item.id)).toEqual(["new-pending", "old-pending", "old-done", "rejected"]);
-  });
-
-  test("sorting does not change the input", () => {
-    const input = [proposal({ id: "a", status: "approved" }), proposal({ id: "b" })];
-    sortProposals(input);
-    expect(input.map((item) => item.id)).toEqual(["a", "b"]);
-  });
-
   test("pending proposals and unread notifications are filtered", () => {
     expect(pendingProposals([proposal({ id: "a" }), proposal({ id: "b", status: "rejected" })]).map((item) => item.id)).toEqual(["a"]);
     expect(unreadNotifications([notification({ id: "a" }), notification({ id: "b", readAt: NOW })]).map((item) => item.id)).toEqual(["a"]);

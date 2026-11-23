@@ -5,7 +5,7 @@ import { errorText } from "../../hub-request";
 import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
-import { CREDENTIAL_LABEL, dataOf, emptySourceForm, checkReasons, failedCheck, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { CREDENTIAL_LABEL, dataOf, emptySourceForm, checkReasons, failedCheck, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, type SourceFilter } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
@@ -16,7 +16,14 @@ import { SourceUpload } from "./SourceUpload";
 interface Props {
   state: OperationsState;
   workspaces: WorkspaceRecord[];
+  filter: SourceFilter | null;
+  onShowAll: () => void;
 }
+
+const FILTER_TEXT: Readonly<Record<SourceFilter, string>> = {
+  attention: "Showing the sources that need attention.",
+  waiting: "Showing the sources that are waiting.",
+};
 
 type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; source: OpsSource };
 
@@ -72,7 +79,7 @@ function CheckPanel({ check }: { check: OpsSourceCheck }) {
   );
 }
 
-export function SourcesTab({ state, workspaces }: Props) {
+export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
   const { sources, projects, since, reload, version } = state;
   const projectList = dataOf(projects) ?? [];
   const [mode, setMode] = useState<Mode>({ kind: "list" });
@@ -187,10 +194,21 @@ export function SourcesTab({ state, workspaces }: Props) {
           {notice}
         </p>
       )}
+      {filter !== null && (
+        <p className="hint ops__filter">
+          {FILTER_TEXT[filter]}{" "}
+          <button type="button" className="act act--ghost" onClick={onShowAll}>
+            Show all
+          </button>
+        </p>
+      )}
       <LoadableBlock value={sources} since={since.sources} loading="Loading the sources...">
-        {(list) =>
-          list.length === 0 ? (
+        {(all) => {
+          const list = filterSources(all, filter);
+          return all.length === 0 ? (
             <p className="empty">No sources yet. A source is where an agent reads its data: an MCP server, a folder or a workspace.</p>
+          ) : list.length === 0 ? (
+            <p className="empty">No source matches this filter.</p>
           ) : (
               <ul className="ops__cards">
                 {list.map((listed) => {
@@ -254,8 +272,8 @@ export function SourcesTab({ state, workspaces }: Props) {
                   );
                 })}
               </ul>
-          )
-        }
+          );
+        }}
       </LoadableBlock>
       {archiving !== null && (
         <ConfirmDialog

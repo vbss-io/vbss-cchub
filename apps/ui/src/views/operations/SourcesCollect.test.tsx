@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 const setup = (state: OperationsState = operationsState({ sources: [collectSource(), folderSource(), source()], projects: [project()] })) => {
-  render(<SourcesTab state={state} workspaces={workspaces} />);
+  render(<SourcesTab state={state} workspaces={workspaces} filter={null} onShowAll={vi.fn()} />);
   return state;
 };
 
@@ -148,10 +148,10 @@ test("an empty history explains how to start", async () => {
 test("a history that cannot load shows the error", async () => {
   const user = userEvent.setup();
   api.fetchOpsCollections.mockRejectedValueOnce(new Error("hub down")).mockRejectedValueOnce("nope");
-  const view = render(<SourcesTab state={operationsState({ sources: [collectSource()] })} workspaces={workspaces} />);
+  const view = render(<SourcesTab state={operationsState({ sources: [collectSource()] })} workspaces={workspaces} filter={null} onShowAll={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "History" }));
   expect((await screen.findByRole("alert")).textContent).toBe("hub down");
-  view.rerender(<SourcesTab state={operationsState({ sources: [collectSource()], version: 2 })} workspaces={workspaces} />);
+  view.rerender(<SourcesTab state={operationsState({ sources: [collectSource()], version: 2 })} workspaces={workspaces} filter={null} onShowAll={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not load the collection history."));
 });
 
@@ -167,11 +167,11 @@ test("a history still loading shows a loading line and no empty text", async () 
 test("a history that failed after a good load keeps the runs under a stale banner", async () => {
   const user = userEvent.setup();
   const state = operationsState({ sources: [collectSource()] });
-  const view = render(<SourcesTab state={state} workspaces={workspaces} />);
+  const view = render(<SourcesTab state={state} workspaces={workspaces} filter={null} onShowAll={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "History" }));
   await screen.findByText("1 new, 1 changed");
   api.fetchOpsCollections.mockRejectedValue(new Error("blip"));
-  view.rerender(<SourcesTab state={{ ...state, version: 2 }} workspaces={workspaces} />);
+  view.rerender(<SourcesTab state={{ ...state, version: 2 }} workspaces={workspaces} filter={null} onShowAll={vi.fn()} />);
   await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Showing data from Today \d\d:\d\d; refresh failed: blip$/));
   expect(screen.getByText("1 new, 1 changed")).toBeTruthy();
   expect(screen.queryByText(/No collections yet/)).toBeNull();

@@ -1,24 +1,26 @@
 import { useState } from "react";
 import { errorText } from "../../hub-request";
 import { createOpsAgent, updateOpsAgent } from "../../operations-api";
-import type { OperationsState } from "../../operations-hooks";
+import type { OperationsState, PauseControls } from "../../operations-hooks";
 import { AGENT_STATE_LABEL, AGENT_STATE_TONE, AGENT_TEMPLATES, dataOf, emptyAgentForm, formFromAgent, formFromTemplate, isStale, loadNote, staleInfo, type AgentPayload } from "../../operations-model";
 import type { OpsAgent } from "../../operations-types";
-import { describeSchedule } from "../../routine-model";
+import { describeSchedule, formatLocalTime } from "../../routine-model";
 import { AgentDetail } from "./AgentDetail";
 import { AgentForm } from "./AgentForm";
-import { ErrorLine, Figure, LoadableBlock, StaleBanner, StateChip } from "./parts";
+import { ErrorLine, Figure, LoadableBlock, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
   state: OperationsState;
+  now: number;
+  pause: PauseControls;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }
 
 type Mode = { kind: "list" } | { kind: "pick" } | { kind: "new"; templateKey: string | null } | { kind: "edit"; agent: OpsAgent };
 
-export function AgentsTab({ state, selectedId, onSelect }: Props) {
-  const { agents, sources, projects, since, reload, version } = state;
+export function AgentsTab({ state, now, pause, selectedId, onSelect }: Props) {
+  const { agents, sources, projects, overview, since, reload, version } = state;
   const agentList = dataOf(agents);
   const sourceList = dataOf(sources) ?? [];
   const projectList = dataOf(projects) ?? [];
@@ -121,6 +123,16 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
       <div className="ops__cardhead">
         <h2 className="ops__title">Agents</h2>
         <span className="spacer" />
+        {pause.paused === true && (
+          <button type="button" className="act act--focus" disabled={pause.busy} onClick={() => void pause.resume()}>
+            Resume
+          </button>
+        )}
+        {pause.paused === false && (
+          <button type="button" className="act" disabled={pause.busy} onClick={pause.ask}>
+            Pause all
+          </button>
+        )}
         <label className="ops__chipcheck">
           <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Show archived (<Figure count={archivedCount} stale={isStale(agents)} />)
         </label>
@@ -129,6 +141,27 @@ export function AgentsTab({ state, selectedId, onSelect }: Props) {
         </button>
       </div>
       <ErrorLine text={error} />
+      <Section title="Next runs">
+        <LoadableBlock value={overview} since={since.overview} loading="Loading the next runs..." banner={false} quiet>
+          {(data) =>
+            data.nextRuns.length === 0 ? (
+              <p className="hint">Nothing is scheduled. Give an active agent a schedule to see its next run here.</p>
+            ) : (
+              <ul className="ops__rows">
+                {data.nextRuns.map((next) => (
+                  <li key={next.routineId} className="ops__row">
+                    <button type="button" className="act act--ghost ops__link" onClick={() => onSelect(next.agentId)}>
+                      {next.agentName}
+                    </button>
+                    <span className="spacer" />
+                    <span className="muted small">{formatLocalTime(next.nextFireAt, now)}</span>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </LoadableBlock>
+      </Section>
       <LoadableBlock value={agents} since={since.agents} loading="Loading the agents...">
         {(list) => {
           const visible = showArchived ? list : list.filter((agent) => agent.state !== "archived");

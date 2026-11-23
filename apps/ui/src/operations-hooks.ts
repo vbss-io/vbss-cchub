@@ -11,6 +11,8 @@ import {
   fetchOpsReports,
   fetchOpsSettings,
   fetchOpsSources,
+  pauseOperations,
+  resumeOperations,
 } from "./operations-api";
 import { dataOf, failedOf, LOADING, loadedOf, settle } from "./operations-model";
 import type { Loadable, OpsAgent, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
@@ -181,4 +183,48 @@ export function useRemote<T>(load: () => Promise<T>, key: string, refresh: numbe
   }, [key, refresh]);
 
   return state.key === key ? { value: state.value, since: state.since } : { value: LOADING, since: null };
+}
+
+export interface PauseControls {
+  paused: boolean | null;
+  busy: boolean;
+  error: string | null;
+  confirming: boolean;
+  ask: () => void;
+  cancel: () => void;
+  pause: (cancelActive: boolean) => Promise<void>;
+  resume: () => Promise<void>;
+}
+
+export function usePauseControls(paused: boolean | null, reload: () => Promise<void>): PauseControls {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+
+  const run = async (action: () => Promise<unknown>, fallback: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+      await reload();
+    } catch (err) {
+      setError(errorText(err, fallback));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return {
+    paused,
+    busy,
+    error,
+    confirming,
+    ask: () => setConfirming(true),
+    cancel: () => setConfirming(false),
+    pause: async (cancelActive) => {
+      setConfirming(false);
+      await run(() => pauseOperations(cancelActive), "Could not pause Operations.");
+    },
+    resume: () => run(() => resumeOperations(), "Could not resume Operations."),
+  };
 }

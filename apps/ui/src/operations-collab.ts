@@ -8,7 +8,6 @@ import type {
   OpsNotifySeverity,
   OpsPermissionLevel,
   OpsProposal,
-  OpsProposalStatus,
   OpsTalkedWith,
 } from "./operations-types";
 
@@ -86,18 +85,6 @@ export const MESSAGE_KIND_LABEL: Readonly<Record<OpsMessageKind, string>> = {
   notify: "Notification",
 };
 
-export const PROPOSAL_STATUS_LABEL: Readonly<Record<OpsProposalStatus, string>> = {
-  pending: "Pending",
-  approved: "Approved",
-  rejected: "Rejected",
-};
-
-export const PROPOSAL_STATUS_TONE: Readonly<Record<OpsProposalStatus, Tone>> = {
-  pending: "pend",
-  approved: "go",
-  rejected: "muted",
-};
-
 export const SEVERITY_LABEL: Readonly<Record<OpsNotifySeverity, string>> = {
   info: "Info",
   warning: "Warning",
@@ -131,9 +118,6 @@ export function promptPreview(text: string, max: number = PREVIEW_MAX): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
-
-export const sortProposals = (proposals: readonly OpsProposal[]): OpsProposal[] =>
-  [...proposals].sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending") || b.createdAt - a.createdAt);
 
 export const pendingProposals = (proposals: readonly OpsProposal[]): OpsProposal[] => proposals.filter((proposal) => proposal.status === "pending");
 

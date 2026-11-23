@@ -192,7 +192,37 @@ export const CREDENTIAL_LABEL: Readonly<Record<OpsCredentialState, string>> = {
   unknown: "Sign-in status unknown",
 };
 
-export const needsAttention = (source: OpsSource): boolean => source.state !== "ready";
+export type SourceBucket = "ready" | "attention" | "waiting";
+
+export type SourceFilter = Exclude<SourceBucket, "ready">;
+
+export const SOURCE_BUCKET: Readonly<Record<OpsSourceState, SourceBucket>> = {
+  ready: "ready",
+  degraded: "attention",
+  "credential-expired": "attention",
+  "not-configured": "waiting",
+  "waiting-file": "waiting",
+  paused: "waiting",
+};
+
+export interface SourceSummary {
+  ready: number;
+  attention: number;
+  waiting: number;
+  lastCollectedAt: number | null;
+}
+
+export function summarizeSources(sources: readonly OpsSource[]): SourceSummary {
+  const summary: SourceSummary = { ready: 0, attention: 0, waiting: 0, lastCollectedAt: null };
+  for (const source of sources) {
+    if (source.archivedAt !== null) continue;
+    summary[SOURCE_BUCKET[source.state]] += 1;
+    if (source.lastCollectedAt !== null && (summary.lastCollectedAt === null || source.lastCollectedAt > summary.lastCollectedAt)) summary.lastCollectedAt = source.lastCollectedAt;
+  }
+  return summary;
+}
+
+export const filterSources = (sources: readonly OpsSource[], filter: SourceFilter | null): OpsSource[] => (filter === null ? [...sources] : sources.filter((source) => SOURCE_BUCKET[source.state] === filter));
 
 export const MAX_REASONS = 5;
 

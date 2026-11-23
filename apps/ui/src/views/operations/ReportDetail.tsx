@@ -6,16 +6,8 @@ import type { OperationsState } from "../../operations-hooks";
 import { agentName, dataOf, formatPeriod, sourceName } from "../../operations-model";
 import type { OpsReport, OpsSource } from "../../operations-types";
 import { relativeTime } from "../../time";
-import { DecisionsInbox } from "./DecisionsInbox";
-import { ErrorLine, LoadableBlock, Section, StaleBanner } from "./parts";
+import { ErrorLine, Section } from "./parts";
 import { QuestionBox } from "./QuestionBox";
-
-interface Props {
-  state: OperationsState;
-  now: number;
-  selectedId: string | null;
-  onSelect: (id: string | null) => void;
-}
 
 const CONFIDENCE_TONE = { low: "hold", medium: "pend", high: "go" } as const;
 
@@ -119,7 +111,7 @@ function StructuredSections({ report, sources }: { report: OpsReport; sources: O
   );
 }
 
-function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; state: OperationsState; onBack: () => void; onOpen: (id: string) => void }) {
+export function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; state: OperationsState; onBack: () => void; onOpen: (id: string) => void }) {
   const { reload } = state;
   const agents = dataOf(state.agents) ?? [];
   const sources = dataOf(state.sources) ?? [];
@@ -146,7 +138,7 @@ function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; st
     <div className="ops__stack">
       <div className="ops__crumbs">
         <button type="button" className="act act--ghost" onClick={onBack}>
-          Back to reports
+          Back
         </button>
       </div>
       <div className="ops__cardhead">
@@ -190,50 +182,6 @@ function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; st
           }}
         />
       </Section>
-    </div>
-  );
-}
-
-export function ReportsTab({ state, now, selectedId, onSelect }: Props) {
-  const { reports, agents, projects, since, reload, version } = state;
-  const reportList = dataOf(reports);
-  const selected = selectedId === null ? null : ((reportList ?? []).find((report) => report.id === selectedId) ?? null);
-  if (selected !== null) {
-    return (
-      <div className="ops__stack">
-        {reports.status === "failed" && <StaleBanner since={since.reports} error={reports.error} />}
-        <ReportDetail key={selected.id} report={selected} state={state} onBack={() => onSelect(null)} onOpen={onSelect} />
-      </div>
-    );
-  }
-  const agentList = dataOf(agents) ?? [];
-  return (
-    <div className="ops__stack">
-      <Section title="Decisions">
-        <DecisionsInbox agents={agentList} projects={dataOf(projects) ?? []} now={now} version={version} onChanged={reload} onOpenReport={onSelect} />
-      </Section>
-      <h2 className="ops__title">Reports</h2>
-      <LoadableBlock value={reports} since={since.reports} loading="Loading the reports...">
-        {(list) =>
-          list.length === 0 ? (
-            <p className="empty">No reports yet. Reports appear here when an agent finishes a run.</p>
-          ) : (
-            <ul className="ops__rows" aria-label="Report list">
-              {list.map((report) => (
-                <li key={report.id} className="ops__row ops__row--wrap">
-                  <button type="button" className={`act act--ghost ops__link ${report.readAt === null ? "ops__unread" : ""}`} onClick={() => onSelect(report.id)}>
-                    {report.title}
-                  </button>
-                  <span className="muted small">{agentName(agentList, report.agentId)}</span>
-                  <span className="muted small">{formatPeriod(report.periodFrom, report.periodTo)}</span>
-                  <span className="spacer" />
-                  <time className="muted small">{relativeTime(report.createdAt)}</time>
-                </li>
-              ))}
-            </ul>
-          )
-        }
-      </LoadableBlock>
     </div>
   );
 }

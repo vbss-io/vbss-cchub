@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import { failedOf, LOADING } from "../../operations-model";
-import { agent, agentConfig, agentDetail, NOW, operationsState, project, run, source, stats } from "../../test-support/operations-fixtures";
+import { agent, agentConfig, agentDetail, NOW, operationsState, pauseControls, project, run, source, stats, withoutNextRuns } from "../../test-support/operations-fixtures";
 import { AgentsTab } from "./AgentsTab";
 
 const api = vi.hoisted(() => ({
@@ -39,7 +39,7 @@ const others = [agent({ id: "a1", name: "Cost watcher" }), agent({ id: "a2", nam
 
 const setup = (state: OperationsState, selectedId: string | null = null) => {
   const onSelect = vi.fn();
-  const view = render(<AgentsTab state={state} selectedId={selectedId} onSelect={onSelect} />);
+  const view = render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} />);
   return { state, onSelect, ...view };
 };
 
@@ -217,7 +217,7 @@ test("the talked-with counts are stale when the stats refresh failed", async () 
   const view = setup(state, "a1");
   await screen.findByText("Average cost");
   api.fetchOpsStats.mockRejectedValue(new Error("stats blip"));
-  view.rerender(<AgentsTab state={{ ...state, version: 2 }} selectedId="a1" onSelect={view.onSelect} />);
+  view.rerender(<AgentsTab state={withoutNextRuns({ ...state, version: 2 })} now={NOW} pause={pauseControls()} selectedId="a1" onSelect={view.onSelect} />);
   await waitFor(() => expect(within(talkedPanel().getByRole("list", { name: "Talked with" })).getAllByText("stale")).toHaveLength(2));
 });
 

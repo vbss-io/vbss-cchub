@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
-import { agent, agentConfig, agentDetail, collectSource, NOW, operationsState, project, run, source, stats } from "../../test-support/operations-fixtures";
+import { agent, agentConfig, agentDetail, collectSource, NOW, operationsState, pauseControls, project, run, source, stats, withoutNextRuns } from "../../test-support/operations-fixtures";
 import { AgentsTab } from "./AgentsTab";
 
 const api = vi.hoisted(() => ({
@@ -39,7 +39,7 @@ const withTriggers = agent({ config: agentConfig({ sources: ["s2"], triggers: { 
 
 const setup = (state: OperationsState, selectedId: string | null = null) => {
   const onSelect = vi.fn();
-  render(<AgentsTab state={state} selectedId={selectedId} onSelect={onSelect} />);
+  render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} />);
   return { state, onSelect };
 };
 
