@@ -15,6 +15,9 @@
 }
 
 .ops__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ops-gap);
   min-width: 0;
 }
 
