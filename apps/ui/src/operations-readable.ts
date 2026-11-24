@@ -20,7 +20,6 @@ export function humanMetricLabel(metric: string): string {
 }
 
 export interface PeriodOptions {
-  locale?: string;
   timeZone?: string;
 }
 
@@ -31,17 +30,9 @@ export interface HumanPeriod {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-const FALLBACK_LOCALE = "en";
+const LOCALE = "en-US";
 
-const browserLocale = (): string => (typeof navigator !== "undefined" && typeof navigator.language === "string" && navigator.language.length > 0 ? navigator.language : FALLBACK_LOCALE);
-
-function formatter(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  try {
-    return new Intl.DateTimeFormat(locale, options);
-  } catch {
-    return new Intl.DateTimeFormat(FALLBACK_LOCALE, options);
-  }
-}
+const formatter = (options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat => new Intl.DateTimeFormat(LOCALE, options);
 
 interface Day {
   year: number;
@@ -51,7 +42,7 @@ interface Day {
 }
 
 function dayOf(instant: Date, timeZone: string | undefined): Day {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(instant);
+  const parts = formatter({ timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(instant);
   const read = (type: string): number => Number(parts.find((part) => part.type === type)?.value ?? 0);
   return { year: read("year"), month: read("month"), day: read("day"), at: instant };
 }
@@ -71,13 +62,12 @@ export function humanPeriod(from: string | null, to: string | null, options: Per
   const start = dayOf(fromDate, timeZone);
   const exclusiveEnd = !dateOnly && toDate.getTime() > fromDate.getTime();
   const end = dayOf(exclusiveEnd ? new Date(toDate.getTime() - 1) : toDate, timeZone);
-  const locale = options.locale ?? browserLocale();
-  const monthDay = formatter(locale, { timeZone, month: "short", day: "numeric" });
-  const monthYear = formatter(locale, { timeZone, month: "short", year: "numeric" });
-  const monthOnly = formatter(locale, { timeZone, month: "short" });
-  const yearOnly = formatter(locale, { timeZone, year: "numeric" });
-  const dayOnly = formatter(locale, { timeZone, day: "numeric" });
-  const full = formatter(locale, { timeZone, month: "short", day: "numeric", year: "numeric" });
+  const monthDay = formatter({ timeZone, month: "short", day: "numeric" });
+  const monthYear = formatter({ timeZone, month: "short", year: "numeric" });
+  const monthOnly = formatter({ timeZone, month: "short" });
+  const yearOnly = formatter({ timeZone, year: "numeric" });
+  const dayOnly = formatter({ timeZone, day: "numeric" });
+  const full = formatter({ timeZone, month: "short", day: "numeric", year: "numeric" });
   const sameMonth = start.year === end.year && start.month === end.month;
   if (start.year === end.year && start.month === 1 && start.day === 1 && end.month === 12 && end.day === 31) {
     const label = yearOnly.format(start.at);

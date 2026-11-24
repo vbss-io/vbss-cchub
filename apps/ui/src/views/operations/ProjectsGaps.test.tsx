@@ -166,13 +166,42 @@ test("a source that is not configured shows its state and no Stale unless it is 
   expect(group.queryByText("Stale")).toBeNull();
 });
 
-test("a stale source waiting for setup still carries Stale", () => {
+test("a stale source waiting for setup shows Needs setup and never Stale, in the numbers and the Sources line", () => {
   const waiting = degraded({ lastCheck: check({ ok: false, summary: SETUP_TEXT, problems: [SETUP_TEXT] }) });
   api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
   setup(baseState({ sources: [waiting], projectOverviews: [projectOverview({ sources: [overviewSource("degraded", true)] })] }), "p1");
   const group = within(numbers().getByRole("group", { name: "Metrics server" }));
   expect(group.getByText("Needs setup")).toBeTruthy();
-  expect(group.getByText("Stale").getAttribute("title")).toBe("The last successful collection is older than expected.");
+  expect(group.queryByText("Stale")).toBeNull();
+  const sources = within(screen.getByRole("region", { name: "Sources" }));
+  expect(sources.getByText("Needs setup")).toBeTruthy();
+  expect(sources.queryByText("Stale")).toBeNull();
+});
+
+test("a stale ready source keeps Stale", () => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [overviewSource("ready", true)] })] }), "p1");
+  const sources = within(screen.getByRole("region", { name: "Sources" }));
+  expect(sources.getByText("Stale").getAttribute("title")).toBe("The last successful collection is older than expected.");
+});
+
+test("a ready source whose last collection failed shows Stale and a short reason on the Sources line", () => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  const failed = { ...overviewSource("ready", true), reason: "Last collection failed: request to https://api.example.com/v1 timed out after 30000ms at fetch (node:internal)" };
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [failed] })] }), "p1");
+  const sources = within(screen.getByRole("region", { name: "Sources" }));
+  expect(sources.getByText("Stale")).toBeTruthy();
+  expect(sources.getByText("Timed out")).toBeTruthy();
+  expect(sources.queryByText(/api\.example\.com/)).toBeNull();
+});
+
+test("a stale source whose failed collection has no reported error shows Stale and no reason", () => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  const failed = { ...overviewSource("ready", true), reason: "Last collection failed" };
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [failed] })] }), "p1");
+  const sources = within(screen.getByRole("region", { name: "Sources" }));
+  expect(sources.getByText("Stale")).toBeTruthy();
+  expect(sources.queryByText("Timed out")).toBeNull();
 });
 
 test("the project card shows Stale for a real error and not for a source that only waits for setup", () => {

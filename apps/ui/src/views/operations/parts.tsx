@@ -5,6 +5,7 @@ import { toggleItem } from "../../operations-model";
 import type { SourceProblem } from "../../operations-problems";
 import type { Loadable, OpsSourceCheck } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
+import { relativeTime } from "../../time";
 
 export function StateChip({ label, tone }: { label: string; tone: Tone }) {
   return <span className={`tag tag--${tone}`}>{label}</span>;
@@ -31,6 +32,27 @@ export function ProjectSlug({ slug, label = "Slug:" }: { slug: string; label?: s
         {copied ? "Copied" : "Copy"}
       </button>
     </span>
+  );
+}
+
+interface ReportRowProps {
+  title: string;
+  agent: string;
+  createdAt: number;
+  unread: boolean;
+  onOpen: () => void;
+}
+
+export function ReportRow({ title, agent, createdAt, unread, onOpen }: ReportRowProps) {
+  return (
+    <li className="ops__plainrow">
+      <button type="button" className={`ops__linkbtn ${unread ? "ops__unread" : ""}`} onClick={onOpen}>
+        {title}
+      </button>
+      <span className="muted small">{agent}</span>
+      <span className="spacer" />
+      <time className="muted small">{relativeTime(createdAt)}</time>
+    </li>
   );
 }
 

@@ -415,6 +415,11 @@ test("the latest reports of the project view are links with the agent, unread on
   const { onOpenReport } = showDetail(projectOverview({ latestReports: reports }));
   const region = within(screen.getByRole("region", { name: "Latest reports" }));
   expect(region.getAllByRole("button")).toHaveLength(4);
+  const row = region.getByRole("button", { name: "Report 0" }).closest("li") as HTMLElement;
+  expect(row.className).toBe("ops__plainrow");
+  expect(region.getByRole("button", { name: "Report 0" }).className).toContain("ops__linkbtn");
+  expect(within(row).getByText("Cost watcher").className).toContain("muted");
+  expect(within(row).getByText("now").tagName).toBe("TIME");
   expect(region.getByRole("button", { name: "Report 0" }).className).toContain("ops__unread");
   expect(region.getByRole("button", { name: "Report 1" }).className).not.toContain("ops__unread");
   await user.click(region.getByRole("button", { name: "Report 2" }));

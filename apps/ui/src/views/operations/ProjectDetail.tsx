@@ -5,10 +5,11 @@ import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, 
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { agentName, dataOf, sourceName, sourceViewOf } from "../../operations-model";
 import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
+import { overviewFailureReason } from "../../operations-problems";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
-import { CompletenessBadge, KeyNumbers, StaleBadge } from "./metrics";
-import { BackBar, ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StateChip } from "./parts";
+import { CompletenessBadge, KeyNumbers, sourceNeedsStaleTag, StaleBadge } from "./metrics";
+import { BackBar, ErrorLine, LoadableBlock, ProjectSlug, ReportRow, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
   overview: OpsProjectOverview;
@@ -118,7 +119,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
 
   const detailData = dataOf(detail.value);
   const current = detailData ?? overview;
-  const staleIds = new Set(current.sources.filter((source) => source.stale).map((source) => source.id));
+  const staleIds = new Set(current.sources.filter((source) => sourceNeedsStaleTag(source.id, source.state, source.stale, sources)).map((source) => source.id));
 
   return (
     <div className="ops__stack">
@@ -151,16 +152,9 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         {current.latestReports.length === 0 ? (
           <p className="hint">No reports for this project yet.</p>
         ) : (
-          <ul className="ops__rows">
+          <ul className="ops__plainrows" aria-label="Latest reports">
             {current.latestReports.map((report) => (
-              <li key={report.id} className="ops__row ops__row--wrap">
-                <button type="button" className={`act act--ghost ops__link ${report.read ? "" : "ops__unread"}`} onClick={() => onOpenReport(report.id)}>
-                  {report.title}
-                </button>
-                <span className="muted small">{agentName(agents, report.agentId)}</span>
-                <span className="spacer" />
-                <time className="muted small">{relativeTime(report.createdAt)}</time>
-              </li>
+              <ReportRow key={report.id} title={report.title} agent={agentName(agents, report.agentId)} createdAt={report.createdAt} unread={!report.read} onOpen={() => onOpenReport(report.id)} />
             ))}
           </ul>
         )}
@@ -174,11 +168,13 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
             {current.sources.map((source) => {
               const full = sources.find((item) => item.id === source.id);
               const view = sourceViewOf(source.id, source.state, sources);
+              const failure = overviewFailureReason(source.reason);
               return (
                 <li key={source.id} className="ops__row ops__row--wrap">
                   <strong className="ops__name">{source.name}</strong>
                   <StateChip label={view.label} tone={view.tone} />
-                  {source.stale && <StaleBadge />}
+                  {sourceNeedsStaleTag(source.id, source.state, source.stale || failure !== null, sources) && <StaleBadge />}
+                  {failure !== null && <span className="muted small">{failure}</span>}
                   <span className="spacer" />
                   {full !== undefined && isCollectSource(full) && (
                     <button type="button" className="act" disabled={busy !== null} onClick={() => void collect(source.id)}>
