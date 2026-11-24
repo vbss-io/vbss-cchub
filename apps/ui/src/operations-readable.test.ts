@@ -16,7 +16,7 @@ import {
 } from "./operations-readable";
 import { metric } from "./test-support/operations-fixtures";
 
-const en = { locale: "en-US", timeZone: "UTC" };
+const en = { timeZone: "UTC" };
 
 const point = (from: string, to: string, value: number | null) => ({ from, to, value, completeness: "complete" as const });
 
@@ -96,7 +96,7 @@ describe("humanPeriod", () => {
   });
 
   test("a timestamp range of one day with an exclusive end is that single day", () => {
-    expect(humanPeriod("2026-11-21T03:00:00.000Z", "2026-11-22T03:00:00.000Z", { locale: "en-US", timeZone: "America/Sao_Paulo" }).label).toBe("Nov 21");
+    expect(humanPeriod("2026-11-21T03:00:00.000Z", "2026-11-22T03:00:00.000Z", { timeZone: "America/Sao_Paulo" }).label).toBe("Nov 21");
   });
 
   test("a timestamp range of several days ends on the day before the exclusive end", () => {
@@ -104,7 +104,7 @@ describe("humanPeriod", () => {
   });
 
   test("a month that starts at 03:00 UTC in Sao Paulo is that month", () => {
-    const zone = { locale: "en-US", timeZone: "America/Sao_Paulo" };
+    const zone = { timeZone: "America/Sao_Paulo" };
     expect(humanPeriod("2026-10-01T03:00:00.000Z", "2026-11-01T03:00:00.000Z", zone)).toEqual({ label: "Oct 2026", short: "Oct" });
   });
 
@@ -119,13 +119,13 @@ describe("humanPeriod", () => {
     expect(humanPeriod("soon", "soon", en).label).toBe("soon");
   });
 
-  test("the browser language is used when no locale is given, and English when it is unusable", () => {
-    vi.stubGlobal("navigator", { language: "en-GB" });
-    expect(humanPeriod("2026-11-21", "2026-11-21").label).toBe("21 Nov");
-    vi.stubGlobal("navigator", { language: "" });
-    expect(humanPeriod("2026-11-21", "2026-11-21").label).toMatch(/Nov/);
-    vi.stubGlobal("navigator", { language: "not a locale!!" });
-    expect(humanPeriod("2026-11-21", "2026-11-21").label).toBe("Nov 21");
+  test("dates follow the interface language, not the browser language", () => {
+    for (const language of ["pt-BR", "en-GB", "", "not a locale!!"]) {
+      vi.stubGlobal("navigator", { language });
+      expect(humanPeriod("2026-10-01", "2026-10-31").label).toBe("Oct 2026");
+      expect(humanPeriod("2026-11-21", "2026-11-21").label).toBe("Nov 21");
+      expect(humanPeriod("2026-11-15", "2026-11-21").label).toBe("Nov 15 - 21");
+    }
   });
 
   test("the average window reads as the last N days", () => {

@@ -2,13 +2,15 @@ import { Fragment, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { WorkspaceRecord } from "../../delegation";
 import { errorText } from "../../hub-request";
-import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
+import { archiveOpsSource, collectOpsSource, createOpsSource, fetchOpsCollections, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
-import type { OperationsState } from "../../operations-hooks";
+import { useRemote, type OperationsState } from "../../operations-hooks";
 import { CREDENTIAL_LABEL, checkProblem, dataOf, emptySourceForm, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, sourceProblem, sourceStateView, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, type SourceFilter } from "../../operations-model";
+import { failureReason } from "../../operations-problems";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
+import { StaleBadge } from "./metrics";
 import { ErrorLine, LoadableBlock, RawProblems, SourceProblemView, StateChip } from "./parts";
 import { SourceForm } from "./SourceForm";
 import { SourceUpload } from "./SourceUpload";
@@ -26,6 +28,17 @@ const FILTER_TEXT: Readonly<Record<SourceFilter, string>> = {
 };
 
 type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; source: OpsSource };
+
+function CollectionFailure({ source, version }: { source: OpsSource; version: number }) {
+  const { value } = useRemote(() => fetchOpsCollections(source.id, 1), `failure|${source.id}|${source.lastCollectedAt}`, version, "Could not load the last collection.");
+  const reason = failureReason(dataOf(value)?.[0]?.error ?? null);
+  return (
+    <p className="ops__meta">
+      <StaleBadge title="The last collection failed, so the numbers are from an earlier one." />
+      {reason !== null && <> {reason}</>}
+    </p>
+  );
+}
 
 function CheckPanel({ check }: { check: OpsSourceCheck }) {
   const health = check.health;
@@ -263,6 +276,7 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                           {source.config.kind === "mcp" && source.config.collect !== undefined && <> · every {source.config.collect.everyHours} h</>}
                         </p>
                       )}
+                      {isCollectSource(source) && source.state === "ready" && source.lastCollectionStatus === "failed" && <CollectionFailure source={source} version={version} />}
                       {check !== undefined && <CheckPanel check={check} />}
                       {history === source.id && <CollectionHistory sourceId={source.id} version={version} />}
                       {uploading === source.id && <SourceUpload source={source} onUploaded={uploaded} />}

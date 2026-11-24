@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { sourceBucket, sourceStateView, summarizeSources, filterSources } from "./operations-model";
-import { dedupeTexts, sourceProblem, summarizeSourceProblem } from "./operations-problems";
+import { dedupeTexts, failureReason, overviewFailureReason, sourceProblem, summarizeSourceProblem } from "./operations-problems";
 import { check, source } from "./test-support/operations-fixtures";
 
 const TAIL = "at async node:internal/modules/run_main:101:5 Node.js v24.22.1";
@@ -280,5 +280,24 @@ describe("how the UI counts a source", () => {
     expect(sourceStateView(setupSource())).toEqual({ label: "Needs setup", tone: "pend", setup: true });
     expect(sourceStateView(brokenSource())).toEqual({ label: "Needs attention", tone: "hold", setup: false });
     expect(sourceStateView(source({ state: "ready" }))).toEqual({ label: "Ready", tone: "go", setup: false });
+  });
+});
+
+describe("the reason a collection failed", () => {
+  test("the last collection error reads as one template message", () => {
+    expect(failureReason("Request timed out after 30000ms")).toBe("Timed out");
+    expect(failureReason("  HTTP 503 from upstream  ")).toBe("Service error (503)");
+  });
+
+  test("no error text gives no reason", () => {
+    expect(failureReason(null)).toBeNull();
+    expect(failureReason("   ")).toBeNull();
+  });
+
+  test("the overview reason is read only after the collection failed prefix", () => {
+    expect(overviewFailureReason("Last collection failed: Request timed out")).toBe("Timed out");
+    expect(overviewFailureReason("Last collection failed")).toBeNull();
+    expect(overviewFailureReason("Source needs attention: Request timed out")).toBeNull();
+    expect(overviewFailureReason(null)).toBeNull();
   });
 });

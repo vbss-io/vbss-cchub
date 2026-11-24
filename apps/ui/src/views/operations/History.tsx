@@ -1,7 +1,6 @@
 import type { OperationsState } from "../../operations-hooks";
 import { agentName, dataOf } from "../../operations-model";
-import { relativeTime } from "../../time";
-import { LoadableBlock, Section } from "./parts";
+import { LoadableBlock, ReportRow, Section } from "./parts";
 
 const HISTORY_PREVIEW = 10;
 
@@ -43,14 +42,7 @@ export function History({ state, onSeeAll, onOpenReport, onOpenNeeds = null }: P
           ) : (
             <ul className="ops__plainrows" aria-label="Report list">
               {shown.map((report) => (
-                <li key={report.id} className="ops__plainrow">
-                  <button type="button" className={`ops__linkbtn ${report.readAt === null ? "ops__unread" : ""}`} onClick={() => onOpenReport(report.id)}>
-                    {report.title}
-                  </button>
-                  <span className="muted small">{agentName(agentList, report.agentId)}</span>
-                  <span className="spacer" />
-                  <time className="muted small">{relativeTime(report.createdAt)}</time>
-                </li>
+                <ReportRow key={report.id} title={report.title} agent={agentName(agentList, report.agentId)} createdAt={report.createdAt} unread={report.readAt === null} onOpen={() => onOpenReport(report.id)} />
               ))}
             </ul>
           );

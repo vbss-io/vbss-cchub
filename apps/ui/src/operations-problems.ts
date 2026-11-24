@@ -129,3 +129,13 @@ export function sourceProblem(source: OpsSource): SourceProblem | null {
   const check = source.lastCheck;
   return check === null || check.ok ? null : checkProblem(check);
 }
+
+const COLLECTION_FAILED_PREFIX = "Last collection failed:";
+
+export const failureReason = (error: string | null): string | null => {
+  const flat = error === null ? "" : flatten(error);
+  return flat.length === 0 ? null : summarizeSourceProblem(flat).message;
+};
+
+export const overviewFailureReason = (reason: string | null): string | null =>
+  reason !== null && reason.startsWith(COLLECTION_FAILED_PREFIX) ? failureReason(reason.slice(COLLECTION_FAILED_PREFIX.length)) : null;

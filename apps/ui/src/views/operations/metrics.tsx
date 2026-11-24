@@ -78,12 +78,15 @@ export function SourceBadges({ id, state, stale, sources, title = NOT_READY_TITL
   return (
     <>
       {state !== "ready" && <StateChip label={view.label} tone={view.tone} />}
-      {sourceHasProblem(state, view) ? <StaleBadge title={title} /> : stale && <StaleBadge />}
+      {sourceNeedsStaleTag(id, state, stale, sources) && <StaleBadge title={sourceHasProblem(state, view) ? title : undefined} />}
     </>
   );
 }
 
-export const sourceNeedsStaleTag = (id: string, state: OpsSourceState, stale: boolean, sources: readonly OpsSource[]): boolean => stale || sourceHasProblem(state, sourceViewOf(id, state, sources));
+export function sourceNeedsStaleTag(id: string, state: OpsSourceState, stale: boolean, sources: readonly OpsSource[]): boolean {
+  const view = sourceViewOf(id, state, sources);
+  return !view.setup && (stale || sourceHasProblem(state, view));
+}
 
 function PointFigure({ point, unit }: { point: OpsOverviewPoint; unit: string }) {
   return (

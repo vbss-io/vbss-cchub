@@ -427,3 +427,27 @@ test("the upload panel toggles", async () => {
   await user.click(card("Exports folder").getByRole("button", { name: "Upload file" }));
   expect(screen.queryByRole("group", { name: "Upload a file to Exports folder" })).toBeNull();
 });
+
+const failedSource = (overrides: Parameters<typeof collectSource>[0] = {}) => collectSource({ state: "ready", lastCollectionStatus: "failed", ...overrides });
+
+test("a ready source whose last collection failed shows Stale and the short reason of the last error", async () => {
+  api.fetchOpsCollections.mockResolvedValue([collectionRun({ status: "failed", error: "Request timed out after 30000ms at fetch (node:internal)" })]);
+  setup(operationsState({ sources: [failedSource()] }));
+  expect(await card("Metrics server").findByText("Timed out")).toBeTruthy();
+  expect(card("Metrics server").getByText("Stale")).toBeTruthy();
+  expect(api.fetchOpsCollections).toHaveBeenCalledWith("s2", 1);
+});
+
+test("a failed last collection with no recorded error shows Stale alone", async () => {
+  api.fetchOpsCollections.mockResolvedValue([collectionRun({ status: "failed", error: null })]);
+  setup(operationsState({ sources: [failedSource()] }));
+  await waitFor(() => expect(api.fetchOpsCollections).toHaveBeenCalled());
+  expect(card("Metrics server").getByText("Stale")).toBeTruthy();
+  expect(card("Metrics server").queryByText("Timed out")).toBeNull();
+});
+
+test("a source whose last collection worked shows no Stale and loads no failure", () => {
+  setup(operationsState({ sources: [collectSource()] }));
+  expect(card("Metrics server").queryByText("Stale")).toBeNull();
+  expect(api.fetchOpsCollections).not.toHaveBeenCalled();
+});
