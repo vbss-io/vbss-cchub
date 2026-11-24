@@ -11,41 +11,19 @@ export interface SourceProblem extends SourceProblemSummary {
   raw: string[];
 }
 
-export const PROBLEM_MESSAGE_MAX = 200;
+export const SETUP_VARS_SHOWN = 3;
 
-const VAR_NAME = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+const VAR_SHAPE = /^[A-Z][A-Z0-9_]{2,63}$/;
 
-const FRAME_TOKEN = String.raw`(?:(?:async|new)\s+)?[\w.$<>]+(?:\s+\[as [^\]]+\])?\s+\(|(?:file:///|node:)\S*:\d+(?::\d+)?|[A-Za-z]:[\\/]\S*:\d+:\d+|/[\w.@-]+/\S*:\d+:\d+|<anonymous>|[\w.$<>/\\-]+:\d+:\d+`;
+const VAR_TOKEN = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
 
-const STACK_FRAME = new RegExp(String.raw`\s+at\s+(?:${FRAME_TOKEN})`);
+const VAR_BEFORE_LABEL = /\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s+environment variables?\b/g;
 
-const REQUIRE_STACK = /\s*Require stack:/;
+const VAR_LIST_AFTER_LABEL = /(?:environment variables?(?:\(s\))?|missing)\s*:\s*([A-Z][A-Z0-9_ ,]*)/gi;
 
-const PATH_MARK = "[path]";
+const VAR_REQUIRED = /\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s+is required\b/g;
 
-const USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
-
-const FILE_URL = /file:\/\/\/?[^\s'"\x60)\]]+/gi;
-
-const QUOTED_PATH = /(['"\x60])(?:[A-Za-z]:[\\/]|\\\\|\/[^\s'"\x60/]+\/)[^'"\x60]*\1/g;
-
-const DIR_SEGMENT = String.raw`[^\s\\/'"\x60<>|?*:]+(?: [^\s\\/'"\x60<>|?*:]+)?[\\/]`;
-
-const LAST_SEGMENT = String.raw`[^\s\\/'"\x60<>|?*:),;]*[^\s\\/'"\x60<>|?*:),;.]`;
-
-const DRIVE_PATH = new RegExp(String.raw`\b[A-Za-z]:[\\/](?:${DIR_SEGMENT})*${LAST_SEGMENT}(?::\d+){0,2}`, "g");
-
-const UNC_PATH = /\\\\[\w.$-]+\\[^\s'"\x60<>|?*),;]+/g;
-
-const POSIX_PATH = /(?<=^|[\s(\[=,])\/[\w.@%+~-]+(?:\/[\w.@%+~-]+)+\/?/g;
-
-const IMPORTED_FROM = /\s+imported from \[path\]$/;
-
-const CODE_TOKEN = /\s*(?:throw new \w*Error\(|internalBinding\(|new \w*Error\(|\w+\.\w+\(["'`$])/;
-
-const NODE_VERSION = /\s*Node\.js v[\d.]+/;
-
-const CARET_ERROR = /\^\s*\w*Error(?:\s*\[[^\]]*\])?:\s*/;
+const VAR_MISSING = /\bMissing\s+([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g;
 
 const STARTUP_FAILURE = /did not initialize|server exited|exited \(code|before (?:the )?handshake|failed to start/i;
 
@@ -61,16 +39,9 @@ const MISSING_TOKEN = /\bmissing\b[^.]{0,80}\btoken\b/i;
 
 const CREDENTIAL_FILE = /(?:credentials?|service account|\.env|env)\s+file|\.env\b|credentials?\.json/i;
 
-const FILE_KIND = /(service account|credentials?|env)\s+file/i;
+const INVALID_SETTING = /\binvalid\b/i;
 
 const flatten = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-const withoutPaths = (text: string): string => text.replace(/file:\/\/\/\S+/g, "").replace(/\s+/g, " ").trim();
-
-function beforeStack(flat: string): string {
-  const at = flat.search(STACK_FRAME);
-  return at === -1 ? flat : flat.slice(0, at);
-}
 
 function isSetupText(flat: string): boolean {
   if (ENV_PATTERNS.some((pattern) => pattern.test(flat))) return true;
@@ -78,52 +49,62 @@ function isSetupText(flat: string): boolean {
   return /ENOENT/.test(flat) && CREDENTIAL_FILE.test(flat);
 }
 
-function setupMessage(text: string): string {
-  const vars = [...new Set(withoutPaths(beforeStack(flatten(text))).match(VAR_NAME) ?? [])];
-  if (vars.length > 0) return `Needs setup: ${vars.join(", ")}`;
-  const kind = FILE_KIND.exec(text);
-  return kind === null ? "Needs setup" : `Needs setup: ${(kind[1] ?? "").toLowerCase()} file`;
+function variablesIn(flat: string): string[] {
+  const found: string[] = [];
+  for (const match of flat.matchAll(VAR_BEFORE_LABEL)) found.push(match[1] ?? "");
+  for (const match of flat.matchAll(VAR_REQUIRED)) found.push(match[1] ?? "");
+  for (const match of flat.matchAll(VAR_MISSING)) found.push(match[1] ?? "");
+  for (const match of flat.matchAll(VAR_LIST_AFTER_LABEL)) found.push(...((match[1] ?? "").match(VAR_TOKEN) ?? []));
+  return [...new Set(found)].filter((name) => VAR_SHAPE.test(name));
 }
 
-function collapseRepeat(text: string): string {
-  const half = Math.floor((text.length - 1) / 2);
-  return half > 0 && text.charAt(half) === " " && text.slice(0, half) === text.slice(half + 1) ? text.slice(0, half) : text;
+function setupMessage(flat: string): string {
+  const vars = variablesIn(flat);
+  if (vars.length > 0) {
+    const more = vars.length - SETUP_VARS_SHOWN;
+    return `Needs setup: ${vars.slice(0, SETUP_VARS_SHOWN).join(", ")}${more > 0 ? ` +${more}` : ""}`;
+  }
+  if (CREDENTIAL_FILE.test(flat)) return "Needs setup: credentials file";
+  if (INVALID_SETTING.test(flat)) return "Needs setup: invalid setting";
+  return "Needs setup";
 }
 
-const firstSentence = (text: string): string => text.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? text;
+const NETWORK_CODE = /\b(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT)\b/;
 
-const clip = (text: string): string => (text.length <= PROBLEM_MESSAGE_MAX ? text : `${text.slice(0, PROBLEM_MESSAGE_MAX - 3).trimEnd()}...`);
+const HTTP_STATUS = /(?:\bstatus(?:\s+code)?\s*[:=]?\s*|\bHTTP(?:\/[\d.]+)?\s+|\()(\d{3})\b/i;
 
-const dropDanglingQuote = (text: string): string => (text.endsWith('"') && (text.match(/"/g) ?? []).length % 2 === 1 ? text.slice(0, -1).replace(/[;:,\s]+$/, "") : text);
+const EXIT_CODE = /exited \(code (\d{1,3})\)/;
 
-function cutAtNoise(text: string): string {
-  const cuts = [text.search(STACK_FRAME), text.search(REQUIRE_STACK), text.search(CODE_TOKEN), text.search(NODE_VERSION)].filter((at) => at >= 0);
-  return cuts.length === 0 ? text : text.slice(0, Math.min(...cuts));
+function httpMessage(flat: string): string | null {
+  const status = Number(HTTP_STATUS.exec(flat)?.[1] ?? 0);
+  if (status === 401) return "Unauthorized (401)";
+  if (status === 403) return "Permission denied (403)";
+  if (status === 404) return "Not found (404)";
+  if (status === 429 || /rate limit/i.test(flat)) return "Rate limited";
+  if (status >= 500 && status <= 599) return `Service error (${status})`;
+  return null;
 }
 
-export function redactPaths(text: string): string {
-  return text
-    .replace(USERINFO, "$1")
-    .replace(FILE_URL, PATH_MARK)
-    .replace(QUOTED_PATH, `$1${PATH_MARK}$1`)
-    .replace(DRIVE_PATH, PATH_MARK)
-    .replace(UNC_PATH, PATH_MARK)
-    .replace(POSIX_PATH, PATH_MARK);
-}
-
-function errorMessage(text: string): string {
-  const flat = flatten(text);
-  const caret = CARET_ERROR.exec(flat);
-  const body = caret === null ? flat : flat.slice(caret.index + caret[0].length);
-  const cleaned = redactPaths(cutAtNoise(body)).replace(IMPORTED_FROM, "").replace(/^Error:\s*/, "").trim();
-  const sentence = dropDanglingQuote(firstSentence(collapseRepeat(cleaned)).replace(/[;:,\s]+$/, ""));
-  return sentence.length === 0 ? "No details reported." : clip(sentence);
+function errorMessage(flat: string): string {
+  if ((/\bspawn\b/i.test(flat) && /\bENOENT\b/.test(flat)) || /command not found/i.test(flat)) return "Could not start the server: program not found";
+  if (/\bENOENT\b/.test(flat)) return "File not found";
+  if (/\b(?:EACCES|EPERM)\b/.test(flat)) return "Permission denied";
+  const network = NETWORK_CODE.exec(flat);
+  if (network !== null) return `Network error (${network[1] ?? ""})`;
+  const http = httpMessage(flat);
+  if (http !== null) return http;
+  if (/timed out|timeout/i.test(flat)) return "Timed out";
+  if (/ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)/.test(flat)) return "Missing dependency";
+  const exit = EXIT_CODE.exec(flat);
+  if (exit !== null) return `Server exited (code ${exit[1] ?? ""})`;
+  if (/did not initialize/i.test(flat)) return "Server did not start";
+  return "Unexpected error";
 }
 
 export function summarizeSourceProblem(text: string): SourceProblemSummary {
   const flat = flatten(text);
-  if (isSetupText(flat)) return { kind: "setup", message: setupMessage(text) };
-  return { kind: "error", message: errorMessage(text) };
+  if (isSetupText(flat)) return { kind: "setup", message: setupMessage(flat) };
+  return { kind: "error", message: errorMessage(flat) };
 }
 
 export function dedupeTexts(texts: readonly string[]): string[] {
@@ -137,11 +118,11 @@ export function checkProblem(check: OpsSourceCheck): SourceProblem | null {
   if (problems.length === 0 && check.ok) return null;
   const raw = dedupeTexts([check.summary, ...problems]);
   const judged = problems.length > 0 ? problems : [summary].filter((text) => text.length > 0);
-  if (judged.length === 0) return { kind: "error", message: "No details reported.", raw };
+  if (judged.length === 0) return { kind: "error", message: "Unexpected error", raw };
   const summaries = judged.map(summarizeSourceProblem);
   const kind: SourceProblemKind = summaries.every((item) => item.kind === "setup") ? "setup" : "error";
   const lead = summaries.find((item) => item.kind === kind) ?? summaries[0];
-  return { kind, message: lead?.message ?? "No details reported.", raw };
+  return { kind, message: lead?.message ?? "Unexpected error", raw };
 }
 
 export function sourceProblem(source: OpsSource): SourceProblem | null {
