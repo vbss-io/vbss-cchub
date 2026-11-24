@@ -16,6 +16,7 @@ import {
   snoozePatch,
 } from "../../operations-decisions";
 import { agentName, dataOf, isStale, projectName } from "../../operations-model";
+import { projectsSummary } from "../../operations-readable";
 import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
@@ -56,6 +57,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, onPatch, o
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
   const noteProblem = resolutionProblem(note);
+  const projectsLabel = projectsSummary(decision.projects.map((id) => projectName(projects, id)));
 
   return (
     <li className="ops__card" aria-label={decision.question}>
@@ -76,7 +78,16 @@ export function DecisionCard({ decision, agents, projects, now, busy, onPatch, o
       )}
       <p className="ops__meta">
         {agentName(agents, decision.agentId)}
-        {decision.projects.length > 0 && <> · {decision.projects.map((id) => projectName(projects, id)).join(", ")}</>} · Owner: {decision.owner ?? "not set"} · Due: {decision.due ?? "not set"} · Asked {relativeTime(decision.createdAt)}
+        {decision.projects.length > 0 &&
+          (projectsLabel.title === null ? (
+            <> · {projectsLabel.text}</>
+          ) : (
+            <>
+              {" · "}
+              <span title={projectsLabel.title}>{projectsLabel.text}</span>
+            </>
+          ))}{" "}
+        · Owner: {decision.owner ?? "not set"} · Due: {decision.due ?? "not set"} · Asked {relativeTime(decision.createdAt)}
       </p>
       {status === "snoozed" && <p className="ops__meta">{decision.snoozedUntil === null ? "Snoozed until unknown" : `Snoozed until ${formatLocalTime(decision.snoozedUntil, now)}`}</p>}
       {status === "resolved" && <p className="ops__text">{decision.resolution ?? "No resolution note."}</p>}

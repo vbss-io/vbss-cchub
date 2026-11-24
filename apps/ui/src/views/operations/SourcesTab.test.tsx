@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceRecord } from "../../delegation";
 import type { OperationsState } from "../../operations-hooks";
 import { failedOf, LOADING } from "../../operations-model";
-import { check, NOW, operationsState, project, source } from "../../test-support/operations-fixtures";
+import { check, collectSource, NOW, operationsState, project, source } from "../../test-support/operations-fixtures";
 import { SourcesTab } from "./SourcesTab";
 
 const api = vi.hoisted(() => ({
@@ -259,23 +259,34 @@ test("editing a workspace source whose workspace vanished keeps it selectable", 
 
 const manyProblems = (count: number) => Array.from({ length: count }, (_, index) => `Problem ${index + 1}`);
 
-test("a source whose last check failed shows the summary and the problems from that check", () => {
+const reasonsRegion = () => screen.getByRole("region", { name: "Why it needs attention" });
+
+const rawItems = (region: HTMLElement) => Array.from(region.querySelectorAll("details li")).map((item) => item.textContent);
+
+test("a source whose last check failed shows one short message and keeps the summary and every problem behind Details", () => {
   const health = { ok: false, checkedAt: "2026-11-18T12:00:00Z", credential: { state: "valid" as const, expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: {}, problems: ["Token expired", "Shared problem"] };
   setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "The source reported problems (2)", problems: ["Shared problem", "Missing tool"], health }) })] }));
-  const reasons = within(screen.getByRole("region", { name: "Why it needs attention" }));
-  expect(reasons.getByText("The source reported problems (2)")).toBeTruthy();
-  expect(reasons.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Shared problem", "Missing tool", "Token expired"]);
-  expect(reasons.queryByText(/more$/)).toBeNull();
+  const region = reasonsRegion();
+  expect(region.querySelector("p")?.textContent).toBe("Shared problem");
+  const details = region.querySelector("details");
+  expect(details?.open).toBe(false);
+  expect(rawItems(region)).toEqual(["The source reported problems (2)", "Shared problem", "Missing tool", "Token expired"]);
   expect(screen.getByText(/Checked 10m ago/).textContent).not.toContain("The source reported problems");
 });
 
-test("more than five problems are capped with a +N more line", () => {
-  setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Many problems", problems: manyProblems(8) }) })] }));
-  const reasons = within(screen.getByRole("region", { name: "Why it needs attention" }));
-  expect(reasons.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Problem 1", "Problem 2", "Problem 3", "Problem 4", "Problem 5", "+3 more"]);
+test("the same text reported twice is listed once behind Details", () => {
+  const text = "The MCP server did not initialize: MCP server exited (code 1)";
+  setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: text, problems: [text, "MCP server exited (code 1)"] }) })] }));
+  expect(rawItems(reasonsRegion())).toEqual([text]);
 });
 
-test("a failed check with no problems shows only the summary, and passing, unchecked or missing checks show no reasons", () => {
+test("every problem is kept behind Details without a cap", () => {
+  setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Many problems", problems: manyProblems(8) }) })] }));
+  expect(rawItems(reasonsRegion())).toHaveLength(9);
+  expect(reasonsRegion().querySelector("p")?.textContent).toBe("Problem 1");
+});
+
+test("a failed check with no problems shows its summary, and passing, unchecked or missing checks show no reasons", () => {
   setup(
     operationsState({
       sources: [
@@ -287,17 +298,53 @@ test("a failed check with no problems shows only the summary, and passing, unche
   );
   const regions = screen.getAllByRole("region", { name: "Why it needs attention" });
   expect(regions).toHaveLength(1);
-  expect(within(regions[0] as HTMLElement).getByText("Not configured yet")).toBeTruthy();
-  expect(within(regions[0] as HTMLElement).queryByRole("list")).toBeNull();
+  expect(within(regions[0] as HTMLElement).getByText("Not configured yet", { selector: "p" })).toBeTruthy();
+  expect(rawItems(regions[0] as HTMLElement)).toEqual(["Not configured yet"]);
   expect(screen.getByText(/Server answered with 3 tools/)).toBeTruthy();
   expect(screen.getByText("Never checked")).toBeTruthy();
+});
+
+const setupText = (name: string) =>
+  `The MCP server did not initialize: MCP server exited (code 1): file:///C:/x/${name}/src/config.js:9 throw new Error("${name.toUpperCase()}_TOKEN environment variable is required"); ^ Error: ${name.toUpperCase()}_TOKEN environment variable is required at loadConfig (file:///C:/x/${name}/src/config.js:9:1) Node.js v24.22.1`;
+
+test("a source that only lacks a setting reads Needs setup, with the variable named and the raw text behind Details", () => {
+  setup(operationsState({ sources: [collectSource({ state: "degraded", lastCollectionStatus: "failed", lastCheck: check({ ok: false, summary: setupText("stripe"), problems: [setupText("stripe")] }) })] }));
+  expect(screen.getByText("Needs setup")).toBeTruthy();
+  expect(screen.queryByText("Needs attention")).toBeNull();
+  const region = screen.getByRole("region", { name: "What the source needs" });
+  expect(region.querySelector("p")?.textContent).toBe("Needs setup: STRIPE_TOKEN");
+  expect(region.querySelector("details")?.open).toBe(false);
+  expect(rawItems(region)).toEqual([setupText("stripe")]);
+  expect(screen.getByText("Not collecting until set up")).toBeTruthy();
+  expect(screen.queryByText(/Failed/)).toBeNull();
+  expect(screen.queryByText(/every 12 h/)).toBeNull();
+});
+
+test("a real failure keeps Needs attention and the collection line", () => {
+  setup(operationsState({ sources: [collectSource({ state: "degraded", lastCollectionStatus: "failed", lastCheck: check({ ok: false, summary: "Request failed with status 500.", problems: ["Request failed with status 500."] }) })] }));
+  expect(screen.getByText("Needs attention")).toBeTruthy();
+  expect(screen.getByText(/Failed · every 12 h/)).toBeTruthy();
+  expect(screen.queryByText("Not collecting until set up")).toBeNull();
+});
+
+test("the Needs attention filter hides a setup-only source and the Waiting filter shows it", () => {
+  const sources = [
+    collectSource({ id: "s2", name: "Needs a key", state: "degraded", lastCheck: check({ ok: false, summary: setupText("vercel"), problems: [setupText("vercel")] }) }),
+    collectSource({ id: "s4", name: "Really broken", state: "degraded", lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) }),
+  ];
+  const view = render(<SourcesTab state={operationsState({ sources })} workspaces={workspaces} filter="attention" onShowAll={vi.fn()} />);
+  expect(screen.queryByText("Needs a key")).toBeNull();
+  expect(screen.getByText("Really broken")).toBeTruthy();
+  view.rerender(<SourcesTab state={operationsState({ sources })} workspaces={workspaces} filter="waiting" onShowAll={vi.fn()} />);
+  expect(screen.getByText("Needs a key")).toBeTruthy();
+  expect(screen.queryByText("Really broken")).toBeNull();
 });
 
 test("after Test the fresh result replaces the earlier reasons and is capped the same way", async () => {
   const user = userEvent.setup();
   api.testOpsSource.mockResolvedValue({ source: source({ state: "degraded" }), check: check({ ok: false, summary: "Still failing", problems: manyProblems(6) }) });
   setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Old failure", problems: ["Old problem"] }) })] }));
-  expect(screen.getByText("Old problem")).toBeTruthy();
+  expect(reasonsRegion().querySelector("p")?.textContent).toBe("Old problem");
   await user.click(screen.getByRole("button", { name: "Test" }));
   const result = within(await screen.findByRole("region", { name: "Test result" }));
   expect(result.getByText(/Still failing/)).toBeTruthy();

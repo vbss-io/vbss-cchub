@@ -1,10 +1,8 @@
 import { fetchOpsProjectGaps } from "../../operations-api";
-import { changesOf, type ChangeItem } from "../../operations-changes";
-import { dimensionChips, formatMetricValue, metricLabel } from "../../operations-format";
+import { changesOf, groupByScope, type ChangeItem } from "../../operations-changes";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
-import type { OpsOverviewMetric } from "../../operations-types";
-import { DeltaText, Headline, StaleBadge } from "./metrics";
+import { MetricFigures, MetricName, StaleBadge } from "./metrics";
 import { LoadableBlock, Section, StateChip } from "./parts";
 
 interface Props {
@@ -14,59 +12,31 @@ interface Props {
   onOpenGaps: () => void;
 }
 
-export function ChangeLine({ item }: { item: ChangeItem }) {
+function ChangeRow({ item, onOpenProject, onOpenSources }: { item: ChangeItem; onOpenProject: (id: string) => void; onOpenSources: () => void }) {
+  const scope = item.scope;
+  const who = scope.kind === "project" ? scope.projectName : `Shared · ${scope.sourceName}`;
+  const open = () => (scope.kind === "project" ? onOpenProject(scope.projectId) : onOpenSources());
   return (
-    <li className="ops__row ops__row--wrap ops__metric">
-      <strong>{metricLabel(item.metric.metric)}</strong>
+    <li className="ops__row ops__row--wrap ops__metric ops__change" aria-label={who} onClick={open}>
+      <span className="muted small ops__changewho">{who}</span>
+      <span title={`Source: ${item.sourceName}`}>
+        <MetricName metric={item.metric} />
+      </span>
       <span className="spacer" />
-      <strong className="ops__value">{formatMetricValue(item.value, item.metric.unit)}</strong>
-      <DeltaText delta={item.delta} unit={item.metric.unit} />
-      <span className="muted small">{item.period}</span>
+      <MetricFigures metric={item.metric} />
       {item.sourceState !== "ready" && <StateChip label={SOURCE_STATE_LABEL[item.sourceState]} tone={SOURCE_STATE_TONE[item.sourceState]} />}
       {item.sourceState !== "ready" ? <StaleBadge title="The source is not ready: this is its last collected number." /> : item.sourceStale && <StaleBadge />}
-    </li>
-  );
-}
-
-export function KeyNumberLine({ metric }: { metric: OpsOverviewMetric }) {
-  return (
-    <li className="ops__row ops__row--wrap ops__metric">
-      <strong>{metricLabel(metric.metric)}</strong>
-      <span className="spacer" />
-      <Headline metric={metric} />
-    </li>
-  );
-}
-
-function ChangeCard({ item, onOpenProject, onOpenSources }: { item: ChangeItem; onOpenProject: (id: string) => void; onOpenSources: () => void }) {
-  const scope = item.scope;
-  const title = scope.kind === "project" ? scope.projectName : `Shared · ${scope.sourceName}`;
-  return (
-    <li className="ops__card" aria-label={title}>
-      <div className="ops__cardhead">
-        <h3 className="ops__name">{title}</h3>
-        <span className="spacer" />
-        {scope.kind === "project" ? (
-          <button type="button" className="act" onClick={() => onOpenProject(scope.projectId)}>
-            Open project
-          </button>
-        ) : (
-          <button type="button" className="act" onClick={onOpenSources}>
-            Open source
-          </button>
-        )}
-      </div>
-      <ul className="ops__rows">
-        <ChangeLine item={item} />
-      </ul>
-      <p className="ops__meta">
-        {dimensionChips(item.metric.dimensions, ["project"]).map((chip) => (
-          <span key={chip} className="chip">
-            {chip}
-          </span>
-        ))}{" "}
-        Source: {item.sourceName}
-      </p>
+      <button
+        type="button"
+        className="act act--ghost ops__open"
+        aria-label={scope.kind === "project" ? `Open ${scope.projectName}` : `Open source ${scope.sourceName}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          open();
+        }}
+      >
+        Open
+      </button>
     </li>
   );
 }
@@ -92,13 +62,13 @@ export function WhatChanged({ state, onOpenProject, onOpenSources, onOpenGaps }:
     <Section title="What changed">
       <LoadableBlock value={projectOverviews} since={since.projectOverviews} loading="Loading what changed...">
         {(list) => {
-          const items = changesOf(list);
+          const items = groupByScope(changesOf(list));
           return items.length === 0 ? (
             <p className="hint">Nothing changed beyond the usual since the last complete period.</p>
           ) : (
-            <ul className="ops__cards" aria-label="Changes">
+            <ul className="ops__rows ops__changes" aria-label="Changes">
               {items.map((item) => (
-                <ChangeCard key={item.key} item={item} onOpenProject={onOpenProject} onOpenSources={onOpenSources} />
+                <ChangeRow key={item.key} item={item} onOpenProject={onOpenProject} onOpenSources={onOpenSources} />
               ))}
             </ul>
           );

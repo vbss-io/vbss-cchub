@@ -1,15 +1,11 @@
-import {
-  COMPLETENESS_LABEL,
-  COMPLETENESS_TONE,
-  describeDelta,
-  dimensionChips,
-  formatMetricValue,
-  metricLabel,
-  periodText,
-} from "../../operations-format";
+import { useState } from "react";
+import { COMPLETENESS_LABEL, COMPLETENESS_TONE, describeDelta, formatMetricValue } from "../../operations-format";
 import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
-import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsOverviewSource, OpsSharedGroup, OpsSourceState } from "../../operations-types";
-import { StateChip } from "./parts";
+import { dimensionSuffix, dimensionTitle, humanMetricLabel, humanPeriod, readMetric, splitDimensions, type ShortDelta } from "../../operations-readable";
+import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsOverviewSource, OpsProjectOverview, OpsSharedGroup, OpsSourceState } from "../../operations-types";
+import { Section, StateChip } from "./parts";
+
+export const GROUP_VISIBLE = 8;
 
 export function CompletenessBadge({ completeness }: { completeness: OpsCompleteness }) {
   return <StateChip label={COMPLETENESS_LABEL[completeness]} tone={COMPLETENESS_TONE[completeness]} />;
@@ -23,8 +19,6 @@ export function StaleBadge({ title = "The last successful collection is older th
   );
 }
 
-export const sourceStates = (sources: readonly OpsOverviewSource[]): ReadonlyMap<string, OpsSourceState> => new Map(sources.map((source) => [source.id, source.state]));
-
 export function DeltaText({ delta, unit }: { delta: OpsMetricDelta; unit: string }) {
   const view = describeDelta(delta, unit);
   return (
@@ -35,26 +29,28 @@ export function DeltaText({ delta, unit }: { delta: OpsMetricDelta; unit: string
   );
 }
 
-const periodOf = (point: OpsOverviewPoint): string => periodText(point.from, point.to);
-
-export function Headline({ metric }: { metric: OpsOverviewMetric }) {
-  const complete = metric.latestComplete;
-  if (complete !== null && complete.value !== null) {
+export function DeltaChip({ delta, firstPeriod }: { delta: ShortDelta | null; firstPeriod: boolean }) {
+  if (delta !== null) {
     return (
-      <>
-        <strong className="ops__value">{formatMetricValue(complete.value, metric.unit)}</strong>
-        <span className="muted small">{periodOf(complete)}</span>
-        <CompletenessBadge completeness={complete.completeness} />
-      </>
+      <span className={`ops__delta ops__delta--${delta.direction}`} title={delta.title ?? undefined}>
+        {delta.text}
+      </span>
     );
   }
-  const partial = metric.current?.point ?? null;
-  if (partial !== null && partial.value !== null) {
+  return firstPeriod ? <span className="muted small">first period</span> : null;
+}
+
+const periodOf = (point: OpsOverviewPoint): string => humanPeriod(point.from, point.to).label;
+
+export function Headline({ metric }: { metric: OpsOverviewMetric }) {
+  const reading = readMetric(metric);
+  if (reading.value !== null) {
+    const point = metric.latestComplete !== null && metric.latestComplete.value !== null ? metric.latestComplete : (metric.current?.point ?? null);
     return (
       <>
-        <strong className="ops__value">{formatMetricValue(partial.value, metric.unit)}</strong>
-        <span className="muted small">{periodOf(partial)}</span>
-        <CompletenessBadge completeness={partial.completeness} />
+        <strong className="ops__value">{formatMetricValue(reading.value, metric.unit)}</strong>
+        <span className="muted small">{reading.period}</span>
+        {point !== null && <CompletenessBadge completeness={point.completeness} />}
       </>
     );
   }
@@ -66,109 +62,205 @@ export function Headline({ metric }: { metric: OpsOverviewMetric }) {
   );
 }
 
-export const DAILY_AVERAGE_LABEL = "7-day average vs previous 7 days";
-
-function AverageValue({ window, unit, days }: { window: OpsAverageWindow; unit: string; days: number }) {
+function PointFigure({ point, unit }: { point: OpsOverviewPoint; unit: string }) {
   return (
     <>
-      <strong>{formatMetricValue(window.average, unit)}</strong> {periodText(window.from, window.to)}
+      <strong>{formatMetricValue(point.value, unit)}</strong> {periodOf(point)} <CompletenessBadge completeness={point.completeness} />
+    </>
+  );
+}
+
+function AverageFigure({ window, unit, days }: { window: OpsAverageWindow; unit: string; days: number }) {
+  return (
+    <>
+      <strong>{formatMetricValue(window.average, unit)}</strong> {humanPeriod(window.from, window.to).label}
       {window.average === null && ` (${window.known} of ${days} days known)`}
     </>
   );
 }
 
-function SoFar({ metric, showValue }: { metric: OpsOverviewMetric; showValue: boolean }) {
+export function MetricDetails({ metric }: { metric: OpsOverviewMetric }) {
+  const complete = metric.latestComplete !== null && metric.latestComplete.value !== null ? metric.latestComplete : null;
   const current = metric.current;
-  if (current === null) return null;
+  const average = metric.average;
   return (
-    <span className="muted small ops__sofar">
-      {showValue ? (
-        <>
-          So far <strong>{formatMetricValue(current.point.value, metric.unit)}</strong> {periodOf(current.point)} <CompletenessBadge completeness={current.point.completeness} />
-        </>
+    <ul className="ops__plain ops__metricdetails" aria-label={`Details for ${humanMetricLabel(metric.metric)}`}>
+      {complete !== null ? (
+        <li>
+          Latest complete period: <PointFigure point={complete} unit={metric.unit} />
+        </li>
       ) : (
-        "Partial period."
+        <li>Why unknown: {metric.missing === null ? "No reason reported." : metric.missing.detail}</li>
       )}
-      {current.reason !== null && <> No change shown. {current.reason}</>}
-      {current.missing !== null && <> Why unknown: {current.missing.detail}</>}
+      {complete !== null && metric.kind === "daily" && average !== null ? (
+        <li>
+          Average of the last {average.windowDays} days: <AverageFigure window={average.current} unit={metric.unit} days={average.windowDays} />, previous {average.windowDays} days:{" "}
+          <AverageFigure window={average.previous} unit={metric.unit} days={average.windowDays} />
+        </li>
+      ) : (
+        complete !== null && (
+          <li>
+            {metric.previousComplete === null ? (
+              "Previous: unknown"
+            ) : (
+              <>
+                Previous: <PointFigure point={metric.previousComplete} unit={metric.unit} />
+                {metric.pointMissing.previousComplete !== null && <> ({metric.pointMissing.previousComplete.detail})</>}
+              </>
+            )}
+          </li>
+        )
+      )}
+      {complete !== null && (
+        <li>
+          Change: <DeltaText delta={metric.completeDelta} unit={metric.unit} />
+        </li>
+      )}
+      {current !== null && (complete !== null || current.point.value !== null) && (
+        <li>
+          So far: <PointFigure point={current.point} unit={metric.unit} />
+          {current.reason !== null && <> No change shown. {current.reason}</>}
+          {current.missing !== null && <> Why unknown: {current.missing.detail}</>}
+        </li>
+      )}
+    </ul>
+  );
+}
+
+export function MetricName({ metric, suffix }: { metric: OpsOverviewMetric; suffix?: string }) {
+  const tail = suffix ?? dimensionSuffix(metric.dimensions);
+  return (
+    <span className="ops__metricname">
+      <strong>{humanMetricLabel(metric.metric)}</strong>
+      {tail !== "" && (
+        <span className="muted small">
+          {" · "}
+          <span title={dimensionTitle(metric.dimensions)}>{tail}</span>
+        </span>
+      )}
     </span>
+  );
+}
+
+export function MetricFigures({ metric }: { metric: OpsOverviewMetric }) {
+  const reading = readMetric(metric);
+  return (
+    <>
+      <strong className="ops__value">{formatMetricValue(reading.value, metric.unit)}</strong>
+      <DeltaChip delta={reading.delta} firstPeriod={reading.firstPeriod} />
+      {reading.period !== "" && <span className="muted small ops__period">{reading.period}</span>}
+    </>
   );
 }
 
 interface MetricRowProps {
   metric: OpsOverviewMetric;
-  stale: boolean;
-  sourceState?: OpsSourceState;
+  suffix?: string;
+  details?: boolean;
 }
 
-export function MetricRow({ metric, stale, sourceState = "ready" }: MetricRowProps) {
-  const chips = dimensionChips(metric.dimensions, ["project"]);
-  const hasHeadline = metric.latestComplete !== null && metric.latestComplete.value !== null;
-  const notReady = sourceState !== "ready";
+export function MetricRow({ metric, suffix, details = false }: MetricRowProps) {
   return (
     <li className="ops__row ops__row--wrap ops__metric">
-      <span className="ops__metricname">
-        <strong>{metricLabel(metric.metric)}</strong>
-        {chips.map((chip) => (
-          <span key={chip} className="chip">
-            {chip}
-          </span>
-        ))}
-      </span>
+      <MetricName metric={metric} suffix={suffix} />
       <span className="spacer" />
-      <Headline metric={metric} />
-      {hasHeadline && (
-        <>
-          {metric.kind === "daily" && metric.average !== null ? (
-            <span className="muted small ops__previous">
-              {DAILY_AVERAGE_LABEL}: <AverageValue window={metric.average.current} unit={metric.unit} days={metric.average.windowDays} /> vs{" "}
-              <AverageValue window={metric.average.previous} unit={metric.unit} days={metric.average.windowDays} />
-            </span>
-          ) : (
-            <>
-              <span className="muted small ops__previous">
-                {metric.previousComplete === null ? (
-                  "Previous: unknown"
-                ) : (
-                  <>
-                    Previous <strong>{formatMetricValue(metric.previousComplete.value, metric.unit)}</strong> {periodOf(metric.previousComplete)}
-                    {metric.pointMissing.previousComplete !== null && <> ({metric.pointMissing.previousComplete.detail})</>}
-                  </>
-                )}
-              </span>
-              {metric.previousComplete !== null && <CompletenessBadge completeness={metric.previousComplete.completeness} />}
-            </>
-          )}
-          <span className="muted small">
-            Change <DeltaText delta={metric.completeDelta} unit={metric.unit} />
-          </span>
-        </>
+      <MetricFigures metric={metric} />
+      {details && (
+        <div className="ops__rowdetails">
+          <MetricDetails metric={metric} />
+        </div>
       )}
-      {notReady && <StateChip label={SOURCE_STATE_LABEL[sourceState]} tone={SOURCE_STATE_TONE[sourceState]} />}
-      {notReady ? <StaleBadge title="The source is not ready: this is its last collected number." /> : stale && <StaleBadge />}
-      {(hasHeadline || (metric.current !== null && metric.current.point.value !== null)) && <SoFar metric={metric} showValue={hasHeadline} />}
     </li>
   );
 }
 
-export function SharedGroups({ groups, staleIds, states }: { groups: OpsSharedGroup[]; staleIds: ReadonlySet<string>; states: ReadonlyMap<string, OpsSourceState> }) {
+interface MetricGroupProps {
+  title: string;
+  tag?: string;
+  metrics: OpsOverviewMetric[];
+  state: OpsSourceState | undefined;
+  stale: boolean;
+  details: boolean;
+}
+
+function MetricGroup({ title, tag, metrics, state, stale, details }: MetricGroupProps) {
+  const [all, setAll] = useState(false);
+  const notReady = state !== undefined && state !== "ready";
+  const split = splitDimensions(metrics);
+  const shown = all ? metrics : metrics.slice(0, GROUP_VISIBLE);
+  return (
+    <div className="ops__group" role="group" aria-label={title}>
+      <div className="ops__grouphead">
+        <h3 className="ops__groupname">{title}</h3>
+        {tag !== undefined && <span className="tag tag--muted">{tag}</span>}
+        {notReady && <StateChip label={SOURCE_STATE_LABEL[state]} tone={SOURCE_STATE_TONE[state]} />}
+        {notReady ? <StaleBadge title="The source is not ready: these are its last collected numbers." /> : stale && <StaleBadge />}
+      </div>
+      {split.common.length > 0 && <p className="ops__meta ops__groupsub">{split.common.join(" · ")}</p>}
+      <ul className="ops__rows">
+        {shown.map((metric, index) => (
+          <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} suffix={split.suffixes[index] ?? ""} details={details} />
+        ))}
+      </ul>
+      {metrics.length > GROUP_VISIBLE && (
+        <div>
+          <button type="button" className="act act--ghost" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all (${metrics.length})`}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const sourceIndex = (sources: readonly OpsOverviewSource[]): ReadonlyMap<string, OpsOverviewSource> => new Map(sources.map((source) => [source.id, source]));
+
+export function groupBySource(metrics: readonly OpsOverviewMetric[]): { sourceId: string; metrics: OpsOverviewMetric[] }[] {
+  const groups = new Map<string, OpsOverviewMetric[]>();
+  for (const metric of metrics) groups.set(metric.sourceId, [...(groups.get(metric.sourceId) ?? []), metric]);
+  return [...groups].map(([sourceId, list]) => ({ sourceId, metrics: list }));
+}
+
+function SharedGroups({ groups, sources, details }: { groups: OpsSharedGroup[]; sources: ReadonlyMap<string, OpsOverviewSource>; details: boolean }) {
   if (groups.length === 0) return null;
   return (
     <div className="ops__stack" aria-label="Shared (source-level)">
       <h3 className="ops__subhead">Shared (source-level)</h3>
       <p className="hint">These numbers come from sources marked for this project but do not say which project they belong to. They are the source total, not this project's own numbers.</p>
-      {groups.map((group) => (
-        <div key={group.sourceId} className="ops__stack">
-          <h4 className="ops__subhead">
-            {group.sourceName} <span className="tag tag--muted">Shared</span>
-          </h4>
-          <ul className="ops__rows">
-            {group.metrics.map((metric, index) => (
-              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={staleIds.has(metric.sourceId)} sourceState={states.get(metric.sourceId)} />
-            ))}
-          </ul>
-        </div>
-      ))}
+      {groups.map((group) => {
+        const source = sources.get(group.sourceId);
+        return <MetricGroup key={group.sourceId} title={group.sourceName} tag="Shared" metrics={group.metrics} state={source?.state} stale={source?.stale ?? false} details={details} />;
+      })}
     </div>
+  );
+}
+
+export function KeyNumbers({ overview }: { overview: Pick<OpsProjectOverview, "metrics" | "shared" | "sources"> }) {
+  const [details, setDetails] = useState(false);
+  const sources = sourceIndex(overview.sources);
+  const empty = overview.metrics.length === 0 && overview.shared.length === 0;
+  return (
+    <Section
+      title="Key numbers"
+      actions={
+        empty ? undefined : (
+          <button type="button" className="act act--ghost" aria-expanded={details} onClick={() => setDetails(!details)}>
+            Details
+          </button>
+        )
+      }
+    >
+      {overview.metrics.length === 0 ? (
+        <p className="hint">No numbers collected yet.</p>
+      ) : (
+        <div className="ops__stack">
+          {groupBySource(overview.metrics).map((group) => {
+            const source = sources.get(group.sourceId);
+            return <MetricGroup key={group.sourceId} title={source?.name ?? group.sourceId} metrics={group.metrics} state={source?.state} stale={source?.stale ?? false} details={details} />;
+          })}
+        </div>
+      )}
+      <SharedGroups groups={overview.shared} sources={sources} details={details} />
+    </Section>
   );
 }

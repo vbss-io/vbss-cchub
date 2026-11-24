@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import { failedOf, LOADING } from "../../operations-model";
-import { NOW, operationsState, pauseControls, source } from "../../test-support/operations-fixtures";
+import { check, NOW, operationsState, pauseControls, source } from "../../test-support/operations-fixtures";
 import { PausedBanner, StatusLine } from "./StatusLine";
 
 beforeEach(() => {
@@ -111,4 +111,22 @@ test("no banner when operations are running or the state is unknown", () => {
   running.unmount();
   const unknown = render(<PausedBanner pause={pauseControls({ paused: null })} />);
   expect(unknown.container.textContent).toBe("");
+});
+
+test("a source that only lacks a setting counts as waiting and not as needing attention", async () => {
+  const user = userEvent.setup();
+  const text = "FOO_TOKEN environment variable is required";
+  const setupOnly = source({ id: "s", state: "degraded", lastCheck: check({ ok: false, summary: `The MCP server did not initialize: ${text}`, problems: [text] }) });
+  const broken = source({ id: "b", state: "degraded", lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) });
+  const { onOpenSources } = setup(operationsState({ sources: [source({ id: "a", state: "ready" }), setupOnly, broken] }));
+  expect(line().getByRole("button", { name: "1 needs attention" })).toBeTruthy();
+  await user.click(line().getByRole("button", { name: "1 waiting" }));
+  expect(onOpenSources).toHaveBeenLastCalledWith("waiting");
+});
+
+test("with only setup-only sources there is nothing that needs attention", () => {
+  const text = "FOO_TOKEN environment variable is required";
+  setup(operationsState({ sources: [source({ id: "s", state: "degraded", lastCheck: check({ ok: false, summary: text, problems: [text] }) })] }));
+  expect(line().queryByRole("button", { name: /attention/ })).toBeNull();
+  expect(line().getByRole("button", { name: "1 waiting" })).toBeTruthy();
 });

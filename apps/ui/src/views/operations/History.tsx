@@ -41,10 +41,10 @@ export function History({ state, onSeeAll, onOpenReport, onOpenNeeds = null }: P
           return shown.length === 0 ? (
             <p className="hint">No reports yet. Reports appear here when an agent finishes a run.</p>
           ) : (
-            <ul className="ops__rows" aria-label="Report list">
+            <ul className="ops__plainrows" aria-label="Report list">
               {shown.map((report) => (
-                <li key={report.id} className="ops__row ops__row--wrap">
-                  <button type="button" className={`act act--ghost ops__link ${report.readAt === null ? "ops__unread" : ""}`} onClick={() => onOpenReport(report.id)}>
+                <li key={report.id} className="ops__plainrow">
+                  <button type="button" className={`ops__linkbtn ${report.readAt === null ? "ops__unread" : ""}`} onClick={() => onOpenReport(report.id)}>
                     {report.title}
                   </button>
                   <span className="muted small">{agentName(agentList, report.agentId)}</span>

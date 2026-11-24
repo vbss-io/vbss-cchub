@@ -1,0 +1,177 @@
+import { describe, expect, test } from "vitest";
+import { sourceBucket, sourceStateView, summarizeSources, filterSources } from "./operations-model";
+import { dedupeTexts, PROBLEM_MESSAGE_MAX, sourceProblem, summarizeSourceProblem } from "./operations-problems";
+import { check, source } from "./test-support/operations-fixtures";
+
+const TAIL = "at async node:internal/modules/run_main:101:5 Node.js v24.22.1";
+
+const frames = (pkg: string) =>
+  `at loadConfig (file:///C:/Users/vbss/Documentos/Projetos/VBSS/vbss-mcps/packages/${pkg}/src/config.js:11:7) at createServer (file:///C:/Users/vbss/Documentos/Projetos/VBSS/vbss-mcps/packages/${pkg}/src/server.js:7:18) at ModuleJob.run (node:internal/modules/esm/module_job:561:25) ${TAIL}`;
+
+const crash = (pkg: string, line: number, template: string, message: string) =>
+  `MCP server exited (code 1): file:///C:/Users/vbss/Documentos/Projetos/VBSS/vbss-mcps/packages/${pkg}/src/config.js:${line} throw new Error(${template}); ^ Error: ${message} ${frames(pkg)}`;
+
+const SAMPLES = {
+  cloudflare: crash("cloudflare-readonly", 129, '"CLOUDFLARE_API_TOKEN environment variable is required (token with Analytics Read and Zone Read)"', "CLOUDFLARE_API_TOKEN environment variable is required (token with Analytics Read and Zone Read)"),
+  github: crash("github-readonly", 34, '"GITHUB_TOKEN environment variable is required (read-only fine-grained token)"', "GITHUB_TOKEN environment variable is required (read-only fine-grained token)"),
+  ga4: crash("google-analytics-readonly", 33, 'new Error(`GA4_PROPERTIES entry "${entry}" has an invalid numeric property id`', 'GA4_PROPERTIES entry "<property-id>=xb3f98" has an invalid numeric property id'),
+  instagram: crash("instagram-readonly", 48, "`${account.envName} environment variable is required (long-lived token of account \"${account.key}\")`", 'INSTAGRAM_RETROTRACK_TOKEN environment variable is required (long-lived token of account "retrotrack")'),
+  clarity: crash("clarity-readonly", 65, '`Missing project API token environment variable(s): ${missing.join(", ")}`', "Missing project API token environment variable(s): CLARITY_RETROTRACK_TOKEN, CLARITY_IMAGINARIA_TOKEN"),
+  searchConsole: crash("search-console-readonly", 30, '`Cannot read the service account file at ${credentialsPath} (${error.code ?? "read error"})`', "Cannot read the service account file at [redacted] (ENOENT)"),
+  stripe: crash("stripe-readonly", 67, "`${variable} environment variable is required (restricted read-only key, rk_live_ or rk_test_)`", "STRIPE_SECRET_KEY environment variable is required (restricted read-only key, rk_live_ or rk_test_)"),
+  tiktok: crash("tiktok-readonly", 51, "`${name} environment variable is required`", "TIKTOK_CLIENT_KEY environment variable is required"),
+  vercel: crash("vercel-readonly", 65, '"VERCEL_TOKEN environment variable is required (read-only token)"', "VERCEL_TOKEN environment variable is required (read-only token)"),
+};
+
+describe("a source that only lacks a setting is a setup problem", () => {
+  const cases: [string, string, string][] = [
+    ["Cloudflare", SAMPLES.cloudflare, "Needs setup: CLOUDFLARE_API_TOKEN"],
+    ["GitHub", SAMPLES.github, "Needs setup: GITHUB_TOKEN"],
+    ["Google Analytics", SAMPLES.ga4, "Needs setup: GA4_PROPERTIES"],
+    ["Instagram", SAMPLES.instagram, "Needs setup: INSTAGRAM_RETROTRACK_TOKEN"],
+    ["Microsoft Clarity", SAMPLES.clarity, "Needs setup: CLARITY_RETROTRACK_TOKEN, CLARITY_IMAGINARIA_TOKEN"],
+    ["Search Console", SAMPLES.searchConsole, "Needs setup: service account file"],
+    ["Stripe", SAMPLES.stripe, "Needs setup: STRIPE_SECRET_KEY"],
+    ["TikTok", SAMPLES.tiktok, "Needs setup: TIKTOK_CLIENT_KEY"],
+    ["Vercel", SAMPLES.vercel, "Needs setup: VERCEL_TOKEN"],
+  ];
+
+  test.each(cases)("%s", (_name, text, message) => {
+    expect(summarizeSourceProblem(text)).toEqual({ kind: "setup", message });
+  });
+
+  test("the same text with a summary in front is still a setup problem", () => {
+    expect(summarizeSourceProblem(`The MCP server did not initialize: ${SAMPLES.cloudflare}`).kind).toBe("setup");
+  });
+
+  test("a bare required variable names it, and one with no name only says Needs setup", () => {
+    expect(summarizeSourceProblem("STRIPE_KEY environment variable is required")).toEqual({ kind: "setup", message: "Needs setup: STRIPE_KEY" });
+    expect(summarizeSourceProblem("The environment variable is required")).toEqual({ kind: "setup", message: "Needs setup" });
+  });
+
+  test("a missing token or environment variable is setup", () => {
+    expect(summarizeSourceProblem("Missing API token for the account").kind).toBe("setup");
+    expect(summarizeSourceProblem("Environment variables missing: A_KEY").message).toBe("Needs setup: A_KEY");
+    expect(summarizeSourceProblem("The environment variable(s) are not set").kind).toBe("setup");
+  });
+
+  test("a file that does not exist counts only when it is a credentials or env file", () => {
+    expect(summarizeSourceProblem("ENOENT: no such file or directory, open 'C:/work/.env'")).toEqual({ kind: "setup", message: "Needs setup" });
+    expect(summarizeSourceProblem("Cannot read the env file (ENOENT)")).toEqual({ kind: "setup", message: "Needs setup: env file" });
+    expect(summarizeSourceProblem("ENOENT: no such file or directory, open 'C:/work/report.csv'").kind).toBe("error");
+  });
+});
+
+describe("any other problem is an error with its first sentence only", () => {
+  test("stack frames, file paths, repeats and the Node version are stripped", () => {
+    const text = `MCP server exited (code 1): file:///C:/x/server.js:12 throw new Error("Request failed with status 500"); ^ Error: Request failed with status 500. Retry later. ${frames("x")}`;
+    expect(summarizeSourceProblem(text)).toEqual({ kind: "error", message: "Request failed with status 500." });
+  });
+
+  test("a plain message is kept and only its first sentence is shown", () => {
+    expect(summarizeSourceProblem("Request failed with status 401. Check the token and try again.")).toEqual({ kind: "error", message: "Request failed with status 401." });
+    expect(summarizeSourceProblem("The server answered slowly")).toEqual({ kind: "error", message: "The server answered slowly" });
+  });
+
+  test("a sentence repeated back to back is shown once", () => {
+    expect(summarizeSourceProblem("Connection refused Connection refused").message).toBe("Connection refused");
+  });
+
+  test("the text after a caret error label is the message, whatever the error class", () => {
+    expect(summarizeSourceProblem("boom ^ TypeError: Cannot read properties of undefined at run (node:internal/x:1:1)").message).toBe("Cannot read properties of undefined");
+  });
+
+  test("a message with no stack and a path keeps the text and drops the path", () => {
+    expect(summarizeSourceProblem("Failed to start file:///C:/x/server.js because of a bad option").message).toBe("Failed to start because of a bad option");
+  });
+
+  test("a long message is cut at 200 characters with an ellipsis", () => {
+    const message = summarizeSourceProblem(`Something broke ${"very ".repeat(80)}badly`).message;
+    expect(message).toHaveLength(PROBLEM_MESSAGE_MAX);
+    expect(message.endsWith("...")).toBe(true);
+  });
+
+  test("an empty text has nothing to report", () => {
+    expect(summarizeSourceProblem("   ")).toEqual({ kind: "error", message: "No details reported." });
+  });
+});
+
+describe("dedupeTexts", () => {
+  test("an exact repeat and a text contained in a longer one are dropped", () => {
+    expect(dedupeTexts(["A", "A", "The server said A", "B"])).toEqual(["The server said A", "B"]);
+  });
+
+  test("blank texts and whitespace differences are ignored", () => {
+    expect(dedupeTexts(["", "  x  y ", "x y"])).toEqual(["x y"]);
+  });
+});
+
+describe("a source's problem", () => {
+  const failing = (summary: string, problems: string[], state: "degraded" | "ready" = "degraded") => source({ state, lastCheck: check({ ok: false, summary, problems }) });
+
+  test("a source that passed or was never checked has none", () => {
+    expect(sourceProblem(source({ lastCheck: check() }))).toBeNull();
+    expect(sourceProblem(source({ lastCheck: null }))).toBeNull();
+  });
+
+  test("the summary and the problem that say the same are one raw text", () => {
+    const view = sourceProblem(failing(`The MCP server did not initialize: ${SAMPLES.cloudflare}`, [SAMPLES.cloudflare]));
+    expect(view?.kind).toBe("setup");
+    expect(view?.message).toBe("Needs setup: CLOUDFLARE_API_TOKEN");
+    expect(view?.raw).toHaveLength(1);
+  });
+
+  test("a generic summary does not stop the problems from deciding the kind", () => {
+    expect(sourceProblem(failing("Check failed", [SAMPLES.vercel]))?.kind).toBe("setup");
+  });
+
+  test("a setup problem next to a real error is an error, led by the real one", () => {
+    const view = sourceProblem(failing("Check failed", [SAMPLES.vercel, "Request failed with status 500."]));
+    expect(view?.kind).toBe("error");
+    expect(view?.message).toBe("Request failed with status 500.");
+  });
+
+  test("health problems count like check problems", () => {
+    const health = { ok: false, checkedAt: "2026-11-18T12:00:00Z", credential: { state: "valid" as const, expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: {}, problems: [SAMPLES.github] };
+    expect(sourceProblem(source({ state: "degraded", lastCheck: check({ ok: false, summary: "Check failed", problems: [], health }) }))?.kind).toBe("setup");
+  });
+
+  test("with no problems the summary decides", () => {
+    expect(sourceProblem(failing(SAMPLES.tiktok, []))?.kind).toBe("setup");
+    expect(sourceProblem(failing("Not configured yet", []))).toMatchObject({ kind: "error", message: "Not configured yet", raw: ["Not configured yet"] });
+  });
+
+  test("a failed check with nothing written says so", () => {
+    expect(sourceProblem(failing("", []))).toEqual({ kind: "error", message: "No details reported.", raw: [] });
+  });
+});
+
+describe("how the UI counts a source", () => {
+  const setupSource = (overrides: Parameters<typeof source>[0] = {}) => source({ id: "set", name: "Needs key", state: "degraded", lastCheck: check({ ok: false, summary: SAMPLES.vercel, problems: [SAMPLES.vercel] }), ...overrides });
+  const brokenSource = () => source({ id: "bad", name: "Broken", state: "degraded", lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) });
+
+  test("a degraded source whose problems are all setup counts as waiting, any other degraded one needs attention", () => {
+    expect(sourceBucket(setupSource())).toBe("waiting");
+    expect(sourceBucket(brokenSource())).toBe("attention");
+    expect(sourceBucket(source({ state: "degraded", lastCheck: null }))).toBe("attention");
+  });
+
+  test("other states keep the server's reading", () => {
+    expect(sourceBucket(source({ state: "ready" }))).toBe("ready");
+    expect(sourceBucket(source({ state: "not-configured" }))).toBe("waiting");
+    expect(sourceBucket(source({ state: "credential-expired", lastCheck: check({ ok: false, summary: SAMPLES.vercel, problems: [SAMPLES.vercel] }) }))).toBe("attention");
+  });
+
+  test("the summary and the filters follow that reading", () => {
+    const all = [source({ id: "ok" }), setupSource(), brokenSource(), source({ id: "gone", state: "degraded", archivedAt: 1 })];
+    expect(summarizeSources(all)).toMatchObject({ ready: 1, attention: 1, waiting: 1 });
+    expect(filterSources(all, "waiting").map((item) => item.id)).toEqual(["set"]);
+    expect(filterSources(all, "attention").map((item) => item.id)).toEqual(["bad", "gone"]);
+  });
+
+  test("the chip says Needs setup for a setup-only source and keeps the server label otherwise", () => {
+    expect(sourceStateView(setupSource())).toEqual({ label: "Needs setup", tone: "pend" });
+    expect(sourceStateView(brokenSource())).toEqual({ label: "Needs attention", tone: "hold" });
+    expect(sourceStateView(source({ state: "ready" }))).toEqual({ label: "Ready", tone: "go" });
+  });
+});

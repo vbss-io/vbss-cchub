@@ -1,7 +1,15 @@
-import { describe, expect, test } from "vitest";
-import { CHANGE_LIMIT, changeReading, changesOf, projectChangesOf } from "./operations-changes";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { CHANGE_LIMIT, changeReading, changesOf, groupByScope, projectChangesOf } from "./operations-changes";
 import type { OpsMetricDelta, OpsOverviewMetric } from "./operations-types";
 import { metric, projectOverview } from "./test-support/operations-fixtures";
+
+beforeEach(() => {
+  vi.stubGlobal("navigator", { language: "en-US" });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const point = (from: string, to: string, value: number | null) => ({ from, to, value, completeness: "complete" as const });
 
@@ -57,7 +65,7 @@ describe("which numbers qualify", () => {
 
 describe("the reading the card shows", () => {
   test("a periodic number reads the latest complete period", () => {
-    expect(changeReading(metric())).toEqual({ value: 1000, period: "2026-10-01 to 2026-10-31" });
+    expect(changeReading(metric())).toEqual({ value: 1000, period: "Oct 2026" });
   });
 
   test("a daily number reads the current 7-day average, never the last day", () => {
@@ -71,7 +79,7 @@ describe("the reading the card shows", () => {
         previous: { from: "2026-11-01", to: "2026-11-07", known: 7, average: 10 },
       },
     });
-    expect(changeReading(daily)).toEqual({ value: 21.5, period: "7-day average 2026-11-08 to 2026-11-14" });
+    expect(changeReading(daily)).toEqual({ value: 21.5, period: "last 7 days" });
   });
 
   test("a daily number whose current average is unknown has no reading", () => {
@@ -199,5 +207,26 @@ describe("the source behind a change", () => {
     const shared = [{ sourceId: "s9", sourceName: "Billing server", metrics: [change(50, { sourceId: "s9", metric: "refunds", dimensions: {} })] }];
     const item = changesOf([overviewOf([], { shared, sources })])[0];
     expect(item?.sourceState).toBe("paused");
+  });
+});
+
+describe("grouping what changed by project", () => {
+  test("rows of the same project sit together, groups ordered by their best row", () => {
+    const platform = overviewOf([change(30, { metric: "a" }), change(20, { metric: "c" })]);
+    const growth = overviewOf([change(25, { metric: "b" })], { project: { id: "p2", name: "Growth", slug: "growth" } });
+    const ranked = changesOf([platform, growth]);
+    expect(ranked.map((item) => item.metric.metric)).toEqual(["a", "b", "c"]);
+    expect(groupByScope(ranked).map((item) => item.metric.metric)).toEqual(["a", "c", "b"]);
+  });
+
+  test("a shared source forms its own group", () => {
+    const shared = [{ sourceId: "s9", sourceName: "Billing server", metrics: [change(50, { sourceId: "s9", metric: "refunds", dimensions: {} })] }];
+    const items = changesOf([overviewOf([change(30, { metric: "a" }), change(20, { metric: "c" })], { shared })]);
+    expect(items.map((item) => item.metric.metric)).toEqual(["refunds", "a", "c"]);
+    expect(groupByScope(items).map((item) => item.scope.kind)).toEqual(["shared", "project", "project"]);
+  });
+
+  test("an empty list stays empty", () => {
+    expect(groupByScope([])).toEqual([]);
   });
 });

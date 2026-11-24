@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { copyText } from "../../memory-clipboard";
 import type { EnvPair, StaleInfo, Tone } from "../../operations-model";
 import { checkReasons, toggleItem } from "../../operations-model";
+import type { SourceProblem } from "../../operations-problems";
 import type { Loadable, OpsSourceCheck } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 
@@ -46,11 +47,21 @@ export function CheckProblems({ check }: { check: OpsSourceCheck }) {
   );
 }
 
-export function CheckReasons({ check }: { check: OpsSourceCheck }) {
+export function SourceProblemView({ problem }: { problem: SourceProblem }) {
+  const setup = problem.kind === "setup";
   return (
-    <div className="ops__check" role="region" aria-label="Why it needs attention">
-      <p>{check.summary}</p>
-      <CheckProblems check={check} />
+    <div className="ops__check" role="region" aria-label={setup ? "What the source needs" : "Why it needs attention"}>
+      <p className={setup ? "ops__setup" : "error ops__error"}>{problem.message}</p>
+      {problem.raw.length > 0 && (
+        <details className="ops__details">
+          <summary>Details</summary>
+          <ul className="ops__plain ops__rawproblems">
+            {problem.raw.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

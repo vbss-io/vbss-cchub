@@ -5,11 +5,11 @@ import { errorText } from "../../hub-request";
 import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
-import { CREDENTIAL_LABEL, dataOf, emptySourceForm, checkReasons, failedCheck, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, type SourceFilter } from "../../operations-model";
+import { CREDENTIAL_LABEL, dataOf, emptySourceForm, checkReasons, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, sourceProblem, sourceStateView, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, type SourceFilter } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
-import { CheckProblems, CheckReasons, ErrorLine, LoadableBlock, StateChip } from "./parts";
+import { CheckProblems, ErrorLine, LoadableBlock, SourceProblemView, StateChip } from "./parts";
 import { SourceForm } from "./SourceForm";
 import { SourceUpload } from "./SourceUpload";
 
@@ -215,14 +215,15 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                   const newer = fresh[listed.id];
                   const source = newer !== undefined && newer.updatedAt > listed.updatedAt ? newer : listed;
                   const check = checks[source.id];
-                  const failed = check === undefined ? failedCheck(source) : null;
+                  const problem = check === undefined ? sourceProblem(source) : null;
+                  const stateView = sourceStateView(source);
                   return (
                     <li key={source.id} className="ops__card">
                       <div className="ops__cardhead">
                         <strong className="ops__name">{source.name}</strong>
                         <span className="chip">{SOURCE_KIND_LABEL[source.kind]}</span>
                         {isSnapshotsOnly(source) && <span className="chip">Snapshots only</span>}
-                        <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
+                        <StateChip label={stateView.label} tone={stateView.tone} />
                         <span className="spacer" />
                         {isCollectSource(source) && (
                           <>
@@ -255,10 +256,11 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                       </p>
                       <p className="ops__meta">
                         {source.lastCheckAt === null ? "Never checked" : `Checked ${relativeTime(source.lastCheckAt)}`}
-                        {source.lastCheck !== null && failed === null && <> · {source.lastCheck.summary}</>}
+                        {source.lastCheck !== null && problem === null && <> · {source.lastCheck.summary}</>}
                       </p>
-                      {failed !== null && <CheckReasons check={failed} />}
-                      {isCollectSource(source) && (
+                      {problem !== null && <SourceProblemView problem={problem} />}
+                      {isCollectSource(source) && problem?.kind === "setup" && <p className="ops__meta">Not collecting until set up</p>}
+                      {isCollectSource(source) && problem?.kind !== "setup" && (
                         <p className="ops__meta">
                           {source.lastCollectedAt === null ? "Never collected" : `Collected ${relativeTime(source.lastCollectedAt)}`}
                           {source.lastCollectionStatus !== null && <> · {COLLECTION_STATUS_LABEL[source.lastCollectionStatus]}</>}

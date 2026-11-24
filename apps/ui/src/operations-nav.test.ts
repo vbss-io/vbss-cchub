@@ -71,4 +71,31 @@ describe("operations navigation", () => {
     expect(placeLabel(agentAt(START, null))).toBe("Agents");
     expect(placeLabel(investigationAt(START, "inv1"))).toBe("investigation");
   });
+
+  test("a place is named after the item when the lookup knows it, cut at 40 characters", () => {
+    const names = {
+      report: (id: string) => (id === "r1" ? "Weekly cost review" : id === "long" ? "x".repeat(60) : id === "blank" ? "   " : null),
+      project: (id: string) => (id === "p1" ? "Imaginaria" : null),
+      agent: (id: string) => (id === "a1" ? "Cost watcher" : null),
+    };
+    expect(placeLabel(reportAt(START, "r1"), names)).toBe("Weekly cost review");
+    expect(placeLabel(reportAt(START, "long"), names)).toBe(`${"x".repeat(39)}…`);
+    expect(placeLabel(projectAt(START, "p1"), names)).toBe("Imaginaria");
+    expect(placeLabel(agentAt(START, "a1"), names)).toBe("Cost watcher");
+  });
+
+  test("an unknown or blank name falls back to the generic word", () => {
+    const names = { report: () => "   ", project: () => null };
+    expect(placeLabel(reportAt(START, "r1"), names)).toBe("report");
+    expect(placeLabel(projectAt(START, "p9"), names)).toBe("project");
+    expect(placeLabel(agentAt(START, "a9"), names)).toBe("agent");
+    expect(placeLabel(reportAt(START, "r1"), {})).toBe("report");
+  });
+
+  test("places that are not an item keep their section name whatever the lookup says", () => {
+    const names = { report: () => "Ignored", project: () => "Ignored", agent: () => "Ignored" };
+    expect(placeLabel(START, names)).toBe("Home");
+    expect(placeLabel(showArea(START, "projects"), names)).toBe("Projects");
+    expect(placeLabel(agentAt(START, null), names)).toBe("Agents");
+  });
 });
