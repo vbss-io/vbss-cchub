@@ -340,17 +340,16 @@ test("the Needs attention filter hides a setup-only source and the Waiting filte
   expect(screen.queryByText("Really broken")).toBeNull();
 });
 
-test("after Test the fresh result replaces the earlier reasons and is capped the same way", async () => {
+test("after Test the fresh result replaces the earlier reasons, with the raw text behind Details", async () => {
   const user = userEvent.setup();
   api.testOpsSource.mockResolvedValue({ source: source({ state: "degraded" }), check: check({ ok: false, summary: "Still failing", problems: manyProblems(6) }) });
   setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Old failure", problems: ["Old problem"] }) })] }));
   expect(reasonsRegion().querySelector("p")?.textContent).toBe("Old problem");
   await user.click(screen.getByRole("button", { name: "Test" }));
   const result = within(await screen.findByRole("region", { name: "Test result" }));
-  expect(result.getByText(/Still failing/)).toBeTruthy();
-  expect(result.getByText("Problem 5")).toBeTruthy();
-  expect(result.queryByText("Problem 6")).toBeNull();
-  expect(result.getByText("+1 more")).toBeTruthy();
+  expect(result.getByText("Problem 1", { selector: "p" })).toBeTruthy();
+  expect(result.queryByText("+1 more")).toBeNull();
+  expect(Array.from(screen.getByRole("region", { name: "Test result" }).querySelectorAll("details li")).map((item) => item.textContent)).toEqual(["Still failing", ...manyProblems(6)]);
   expect(screen.queryByText("Old problem")).toBeNull();
   expect(screen.queryByRole("region", { name: "Why it needs attention" })).toBeNull();
 });
@@ -387,8 +386,9 @@ test("Test shows the summary, problems, tools and health details", async () => {
   const result = within(await screen.findByRole("region", { name: "Test result" }));
   expect(api.testOpsSource).toHaveBeenCalledWith("s1");
   expect(result.getByText("Failed")).toBeTruthy();
-  expect(result.getByText(/Missing one tool/)).toBeTruthy();
-  expect(result.getByText("source_health is not available")).toBeTruthy();
+  expect(result.getByText("source_health is not available", { selector: "p" })).toBeTruthy();
+  expect(result.getByText("Missing one tool", { selector: "li" })).toBeTruthy();
+  expect(result.getByText("source_health is not available", { selector: "li" })).toBeTruthy();
   expect(result.getByText("list_costs")).toBeTruthy();
   expect(result.getByText("Sign-in expired")).toBeTruthy();
   expect(result.getByText("120")).toBeTruthy();

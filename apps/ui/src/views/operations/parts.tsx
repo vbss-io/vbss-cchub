@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { copyText } from "../../memory-clipboard";
 import type { EnvPair, StaleInfo, Tone } from "../../operations-model";
-import { checkReasons, toggleItem } from "../../operations-model";
+import { toggleItem } from "../../operations-model";
 import type { SourceProblem } from "../../operations-problems";
 import type { Loadable, OpsSourceCheck } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
@@ -34,35 +34,27 @@ export function ProjectSlug({ slug, label = "Slug:" }: { slug: string; label?: s
   );
 }
 
-export function CheckProblems({ check }: { check: OpsSourceCheck }) {
-  const { shown, more } = checkReasons(check);
-  if (shown.length === 0) return null;
-  return (
-    <ul className="ops__plain" aria-label="Problems">
-      {shown.map((problem, index) => (
-        <li key={index}>{problem}</li>
-      ))}
-      {more > 0 && <li className="muted">+{more} more</li>}
-    </ul>
-  );
-}
-
 export function SourceProblemView({ problem }: { problem: SourceProblem }) {
   const setup = problem.kind === "setup";
   return (
     <div className="ops__check" role="region" aria-label={setup ? "What the source needs" : "Why it needs attention"}>
       <p className={setup ? "ops__setup" : "error ops__error"}>{problem.message}</p>
-      {problem.raw.length > 0 && (
-        <details className="ops__details">
-          <summary>Details</summary>
-          <ul className="ops__plain ops__rawproblems">
-            {problem.raw.map((text) => (
-              <li key={text}>{text}</li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <RawProblems raw={problem.raw} />
     </div>
+  );
+}
+
+export function RawProblems({ raw }: { raw: readonly string[] }) {
+  if (raw.length === 0) return null;
+  return (
+    <details className="ops__details">
+      <summary>Details</summary>
+      <ul className="ops__plain ops__rawproblems">
+        {raw.map((text) => (
+          <li key={text}>{text}</li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

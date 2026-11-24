@@ -5,7 +5,7 @@ import type { OperationsState } from "../../operations-hooks";
 import { failedOf, LOADING } from "../../operations-model";
 import type { HomeView } from "../../operations-nav";
 import type { OpsOverviewMetric } from "../../operations-types";
-import { agent, decision, metric, notification, NOW, operationsState, projectOverview, proposal, report } from "../../test-support/operations-fixtures";
+import { agent, check, decision, metric, notification, NOW, operationsState, projectOverview, proposal, report, source } from "../../test-support/operations-fixtures";
 import { HomeTab } from "./HomeTab";
 
 const api = vi.hoisted(() => ({
@@ -119,6 +119,23 @@ test("rows of the same project sit together", () => {
     .getAllByRole("listitem")
     .map((item) => item.getAttribute("aria-label"));
   expect(names).toEqual(["Platform", "Platform", "Growth"]);
+});
+
+test("a change from a source that only waits for setup reads Needs setup and carries no Stale", () => {
+  const text = "The MCP server did not initialize: FOO_TOKEN environment variable is required";
+  const waiting = source({ id: "s2", name: "Metrics server", state: "degraded", lastCheck: check({ ok: false, summary: text, problems: [text] }) });
+  const sources = [{ id: "s2", name: "Metrics server", state: "degraded" as const, lastCollectedAt: NOW, stale: false, reason: null }];
+  setup(operationsState({ sources: [waiting], projectOverviews: [projectOverview({ sources })] }));
+  expect(changed().getByText("Needs setup")).toBeTruthy();
+  expect(changed().queryByText("Stale")).toBeNull();
+});
+
+test("a change from a source in a real error carries its state and Stale", () => {
+  const broken = source({ id: "s2", name: "Metrics server", state: "degraded", lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) });
+  const sources = [{ id: "s2", name: "Metrics server", state: "degraded" as const, lastCollectedAt: NOW, stale: false, reason: null }];
+  setup(operationsState({ sources: [broken], projectOverviews: [projectOverview({ sources })] }));
+  expect(changed().getByText("Needs attention")).toBeTruthy();
+  expect(changed().getByText("Stale")).toBeTruthy();
 });
 
 test("the change is shown neutrally: a fall and a rise carry no good or bad wording", () => {

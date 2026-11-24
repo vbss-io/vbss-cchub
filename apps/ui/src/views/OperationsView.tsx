@@ -39,11 +39,16 @@ interface Props {
 
 const NOW_TICK_MS = 60_000;
 
+interface Step {
+  place: Place;
+  crossed: boolean;
+}
+
 export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const state = useOperations(subscribe, enabled);
   const pause = usePauseControls(dataOf(state.overview)?.paused ?? null, state.reload);
   const [place, setPlace] = useState<Place>(START);
-  const [trail, setTrail] = useState<readonly Place[]>([]);
+  const [trail, setTrail] = useState<readonly Step[]>([]);
   const [crossed, setCrossed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -56,10 +61,10 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
 
   const needs = needsYouCount(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications));
   const needsStale = isStale(state.decisions) || isStale(state.proposals) || isStale(state.notifications);
-  const origin = trail[trail.length - 1];
+  const origin = trail[trail.length - 1]?.place;
   const go = (next: Place) => {
     if (samePlace(place, next)) return;
-    setTrail([...trail, place]);
+    setTrail([...trail, { place, crossed }]);
     setPlace(next);
     setCrossed(true);
   };
@@ -68,10 +73,11 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
     setCrossed(false);
   };
   const goBack = () => {
-    if (origin === undefined) return;
-    setPlace(origin);
+    const step = trail[trail.length - 1];
+    if (step === undefined) return;
+    setPlace(step.place);
     setTrail(trail.slice(0, -1));
-    setCrossed(false);
+    setCrossed(step.crossed);
   };
   const pickArea = (area: Area) => {
     setTrail([]);

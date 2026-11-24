@@ -670,3 +670,18 @@ test("Back cuts a long report title at 40 characters", async () => {
   expect(back.textContent).toBe(`Back to ${long.slice(0, 39).trimEnd()}…`);
   expect(back.textContent?.length).toBeLessThanOrEqual("Back to ".length + 40);
 });
+
+test("Back restores the cross-navigation state of the place it returns to", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  await user.click(await within(screen.getByRole("region", { name: "What changed" })).findByRole("button", { name: "Open Platform" }));
+  await screen.findByRole("heading", { name: "Platform", level: 2 });
+  await user.click(within(await screen.findByRole("region", { name: "Latest reports" })).getByRole("button", { name: "Weekly cost review" }));
+  expect(await screen.findByRole("heading", { name: "Weekly cost review" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back to Platform" }));
+  expect(await screen.findByRole("heading", { name: "Platform", level: 2 })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /^Back/ })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Back to Home" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back to projects" })).toBeNull();
+});

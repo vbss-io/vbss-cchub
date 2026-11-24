@@ -3,7 +3,7 @@ import { errorText } from "../../hub-request";
 import { collectOpsSource, fetchOpsDecisions, fetchOpsProjectDetail } from "../../operations-api";
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
-import { agentName, dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } from "../../operations-model";
+import { agentName, dataOf, sourceName, sourceViewOf } from "../../operations-model";
 import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
@@ -139,7 +139,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         </p>
       )}
 
-      <KeyNumbers overview={current} />
+      <KeyNumbers overview={current} sources={sources} />
 
       {(current.openDecisions > 0 || (dataOf(everyDecision.value)?.length ?? 0) > 0) && (
         <Section title="Decisions">
@@ -173,10 +173,11 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
           <ul className="ops__rows">
             {current.sources.map((source) => {
               const full = sources.find((item) => item.id === source.id);
+              const view = sourceViewOf(source.id, source.state, sources);
               return (
                 <li key={source.id} className="ops__row ops__row--wrap">
                   <strong className="ops__name">{source.name}</strong>
-                  <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
+                  <StateChip label={view.label} tone={view.tone} />
                   {source.stale && <StaleBadge />}
                   <span className="spacer" />
                   {full !== undefined && isCollectSource(full) && (

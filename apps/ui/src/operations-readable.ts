@@ -3,7 +3,7 @@ import type { OpsMetricDelta, OpsOverviewMetric } from "./operations-types";
 
 const ACRONYMS: ReadonlySet<string> = new Set(["tls", "api", "ms", "ai", "url", "cpu", "vm", "mb", "gb"]);
 
-const UNIT_WORDS: ReadonlySet<string> = new Set(["ms", "pct", "percent", "bytes", "byte", "usd", "brl", "eur"]);
+const UNIT_WORDS: ReadonlySet<string> = new Set(["ms", "pct", "percent", "bytes", "byte", "kb", "mb", "gb", "tb", "usd", "brl", "eur"]);
 
 export function humanMetricLabel(metric: string): string {
   const words = metric
@@ -75,9 +75,14 @@ export function humanPeriod(from: string | null, to: string | null, options: Per
   const monthDay = formatter(locale, { timeZone, month: "short", day: "numeric" });
   const monthYear = formatter(locale, { timeZone, month: "short", year: "numeric" });
   const monthOnly = formatter(locale, { timeZone, month: "short" });
+  const yearOnly = formatter(locale, { timeZone, year: "numeric" });
   const dayOnly = formatter(locale, { timeZone, day: "numeric" });
   const full = formatter(locale, { timeZone, month: "short", day: "numeric", year: "numeric" });
   const sameMonth = start.year === end.year && start.month === end.month;
+  if (start.year === end.year && start.month === 1 && start.day === 1 && end.month === 12 && end.day === 31) {
+    const label = yearOnly.format(start.at);
+    return { label, short: label };
+  }
   if (sameMonth && start.day === 1 && end.day === daysInMonth(end.year, end.month)) {
     return { label: monthYear.format(start.at), short: monthOnly.format(start.at) };
   }
@@ -101,7 +106,7 @@ export interface ShortDelta {
   title: string | null;
 }
 
-export const MULTIPLIER_FROM_PCT = 1000;
+export const MULTIPLIER_FROM_PCT = 999.5;
 
 const TEN = 10;
 
@@ -132,7 +137,7 @@ export function shortDelta(delta: OpsMetricDelta, unit: string, note: string | n
     const pct = delta.pct;
     if (pct === null || !Number.isFinite(pct)) return null;
     const direction = pct > 0 ? "up" : pct < 0 ? "down" : "flat";
-    if (Math.abs(pct) >= MULTIPLIER_FROM_PCT) {
+    if (pct >= MULTIPLIER_FROM_PCT) {
       const absolute = delta.abs !== null && Number.isFinite(delta.abs) ? `Change ${signedValue(delta.abs, unit)} (${formatDelta(pct)})` : `Change ${formatDelta(pct)}`;
       return { text: formatMultiplier(pct), direction, title: joinTitle([absolute, note]) };
     }

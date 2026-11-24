@@ -26,7 +26,7 @@ import type {
 import { sourceProblem } from "./operations-problems";
 import { DEFAULT_TIME, emptyRoutineForm, scheduleFromForm, type ScheduleKind } from "./routine-model";
 
-export { summarizeSourceProblem, sourceProblem } from "./operations-problems";
+export { checkProblem, summarizeSourceProblem, sourceProblem } from "./operations-problems";
 
 export type Tone = "go" | "pend" | "hold" | "muted";
 
@@ -220,10 +220,24 @@ export function sourceBucket(source: OpsSource): SourceBucket {
   return bucket === "attention" && source.state === "degraded" && sourceProblem(source)?.kind === "setup" ? "waiting" : bucket;
 }
 
-export function sourceStateView(source: OpsSource): { label: string; tone: Tone } {
-  const needsSetup = source.state === "degraded" && sourceBucket(source) === "waiting";
-  return needsSetup ? { label: NEEDS_SETUP_LABEL, tone: "pend" } : { label: SOURCE_STATE_LABEL[source.state], tone: SOURCE_STATE_TONE[source.state] };
+export interface SourceView {
+  label: string;
+  tone: Tone;
+  setup: boolean;
 }
+
+export function sourceStateView(source: OpsSource): SourceView {
+  const setup = source.state === "degraded" && sourceBucket(source) === "waiting";
+  return setup ? { label: NEEDS_SETUP_LABEL, tone: "pend", setup } : { label: SOURCE_STATE_LABEL[source.state], tone: SOURCE_STATE_TONE[source.state], setup };
+}
+
+export function sourceViewOf(id: string, state: OpsSourceState, sources: readonly OpsSource[]): SourceView {
+  const full = sources.find((source) => source.id === id);
+  if (full !== undefined && full.state === state) return sourceStateView(full);
+  return { label: SOURCE_STATE_LABEL[state], tone: SOURCE_STATE_TONE[state], setup: false };
+}
+
+export const sourceHasProblem = (state: OpsSourceState, view: SourceView): boolean => SOURCE_BUCKET[state] === "attention" && !view.setup;
 
 export const NEEDS_SETUP_LABEL = "Needs setup";
 
@@ -238,20 +252,6 @@ export function summarizeSources(sources: readonly OpsSource[]): SourceSummary {
 }
 
 export const filterSources = (sources: readonly OpsSource[], filter: SourceFilter | null): OpsSource[] => (filter === null ? [...sources] : sources.filter((source) => sourceBucket(source) === filter));
-
-export const MAX_REASONS = 5;
-
-export interface CheckReasons {
-  shown: string[];
-  more: number;
-}
-
-export function checkReasons(check: OpsSourceCheck): CheckReasons {
-  const all = [...new Set([...check.problems, ...(check.health?.problems ?? [])])];
-  return { shown: all.slice(0, MAX_REASONS), more: Math.max(all.length - MAX_REASONS, 0) };
-}
-
-export const failedCheck = (source: OpsSource): OpsSourceCheck | null => (source.lastCheck !== null && !source.lastCheck.ok ? source.lastCheck : null);
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const SLUG_MAX = 40;

@@ -1,9 +1,10 @@
 import { fetchOpsProjectGaps } from "../../operations-api";
 import { changesOf, groupByScope, type ChangeItem } from "../../operations-changes";
 import { useRemote, type OperationsState } from "../../operations-hooks";
-import { dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
-import { MetricFigures, MetricName, StaleBadge } from "./metrics";
-import { LoadableBlock, Section, StateChip } from "./parts";
+import { dataOf } from "../../operations-model";
+import type { OpsSource } from "../../operations-types";
+import { MetricFigures, MetricName, SourceBadges } from "./metrics";
+import { LoadableBlock, Section } from "./parts";
 
 interface Props {
   state: OperationsState;
@@ -12,7 +13,7 @@ interface Props {
   onOpenGaps: () => void;
 }
 
-function ChangeRow({ item, onOpenProject, onOpenSources }: { item: ChangeItem; onOpenProject: (id: string) => void; onOpenSources: () => void }) {
+function ChangeRow({ item, sources, onOpenProject, onOpenSources }: { item: ChangeItem; sources: readonly OpsSource[]; onOpenProject: (id: string) => void; onOpenSources: () => void }) {
   const scope = item.scope;
   const who = scope.kind === "project" ? scope.projectName : `Shared · ${scope.sourceName}`;
   const open = () => (scope.kind === "project" ? onOpenProject(scope.projectId) : onOpenSources());
@@ -24,8 +25,7 @@ function ChangeRow({ item, onOpenProject, onOpenSources }: { item: ChangeItem; o
       </span>
       <span className="spacer" />
       <MetricFigures metric={item.metric} />
-      {item.sourceState !== "ready" && <StateChip label={SOURCE_STATE_LABEL[item.sourceState]} tone={SOURCE_STATE_TONE[item.sourceState]} />}
-      {item.sourceState !== "ready" ? <StaleBadge title="The source is not ready: this is its last collected number." /> : item.sourceStale && <StaleBadge />}
+      <SourceBadges id={item.metric.sourceId} state={item.sourceState} stale={item.sourceStale} sources={sources} title="The source is not ready: this is its last collected number." />
       <button
         type="button"
         className="act act--ghost ops__open"
@@ -68,7 +68,7 @@ export function WhatChanged({ state, onOpenProject, onOpenSources, onOpenGaps }:
           ) : (
             <ul className="ops__rows ops__changes" aria-label="Changes">
               {items.map((item) => (
-                <ChangeRow key={item.key} item={item} onOpenProject={onOpenProject} onOpenSources={onOpenSources} />
+                <ChangeRow key={item.key} item={item} sources={dataOf(state.sources) ?? []} onOpenProject={onOpenProject} onOpenSources={onOpenSources} />
               ))}
             </ul>
           );

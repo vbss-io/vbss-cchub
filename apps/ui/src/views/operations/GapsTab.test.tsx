@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import type { OpsCompleteness, OpsSourceState } from "../../operations-types";
-import { metric, NOW, operationsState, project } from "../../test-support/operations-fixtures";
+import { check, metric, NOW, operationsState, project, source } from "../../test-support/operations-fixtures";
 import { GapsTab } from "./GapsTab";
 
 const api = vi.hoisted(() => ({
@@ -150,4 +150,41 @@ test("project names come from the Hub projects, and an id with no project shows 
   api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [gap({ projectIds: ["p1", "p404"] })] });
   setup(operationsState({ projects: [project({ name: "Platform" })] }));
   expect(await screen.findByText("For Platform, p404")).toBeTruthy();
+});
+
+test("a number with no value keeps its reason behind Details and shows no completeness chip by default", async () => {
+  const unknown = metric({ metric: "gamma_total", dimensions: { project: "ghost" }, latestComplete: null, previousComplete: null, current: null, missing: { code: "no_points", detail: "The source returned no points for this series" } });
+  const known = metric({ metric: "delta_total", unit: "count", dimensions: { project: "ghost" }, latestComplete: point("2026-10-01", "2026-10-31", 2), previousComplete: null, current: null });
+  api.fetchOpsProjectGaps.mockResolvedValue({
+    unmatched: [
+      { sourceId: "s2", sourceName: "Fine source", sourceState: "ready", project: "ghost", markedFor: [], metric: unknown },
+      { sourceId: "s2", sourceName: "Fine source", sourceState: "ready", project: "ghost", markedFor: [], metric: known },
+    ],
+    missingSources: [],
+  });
+  setup();
+  const block = within(await screen.findByRole("region", { name: "Unmatched" }));
+  const gamma = block.getByText("Gamma total").closest("li") as HTMLElement;
+  const reason = within(gamma).getByText("The source returned no points for this series");
+  expect(reason.closest("details")?.open).toBe(false);
+  const delta = block.getByText("Delta total").closest("li") as HTMLElement;
+  const chip = within(delta).getByText("Complete");
+  expect(chip.closest("details")?.open).toBe(false);
+  expect(within(delta).getByText("Oct 2026")).toBeTruthy();
+});
+
+test("a source that is only waiting for setup reads Needs setup with no Stale in the gaps lists", async () => {
+  const text = "The MCP server did not initialize: FOO_TOKEN environment variable is required";
+  const waiting = source({ id: "s2", name: "Down source", state: "degraded", lastCheck: check({ ok: false, summary: text, problems: [text] }) });
+  const orphan = metric({ metric: "alpha_total", unit: "count", dimensions: { project: "ghost" }, latestComplete: point("2026-10-01", "2026-10-31", 2), previousComplete: null, current: null });
+  api.fetchOpsProjectGaps.mockResolvedValue({
+    unmatched: [{ sourceId: "s2", sourceName: "Down source", sourceState: "degraded", project: "ghost", markedFor: [], metric: orphan }],
+    missingSources: [gap({ id: "s2", name: "Down source", state: "degraded", reason: "Last check failed" })],
+  });
+  setup(operationsState({ projects: [project()], sources: [waiting] }));
+  const block = within(await screen.findByRole("region", { name: "Unmatched" }));
+  expect(block.getByText("Needs setup")).toBeTruthy();
+  expect(block.queryByText("Stale")).toBeNull();
+  const missing = within(screen.getByRole("region", { name: "Missing data" }));
+  expect(missing.getByText("Needs setup")).toBeTruthy();
 });

@@ -1,8 +1,8 @@
 import { projectChangesOf } from "../../operations-changes";
 import type { OperationsState } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
-import type { OpsProjectOverview } from "../../operations-types";
-import { MetricRow, StaleBadge } from "./metrics";
+import type { OpsProjectOverview, OpsSource } from "../../operations-types";
+import { MetricRow, sourceNeedsStaleTag, StaleBadge } from "./metrics";
 import { LoadableBlock, StaleBanner, StateChip } from "./parts";
 import { ProjectDetail } from "./ProjectDetail";
 
@@ -17,9 +17,9 @@ interface Props {
 
 const CARD_NUMBERS = 3;
 
-function ProjectCard({ overview, stale, onOpen }: { overview: OpsProjectOverview; stale: boolean; onOpen: () => void }) {
+function ProjectCard({ overview, sources, stale, onOpen }: { overview: OpsProjectOverview; sources: readonly OpsSource[]; stale: boolean; onOpen: () => void }) {
   const changed = projectChangesOf(overview).slice(0, CARD_NUMBERS);
-  const sourceStale = overview.sources.some((source) => source.stale || source.state !== "ready");
+  const sourceStale = overview.sources.some((source) => sourceNeedsStaleTag(source.id, source.state, source.stale, sources));
   return (
     <li className="ops__card" aria-label={overview.project.name}>
       <div className="ops__cardhead">
@@ -66,7 +66,7 @@ export function ProjectsTab({ state, now, selectedId, onSelect, onOpenReport, in
           ) : (
             <ul className="ops__cards" aria-label="Projects">
               {list.map((overview) => (
-                <ProjectCard key={overview.project.id} overview={overview} stale={stale} onOpen={() => onSelect(overview.project.id)} />
+                <ProjectCard key={overview.project.id} overview={overview} sources={dataOf(state.sources) ?? []} stale={stale} onOpen={() => onSelect(overview.project.id)} />
               ))}
             </ul>
           )

@@ -134,6 +134,8 @@ test("a key number reads in one line: label, value, short change and a human per
 test("nothing but that line shows by default: no previous value, partial period, completeness or reason", () => {
   showDetail();
   for (const hidden of [/^Previous/, /^So far/, /Complete/, /Partial/, /Why unknown/, /No change shown/, NO_BASELINE]) expect(numbers().queryByText(hidden)).toBeNull();
+  expect(numbers().queryByText("$1,250.50")).toBeNull();
+  expect(numbers().queryByText("so far")).toBeNull();
   expect(numbers().getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("false");
 });
 
@@ -162,6 +164,19 @@ test("a number with a single complete period shows a muted first period and says
   await openDetails();
   expect(row("Net revenue").getByText(/^Previous/).textContent).toBe("Previous: unknown");
   expect(row("Net revenue").getByText(/Only one complete period so far\./)).toBeTruthy();
+});
+
+test("the open period value never replaces the latest complete one on the default line", () => {
+  showDetail();
+  expect(row("Net revenue").getByText("$1,000.00")).toBeTruthy();
+  expect(row("Net revenue").queryByText("$1,250.50")).toBeNull();
+});
+
+test("a complete period with no value falls back to the open period marked so far", () => {
+  const nullComplete = metric({ latestComplete: point("2026-10-01", "2026-10-31", null), previousComplete: point("2026-09-01", "2026-09-30", 800), completeDelta: { kind: "unknown", pct: null, abs: null, reason: "The value is unknown." } });
+  showDetail(projectOverview({ metrics: [nullComplete] }));
+  expect(row("Net revenue").getByText("$1,250.50")).toBeTruthy();
+  expect(row("Net revenue").getByText("so far")).toBeTruthy();
 });
 
 test("an unknown change with a previous period shows no change text and no first period", () => {
@@ -276,6 +291,7 @@ test("a partial headline with no complete period yet shows its value and period,
   const view = row("Net revenue");
   expect(view.getByText("$1,250.50")).toBeTruthy();
   expect(view.getByText("Nov 1 - 17")).toBeTruthy();
+  expect(view.getByText("so far").className).toContain("muted");
   expect(view.queryByText("first period")).toBeNull();
   expect(view.queryByText(/Partial/)).toBeNull();
   await openDetails();
@@ -456,4 +472,243 @@ test("a card carries the Stale tag when the project data is stale and none when 
   stale.unmount();
   setup(baseState({ projectOverviews: [projectOverview()] }));
   expect(card().queryByText("Stale")).toBeNull();
+});
+
+test("a selected id that is not in the overview falls back to the list", () => {
+  setup(baseState(), "ghost");
+  expect(screen.getByRole("list", { name: "Projects" })).toBeTruthy();
+});
+
+const openDetail = (state: OperationsState = baseState()) => setup(state, "p1");
+
+test("the detail loads the project overview and lists sources, key numbers and notes", async () => {
+  openDetail();
+  expect(await screen.findByText("Refunds are not included")).toBeTruthy();
+  expect(api.fetchOpsProjectDetail).toHaveBeenCalledWith("p1");
+  expect(screen.getByRole("heading", { name: "Platform" })).toBeTruthy();
+  expect(screen.queryByText("2 open decisions")).toBeNull();
+});
+
+test("the detail table has one row per point with currency, period, completeness, and unknown for a missing value", async () => {
+  openDetail();
+  const table = within(await screen.findByRole("table", { name: "Numbers from Metrics server" }));
+  const rows = table.getAllByRole("row");
+  expect(rows).toHaveLength(3);
+  const latest = rows[1] as HTMLElement;
+  const older = rows[2] as HTMLElement;
+  expect(within(latest).getByText("2026-11-01 to 2026-11-17")).toBeTruthy();
+  expect(within(latest).getByText("unknown")).toBeTruthy();
+  expect(within(latest).getByText("net_revenue: no rows yet")).toBeTruthy();
+  expect(within(latest).getByText("Completeness unknown")).toBeTruthy();
+  expect(within(older).getByText("$1,000.00")).toBeTruthy();
+  expect(within(older).getByText("Complete")).toBeTruthy();
+  expect(within(older).getByText("Channel: web")).toBeTruthy();
+  expect(within(older).queryByText(/no rows yet/)).toBeNull();
+});
+
+test("a null point without a reason from an older server still reads unknown", async () => {
+  const detail = projectDetail();
+  const snapshot = detail.snapshots[0];
+  if (snapshot === undefined) throw new Error("fixture");
+  const bare = { ...snapshot, series: [{ metric: "refunds", unit: "count", dimensions: {}, points: [{ from: "2026-11-01", to: "2026-11-17", value: null, completeness: "unknown" as const }] }] };
+  api.fetchOpsProjectDetail.mockResolvedValue({ ...detail, snapshots: [bare] });
+  openDetail();
+  const table = within(await screen.findByRole("table", { name: "Numbers from Metrics server" }));
+  expect(table.getByText("unknown")).toBeTruthy();
+  expect(table.queryByText(/no rows/)).toBeNull();
+});
+
+test("a series with no points and no dimensions is still listed", async () => {
+  const detail = projectDetail();
+  const snapshot = detail.snapshots[0];
+  if (snapshot === undefined) throw new Error("fixture");
+  api.fetchOpsProjectDetail.mockResolvedValue({ ...detail, snapshots: [{ ...snapshot, notes: [], periodFrom: null, periodTo: null, series: [{ metric: "empty_series", unit: "", dimensions: {}, points: [] }] }] });
+  openDetail();
+  const table = within(await screen.findByRole("table", { name: "Numbers from Metrics server" }));
+  expect(table.getByText("Empty series")).toBeTruthy();
+  expect(table.getByText("No data points")).toBeTruthy();
+  expect(screen.getByText(/Covers unknown/)).toBeTruthy();
+});
+
+test("a snapshot with no series says so and a project with no snapshots says nothing was collected", async () => {
+  const detail = projectDetail();
+  const snapshot = detail.snapshots[0];
+  if (snapshot === undefined) throw new Error("fixture");
+  api.fetchOpsProjectDetail.mockResolvedValueOnce({ ...detail, snapshots: [{ ...snapshot, series: [] }] });
+  const view = openDetail();
+  expect(await screen.findByText("This collection has no numbers for the project.")).toBeTruthy();
+  view.unmount();
+  api.fetchOpsProjectDetail.mockResolvedValueOnce({ ...detail, snapshots: [] });
+  openDetail();
+  expect(await screen.findByText("Nothing has been collected for this project yet.")).toBeTruthy();
+});
+
+test("while the full series loads the overview data is already shown", () => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  openDetail();
+  expect(screen.getByText("Loading the full series...")).toBeTruthy();
+  expect(screen.getByText("Net revenue")).toBeTruthy();
+});
+
+test("a failed detail load shows the error and keeps the overview", async () => {
+  api.fetchOpsProjectDetail.mockRejectedValueOnce(new Error("hub down")).mockRejectedValueOnce("nope");
+  openDetail();
+  expect((await screen.findByRole("alert")).textContent).toBe("hub down");
+  expect(screen.getByText("Net revenue")).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not load the project."));
+});
+
+test("a detail that fails after a good load keeps the series under a stale banner", async () => {
+  const user = userEvent.setup();
+  openDetail();
+  await screen.findByText("Refunds are not included");
+  api.fetchOpsProjectDetail.mockRejectedValue(new Error("blip"));
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Showing data from Today \d\d:\d\d; refresh failed: blip$/));
+  expect(screen.getByText("Refunds are not included")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("Refresh loads the detail again", async () => {
+  const user = userEvent.setup();
+  openDetail();
+  await screen.findByText("Refunds are not included");
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(api.fetchOpsProjectDetail).toHaveBeenCalledTimes(2));
+});
+
+test("Collect now exists only for collect sources and starts the collection", async () => {
+  const user = userEvent.setup();
+  const overview = projectOverview({
+    sources: [
+      { id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 7_200_000, stale: false, reason: null },
+      { id: "s1", name: "Billing server", state: "ready", lastCollectedAt: null, stale: false, reason: null },
+      { id: "gone", name: "Removed source", state: "ready", lastCollectedAt: null, stale: false, reason: null },
+    ],
+  });
+  const state = openDetail(baseState({ projectOverviews: [overview] })).state;
+  const sources = within(screen.getByRole("region", { name: "Sources" }));
+  expect(sources.getAllByRole("button", { name: "Collect now" })).toHaveLength(1);
+  await user.click(sources.getByRole("button", { name: "Collect now" }));
+  expect(api.collectOpsSource).toHaveBeenCalledWith("s2");
+  expect(await screen.findByText("Collection of Metrics server started.")).toBeTruthy();
+  expect(state.reload).toHaveBeenCalled();
+});
+
+test("Collect now says when the collection is queued", async () => {
+  const user = userEvent.setup();
+  api.collectOpsSource.mockResolvedValue({ sourceId: "s2", status: "queued" });
+  openDetail();
+  await user.click(screen.getByRole("button", { name: "Collect now" }));
+  expect(await screen.findByText("Collection of Metrics server is queued behind another one.")).toBeTruthy();
+});
+
+test("a refused collection shows the server message, then a fallback", async () => {
+  const user = userEvent.setup();
+  api.collectOpsSource.mockRejectedValueOnce(new Error("operations are paused")).mockRejectedValueOnce("nope");
+  openDetail();
+  await user.click(screen.getByRole("button", { name: "Collect now" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("operations are paused");
+  await user.click(screen.getByRole("button", { name: "Collect now" }));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Could not start the collection."));
+});
+
+test("the detail shows a stale source on its Sources line, in the numbers group header and on its raw data", async () => {
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] }));
+  openDetail(baseState({ projectOverviews: [projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "ready", lastCollectedAt: NOW - 9 * 86_400_000, stale: true, reason: null }] })] }));
+  await screen.findByText("Refunds are not included");
+  expect(screen.getAllByText("Stale").length).toBeGreaterThanOrEqual(3);
+});
+
+test("the detail lists only this project's decisions and acts on them", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockResolvedValue(decision());
+  const state = openDetail().state;
+  await screen.findByText("Refunds are not included");
+  expect(await screen.findByText("Keep the item?")).toBeTruthy();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open", projectId: "p1" });
+  await user.click(screen.getByRole("button", { name: "Acknowledge" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "acknowledged" }));
+  expect(state.reload).toHaveBeenCalled();
+});
+
+test("the detail opens reports and shows the agent name", async () => {
+  const user = userEvent.setup();
+  const { onOpenReport } = openDetail();
+  const reports = within(screen.getByRole("region", { name: "Latest reports" }));
+  expect(reports.getByText("Cost watcher")).toBeTruthy();
+  await user.click(reports.getByRole("button", { name: "Weekly cost review" }));
+  expect(onOpenReport).toHaveBeenCalledWith("rep1");
+});
+
+test("the detail with no sources or reports explains it, and Back returns to the list", async () => {
+  const user = userEvent.setup();
+  const { onSelect } = openDetail(baseState({ projectOverviews: [projectOverview({ sources: [], metrics: [], latestReports: [], openDecisions: 0 })] }));
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ sources: [], metrics: [], latestReports: [], openDecisions: 0, snapshots: [] }));
+  expect(screen.getByText("No sources for this project yet.")).toBeTruthy();
+  expect(screen.getByText("No numbers collected yet.")).toBeTruthy();
+  expect(screen.getByText("No reports for this project yet.")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Decisions" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back to projects" }));
+  expect(onSelect).toHaveBeenCalledWith(null);
+});
+
+test("the project view orders header, Key numbers, Decisions, Latest reports, Sources and raw data", async () => {
+  openDetail();
+  await screen.findByText("Refunds are not included");
+  const names = screen
+    .getAllByRole("region")
+    .map((region) => region.getAttribute("aria-label"))
+    .filter((name) => ["Key numbers", "Decisions", "Latest reports", "Sources"].includes(name ?? ""));
+  expect(names).toEqual(["Key numbers", "Decisions", "Latest reports", "Sources"]);
+  const raw = screen.getByText("See raw data").closest("details") as HTMLElement;
+  const last = screen.getByRole("region", { name: "Sources" });
+  expect(last.compareDocumentPosition(raw) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Latest collections" })).toBeNull();
+});
+
+test("the per-collection tables sit inside a collapsed See raw data", async () => {
+  openDetail();
+  const table = await screen.findByRole("table", { name: "Numbers from Metrics server" });
+  const raw = screen.getByText("See raw data").closest("details") as HTMLDetailsElement;
+  expect(raw.open).toBe(false);
+  expect(raw.contains(table)).toBe(true);
+  expect(raw.tagName).toBe("DETAILS");
+});
+
+test("the Decisions section is hidden for a project with no decisions and shown with open ones", async () => {
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 0 }));
+  api.fetchOpsDecisions.mockResolvedValue([]);
+  const none = openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 0 })] }));
+  await screen.findByText("Refunds are not included");
+  expect(screen.queryByRole("region", { name: "Decisions" })).toBeNull();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ projectId: "p1" });
+  none.unmount();
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 1 }));
+  openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 1 })] }));
+  expect(await screen.findByRole("region", { name: "Decisions" })).toBeTruthy();
+});
+
+test("the project view header has the name, the slug and Refresh, and no decisions chip", () => {
+  showDetail();
+  const header = screen.getByRole("heading", { name: "Platform" }).parentElement as HTMLElement;
+  expect(within(header).getByText(/Slug:/)).toBeTruthy();
+  expect(within(header).getByRole("button", { name: "Refresh" })).toBeTruthy();
+  expect(within(header).queryByText(/open decision/)).toBeNull();
+});
+
+test("the Decisions section shows for a project whose decisions are all past the open status", async () => {
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail({ openDecisions: 0 }));
+  api.fetchOpsDecisions.mockImplementation(async (filter) => (filter?.status === undefined ? [decision({ id: "d9", status: "resolved", resolution: "Done" })] : []));
+  openDetail(baseState({ projectOverviews: [projectOverview({ openDecisions: 0 })] }));
+  expect(await screen.findByRole("region", { name: "Decisions" })).toBeTruthy();
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ projectId: "p1" });
+});
+
+test("the inner Back to projects is hidden when the Back moved to the Operations bar", async () => {
+  api.fetchOpsProjectDetail.mockResolvedValue(projectDetail());
+  render(<ProjectsTab state={baseState()} now={NOW} selectedId="p1" onSelect={vi.fn()} onOpenReport={vi.fn()} inlineBack={false} />);
+  await screen.findByText("Refunds are not included");
+  expect(screen.queryByRole("button", { name: "Back to projects" })).toBeNull();
 });

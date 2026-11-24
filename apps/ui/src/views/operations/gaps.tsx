@@ -1,16 +1,17 @@
 import { dimensionChips } from "../../operations-format";
 import { humanMetricLabel } from "../../operations-readable";
-import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
-import type { OpsMissingSource, OpsUnmatchedSeries } from "../../operations-types";
-import { Headline, StaleBadge } from "./metrics";
+import { sourceViewOf } from "../../operations-model";
+import type { OpsMissingSource, OpsSource, OpsUnmatchedSeries } from "../../operations-types";
+import { Headline, SourceBadges } from "./metrics";
 import { Section, StateChip } from "./parts";
 
 interface MissingDataProps {
   sources: OpsMissingSource[];
+  known?: readonly OpsSource[];
   projectNames: ReadonlyMap<string, string>;
 }
 
-export function MissingDataBlock({ sources, projectNames }: MissingDataProps) {
+export function MissingDataBlock({ sources, known = [], projectNames }: MissingDataProps) {
   if (sources.length === 0) return null;
   return (
     <Section title="Missing data">
@@ -20,10 +21,11 @@ export function MissingDataBlock({ sources, projectNames }: MissingDataProps) {
       <ul className="ops__rows">
         {sources.map((source) => {
           const names = source.projectIds.map((id) => projectNames.get(id) ?? id);
+          const view = sourceViewOf(source.id, source.state, known);
           return (
             <li key={source.id} className="ops__row ops__row--wrap">
               <strong className="ops__name">{source.name}</strong>
-              <StateChip label={SOURCE_STATE_LABEL[source.state]} tone={SOURCE_STATE_TONE[source.state]} />
+              <StateChip label={view.label} tone={view.tone} />
               <span className="muted small">{source.reason}</span>
               <span className="spacer" />
               <span className="muted small">{names.length === 0 ? "Not marked for any project" : `For ${names.join(", ")}`}</span>
@@ -35,7 +37,7 @@ export function MissingDataBlock({ sources, projectNames }: MissingDataProps) {
   );
 }
 
-export function UnmatchedBlock({ series }: { series: OpsUnmatchedSeries[] }) {
+export function UnmatchedBlock({ series, known = [] }: { series: OpsUnmatchedSeries[]; known?: readonly OpsSource[] }) {
   if (series.length === 0) return null;
   return (
     <Section title="Unmatched">
@@ -54,12 +56,7 @@ export function UnmatchedBlock({ series }: { series: OpsUnmatchedSeries[] }) {
             </span>
             <span className="spacer" />
             <Headline metric={entry.metric} />
-            {entry.sourceState !== "ready" && (
-              <>
-                <StateChip label={SOURCE_STATE_LABEL[entry.sourceState]} tone={SOURCE_STATE_TONE[entry.sourceState]} />
-                <StaleBadge title="The source is not ready: this is its last collected number." />
-              </>
-            )}
+            <SourceBadges id={entry.sourceId} state={entry.sourceState} stale={false} sources={known} title="The source is not ready: this is its last collected number." />
             <span className="muted small">Source {entry.sourceName}</span>
             {entry.project === null && <span className="muted small">{entry.markedFor.length === 0 ? "Not marked for any project" : `Marked for ${entry.markedFor.join(", ")}, which no longer exist`}</span>}
           </li>
