@@ -25,6 +25,23 @@
   padding-bottom: 4px;
 }
 
+.ops__subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ops-gap-tight);
+  min-width: 0;
+}
+
+.ops__subbar > .ops__crumbs {
+  padding-right: var(--ops-gap-tight);
+  border-right: 1px solid var(--border);
+}
+
+.ops__subbar > .ops__tabs--sub {
+  padding-bottom: 0;
+}
+
 .ops__status {
   display: flex;
   flex-wrap: wrap;

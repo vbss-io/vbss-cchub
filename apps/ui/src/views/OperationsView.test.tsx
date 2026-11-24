@@ -239,7 +239,12 @@ test("Back after the status line returns to Home", async () => {
   setup();
   await loaded();
   await user.click(await status().findByRole("button", { name: "1 needs attention" }));
-  await user.click(screen.getByRole("button", { name: "Back to Home" }));
+  const back = screen.getByRole("button", { name: "Back to Home" });
+  const subbar = back.closest(".ops__subbar");
+  expect(subbar).not.toBeNull();
+  expect(subbar?.querySelector('[role="tablist"][aria-label="Setup sections"]')).not.toBeNull();
+  expect(screen.getAllByRole("button", { name: "Back to Home" })).toHaveLength(1);
+  await user.click(back);
   expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
   expect(await loaded()).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
