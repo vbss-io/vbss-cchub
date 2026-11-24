@@ -109,7 +109,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
       <PausedBanner pause={pause} />
       <ErrorLine text={pause.error} />
       <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${place.area}`} className="ops__panel">
-        {origin !== undefined && <BackBar onBack={goBack} label={`Back to ${placeLabel(origin, names)}`} />}
+        {origin !== undefined && place.area !== "setup" && <BackBar onBack={goBack} label={`Back to ${placeLabel(origin, names)}`} />}
         {place.area === "home" && (
           <HomeTab
             state={state}
@@ -146,6 +146,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             onSelectInvestigation={(id) => move(investigationAt(place, id))}
             onOpenReport={(id) => go(reportAt(place, id))}
             onOpenProposals={() => go(needsAt(place))}
+            back={origin !== undefined ? <BackBar onBack={goBack} label={`Back to ${placeLabel(origin, names)}`} /> : undefined}
           />
         )}
       </div>
