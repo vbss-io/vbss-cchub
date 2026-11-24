@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import type { OpsCompleteness } from "../../operations-types";
-import { decision, metric, NOW, operationsState, project, projectDetail, projectOverview, source, type StateOverrides } from "../../test-support/operations-fixtures";
+import { check, decision, metric, NOW, operationsState, project, projectDetail, projectOverview, source, type StateOverrides } from "../../test-support/operations-fixtures";
 import { ProjectsTab } from "./ProjectsTab";
 
 const api = vi.hoisted(() => ({
@@ -129,13 +129,61 @@ test("a previous complete period with no value shows why in Details", async () =
   expect(numberRow("Net revenue").getByText(/^Previous/).textContent).toContain("(The source marked this value unknown)");
 });
 
-test("a source that is not ready carries its state and one stale label in the group header", () => {
-  const down = { id: "s2", name: "Metrics server", state: "not-configured" as const, lastCollectedAt: NOW - 7_200_000, stale: false, reason: "Source not configured: API key missing" };
-  showDetail(projectOverview({ sources: [down] }));
+const SETUP_TEXT = "The MCP server did not initialize: MCP server exited (code 1): FOO_TOKEN environment variable is required";
+
+const degraded = (overrides: Parameters<typeof source>[0] = {}) => source({ id: "s2", name: "Metrics server", state: "degraded", ...overrides });
+
+const overviewSource = (state: "degraded" | "not-configured" | "ready", stale = false) => ({ id: "s2", name: "Metrics server", state, lastCollectedAt: NOW - 7_200_000, stale, reason: null });
+
+test("a source in a real error carries its state and one stale label in the group header, not on each row", () => {
+  const broken = degraded({ lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) });
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  setup(baseState({ sources: [broken], projectOverviews: [projectOverview({ sources: [overviewSource("degraded")] })] }), "p1");
   const group = within(numbers().getByRole("group", { name: "Metrics server" }));
-  expect(group.getByText("Not set up")).toBeTruthy();
+  expect(group.getByText("Needs attention")).toBeTruthy();
   expect(group.getByText("Stale").getAttribute("title")).toBe("The source is not ready: these are its last collected numbers.");
   expect(numberRow("Net revenue").queryByText("Stale")).toBeNull();
+});
+
+test("a source that is only waiting for setup reads Needs setup in the group header and the Sources line, with no Stale", () => {
+  const waiting = degraded({ lastCheck: check({ ok: false, summary: SETUP_TEXT, problems: [SETUP_TEXT] }) });
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  setup(baseState({ sources: [waiting], projectOverviews: [projectOverview({ sources: [overviewSource("degraded")] })] }), "p1");
+  const group = within(numbers().getByRole("group", { name: "Metrics server" }));
+  expect(group.getByText("Needs setup")).toBeTruthy();
+  expect(group.queryByText("Needs attention")).toBeNull();
+  expect(group.queryByText("Stale")).toBeNull();
+  const sources = within(screen.getByRole("region", { name: "Sources" }));
+  expect(sources.getByText("Needs setup")).toBeTruthy();
+  expect(sources.queryByText("Stale")).toBeNull();
+});
+
+test("a source that is not configured shows its state and no Stale unless it is stale", () => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  setup(baseState({ projectOverviews: [projectOverview({ sources: [overviewSource("not-configured")] })] }), "p1");
+  const group = within(numbers().getByRole("group", { name: "Metrics server" }));
+  expect(group.getByText("Not set up")).toBeTruthy();
+  expect(group.queryByText("Stale")).toBeNull();
+});
+
+test("a stale source waiting for setup still carries Stale", () => {
+  const waiting = degraded({ lastCheck: check({ ok: false, summary: SETUP_TEXT, problems: [SETUP_TEXT] }) });
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  setup(baseState({ sources: [waiting], projectOverviews: [projectOverview({ sources: [overviewSource("degraded", true)] })] }), "p1");
+  const group = within(numbers().getByRole("group", { name: "Metrics server" }));
+  expect(group.getByText("Needs setup")).toBeTruthy();
+  expect(group.getByText("Stale").getAttribute("title")).toBe("The last successful collection is older than expected.");
+});
+
+test("the project card shows Stale for a real error and not for a source that only waits for setup", () => {
+  const waiting = degraded({ lastCheck: check({ ok: false, summary: SETUP_TEXT, problems: [SETUP_TEXT] }) });
+  const broken = degraded({ lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) });
+  const overview = projectOverview({ sources: [overviewSource("degraded")] });
+  const first = setup(baseState({ sources: [waiting], projectOverviews: [overview] }));
+  expect(within(screen.getByRole("listitem", { name: "Platform" })).queryByText("Stale")).toBeNull();
+  first.unmount();
+  setup(baseState({ sources: [broken], projectOverviews: [overview] }));
+  expect(within(screen.getByRole("listitem", { name: "Platform" })).getAllByText("Stale")).toHaveLength(1);
 });
 
 test("numbers of a ready source carry no state chip", () => {

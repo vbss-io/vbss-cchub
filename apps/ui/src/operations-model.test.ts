@@ -8,7 +8,6 @@ import {
   AGENT_ACCESS_MODES,
   buildSourcePayload,
   isSnapshotsOnly,
-  checkReasons,
   cleanList,
   countOf,
   CREDENTIAL_LABEL,
@@ -16,7 +15,6 @@ import {
   dataOf,
   emptySourceForm,
   errorOf,
-  failedCheck,
   failedOf,
   isLoaded,
   isStale,
@@ -136,22 +134,6 @@ describe("lookups and lists", () => {
     expect(projectIdOf(list, "ghost")).toBe("ghost");
     expect(projectName(list, "plat")).toBe("Platform");
     expect(projectName(list, "ghost")).toBe("ghost");
-  });
-
-  test("check reasons merge the check and health problems without repeats and cap at five", () => {
-    const health = { ok: false, checkedAt: "x", credential: { state: "valid" as const, expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: {}, problems: ["b", "c"] };
-    expect(checkReasons(check({ ok: false, problems: ["a", "b"], health }))).toEqual({ shown: ["a", "b", "c"], more: 0 });
-    expect(checkReasons(check({ ok: false, problems: [], health: null }))).toEqual({ shown: [], more: 0 });
-    const many = ["1", "2", "3", "4", "5", "6", "7"];
-    expect(checkReasons(check({ ok: false, problems: many }))).toEqual({ shown: ["1", "2", "3", "4", "5"], more: 2 });
-    expect(checkReasons(check({ ok: false, problems: many.slice(0, 5) })).more).toBe(0);
-  });
-
-  test("a failed check is the last check only when it is not ok", () => {
-    const bad = check({ ok: false });
-    expect(failedCheck(source({ lastCheck: bad }))).toBe(bad);
-    expect(failedCheck(source({ lastCheck: check({ ok: true }) }))).toBeNull();
-    expect(failedCheck(source({ lastCheck: null }))).toBeNull();
   });
 
   test("slugs follow the server pattern", () => {

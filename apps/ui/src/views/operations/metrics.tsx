@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { COMPLETENESS_LABEL, COMPLETENESS_TONE, describeDelta, formatMetricValue } from "../../operations-format";
-import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
+import { sourceHasProblem, sourceViewOf } from "../../operations-model";
 import { dimensionSuffix, dimensionTitle, humanMetricLabel, humanPeriod, readMetric, splitDimensions, type ShortDelta } from "../../operations-readable";
-import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsOverviewSource, OpsProjectOverview, OpsSharedGroup, OpsSourceState } from "../../operations-types";
+import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsOverviewSource, OpsProjectOverview, OpsSharedGroup, OpsSource, OpsSourceState } from "../../operations-types";
 import { Section, StateChip } from "./parts";
 
 export const GROUP_VISIBLE = 8;
@@ -50,17 +50,40 @@ export function Headline({ metric }: { metric: OpsOverviewMetric }) {
       <>
         <strong className="ops__value">{formatMetricValue(reading.value, metric.unit)}</strong>
         <span className="muted small">{reading.period}</span>
-        {point !== null && <CompletenessBadge completeness={point.completeness} />}
+        {reading.partial && <span className="muted small">so far</span>}
+        {point !== null && (
+          <details className="ops__inline">
+            <summary>Details</summary>
+            <CompletenessBadge completeness={point.completeness} />
+          </details>
+        )}
       </>
     );
   }
   return (
     <>
       <strong className="ops__value">{formatMetricValue(null, metric.unit)}</strong>
-      <span className="muted small ops__why">{metric.missing === null ? "No reason reported." : metric.missing.detail}</span>
+      <details className="ops__inline">
+        <summary>Details</summary>
+        <span className="muted small ops__why">{metric.missing === null ? "No reason reported." : metric.missing.detail}</span>
+      </details>
     </>
   );
 }
+
+export const NOT_READY_TITLE = "The source is not ready: these are its last collected numbers.";
+
+export function SourceBadges({ id, state, stale, sources, title = NOT_READY_TITLE }: { id: string; state: OpsSourceState; stale: boolean; sources: readonly OpsSource[]; title?: string }) {
+  const view = sourceViewOf(id, state, sources);
+  return (
+    <>
+      {state !== "ready" && <StateChip label={view.label} tone={view.tone} />}
+      {sourceHasProblem(state, view) ? <StaleBadge title={title} /> : stale && <StaleBadge />}
+    </>
+  );
+}
+
+export const sourceNeedsStaleTag = (id: string, state: OpsSourceState, stale: boolean, sources: readonly OpsSource[]): boolean => stale || sourceHasProblem(state, sourceViewOf(id, state, sources));
 
 function PointFigure({ point, unit }: { point: OpsOverviewPoint; unit: string }) {
   return (
@@ -149,6 +172,7 @@ export function MetricFigures({ metric }: { metric: OpsOverviewMetric }) {
       <strong className="ops__value">{formatMetricValue(reading.value, metric.unit)}</strong>
       <DeltaChip delta={reading.delta} firstPeriod={reading.firstPeriod} />
       {reading.period !== "" && <span className="muted small ops__period">{reading.period}</span>}
+      {reading.partial && <span className="muted small">so far</span>}
     </>
   );
 }
@@ -178,14 +202,15 @@ interface MetricGroupProps {
   title: string;
   tag?: string;
   metrics: OpsOverviewMetric[];
+  sourceId: string;
   state: OpsSourceState | undefined;
   stale: boolean;
+  sources: readonly OpsSource[];
   details: boolean;
 }
 
-function MetricGroup({ title, tag, metrics, state, stale, details }: MetricGroupProps) {
+function MetricGroup({ title, tag, metrics, sourceId, state, stale, sources, details }: MetricGroupProps) {
   const [all, setAll] = useState(false);
-  const notReady = state !== undefined && state !== "ready";
   const split = splitDimensions(metrics);
   const shown = all ? metrics : metrics.slice(0, GROUP_VISIBLE);
   return (
@@ -193,8 +218,7 @@ function MetricGroup({ title, tag, metrics, state, stale, details }: MetricGroup
       <div className="ops__grouphead">
         <h3 className="ops__groupname">{title}</h3>
         {tag !== undefined && <span className="tag tag--muted">{tag}</span>}
-        {notReady && <StateChip label={SOURCE_STATE_LABEL[state]} tone={SOURCE_STATE_TONE[state]} />}
-        {notReady ? <StaleBadge title="The source is not ready: these are its last collected numbers." /> : stale && <StaleBadge />}
+        {state === undefined ? stale && <StaleBadge /> : <SourceBadges id={sourceId} state={state} stale={stale} sources={sources} />}
       </div>
       {split.common.length > 0 && <p className="ops__meta ops__groupsub">{split.common.join(" · ")}</p>}
       <ul className="ops__rows">
@@ -221,7 +245,7 @@ export function groupBySource(metrics: readonly OpsOverviewMetric[]): { sourceId
   return [...groups].map(([sourceId, list]) => ({ sourceId, metrics: list }));
 }
 
-function SharedGroups({ groups, sources, details }: { groups: OpsSharedGroup[]; sources: ReadonlyMap<string, OpsOverviewSource>; details: boolean }) {
+function SharedGroups({ groups, sources, all, details }: { groups: OpsSharedGroup[]; sources: ReadonlyMap<string, OpsOverviewSource>; all: readonly OpsSource[]; details: boolean }) {
   if (groups.length === 0) return null;
   return (
     <div className="ops__stack" aria-label="Shared (source-level)">
@@ -229,13 +253,13 @@ function SharedGroups({ groups, sources, details }: { groups: OpsSharedGroup[]; 
       <p className="hint">These numbers come from sources marked for this project but do not say which project they belong to. They are the source total, not this project's own numbers.</p>
       {groups.map((group) => {
         const source = sources.get(group.sourceId);
-        return <MetricGroup key={group.sourceId} title={group.sourceName} tag="Shared" metrics={group.metrics} state={source?.state} stale={source?.stale ?? false} details={details} />;
+        return <MetricGroup key={group.sourceId} title={group.sourceName} tag="Shared" metrics={group.metrics} sourceId={group.sourceId} state={source?.state} stale={source?.stale ?? false} sources={all} details={details} />;
       })}
     </div>
   );
 }
 
-export function KeyNumbers({ overview }: { overview: Pick<OpsProjectOverview, "metrics" | "shared" | "sources"> }) {
+export function KeyNumbers({ overview, sources: known = [] }: { overview: Pick<OpsProjectOverview, "metrics" | "shared" | "sources">; sources?: readonly OpsSource[] }) {
   const [details, setDetails] = useState(false);
   const sources = sourceIndex(overview.sources);
   const empty = overview.metrics.length === 0 && overview.shared.length === 0;
@@ -256,11 +280,11 @@ export function KeyNumbers({ overview }: { overview: Pick<OpsProjectOverview, "m
         <div className="ops__stack">
           {groupBySource(overview.metrics).map((group) => {
             const source = sources.get(group.sourceId);
-            return <MetricGroup key={group.sourceId} title={source?.name ?? group.sourceId} metrics={group.metrics} state={source?.state} stale={source?.stale ?? false} details={details} />;
+            return <MetricGroup key={group.sourceId} title={source?.name ?? group.sourceId} metrics={group.metrics} sourceId={group.sourceId} state={source?.state} stale={source?.stale ?? false} sources={known} details={details} />;
           })}
         </div>
       )}
-      <SharedGroups groups={overview.shared} sources={sources} details={details} />
+      <SharedGroups groups={overview.shared} sources={sources} all={known} details={details} />
     </Section>
   );
 }

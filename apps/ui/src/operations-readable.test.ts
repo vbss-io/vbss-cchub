@@ -50,6 +50,9 @@ describe("humanMetricLabel", () => {
     expect(humanMetricLabel("uptime_percent")).toBe("Uptime");
     expect(humanMetricLabel("arquivos_bytes")).toBe("Arquivos");
     expect(humanMetricLabel("cost_usd")).toBe("Cost");
+    expect(humanMetricLabel("memory_mb")).toBe("Memory");
+    expect(humanMetricLabel("disk_gb")).toBe("Disk");
+    expect(humanMetricLabel("cache_kb")).toBe("Cache");
   });
 
   test("a unit word that is the whole label or sits in the middle stays", () => {
@@ -68,6 +71,11 @@ describe("humanPeriod", () => {
   test("a whole calendar month reads as month and year, with the bare month as the short form", () => {
     expect(humanPeriod("2026-10-01", "2026-10-31", en)).toEqual({ label: "Oct 2026", short: "Oct" });
     expect(humanPeriod("2026-02-01", "2026-02-28", en).label).toBe("Feb 2026");
+  });
+
+  test("a whole calendar year reads as the year alone", () => {
+    expect(humanPeriod("2026-01-01", "2026-12-31", en)).toEqual({ label: "2026", short: "2026" });
+    expect(humanPeriod("2026-01-01", "2026-11-30", en).label).toBe("Jan 1 - Nov 30");
   });
 
   test("a single day reads as month and day", () => {
@@ -93,6 +101,11 @@ describe("humanPeriod", () => {
 
   test("a timestamp range of several days ends on the day before the exclusive end", () => {
     expect(humanPeriod("2026-11-15T00:00:00.000Z", "2026-11-22T00:00:00.000Z", en).label).toBe("Nov 15 - 21");
+  });
+
+  test("a month that starts at 03:00 UTC in Sao Paulo is that month", () => {
+    const zone = { locale: "en-US", timeZone: "America/Sao_Paulo" };
+    expect(humanPeriod("2026-10-01T03:00:00.000Z", "2026-11-01T03:00:00.000Z", zone)).toEqual({ label: "Oct 2026", short: "Oct" });
   });
 
   test("a timestamp month is a month", () => {
@@ -136,6 +149,16 @@ describe("shortPercent and formatMultiplier", () => {
   test("a change too small to show reads as less than 0.1 percent", () => {
     expect(shortPercent(0.04)).toBe("+<0.1%");
     expect(shortPercent(-0.04)).toBe("-<0.1%");
+  });
+
+  test("the multiplier starts at 999.5 percent so a rounded +1000% never shows", () => {
+    expect(shortDelta({ kind: "change", pct: 999.4, abs: null, reason: null }, "count")?.text).toBe("+999%");
+    expect(shortDelta({ kind: "change", pct: 999.5, abs: null, reason: null }, "count")?.text).toBe("x11");
+    expect(shortDelta({ kind: "change", pct: 999.9, abs: null, reason: null }, "count")?.text).toBe("x11");
+  });
+
+  test("a decrease is always a percentage", () => {
+    expect(shortDelta({ kind: "change", pct: -99.9, abs: -5, reason: null }, "count")).toEqual({ text: "-100%", direction: "down", title: null });
   });
 
   test("a multiplier has no decimal from x10 and one decimal below it", () => {

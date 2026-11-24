@@ -6,6 +6,7 @@ import { LoadableBlock } from "./parts";
 
 export function GapsTab({ state }: { state: OperationsState }) {
   const gaps = useRemote(fetchOpsProjectGaps, "gaps", state.version, "Could not load the data gaps.");
+  const known = dataOf(state.sources) ?? [];
   const names = new Map((dataOf(state.projects) ?? []).map((project) => [project.id, project.name]));
   return (
     <div className="ops__stack">
@@ -16,8 +17,8 @@ export function GapsTab({ state }: { state: OperationsState }) {
             <p className="empty">Every number has data.</p>
           ) : (
             <>
-              <MissingDataBlock sources={data.missingSources} projectNames={names} />
-              <UnmatchedBlock series={data.unmatched} />
+              <MissingDataBlock sources={data.missingSources} known={known} projectNames={names} />
+              <UnmatchedBlock series={data.unmatched} known={known} />
             </>
           )
         }

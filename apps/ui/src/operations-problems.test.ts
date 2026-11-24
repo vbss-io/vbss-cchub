@@ -50,7 +50,7 @@ describe("a source that only lacks a setting is a setup problem", () => {
   });
 
   test("a missing token or environment variable is setup", () => {
-    expect(summarizeSourceProblem("Missing API token for the account").kind).toBe("setup");
+    expect(summarizeSourceProblem("The MCP server did not initialize: Missing API token for the account").kind).toBe("setup");
     expect(summarizeSourceProblem("Environment variables missing: A_KEY").message).toBe("Needs setup: A_KEY");
     expect(summarizeSourceProblem("The environment variable(s) are not set").kind).toBe("setup");
   });
@@ -81,8 +81,50 @@ describe("any other problem is an error with its first sentence only", () => {
     expect(summarizeSourceProblem("boom ^ TypeError: Cannot read properties of undefined at run (node:internal/x:1:1)").message).toBe("Cannot read properties of undefined");
   });
 
-  test("a message with no stack and a path keeps the text and drops the path", () => {
-    expect(summarizeSourceProblem("Failed to start file:///C:/x/server.js because of a bad option").message).toBe("Failed to start because of a bad option");
+  test("a message is cut where a file path starts", () => {
+    expect(summarizeSourceProblem("Failed to start file:///C:/x/server.js because of a bad option").message).toBe("Failed to start");
+  });
+
+  test("a network error loses its Node frame", () => {
+    expect(summarizeSourceProblem("^ Error: connect ECONNREFUSED 127.0.0.1:443 at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1595:16)").message).toBe("connect ECONNREFUSED 127.0.0.1:443");
+  });
+
+  test("frames such as new Promise and a bare drive path are cut", () => {
+    expect(summarizeSourceProblem("^ Error: boom at new Promise (<anonymous>) at C:/x/y.js:1:1").message).toBe("boom");
+    expect(summarizeSourceProblem("^ Error: boom at C:/x/y.js:1:1").message).toBe("boom");
+    expect(summarizeSourceProblem("^ Error: boom at /srv/app/y.js:1:1").message).toBe("boom");
+    expect(summarizeSourceProblem("^ Error: boom at async Object.run (<anonymous>)").message).toBe("boom");
+  });
+
+  test("a labelled error code, the path it came from and quoted code lines are dropped", () => {
+    const text = [
+      "node:internal/modules/esm/resolve:873",
+      "^ Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'x' imported from C:\\Users\\a\\b.js",
+      "    at packageResolve (node:internal/modules/esm/resolve:873:9)",
+      "node:internal/process/esm_loader:40",
+      '    internalBinding("errors").triggerUncaughtException(',
+    ].join("\n");
+    expect(summarizeSourceProblem(text).message).toBe("Cannot find package 'x'");
+  });
+
+  test("code quoted in the message is cut", () => {
+    expect(summarizeSourceProblem('Bad config throw new Error("x") more').message).toBe("Bad config");
+    expect(summarizeSourceProblem('Bad config internalBinding("errors").fail( more').message).toBe("Bad config");
+  });
+
+  test("the Node version line is dropped", () => {
+    expect(summarizeSourceProblem("Request failed Node.js v24.22.1").message).toBe("Request failed");
+  });
+
+  test("a runtime 401 about a missing or invalid token is an error, not setup", () => {
+    const text = "GitHub API request failed: Bad credentials (401). Missing or invalid token in request";
+    expect(summarizeSourceProblem(text)).toEqual({ kind: "error", message: "GitHub API request failed: Bad credentials (401)." });
+  });
+
+  test("a missing token is setup only when the server failed to start", () => {
+    expect(summarizeSourceProblem("The MCP server did not initialize: Missing API token").kind).toBe("setup");
+    expect(summarizeSourceProblem("MCP server exited (code 1): Missing API token").kind).toBe("setup");
+    expect(summarizeSourceProblem("Missing API token").kind).toBe("error");
   });
 
   test("a long message is cut at 200 characters with an ellipsis", () => {
@@ -170,8 +212,8 @@ describe("how the UI counts a source", () => {
   });
 
   test("the chip says Needs setup for a setup-only source and keeps the server label otherwise", () => {
-    expect(sourceStateView(setupSource())).toEqual({ label: "Needs setup", tone: "pend" });
-    expect(sourceStateView(brokenSource())).toEqual({ label: "Needs attention", tone: "hold" });
-    expect(sourceStateView(source({ state: "ready" }))).toEqual({ label: "Ready", tone: "go" });
+    expect(sourceStateView(setupSource())).toEqual({ label: "Needs setup", tone: "pend", setup: true });
+    expect(sourceStateView(brokenSource())).toEqual({ label: "Needs attention", tone: "hold", setup: false });
+    expect(sourceStateView(source({ state: "ready" }))).toEqual({ label: "Ready", tone: "go", setup: false });
   });
 });

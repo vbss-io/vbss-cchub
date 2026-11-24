@@ -5,11 +5,11 @@ import { errorText } from "../../hub-request";
 import { archiveOpsSource, collectOpsSource, createOpsSource, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import type { OperationsState } from "../../operations-hooks";
-import { CREDENTIAL_LABEL, dataOf, emptySourceForm, checkReasons, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, sourceProblem, sourceStateView, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, type SourceFilter } from "../../operations-model";
+import { CREDENTIAL_LABEL, checkProblem, dataOf, emptySourceForm, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, sourceProblem, sourceStateView, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, type SourceFilter } from "../../operations-model";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
-import { CheckProblems, ErrorLine, LoadableBlock, SourceProblemView, StateChip } from "./parts";
+import { ErrorLine, LoadableBlock, RawProblems, SourceProblemView, StateChip } from "./parts";
 import { SourceForm } from "./SourceForm";
 import { SourceUpload } from "./SourceUpload";
 
@@ -29,17 +29,13 @@ type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; source: OpsSour
 
 function CheckPanel({ check }: { check: OpsSourceCheck }) {
   const health = check.health;
+  const problem = checkProblem(check);
   return (
     <div className="ops__check" role="region" aria-label="Test result">
       <p>
-        <StateChip label={check.ok ? "Passed" : "Failed"} tone={check.ok ? "go" : "hold"} /> {check.summary}
+        <StateChip label={check.ok ? "Passed" : "Failed"} tone={check.ok ? "go" : "hold"} /> {check.ok || problem === null ? check.summary : problem.message}
       </p>
-      {checkReasons(check).shown.length > 0 && (
-        <div>
-          <h4 className="ops__subhead">Problems</h4>
-          <CheckProblems check={check} />
-        </div>
-      )}
+      {problem !== null && <RawProblems raw={problem.raw} />}
       <div>
         <h4 className="ops__subhead">Tools</h4>
         {check.tools.length === 0 ? (
