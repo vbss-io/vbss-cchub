@@ -1,4 +1,4 @@
-import { periodText } from "./operations-format";
+import { averagePeriodLabel, humanPeriod } from "./operations-readable";
 import type { OpsMetricDelta, OpsOverviewMetric, OpsOverviewSource, OpsProjectOverview, OpsSourceState } from "./operations-types";
 
 export const CHANGE_LIMIT = 6;
@@ -29,11 +29,11 @@ export function changeReading(metric: OpsOverviewMetric): ChangeReading | null {
   if (metric.kind === "daily") {
     const average = metric.average;
     if (average === null || average.current.average === null) return null;
-    return { value: average.current.average, period: `${average.windowDays}-day average ${periodText(average.current.from, average.current.to)}` };
+    return { value: average.current.average, period: averagePeriodLabel(average.windowDays) };
   }
   const point = metric.latestComplete;
   if (point === null || point.value === null) return null;
-  return { value: point.value, period: periodText(point.from, point.to) };
+  return { value: point.value, period: humanPeriod(point.from, point.to).label };
 }
 
 const isNumber = (value: number | null): value is number => value !== null && Number.isFinite(value);
@@ -44,6 +44,24 @@ function magnitudeOf(delta: OpsMetricDelta, value: number): number | null {
   return null;
 }
 
+const ownerOf = (scope: ChangeScope): string => (scope.kind === "project" ? `project:${scope.projectId}` : `shared:${scope.sourceId}`);
+
+export function groupByScope(items: readonly ChangeItem[]): ChangeItem[] {
+  const order: string[] = [];
+  const groups = new Map<string, ChangeItem[]>();
+  for (const item of items) {
+    const owner = ownerOf(item.scope);
+    const group = groups.get(owner);
+    if (group === undefined) {
+      order.push(owner);
+      groups.set(owner, [item]);
+    } else {
+      group.push(item);
+    }
+  }
+  return order.flatMap((owner) => groups.get(owner) ?? []);
+}
+
 const dimensionKey = (metric: OpsOverviewMetric): string => JSON.stringify(Object.entries(metric.dimensions).sort(([a], [b]) => a.localeCompare(b)));
 
 function candidate(metric: OpsOverviewMetric, scope: ChangeScope, source: OpsOverviewSource | undefined, sourceName: string): ChangeItem | null {
@@ -51,8 +69,7 @@ function candidate(metric: OpsOverviewMetric, scope: ChangeScope, source: OpsOve
   if (reading === null) return null;
   const magnitude = magnitudeOf(metric.completeDelta, reading.value);
   if (magnitude === null) return null;
-  const owner = scope.kind === "project" ? `project:${scope.projectId}` : `shared:${scope.sourceId}`;
-  return { key: `${owner}|${metric.sourceId}|${metric.metric}|${dimensionKey(metric)}`, scope, metric, sourceName, sourceState: source?.state ?? "ready", sourceStale: source?.stale ?? false, value: reading.value, period: reading.period, delta: metric.completeDelta, magnitude };
+  return { key: `${ownerOf(scope)}|${metric.sourceId}|${metric.metric}|${dimensionKey(metric)}`, scope, metric, sourceName, sourceState: source?.state ?? "ready", sourceStale: source?.stale ?? false, value: reading.value, period: reading.period, delta: metric.completeDelta, magnitude };
 }
 
 const rank = (items: readonly ChangeItem[]): ChangeItem[] =>

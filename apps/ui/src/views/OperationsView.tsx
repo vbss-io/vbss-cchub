@@ -20,6 +20,7 @@ import {
   START,
   type Area,
   type Place,
+  type PlaceNames,
 } from "../operations-nav";
 import { needsYouCount } from "../operations-needs";
 import type { OpsSubscribe } from "../operations-types";
@@ -43,6 +44,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const pause = usePauseControls(dataOf(state.overview)?.paused ?? null, state.reload);
   const [place, setPlace] = useState<Place>(START);
   const [trail, setTrail] = useState<readonly Place[]>([]);
+  const [crossed, setCrossed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -59,16 +61,28 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
     if (samePlace(place, next)) return;
     setTrail([...trail, place]);
     setPlace(next);
+    setCrossed(true);
+  };
+  const move = (next: Place) => {
+    setPlace(next);
+    setCrossed(false);
   };
   const goBack = () => {
     if (origin === undefined) return;
     setPlace(origin);
     setTrail(trail.slice(0, -1));
+    setCrossed(false);
   };
   const pickArea = (area: Area) => {
     setTrail([]);
-    setPlace(showArea(place, area));
+    move(showArea(place, area));
   };
+  const names: PlaceNames = {
+    report: (id) => (dataOf(state.reports) ?? []).find((item) => item.id === id)?.title ?? null,
+    project: (id) => (dataOf(state.projectOverviews) ?? []).find((item) => item.project.id === id)?.project.name ?? (dataOf(state.projects) ?? []).find((item) => item.id === id)?.name ?? null,
+    agent: (id) => (dataOf(state.agents) ?? []).find((item) => item.id === id)?.name ?? null,
+  };
+  const inlineBack = !crossed;
 
   return (
     <div className="view ops">
@@ -89,16 +103,16 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
       <PausedBanner pause={pause} />
       <ErrorLine text={pause.error} />
       <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${place.area}`} className="ops__panel">
-        {origin !== undefined && <BackBar onBack={goBack} label={`Back to ${placeLabel(origin)}`} />}
+        {origin !== undefined && <BackBar onBack={goBack} label={`Back to ${placeLabel(origin, names)}`} />}
         {place.area === "home" && (
           <HomeTab
             state={state}
             now={now}
             view={place.home}
             reportId={place.reportId}
-            onView={(view) => setPlace(showHomeView(place, view))}
-            inlineBack={origin === undefined}
-            onBack={() => setPlace(showHomeView(place, "main"))}
+            onView={(view) => move(showHomeView(place, view))}
+            inlineBack={inlineBack}
+            onBack={() => move(showHomeView(place, "main"))}
             onOpenReport={(id) => go(reportAt(place, id))}
             onOpenAgent={(id) => go(agentAt(place, id))}
             onOpenProject={(id) => go(projectAt(place, id))}
@@ -107,7 +121,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
           />
         )}
         {place.area === "projects" && (
-          <ProjectsTab state={state} now={now} selectedId={place.projectId} inlineBack={origin === undefined} onSelect={(id) => setPlace({ ...place, projectId: id })} onOpenReport={(id) => go(reportAt(place, id))} />
+          <ProjectsTab state={state} now={now} selectedId={place.projectId} inlineBack={inlineBack} onSelect={(id) => move({ ...place, projectId: id })} onOpenReport={(id) => go(reportAt(place, id))} />
         )}
         {place.area === "setup" && (
           <SetupArea
@@ -116,14 +130,14 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             now={now}
             pause={pause}
             tab={place.setup}
-            inlineBack={origin === undefined}
+            inlineBack={inlineBack}
             sourceFilter={place.sourceFilter}
             agentId={place.agentId}
             investigationId={place.investigationId}
-            onTab={(tab) => setPlace(showSetup(place, tab))}
-            onShowAllSources={() => setPlace({ ...place, sourceFilter: null })}
-            onSelectAgent={(id) => setPlace(agentAt(place, id))}
-            onSelectInvestigation={(id) => setPlace(investigationAt(place, id))}
+            onTab={(tab) => move(showSetup(place, tab))}
+            onShowAllSources={() => move({ ...place, sourceFilter: null })}
+            onSelectAgent={(id) => move(agentAt(place, id))}
+            onSelectInvestigation={(id) => move(investigationAt(place, id))}
             onOpenReport={(id) => go(reportAt(place, id))}
             onOpenProposals={() => go(needsAt(place))}
           />

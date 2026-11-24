@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OperationsState } from "../../operations-hooks";
 import type { OpsCompleteness } from "../../operations-types";
@@ -37,6 +38,10 @@ const showDetail = (overview = projectOverview(), id = "p1") => {
 
 const numbers = () => within(screen.getByRole("region", { name: "Key numbers" }));
 
+const openDetails = async () => {
+  await userEvent.setup().click(numbers().getByRole("button", { name: "Details" }));
+};
+
 const numberRow = (name: string) => within(numbers().getByText(name).closest("li") as HTMLElement);
 
 const point = (from: string, to: string, value: number | null, completeness: OpsCompleteness = "complete") => ({ from, to, value, completeness });
@@ -63,7 +68,8 @@ test("the project view shows shared numbers under their own labelled group, apar
   const group = within(screen.getByLabelText("Shared (source-level)"));
   expect(group.getByRole("heading", { name: "Shared (source-level)" })).toBeTruthy();
   expect(group.getByText(/not this project's own numbers/)).toBeTruthy();
-  expect(group.getByRole("heading", { name: /Edge traffic/ }).textContent).toContain("Shared");
+  expect(group.getByRole("heading", { name: "Edge traffic" })).toBeTruthy();
+  expect(group.getByText("Shared")).toBeTruthy();
   const line = within(group.getByText("Total requests").closest("li") as HTMLElement);
   expect(line.getByText("12,000")).toBeTruthy();
   expect(line.getByText("+20%")).toBeTruthy();
@@ -76,7 +82,7 @@ test("the project view has no shared group when there are no shared numbers", as
   expect(screen.queryByLabelText("Shared (source-level)")).toBeNull();
 });
 
-test("every reason code is shown as the headline of a number with no value", () => {
+test("every reason code is kept in Details for a number with no value and none shows by default", async () => {
   const details = [
     ["source_not_ready", "Source paused"],
     ["never_collected", "Never collected"],
@@ -87,11 +93,13 @@ test("every reason code is shown as the headline of a number with no value", () 
   ] as const;
   const metrics = details.map(([code, detail], index) => metric({ metric: `series${index}`, latestComplete: null, previousComplete: null, current: null, missing: { code, detail } }));
   showDetail(projectOverview({ project: { id: "p2", name: "Reasons", slug: "reasons" }, sources: [], metrics }), "p2");
-  for (const [, detail] of details) expect(numbers().getByText(detail)).toBeTruthy();
+  for (const [, detail] of details) expect(numbers().queryByText(detail)).toBeNull();
   expect(numbers().getAllByText("unknown")).toHaveLength(6);
+  await openDetails();
+  for (const [, detail] of details) expect(numbers().getByText(`Why unknown: ${detail}`)).toBeTruthy();
 });
 
-test("an open period with no value shows its own reason next to So far although an earlier complete period exists", () => {
+test("an open period with no value keeps its own reason next to So far in Details although an earlier complete period exists", async () => {
   const open = metric({
     unit: "count",
     latestComplete: point("2026-10-01", "2026-10-31", 7),
@@ -100,12 +108,13 @@ test("an open period with no value shows its own reason next to So far although 
     current: { point: point("2026-11-01", "2026-11-10", null, "unknown"), reason: "A partial period is not compared with a complete one.", missing: { code: "unknown_by_source", detail: "visits@site: no rows yet" } },
   });
   showDetail(projectOverview({ metrics: [open] }));
+  await openDetails();
   const sofar = numberRow("Net revenue").getByText(/^So far/);
   expect(sofar.textContent).toContain("unknown");
   expect(sofar.textContent).toContain("Why unknown: visits@site: no rows yet");
 });
 
-test("a previous complete period with no value shows why", () => {
+test("a previous complete period with no value shows why in Details", async () => {
   const unknownBefore = metric({
     unit: "count",
     latestComplete: point("2026-10-01", "2026-10-31", 7),
@@ -115,20 +124,22 @@ test("a previous complete period with no value shows why", () => {
     pointMissing: { latest: null, previous: null, latestComplete: null, previousComplete: { code: "unknown_by_source", detail: "The source marked this value unknown" } },
   });
   showDetail(projectOverview({ metrics: [unknownBefore] }));
+  expect(numbers().queryByText(/The source marked this value unknown/)).toBeNull();
+  await openDetails();
   expect(numberRow("Net revenue").getByText(/^Previous/).textContent).toContain("(The source marked this value unknown)");
 });
 
-test("numbers of a source that is not ready carry the source state and a stale label in the project view", () => {
+test("a source that is not ready carries its state and one stale label in the group header", () => {
   const down = { id: "s2", name: "Metrics server", state: "not-configured" as const, lastCollectedAt: NOW - 7_200_000, stale: false, reason: "Source not configured: API key missing" };
   showDetail(projectOverview({ sources: [down] }));
-  const own = numberRow("Net revenue");
-  expect(own.getByText("Not set up")).toBeTruthy();
-  expect(own.getByText("Stale").getAttribute("title")).toBe("The source is not ready: this is its last collected number.");
+  const group = within(numbers().getByRole("group", { name: "Metrics server" }));
+  expect(group.getByText("Not set up")).toBeTruthy();
+  expect(group.getByText("Stale").getAttribute("title")).toBe("The source is not ready: these are its last collected numbers.");
+  expect(numberRow("Net revenue").queryByText("Stale")).toBeNull();
 });
 
 test("numbers of a ready source carry no state chip", () => {
   showDetail();
-  const line = numberRow("Net revenue");
-  expect(line.queryByText("Ready")).toBeNull();
-  expect(line.queryByText("Stale")).toBeNull();
+  expect(numbers().queryByText("Ready")).toBeNull();
+  expect(numbers().queryByText("Stale")).toBeNull();
 });

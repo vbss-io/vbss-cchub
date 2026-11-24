@@ -1,4 +1,5 @@
-import { dimensionChips, metricLabel } from "../../operations-format";
+import { dimensionChips } from "../../operations-format";
+import { humanMetricLabel } from "../../operations-readable";
 import { SOURCE_STATE_LABEL, SOURCE_STATE_TONE } from "../../operations-model";
 import type { OpsMissingSource, OpsUnmatchedSeries } from "../../operations-types";
 import { Headline, StaleBadge } from "./metrics";
@@ -43,7 +44,7 @@ export function UnmatchedBlock({ series }: { series: OpsUnmatchedSeries[] }) {
         {series.map((entry, index) => (
           <li key={`${entry.sourceId}-${entry.metric.metric}-${entry.project}-${index}`} className="ops__row ops__row--wrap ops__metric">
             <span className="ops__metricname">
-              <strong>{metricLabel(entry.metric.metric)}</strong>
+              <strong>{humanMetricLabel(entry.metric.metric)}</strong>
               <span className="chip">{entry.project === null ? "No project dimension" : `Project: ${entry.project}`}</span>
               {dimensionChips(entry.metric.dimensions, ["project"]).map((chip) => (
                 <span key={chip} className="chip">

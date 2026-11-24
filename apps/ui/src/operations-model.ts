@@ -23,7 +23,10 @@ import type {
   OpsSourceState,
   OpsStopReason,
 } from "./operations-types";
+import { sourceProblem } from "./operations-problems";
 import { DEFAULT_TIME, emptyRoutineForm, scheduleFromForm, type ScheduleKind } from "./routine-model";
+
+export { summarizeSourceProblem, sourceProblem } from "./operations-problems";
 
 export type Tone = "go" | "pend" | "hold" | "muted";
 
@@ -212,17 +215,29 @@ export interface SourceSummary {
   lastCollectedAt: number | null;
 }
 
+export function sourceBucket(source: OpsSource): SourceBucket {
+  const bucket = SOURCE_BUCKET[source.state];
+  return bucket === "attention" && source.state === "degraded" && sourceProblem(source)?.kind === "setup" ? "waiting" : bucket;
+}
+
+export function sourceStateView(source: OpsSource): { label: string; tone: Tone } {
+  const needsSetup = source.state === "degraded" && sourceBucket(source) === "waiting";
+  return needsSetup ? { label: NEEDS_SETUP_LABEL, tone: "pend" } : { label: SOURCE_STATE_LABEL[source.state], tone: SOURCE_STATE_TONE[source.state] };
+}
+
+export const NEEDS_SETUP_LABEL = "Needs setup";
+
 export function summarizeSources(sources: readonly OpsSource[]): SourceSummary {
   const summary: SourceSummary = { ready: 0, attention: 0, waiting: 0, lastCollectedAt: null };
   for (const source of sources) {
     if (source.archivedAt !== null) continue;
-    summary[SOURCE_BUCKET[source.state]] += 1;
+    summary[sourceBucket(source)] += 1;
     if (source.lastCollectedAt !== null && (summary.lastCollectedAt === null || source.lastCollectedAt > summary.lastCollectedAt)) summary.lastCollectedAt = source.lastCollectedAt;
   }
   return summary;
 }
 
-export const filterSources = (sources: readonly OpsSource[], filter: SourceFilter | null): OpsSource[] => (filter === null ? [...sources] : sources.filter((source) => SOURCE_BUCKET[source.state] === filter));
+export const filterSources = (sources: readonly OpsSource[], filter: SourceFilter | null): OpsSource[] => (filter === null ? [...sources] : sources.filter((source) => sourceBucket(source) === filter));
 
 export const MAX_REASONS = 5;
 

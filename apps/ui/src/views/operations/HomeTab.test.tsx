@@ -75,18 +75,50 @@ test("the old counter tiles, Next runs and the attention block are gone from Hom
   expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
 });
 
-test("What changed shows a card with project, metric, value, change, period, source and Open project", async () => {
+test("What changed shows one flat row with project, label, value, change, period and Open", async () => {
   const user = userEvent.setup();
   const { onOpenProject } = setup();
-  const card = within(changed().getByRole("listitem", { name: "Platform" }));
-  expect(card.getByText("Net revenue")).toBeTruthy();
-  expect(card.getByText("$1,000.00")).toBeTruthy();
-  expect(card.getByText("+25%")).toBeTruthy();
-  expect(card.getByText("2026-10-01 to 2026-10-31")).toBeTruthy();
-  expect(card.getByText("Channel: web")).toBeTruthy();
-  expect(card.getByText(/Source: Metrics server/)).toBeTruthy();
-  await user.click(card.getByRole("button", { name: "Open project" }));
+  const row = within(changed().getByRole("listitem", { name: "Platform" }));
+  expect(row.getByText("Platform")).toBeTruthy();
+  expect(row.getByText("Net revenue")).toBeTruthy();
+  expect(row.getByText("web")).toBeTruthy();
+  expect(row.getByText("$1,000.00")).toBeTruthy();
+  expect(row.getByText("+25%").getAttribute("title")).toBe("vs Sep");
+  expect(row.getByText("Oct 2026")).toBeTruthy();
+  expect(row.queryByText(/2026-10-01/)).toBeNull();
+  expect(row.queryByText(/Source:/)).toBeNull();
+  await user.click(row.getByRole("button", { name: "Open Platform" }));
+  expect(onOpenProject).toHaveBeenCalledTimes(1);
   expect(onOpenProject).toHaveBeenCalledWith("p1");
+});
+
+test("clicking the row itself opens the project, and a card inside a card is gone", async () => {
+  const user = userEvent.setup();
+  const { onOpenProject } = setup();
+  const list = changed().getByRole("list", { name: "Changes" });
+  expect(list.querySelector(".ops__card")).toBeNull();
+  await user.click(within(list).getByText("Net revenue"));
+  expect(onOpenProject).toHaveBeenCalledWith("p1");
+});
+
+test("a huge change reads as a multiplier with the absolute change in the tooltip", () => {
+  const huge = metric({ metric: "arquivos_bytes", unit: "bytes", dimensions: { status: "deleted" }, latestComplete: { from: "2026-10-01", to: "2026-10-31", value: 27_700_000, completeness: "complete" }, completeDelta: { kind: "change", pct: 17_826.5, abs: 27_500_000, reason: null } });
+  setup(operationsState({ projectOverviews: [projectOverview({ metrics: [huge] })] }));
+  const delta = changed().getByText("x179");
+  expect(delta.getAttribute("title")).toContain("+26.23 MB");
+  expect(changed().getByText("Arquivos")).toBeTruthy();
+  expect(changed().getByText("deleted")).toBeTruthy();
+  expect(changed().queryByText(/Status: deleted/)).toBeNull();
+});
+
+test("rows of the same project sit together", () => {
+  const platform = [metric({ metric: "a_one", completeDelta: { kind: "change", pct: 80, abs: 1, reason: null } }), metric({ metric: "c_three", completeDelta: { kind: "change", pct: 20, abs: 1, reason: null } })];
+  const growth = projectOverview({ project: { id: "p2", name: "Growth", slug: "growth" }, metrics: [metric({ metric: "b_two", completeDelta: { kind: "change", pct: 50, abs: 1, reason: null } })] });
+  setup(operationsState({ projectOverviews: [projectOverview({ metrics: platform }), growth] }));
+  const names = within(changed().getByRole("list", { name: "Changes" }))
+    .getAllByRole("listitem")
+    .map((item) => item.getAttribute("aria-label"));
+  expect(names).toEqual(["Platform", "Platform", "Growth"]);
 });
 
 test("the change is shown neutrally: a fall and a rise carry no good or bad wording", () => {
@@ -102,9 +134,8 @@ test("a shared number is labelled Shared with its source and opens the source", 
   const { onOpenSources } = setup(operationsState({ projectOverviews: [projectOverview({ metrics: [], shared })] }));
   const card = within(changed().getByRole("listitem", { name: "Shared · Billing server" }));
   expect(card.getByText("Refunds")).toBeTruthy();
-  expect(card.getByText(/Source: Billing server/)).toBeTruthy();
-  expect(card.queryByRole("button", { name: "Open project" })).toBeNull();
-  await user.click(card.getByRole("button", { name: "Open source" }));
+  expect(card.queryByRole("button", { name: /^Open Platform/ })).toBeNull();
+  await user.click(card.getByRole("button", { name: "Open source Billing server" }));
   expect(onOpenSources).toHaveBeenCalledTimes(1);
 });
 
@@ -115,7 +146,8 @@ test("a rise from zero is shown as an absolute change", () => {
     completeDelta: { kind: "from_zero", pct: null, abs: 12, reason: null },
   });
   setup(operationsState({ projectOverviews: [projectOverview({ metrics: [rose] })] }));
-  expect(changed().getByText("+12 from 0")).toBeTruthy();
+  const label = changed().getByText("new");
+  expect(label.getAttribute("title")).toContain("From 0 to 12");
 });
 
 test("small, unknown and unchanged numbers are not changes and the empty text explains", () => {

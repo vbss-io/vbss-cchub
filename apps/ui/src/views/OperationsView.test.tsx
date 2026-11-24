@@ -358,7 +358,7 @@ test("Open project on a what-changed card lands in the project and Back returns 
   const user = userEvent.setup();
   setup();
   await loaded();
-  await user.click(await within(screen.getByRole("region", { name: "What changed" })).findByRole("button", { name: "Open project" }));
+  await user.click(await within(screen.getByRole("region", { name: "What changed" })).findByRole("button", { name: "Open Platform" }));
   expect(screen.getByRole("tab", { name: "Projects" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByRole("heading", { name: "Platform", level: 2 })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Back to projects" })).toBeNull();
@@ -390,7 +390,7 @@ test("a report opened from a project lands in Home and Back returns to that proj
   await user.click(within(await screen.findByRole("region", { name: "Latest reports" })).getByRole("button", { name: "Weekly cost review" }));
   expect(await screen.findByRole("heading", { name: "Weekly cost review" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
-  await user.click(screen.getByRole("button", { name: "Back to project" }));
+  await user.click(screen.getByRole("button", { name: "Back to Platform" }));
   expect(screen.getByRole("tab", { name: "Projects" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByRole("button", { name: "Back to projects" })).toBeTruthy();
 });
@@ -483,7 +483,7 @@ test("Open source on a shared change opens Setup, Sources", async () => {
   api.fetchOpsProjectsOverview.mockResolvedValue([projectOverview({ metrics: [], shared })]);
   setup();
   await loaded();
-  await user.click(await within(screen.getByRole("region", { name: "What changed" })).findByRole("button", { name: "Open source" }));
+  await user.click(await within(screen.getByRole("region", { name: "What changed" })).findByRole("button", { name: "Open source Billing server" }));
   expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("button", { name: "Back to Home" })).toBeTruthy();
 });
@@ -577,7 +577,7 @@ test("Activity to a report to its parent report and Back, Back returns to Activi
   await user.click(screen.getByRole("button", { name: "Original review" }));
   expect(await screen.findByRole("heading", { name: "Original review" })).toBeTruthy();
   expect(screen.getAllByRole("button", { name: /^Back/ })).toHaveLength(1);
-  await user.click(screen.getByRole("button", { name: "Back to report" }));
+  await user.click(screen.getByRole("button", { name: "Back to Deeper look" }));
   expect(await screen.findByRole("heading", { name: "Deeper look" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Back to Activity" }));
   expect(screen.getByRole("tab", { name: "Activity" }).getAttribute("aria-selected")).toBe("true");
@@ -640,4 +640,33 @@ test("with nothing open the History link still reaches the complete Needs you vi
   await user.click(await within(screen.getByRole("region", { name: "History" })).findByRole("button", { name: "Decisions and proposals" }));
   expect(screen.getByRole("region", { name: "Decisions" })).toBeTruthy();
   expect(screen.getByText("Past proposals (1)")).toBeTruthy();
+});
+
+test("the inner Back shows after an in-area move even when the Operations Back is on the bar", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsSources.mockResolvedValue(mixedSources());
+  setup();
+  await loaded();
+  await user.click(await status().findByRole("button", { name: "1 needs attention" }));
+  await user.click(screen.getByRole("tab", { name: "Agents" }));
+  await user.click(screen.getByRole("button", { name: "Open" }));
+  expect(await screen.findByRole("button", { name: "Back to agents" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Back to Home" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back to agents" }));
+  expect(screen.queryByRole("button", { name: "Back to agents" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Back to Home" })).toBeTruthy();
+});
+
+test("Back cuts a long report title at 40 characters", async () => {
+  const user = userEvent.setup();
+  const long = "A very long report title that keeps going well past forty characters";
+  api.fetchOpsReports.mockResolvedValue([report({ id: "rep1", title: long, parentReportId: "rep0", readAt: NOW }), report({ id: "rep0", title: "Original review", readAt: NOW })]);
+  setup();
+  await loaded();
+  await user.click(within(screen.getByRole("region", { name: "History" })).getByRole("button", { name: long }));
+  await user.click(await screen.findByRole("button", { name: "Original review" }));
+  await screen.findByRole("heading", { name: "Original review" });
+  const back = screen.getByRole("button", { name: /^Back to A very long/ });
+  expect(back.textContent).toBe(`Back to ${long.slice(0, 39).trimEnd()}…`);
+  expect(back.textContent?.length).toBeLessThanOrEqual("Back to ".length + 40);
 });

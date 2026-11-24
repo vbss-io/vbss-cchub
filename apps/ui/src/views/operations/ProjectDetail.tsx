@@ -7,7 +7,7 @@ import { agentName, dataOf, SOURCE_STATE_LABEL, SOURCE_STATE_TONE, sourceName } 
 import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
-import { CompletenessBadge, MetricRow, SharedGroups, sourceStates, StaleBadge } from "./metrics";
+import { CompletenessBadge, KeyNumbers, StaleBadge } from "./metrics";
 import { BackBar, ErrorLine, LoadableBlock, ProjectSlug, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
@@ -119,7 +119,6 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
   const detailData = dataOf(detail.value);
   const current = detailData ?? overview;
   const staleIds = new Set(current.sources.filter((source) => source.stale).map((source) => source.id));
-  const states = sourceStates(current.sources);
 
   return (
     <div className="ops__stack">
@@ -140,18 +139,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         </p>
       )}
 
-      <Section title="Key numbers">
-        {current.metrics.length === 0 ? (
-          <p className="hint">No numbers collected yet.</p>
-        ) : (
-          <ul className="ops__rows">
-            {current.metrics.map((metric, index) => (
-              <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} stale={staleIds.has(metric.sourceId)} sourceState={states.get(metric.sourceId)} />
-            ))}
-          </ul>
-        )}
-        <SharedGroups groups={current.shared} staleIds={staleIds} states={states} />
-      </Section>
+      <KeyNumbers overview={current} />
 
       {(current.openDecisions > 0 || (dataOf(everyDecision.value)?.length ?? 0) > 0) && (
         <Section title="Decisions">

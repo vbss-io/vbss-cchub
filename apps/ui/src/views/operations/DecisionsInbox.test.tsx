@@ -314,3 +314,19 @@ test("an unknown agent and project fall back to neutral wording", async () => {
   await setup({ agents: [], projects: [] });
   expect(await screen.findByText(/Unknown agent · lost · Owner/)).toBeTruthy();
 });
+
+test("a decision that lists more than three projects shows a count and keeps the full list in the title", async () => {
+  const ids = ["a", "b", "c", "d"];
+  api.fetchOpsDecisions.mockResolvedValue([decision({ projects: ids })]);
+  await setup({ projects: ids.map((id) => project({ id, name: `Project ${id}`, slug: id })) });
+  const count = await screen.findByText("4 projects");
+  expect(count.getAttribute("title")).toBe("Project a, Project b, Project c, Project d");
+  expect(screen.queryByText(/Project a/)).toBeNull();
+});
+
+test("a decision that lists exactly three projects names them all", async () => {
+  const ids = ["a", "b", "c"];
+  api.fetchOpsDecisions.mockResolvedValue([decision({ projects: ids })]);
+  await setup({ projects: ids.map((id) => project({ id, name: `Project ${id}`, slug: id })) });
+  expect(await screen.findByText(/Project a, Project b, Project c · Owner/)).toBeTruthy();
+});

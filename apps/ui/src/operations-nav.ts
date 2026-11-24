@@ -1,4 +1,5 @@
 import type { SourceFilter } from "./operations-model";
+import { truncateLabel } from "./operations-readable";
 
 export type Area = "home" | "projects" | "setup";
 
@@ -39,10 +40,21 @@ const SETUP_LABEL: Readonly<Record<SetupTab, string>> = { sources: "Sources", ag
 
 const HOME_LABEL: Readonly<Record<HomeView, string>> = { main: "Home", needs: "Needs you", history: "History" };
 
-export function placeLabel(place: Place): string {
-  if (place.area === "home") return place.reportId !== null ? "report" : HOME_LABEL[place.home];
-  if (place.area === "projects") return place.projectId !== null ? "project" : "Projects";
-  if (place.setup === "agents" && place.agentId !== null) return "agent";
+export interface PlaceNames {
+  report?: (id: string) => string | null;
+  project?: (id: string) => string | null;
+  agent?: (id: string) => string | null;
+}
+
+const named = (lookup: ((id: string) => string | null) | undefined, id: string, fallback: string): string => {
+  const found = lookup?.(id) ?? null;
+  return found === null || found.trim().length === 0 ? fallback : truncateLabel(found.trim());
+};
+
+export function placeLabel(place: Place, names: PlaceNames = {}): string {
+  if (place.area === "home") return place.reportId !== null ? named(names.report, place.reportId, "report") : HOME_LABEL[place.home];
+  if (place.area === "projects") return place.projectId !== null ? named(names.project, place.projectId, "project") : "Projects";
+  if (place.setup === "agents" && place.agentId !== null) return named(names.agent, place.agentId, "agent");
   if (place.setup === "activity" && place.investigationId !== null) return "investigation";
   return SETUP_LABEL[place.setup];
 }
