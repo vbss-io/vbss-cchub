@@ -61,6 +61,20 @@ describe("a source that only lacks a setting is a setup problem", () => {
     expect(summarizeSourceProblem(`Missing project environment variable(s): ${names.slice(0, 3).join(", ")}`).message).toBe("Needs setup: A_KEY, B_KEY, C_KEY");
   });
 
+  test("prose after the colon is never read as a variable name", () => {
+    const first = summarizeSourceProblem("Missing environment variable: the password is HUNTER_TWO_SECRET");
+    expect(first).toEqual({ kind: "setup", message: "Needs setup" });
+    const second = summarizeSourceProblem("Missing: see CORP_INTERNAL_HOST");
+    expect(second.message).not.toContain("CORP_INTERNAL_HOST");
+    const inSetup = summarizeSourceProblem("The MCP server did not initialize: Missing environment variable(s): see CORP_INTERNAL_HOST");
+    expect(inSetup).toEqual({ kind: "setup", message: "Needs setup" });
+  });
+
+  test("only names right after the colon are listed, separated by commas or spaces", () => {
+    expect(summarizeSourceProblem("Missing environment variable(s): A_KEY B_KEY, then C_KEY").message).toBe("Needs setup: A_KEY, B_KEY");
+    expect(summarizeSourceProblem("Missing environment variable(s): a_key").message).toBe("Needs setup");
+  });
+
   test("a name that is too long or has no underscore is never echoed", () => {
     const long = `A_${"B".repeat(70)}`;
     expect(summarizeSourceProblem(`${long} environment variable is required`).message).toBe("Needs setup");

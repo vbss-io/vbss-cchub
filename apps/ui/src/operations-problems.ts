@@ -11,7 +11,7 @@ export interface SourceProblem extends SourceProblemSummary {
   raw: string[];
 }
 
-export const SETUP_VARS_SHOWN = 3;
+const SETUP_VARS_SHOWN = 3;
 
 const VAR_SHAPE = /^[A-Z][A-Z0-9_]{2,63}$/;
 
@@ -19,7 +19,7 @@ const VAR_TOKEN = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
 
 const VAR_BEFORE_LABEL = /\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s+environment variables?\b/g;
 
-const VAR_LIST_AFTER_LABEL = /(?:environment variables?(?:\(s\))?|missing)\s*:\s*([A-Z][A-Z0-9_ ,]*)/gi;
+const VAR_LIST_AFTER_LABEL = /(?:[Ee]nvironment [Vv]ariables?(?:\(s\))?|[Mm]issing)\s*:\s*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?:[,\s]+[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)*)/g;
 
 const VAR_REQUIRED = /\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s+is required\b/g;
 
