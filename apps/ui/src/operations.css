@@ -484,11 +484,13 @@
   margin: 0;
 }
 
-.ops__details {
+.ops__details,
+.ops__inline {
   font-size: 13px;
 }
 
-.ops__details summary {
+.ops__details summary,
+.ops__inline summary {
   cursor: pointer;
   color: var(--muted);
 }

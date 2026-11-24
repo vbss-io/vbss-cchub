@@ -81,8 +81,55 @@ describe("any other problem is an error with its first sentence only", () => {
     expect(summarizeSourceProblem("boom ^ TypeError: Cannot read properties of undefined at run (node:internal/x:1:1)").message).toBe("Cannot read properties of undefined");
   });
 
-  test("a message is cut where a file path starts", () => {
-    expect(summarizeSourceProblem("Failed to start file:///C:/x/server.js because of a bad option").message).toBe("Failed to start");
+  test("a path inside the message is replaced and the sentence is kept", () => {
+    expect(summarizeSourceProblem("Failed to start file:///C:/x/server.js because of a bad option").message).toBe("Failed to start [path] because of a bad option");
+  });
+
+  test("drive paths after a quote or a parenthesis are replaced", () => {
+    expect(summarizeSourceProblem("Error: Cannot find module 'C:\\Users\\vbss\\x.js'").message).toBe("Cannot find module '[path]'");
+    expect(summarizeSourceProblem("ENOENT: no such file or directory, open 'C:\\Users\\vbss\\.config\\settings.json'").message).toBe("ENOENT: no such file or directory, open '[path]'");
+    expect(summarizeSourceProblem('EACCES: permission denied, open "C:\\Users\\vbss\\data.db"').message).toBe('EACCES: permission denied, open "[path]"');
+    expect(summarizeSourceProblem("Error: failed (C:\\Users\\vbss\\a.js)").message).toBe("failed ([path])");
+    expect(summarizeSourceProblem("Cannot open 'C:\\My Docs\\Some File.txt' now").message).toBe("Cannot open '[path]' now");
+  });
+
+  test("an unquoted path keeps the words around it, including spaces inside a Windows path", () => {
+    expect(summarizeSourceProblem("Error: spawn C:\\Program Files\\nodejs\\node.exe ENOENT").message).toBe("spawn [path] ENOENT");
+    expect(summarizeSourceProblem("Request failed see C:/Users/vbss/log.txt for more").message).toBe("Request failed see [path] for more");
+    expect(summarizeSourceProblem("Cannot write C:\\Users\\vbss\\out.json:12:3 today").message).toBe("Cannot write [path] today");
+    expect(summarizeSourceProblem("Saved to C:\\Users\\vbss\\out.json.").message).toBe("Saved to [path].");
+  });
+
+  test("UNC paths and POSIX absolute paths are replaced, quoted or not", () => {
+    expect(summarizeSourceProblem("Cannot read \\\\server\\share\\data\\file.csv now").message).toBe("Cannot read [path] now");
+    expect(summarizeSourceProblem("Cannot find module '/opt/app/dist/x.js'").message).toBe("Cannot find module '[path]'");
+    expect(summarizeSourceProblem("Cannot read /opt/app/dist/x.js (EACCES)").message).toBe("Cannot read [path] (EACCES)");
+    expect(summarizeSourceProblem("Cannot read (/var/log/app.log)").message).toBe("Cannot read ([path])");
+  });
+
+  test("a single segment, a ratio and a URL path are not paths", () => {
+    expect(summarizeSourceProblem("Use /health to check and/or retry").message).toBe("Use /health to check and/or retry");
+    expect(summarizeSourceProblem("Request to https://api.example.com/v1/users failed").message).toBe("Request to https://api.example.com/v1/users failed");
+  });
+
+  test("file URLs are replaced and credentials are removed from URLs", () => {
+    expect(summarizeSourceProblem("Cannot load file:///C:/x/y.js:12 first").message).toBe("Cannot load [path] first");
+    expect(summarizeSourceProblem("Request to https://user:secret@api.example.com failed").message).toBe("Request to https://api.example.com failed");
+    expect(summarizeSourceProblem("Request to postgres://u:p@db.local:5432/app failed").message).toBe("Request to postgres://db.local:5432/app failed");
+  });
+
+  test("a Require stack is cut and a module path before it is replaced", () => {
+    const text = "Error: Cannot find module 'C:\\Users\\vbss\\x.js'\nRequire stack:\n- C:\\Users\\vbss\\y.js\n- C:\\Users\\vbss\\z.js";
+    expect(summarizeSourceProblem(text).message).toBe("Cannot find module '[path]'");
+  });
+
+  test("a quote left open at the end is dropped and a balanced one is kept", () => {
+    expect(summarizeSourceProblem('Request failed with "status 500"').message).toBe('Request failed with "status 500"');
+    expect(summarizeSourceProblem('Request failed with 500"').message).toBe("Request failed with 500");
+  });
+
+  test("a module-not-found message loses its imported from clause", () => {
+    expect(summarizeSourceProblem("^ Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'x' imported from /srv/app/main.js").message).toBe("Cannot find package 'x'");
   });
 
   test("a network error loses its Node frame", () => {
