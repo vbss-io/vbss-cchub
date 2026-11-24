@@ -267,7 +267,7 @@ test("a source whose last check failed shows one short message and keeps the sum
   const health = { ok: false, checkedAt: "2026-11-18T12:00:00Z", credential: { state: "valid" as const, expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: {}, problems: ["Token expired", "Shared problem"] };
   setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "The source reported problems (2)", problems: ["Shared problem", "Missing tool"], health }) })] }));
   const region = reasonsRegion();
-  expect(region.querySelector("p")?.textContent).toBe("Shared problem");
+  expect(region.querySelector("p")?.textContent).toBe("Unexpected error");
   const details = region.querySelector("details");
   expect(details?.open).toBe(false);
   expect(rawItems(region)).toEqual(["The source reported problems (2)", "Shared problem", "Missing tool", "Token expired"]);
@@ -283,7 +283,7 @@ test("the same text reported twice is listed once behind Details", () => {
 test("every problem is kept behind Details without a cap", () => {
   setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Many problems", problems: manyProblems(8) }) })] }));
   expect(rawItems(reasonsRegion())).toHaveLength(9);
-  expect(reasonsRegion().querySelector("p")?.textContent).toBe("Problem 1");
+  expect(reasonsRegion().querySelector("p")?.textContent).toBe("Unexpected error");
 });
 
 test("a failed check with no problems shows its summary, and passing, unchecked or missing checks show no reasons", () => {
@@ -298,7 +298,7 @@ test("a failed check with no problems shows its summary, and passing, unchecked 
   );
   const regions = screen.getAllByRole("region", { name: "Why it needs attention" });
   expect(regions).toHaveLength(1);
-  expect(within(regions[0] as HTMLElement).getByText("Not configured yet", { selector: "p" })).toBeTruthy();
+  expect(within(regions[0] as HTMLElement).getByText("Unexpected error", { selector: "p" })).toBeTruthy();
   expect(rawItems(regions[0] as HTMLElement)).toEqual(["Not configured yet"]);
   expect(screen.getByText(/Server answered with 3 tools/)).toBeTruthy();
   expect(screen.getByText("Never checked")).toBeTruthy();
@@ -344,10 +344,10 @@ test("after Test the fresh result replaces the earlier reasons, with the raw tex
   const user = userEvent.setup();
   api.testOpsSource.mockResolvedValue({ source: source({ state: "degraded" }), check: check({ ok: false, summary: "Still failing", problems: manyProblems(6) }) });
   setup(operationsState({ sources: [source({ state: "degraded", lastCheck: check({ ok: false, summary: "Old failure", problems: ["Old problem"] }) })] }));
-  expect(reasonsRegion().querySelector("p")?.textContent).toBe("Old problem");
+  expect(reasonsRegion().querySelector("p")?.textContent).toBe("Unexpected error");
   await user.click(screen.getByRole("button", { name: "Test" }));
   const result = within(await screen.findByRole("region", { name: "Test result" }));
-  expect(result.getByText("Problem 1", { selector: "p" })).toBeTruthy();
+  expect(result.getByText("Unexpected error", { selector: "p" })).toBeTruthy();
   expect(result.queryByText("+1 more")).toBeNull();
   expect(Array.from(screen.getByRole("region", { name: "Test result" }).querySelectorAll("details li")).map((item) => item.textContent)).toEqual(["Still failing", ...manyProblems(6)]);
   expect(screen.queryByText("Old problem")).toBeNull();
@@ -386,7 +386,7 @@ test("Test shows the summary, problems, tools and health details", async () => {
   const result = within(await screen.findByRole("region", { name: "Test result" }));
   expect(api.testOpsSource).toHaveBeenCalledWith("s1");
   expect(result.getByText("Failed")).toBeTruthy();
-  expect(result.getByText("source_health is not available", { selector: "p" })).toBeTruthy();
+  expect(result.getByText("Unexpected error", { selector: "p" })).toBeTruthy();
   expect(result.getByText("Missing one tool", { selector: "li" })).toBeTruthy();
   expect(result.getByText("source_health is not available", { selector: "li" })).toBeTruthy();
   expect(result.getByText("list_costs")).toBeTruthy();
