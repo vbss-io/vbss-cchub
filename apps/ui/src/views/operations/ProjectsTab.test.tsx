@@ -373,11 +373,23 @@ test("a group of eight or fewer has no Show all", () => {
 });
 
 test("a source that is not ready says so once in the group header and not on each row", () => {
-  const sources = [{ id: "s2", name: "Metrics server", state: "degraded" as const, lastCollectedAt: NOW, stale: false, reason: null }];
+  const sources = [{ id: "s2", name: "Metrics server", state: "credential-expired" as const, lastCollectedAt: NOW, stale: false, reason: null }];
   showDetail(projectOverview({ sources, metrics: [metric({ metric: "a", dimensions: {} }), metric({ metric: "b", dimensions: {} })] }));
   const group = within(numbers().getByRole("group", { name: "Metrics server" }));
-  expect(group.getAllByText("Needs attention")).toHaveLength(1);
+  expect(group.getAllByText("Sign-in expired")).toHaveLength(1);
   expect(group.getAllByText("Stale")).toHaveLength(1);
+});
+
+test("without the sources list a degraded source reads Degraded and carries Stale only when it is stale", () => {
+  const overview = (stale: boolean) => projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "degraded" as const, lastCollectedAt: NOW, stale, reason: null }] });
+  const fresh = showDetail(overview(false));
+  const group = within(numbers().getByRole("group", { name: "Metrics server" }));
+  expect(group.getByText("Degraded")).toBeTruthy();
+  expect(group.queryByText("Needs attention")).toBeNull();
+  expect(screen.queryByText("Stale")).toBeNull();
+  fresh.unmount();
+  showDetail(overview(true));
+  expect(screen.getAllByText("Stale").length).toBeGreaterThan(0);
 });
 
 test("a stale source is flagged on the source and on its numbers in the project view", () => {
@@ -404,7 +416,7 @@ test("the project view lists the sources as a compact line with name and state o
   showDetail(projectOverview({ sources: [{ id: "s2", name: "Metrics server", state: "degraded", lastCollectedAt: NOW - 7_200_000, stale: false, reason: "Last check failed" }] }));
   const sources = within(screen.getByRole("region", { name: "Sources" }));
   expect(sources.getByText("Metrics server")).toBeTruthy();
-  expect(sources.getByText("Needs attention")).toBeTruthy();
+  expect(sources.getByText("Degraded")).toBeTruthy();
   expect(sources.queryByText(/Collected/)).toBeNull();
   expect(sources.queryByText("Last check failed")).toBeNull();
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
 import { createOpsProject, deleteOpsProject, exportOpsPack, importOpsPack, saveOpsLimits, updateOpsProject } from "../../operations-api";
@@ -227,20 +227,23 @@ function ProjectRow({ project, busy, onSave, onDelete }: { project: OpsProject; 
   const [name, setName] = useState(project.name);
   const [slug, setSlug] = useState(project.slug);
   const slugProblem = validateSlug(slug);
+  const canSave = !busy && name.trim().length > 0 && slugProblem === null;
+  const save = () => {
+    if (!canSave) return;
+    onSave({ name: name.trim(), slug: slug.trim() });
+    setEditing(false);
+  };
+  const saveOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    save();
+  };
   if (editing) {
     return (
       <li className="ops__row ops__row--wrap">
-        <input className="in" aria-label={`Name of ${project.name}`} value={name} maxLength={NAME_MAX} onChange={(event) => setName(event.target.value)} />
-        <input className="in" aria-label={`Slug of ${project.name}`} value={slug} maxLength={SLUG_MAX} onChange={(event) => setSlug(event.target.value)} />
-        <button
-          type="button"
-          className="act act--focus"
-          disabled={busy || name.trim().length === 0 || slugProblem !== null}
-          onClick={() => {
-            onSave({ name: name.trim(), slug: slug.trim() });
-            setEditing(false);
-          }}
-        >
+        <input className="in" aria-label={`Name of ${project.name}`} value={name} maxLength={NAME_MAX} onChange={(event) => setName(event.target.value)} onKeyDown={saveOnEnter} />
+        <input className="in" aria-label={`Slug of ${project.name}`} value={slug} maxLength={SLUG_MAX} onChange={(event) => setSlug(event.target.value)} onKeyDown={saveOnEnter} />
+        <button type="button" className="act act--focus" disabled={!canSave} onClick={save}>
           Save
         </button>
         <button
@@ -295,6 +298,7 @@ function ProjectsPanel({ state }: { state: OperationsState }) {
   };
 
   const add = async () => {
+    if (busy || name.trim().length === 0) return;
     if (await run(() => createOpsProject(name.trim()), "Could not add the project.")) setName("");
   };
 
@@ -321,7 +325,16 @@ function ProjectsPanel({ state }: { state: OperationsState }) {
         }
       </LoadableBlock>
       <div className="ops__listrow">
-        <input className="in" aria-label="New project name" value={name} maxLength={NAME_MAX} placeholder="Project name" onChange={(event) => setName(event.target.value)} />
+        <input className="in" aria-label="New project name" value={name}
+          maxLength={NAME_MAX}
+          placeholder="Project name"
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            void add();
+          }}
+        />
         <button type="button" className="act act--focus" disabled={busy || name.trim().length === 0} onClick={() => void add()}>
           Add project
         </button>

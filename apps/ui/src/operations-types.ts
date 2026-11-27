@@ -75,6 +75,7 @@ export interface OpsSourceCheck {
   tools: string[];
   health: OpsSourceHealth | null;
   problems: string[];
+  connectionChecked: boolean;
 }
 
 export interface OpsSource {
@@ -273,6 +274,18 @@ export interface OpsSnapshotSeries {
   unit: string;
   dimensions: Record<string, string>;
   points: OpsSnapshotPoint[];
+}
+
+export interface OpsSnapshotRecord {
+  id: string;
+  sourceId: string;
+  collectedAt: number;
+  periodFrom: string | null;
+  periodTo: string | null;
+  revision: string;
+  series: OpsSnapshotSeries[];
+  notes: string[];
+  rawRef: string | null;
 }
 
 export interface OpsChangeItem {

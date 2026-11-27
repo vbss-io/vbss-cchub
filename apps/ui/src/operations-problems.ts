@@ -1,3 +1,4 @@
+import type { Tone } from "./operations-model";
 import type { OpsSource, OpsSourceCheck } from "./operations-types";
 
 export type SourceProblemKind = "setup" | "error";
@@ -139,3 +140,16 @@ export const failureReason = (error: string | null): string | null => {
 
 export const overviewFailureReason = (reason: string | null): string | null =>
   reason !== null && reason.startsWith(COLLECTION_FAILED_PREFIX) ? failureReason(reason.slice(COLLECTION_FAILED_PREFIX.length)) : null;
+
+export const NOT_VERIFIED_LABEL = "Started, connection not checked";
+
+export interface CheckVerdict {
+  label: string;
+  tone: Tone;
+}
+
+export function checkVerdict(check: OpsSourceCheck): CheckVerdict {
+  if (!check.ok) return { label: "Failed", tone: "hold" };
+  if (check.connectionChecked === false) return { label: NOT_VERIFIED_LABEL, tone: "muted" };
+  return { label: "Passed", tone: "go" };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { sourceBucket, sourceStateView, summarizeSources, filterSources } from "./operations-model";
-import { dedupeTexts, failureReason, overviewFailureReason, sourceProblem, summarizeSourceProblem } from "./operations-problems";
+import { checkVerdict, dedupeTexts, failureReason, NOT_VERIFIED_LABEL, overviewFailureReason, sourceProblem, summarizeSourceProblem } from "./operations-problems";
 import { check, source } from "./test-support/operations-fixtures";
 
 const TAIL = "at async node:internal/modules/run_main:101:5 Node.js v24.22.1";
@@ -299,5 +299,26 @@ describe("the reason a collection failed", () => {
     expect(overviewFailureReason("Last collection failed")).toBeNull();
     expect(overviewFailureReason("Source needs attention: Request timed out")).toBeNull();
     expect(overviewFailureReason(null)).toBeNull();
+  });
+});
+
+describe("checkVerdict", () => {
+  test("a passing check that proved the connection is Passed", () => {
+    expect(checkVerdict(check({ ok: true, connectionChecked: true }))).toEqual({ label: "Passed", tone: "go" });
+  });
+
+  test("a passing check that only started the server is neutral and says the connection was not checked", () => {
+    expect(checkVerdict(check({ ok: true, connectionChecked: false }))).toEqual({ label: NOT_VERIFIED_LABEL, tone: "muted" });
+    expect(NOT_VERIFIED_LABEL).toBe("Started, connection not checked");
+  });
+
+  test("a failing check is Failed whatever it checked", () => {
+    expect(checkVerdict(check({ ok: false, connectionChecked: false }))).toEqual({ label: "Failed", tone: "hold" });
+    expect(checkVerdict(check({ ok: false, connectionChecked: true }))).toEqual({ label: "Failed", tone: "hold" });
+  });
+
+  test("an answer from an older Hub without the field still reads Passed", () => {
+    const legacy = { ...check({ ok: true }), connectionChecked: undefined } as unknown as Parameters<typeof checkVerdict>[0];
+    expect(checkVerdict(legacy).label).toBe("Passed");
   });
 });

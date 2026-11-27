@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "./hub-request";
 import {
   fetchOpsAgents,
+  fetchOpsCollections,
   fetchOpsDecisions,
   fetchOpsNotifications,
   fetchOpsOverview,
@@ -15,7 +16,7 @@ import {
   resumeOperations,
 } from "./operations-api";
 import { dataOf, failedOf, LOADING, loadedOf, settle } from "./operations-model";
-import type { Loadable, OpsAgent, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
+import type { Loadable, OpsAgent, OpsCollectionRun, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
 
 const COALESCE_MS = 150;
 
@@ -227,4 +228,84 @@ export function usePauseControls(paused: boolean | null, reload: () => Promise<v
     },
     resume: () => run(() => resumeOperations(), "Could not resume Operations."),
   };
+}
+
+export const COLLECT_POLL_MS = 3000;
+
+export const COLLECT_POLL_MAX = 60;
+
+export const COLLECT_CLOCK_SKEW_MS = 2000;
+
+export interface CollectClick {
+  at: number;
+  baselineId: string | null;
+}
+
+export interface CollectingControls {
+  collecting: ReadonlySet<string>;
+  gaveUp: ReadonlySet<string>;
+  start: (sourceId: string, click: CollectClick) => void;
+}
+
+const isFromClick = (run: OpsCollectionRun, click: CollectClick): boolean =>
+  run.startedAt >= click.at - COLLECT_CLOCK_SKEW_MS || (click.baselineId !== null && run.id !== click.baselineId);
+
+const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set([...set].filter((item) => item !== id));
+
+export function useCollecting(onSettled: () => Promise<void>): CollectingControls {
+  const [collecting, setCollecting] = useState<ReadonlySet<string>>(new Set());
+  const [gaveUp, setGaveUp] = useState<ReadonlySet<string>>(new Set());
+  const timers = useRef(new Map<string, number>());
+  const settled = useRef(onSettled);
+  settled.current = onSettled;
+
+  const finish = useCallback((sourceId: string, capped: boolean) => {
+    timers.current.delete(sourceId);
+    setCollecting((current) => without(current, sourceId));
+    if (capped) setGaveUp((current) => new Set(current).add(sourceId));
+    void settled.current();
+  }, []);
+
+  const start = useCallback(
+    (sourceId: string, click: CollectClick) => {
+      setCollecting((current) => new Set(current).add(sourceId));
+      setGaveUp((current) => without(current, sourceId));
+      const existing = timers.current.get(sourceId);
+      if (existing !== undefined) window.clearTimeout(existing);
+      const next = (attempt: number, done: boolean) => {
+        if (done) finish(sourceId, false);
+        else if (attempt >= COLLECT_POLL_MAX) finish(sourceId, true);
+        else poll(attempt + 1);
+      };
+      const poll = (attempt: number) => {
+        timers.current.set(
+          sourceId,
+          window.setTimeout(() => {
+            void fetchOpsCollections(sourceId, 1).then(
+              (runs) => {
+                if (!timers.current.has(sourceId)) return;
+                const run = runs[0];
+                next(attempt, run !== undefined && isFromClick(run, click) && run.finishedAt !== null);
+              },
+              () => {
+                if (timers.current.has(sourceId)) next(attempt, false);
+              },
+            );
+          }, COLLECT_POLL_MS),
+        );
+      };
+      poll(1);
+    },
+    [finish],
+  );
+
+  useEffect(() => {
+    const active = timers.current;
+    return () => {
+      for (const timer of active.values()) window.clearTimeout(timer);
+      active.clear();
+    };
+  }, []);
+
+  return { collecting, gaveUp, start };
 }
