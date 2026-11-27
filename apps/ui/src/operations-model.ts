@@ -231,9 +231,15 @@ export function sourceStateView(source: OpsSource): SourceView {
   return setup ? { label: NEEDS_SETUP_LABEL, tone: "pend", setup } : { label: SOURCE_STATE_LABEL[source.state], tone: SOURCE_STATE_TONE[source.state], setup };
 }
 
+export const DEGRADED_UNCLASSIFIED_LABEL = "Degraded";
+
+export const isUnclassified = (id: string, state: OpsSourceState, sources: readonly OpsSource[]): boolean =>
+  state === "degraded" && !sources.some((source) => source.id === id && source.state === state);
+
 export function sourceViewOf(id: string, state: OpsSourceState, sources: readonly OpsSource[]): SourceView {
   const full = sources.find((source) => source.id === id);
   if (full !== undefined && full.state === state) return sourceStateView(full);
+  if (isUnclassified(id, state, sources)) return { label: DEGRADED_UNCLASSIFIED_LABEL, tone: SOURCE_STATE_TONE[state], setup: false };
   return { label: SOURCE_STATE_LABEL[state], tone: SOURCE_STATE_TONE[state], setup: false };
 }
 

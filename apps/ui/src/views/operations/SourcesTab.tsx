@@ -1,12 +1,12 @@
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { WorkspaceRecord } from "../../delegation";
 import { errorText } from "../../hub-request";
 import { archiveOpsSource, collectOpsSource, createOpsSource, fetchOpsCollections, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
-import { useRemote, type OperationsState } from "../../operations-hooks";
+import { useCollecting, useRemote, type OperationsState } from "../../operations-hooks";
 import { CREDENTIAL_LABEL, checkProblem, dataOf, emptySourceForm, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, sourceProblem, sourceStateView, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, type SourceFilter } from "../../operations-model";
-import { failureReason } from "../../operations-problems";
+import { checkVerdict, failureReason, NOT_VERIFIED_LABEL } from "../../operations-problems";
 import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
@@ -31,23 +31,32 @@ type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; source: OpsSour
 
 function CollectionFailure({ source, version }: { source: OpsSource; version: number }) {
   const { value } = useRemote(() => fetchOpsCollections(source.id, 1), `failure|${source.id}|${source.lastCollectedAt}`, version, "Could not load the last collection.");
-  const reason = failureReason(dataOf(value)?.[0]?.error ?? null);
+  const kept = useRef<string | null>(null);
+  const newest = dataOf(value)?.[0];
+  if (newest !== undefined && newest.finishedAt !== null) kept.current = failureReason(newest.error);
   return (
     <p className="ops__meta">
       <StaleBadge title="The last collection failed, so the numbers are from an earlier one." />
-      {reason !== null && <> {reason}</>}
+      {kept.current !== null && <> {kept.current}</>}
     </p>
   );
 }
 
-function CheckPanel({ check }: { check: OpsSourceCheck }) {
+function CheckPanel({ check, onClose }: { check: OpsSourceCheck; onClose: () => void }) {
   const health = check.health;
   const problem = checkProblem(check);
+  const verdict = checkVerdict(check);
   return (
     <div className="ops__check" role="region" aria-label="Test result">
-      <p>
-        <StateChip label={check.ok ? "Passed" : "Failed"} tone={check.ok ? "go" : "hold"} /> {check.ok || problem === null ? check.summary : problem.message}
-      </p>
+      <div className="ops__cardhead">
+        <p>
+          <StateChip label={verdict.label} tone={verdict.tone} /> {check.ok || problem === null ? check.summary : problem.message}
+        </p>
+        <span className="spacer" />
+        <button type="button" className="act act--ghost" aria-label="Close test result" onClick={onClose}>
+          Close
+        </button>
+      </div>
       {problem !== null && <RawProblems raw={problem.raw} />}
       <div>
         <h4 className="ops__subhead">Tools</h4>
@@ -90,6 +99,7 @@ function CheckPanel({ check }: { check: OpsSourceCheck }) {
 
 export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
   const { sources, projects, since, reload, version } = state;
+  const { collecting, start: startCollecting } = useCollecting(reload);
   const projectList = dataOf(projects) ?? [];
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [busy, setBusy] = useState<string | null>(null);
@@ -143,6 +153,7 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
     try {
       const started = await collectOpsSource(source.id);
       setNotice(started.status === "queued" ? `Collection of ${source.name} is queued behind another one.` : `Collection of ${source.name} started.`);
+      startCollecting(source.id);
       await reload();
     } catch (err) {
       setError(errorText(err, "Could not start the collection."));
@@ -150,6 +161,9 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
       setBusy(null);
     }
   };
+
+  const closeCheck = (id: string) =>
+    setChecks((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
 
   const uploaded = async (result: OpsUploadResult) => {
     setChecks((current) => ({ ...current, [result.source.id]: result.check }));
@@ -233,10 +247,20 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                         <span className="chip">{SOURCE_KIND_LABEL[source.kind]}</span>
                         {isSnapshotsOnly(source) && <span className="chip">Snapshots only</span>}
                         <StateChip label={stateView.label} tone={stateView.tone} />
+                        {busy === `test:${source.id}` && (
+                          <span className="muted small" role="status">
+                            Testing...
+                          </span>
+                        )}
+                        {collecting.has(source.id) && (
+                          <span className="muted small" role="status">
+                            Collecting...
+                          </span>
+                        )}
                         <span className="spacer" />
                         {isCollectSource(source) && (
                           <>
-                            <button type="button" className="act" disabled={busy !== null} onClick={() => void collect(source)}>
+                            <button type="button" className="act" disabled={busy !== null || collecting.has(source.id)} onClick={() => void collect(source)}>
                               Collect now
                             </button>
                             <button type="button" className="act" aria-pressed={history === source.id} onClick={() => setHistory(history === source.id ? null : source.id)}>
@@ -266,6 +290,7 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                       <p className="ops__meta">
                         {source.lastCheckAt === null ? "Never checked" : `Checked ${relativeTime(source.lastCheckAt)}`}
                         {source.lastCheck !== null && problem === null && <> · {source.lastCheck.summary}</>}
+                        {source.lastCheck !== null && problem === null && source.lastCheck.connectionChecked === false && <> · {NOT_VERIFIED_LABEL}</>}
                       </p>
                       {problem !== null && <SourceProblemView problem={problem} />}
                       {isCollectSource(source) && problem?.kind === "setup" && <p className="ops__meta">Not collecting until set up</p>}
@@ -277,7 +302,7 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                         </p>
                       )}
                       {isCollectSource(source) && source.state === "ready" && source.lastCollectionStatus === "failed" && <CollectionFailure source={source} version={version} />}
-                      {check !== undefined && <CheckPanel check={check} />}
+                      {check !== undefined && <CheckPanel check={check} onClose={() => closeCheck(source.id)} />}
                       {history === source.id && <CollectionHistory sourceId={source.id} version={version} />}
                       {uploading === source.id && <SourceUpload source={source} onUploaded={uploaded} />}
                     </li>

@@ -490,6 +490,7 @@ describe("BoardView creating tasks", () => {
   it("opens the new task dialog from the global event once the board is ready", async () => {
     renderBoard();
     await screen.findByText("Write spec");
+    await act(async () => undefined);
     act(() => {
       window.dispatchEvent(new Event("cchub:board-new-task"));
     });

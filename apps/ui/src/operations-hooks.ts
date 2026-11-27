@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "./hub-request";
 import {
   fetchOpsAgents,
+  fetchOpsCollections,
   fetchOpsDecisions,
   fetchOpsNotifications,
   fetchOpsOverview,
@@ -227,4 +228,67 @@ export function usePauseControls(paused: boolean | null, reload: () => Promise<v
     },
     resume: () => run(() => resumeOperations(), "Could not resume Operations."),
   };
+}
+
+export const COLLECT_POLL_MS = 3000;
+
+export const COLLECT_POLL_MAX = 60;
+
+export interface CollectingControls {
+  collecting: ReadonlySet<string>;
+  start: (sourceId: string) => void;
+}
+
+export function useCollecting(onSettled: () => Promise<void>): CollectingControls {
+  const [collecting, setCollecting] = useState<ReadonlySet<string>>(new Set());
+  const timers = useRef(new Map<string, number>());
+  const settled = useRef(onSettled);
+  settled.current = onSettled;
+
+  const finish = useCallback((sourceId: string) => {
+    timers.current.delete(sourceId);
+    setCollecting((current) => {
+      const next = new Set(current);
+      next.delete(sourceId);
+      return next;
+    });
+    void settled.current();
+  }, []);
+
+  const start = useCallback(
+    (sourceId: string) => {
+      setCollecting((current) => new Set(current).add(sourceId));
+      const poll = (attempt: number) => {
+        timers.current.set(
+          sourceId,
+          window.setTimeout(() => {
+            void fetchOpsCollections(sourceId, 1).then(
+              (runs) => {
+                if (!timers.current.has(sourceId)) return;
+                if (runs[0]?.finishedAt !== null || attempt >= COLLECT_POLL_MAX) finish(sourceId);
+                else poll(attempt + 1);
+              },
+              () => {
+                if (!timers.current.has(sourceId)) return;
+                if (attempt >= COLLECT_POLL_MAX) finish(sourceId);
+                else poll(attempt + 1);
+              },
+            );
+          }, COLLECT_POLL_MS),
+        );
+      };
+      poll(1);
+    },
+    [finish],
+  );
+
+  useEffect(() => {
+    const active = timers.current;
+    return () => {
+      for (const timer of active.values()) window.clearTimeout(timer);
+      active.clear();
+    };
+  }, []);
+
+  return { collecting, start };
 }

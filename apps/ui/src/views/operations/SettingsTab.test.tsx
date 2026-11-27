@@ -437,3 +437,63 @@ test("projects loaded with data list them", () => {
   setup();
   expect(projectsBox().getByText("Platform")).toBeTruthy();
 });
+
+test("pressing Enter in the new project name adds the project like the Add button", async () => {
+  const user = userEvent.setup();
+  const state = setup();
+  const projects = section("Projects");
+  await user.type(projects.getByLabelText("New project name"), " Growth {Enter}");
+  await waitFor(() => expect(api.createOpsProject).toHaveBeenCalledWith("Growth"));
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+  expect((projects.getByLabelText("New project name") as HTMLInputElement).value).toBe("");
+});
+
+test("Enter in an empty new project name adds nothing", async () => {
+  const user = userEvent.setup();
+  setup();
+  const projects = section("Projects");
+  await user.type(projects.getByLabelText("New project name"), "   {Enter}");
+  expect(api.createOpsProject).not.toHaveBeenCalled();
+});
+
+test("Enter while the project is being added does not add it twice", async () => {
+  const user = userEvent.setup();
+  api.createOpsProject.mockReturnValue(new Promise(() => undefined));
+  setup();
+  const projects = section("Projects");
+  await user.type(projects.getByLabelText("New project name"), "Growth{Enter}{Enter}");
+  expect(api.createOpsProject).toHaveBeenCalledTimes(1);
+});
+
+test("Enter in the name or the slug of a project being edited saves it, another key does not", async () => {
+  const user = userEvent.setup();
+  setup();
+  const projects = section("Projects");
+  await user.click(projects.getByRole("button", { name: "Edit" }));
+  await user.type(projects.getByLabelText("Name of Platform"), "{Shift}");
+  expect(api.updateOpsProject).not.toHaveBeenCalled();
+  await user.clear(projects.getByLabelText("Name of Platform"));
+  await user.type(projects.getByLabelText("Name of Platform"), "Core{Enter}");
+  await waitFor(() => expect(api.updateOpsProject).toHaveBeenCalledWith("p1", { name: "Core", slug: "platform" }));
+  expect(projects.queryByLabelText("Name of Platform")).toBeNull();
+  await user.click(projects.getByRole("button", { name: "Edit" }));
+  await user.clear(projects.getByLabelText("Slug of Platform"));
+  await user.type(projects.getByLabelText("Slug of Platform"), "core-team{Enter}");
+  await waitFor(() => expect(api.updateOpsProject).toHaveBeenLastCalledWith("p1", { name: "Core", slug: "core-team" }));
+});
+
+test("Enter in the slug does not save while the slug or the name is not valid", async () => {
+  const user = userEvent.setup();
+  setup();
+  const projects = section("Projects");
+  await user.click(projects.getByRole("button", { name: "Edit" }));
+  await user.clear(projects.getByLabelText("Slug of Platform"));
+  await user.type(projects.getByLabelText("Slug of Platform"), "Bad Slug{Enter}");
+  expect(api.updateOpsProject).not.toHaveBeenCalled();
+  expect(projects.getByLabelText("Slug of Platform")).toBeTruthy();
+  await user.clear(projects.getByLabelText("Slug of Platform"));
+  await user.type(projects.getByLabelText("Slug of Platform"), "platform");
+  await user.clear(projects.getByLabelText("Name of Platform"));
+  await user.type(projects.getByLabelText("Name of Platform"), "{Enter}");
+  expect(api.updateOpsProject).not.toHaveBeenCalled();
+});

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
+  DEGRADED_UNCLASSIFIED_LABEL,
+  isUnclassified,
+  sourceViewOf,
   agentName,
   AGENT_TEMPLATES,
   bucketTotal,
@@ -559,5 +562,27 @@ describe("source summary", () => {
     expect(filterSources(list, null).map((item) => item.id)).toEqual(["a", "b", "c"]);
     expect(filterSources(list, "attention").map((item) => item.id)).toEqual(["b"]);
     expect(filterSources(list, "waiting").map((item) => item.id)).toEqual(["c"]);
+  });
+});
+
+describe("source view without the sources list", () => {
+  test("a degraded source that cannot be classified keeps its own name instead of inventing Needs attention", () => {
+    expect(DEGRADED_UNCLASSIFIED_LABEL).toBe("Degraded");
+    expect(sourceViewOf("s9", "degraded", [])).toEqual({ label: "Degraded", tone: "hold", setup: false });
+    expect(isUnclassified("s9", "degraded", [])).toBe(true);
+    expect(isUnclassified("s9", "degraded", [source({ id: "s9", state: "ready" })])).toBe(true);
+  });
+
+  test("a known degraded source is classified from its check", () => {
+    const real = source({ id: "s9", state: "degraded", lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) });
+    expect(isUnclassified("s9", "degraded", [real])).toBe(false);
+    expect(sourceViewOf("s9", "degraded", [real]).label).toBe("Needs attention");
+  });
+
+  test("the other states use their usual label even when the list is missing", () => {
+    expect(sourceViewOf("s9", "credential-expired", []).label).toBe("Sign-in expired");
+    expect(sourceViewOf("s9", "paused", []).label).toBe("Paused");
+    expect(sourceViewOf("s9", "not-configured", []).label).toBe("Not set up");
+    expect(isUnclassified("s9", "paused", [])).toBe(false);
   });
 });
