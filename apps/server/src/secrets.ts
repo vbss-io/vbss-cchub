@@ -5,7 +5,10 @@ const REDACTED = "[redacted]";
 
 export const isSecretEnvName = (name: string): boolean => SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name);
 
-const URL_USERINFO = /[a-z][a-z0-9+.-]*:\/\/([^/\s?#]*)@/gi;
+const URL_SCHEME = /[a-z][a-z0-9+.-]*:\/\//gi;
+const ENV_FILE_SECRET_NAME = /(^|_)(PAT|PASS|PWD)$/i;
+const CREDENTIAL_JSON = /"(private_key|client_secret)"\s*:/;
+const CREDENTIAL_FIELDS = ["private_key", "client_secret"];
 
 function decoded(value: string): string {
   try {
@@ -17,24 +20,43 @@ function decoded(value: string): string {
 
 function urlPasswords(value: string): string[] {
   const found: string[] = [];
-  for (const match of value.matchAll(URL_USERINFO)) {
-    const userinfo = match[1] as string;
+  const starts = [...value.matchAll(URL_SCHEME)].map((match) => ({ from: (match.index ?? 0) + match[0].length, scheme: match.index ?? 0 }));
+  starts.forEach((start, index) => {
+    const limit = starts[index + 1]?.scheme ?? value.length;
+    const chunk = value.slice(start.from, limit).split(/\s/, 1)[0] as string;
+    const at = chunk.lastIndexOf("@");
+    if (at < 0) return;
+    const userinfo = chunk.slice(0, at);
     const colon = userinfo.indexOf(":");
-    if (colon < 0) continue;
+    if (colon < 0 || userinfo.slice(0, colon).includes("/")) return;
     const password = userinfo.slice(colon + 1);
-    if (password === "") continue;
+    if (password === "") return;
     found.push(password);
     const plain = decoded(password);
     if (plain !== password) found.push(plain);
-  }
+  });
   return found;
 }
+
+function credentialFields(value: string): string[] {
+  if (!CREDENTIAL_JSON.test(value)) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed !== "object" || parsed === null) return [];
+    return CREDENTIAL_FIELDS.map((field) => (parsed as Record<string, unknown>)[field]).filter((entry): entry is string => typeof entry === "string" && entry !== "");
+  } catch {
+    return [];
+  }
+}
+
+const holdsCredential = (value: string): boolean => value.includes("-----BEGIN") || CREDENTIAL_JSON.test(value);
 
 export function envFileSecrets(entries: Record<string, string>): string[] {
   const found = new Set<string>();
   for (const [key, value] of Object.entries(entries)) {
     if (value === "") continue;
-    if (isSecretEnvName(key)) found.add(value);
+    if (isSecretEnvName(key) || ENV_FILE_SECRET_NAME.test(key) || holdsCredential(value)) found.add(value);
+    for (const field of credentialFields(value)) found.add(field);
     const passwords = urlPasswords(value);
     if (passwords.length === 0) continue;
     found.add(value);

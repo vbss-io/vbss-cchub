@@ -98,6 +98,34 @@ describe("envFileSecrets", () => {
     assert.ok(secrets.envFileSecrets({ A_URL: "mongodb://u:100%zz@h/x" }).includes("100%zz"));
   });
 
+  it("treats keys ending in _PAT, _PASS and _PWD, or exactly PAT, PASS and PWD, as secret", () => {
+    const found = secrets.envFileSecrets({ GITHUB_PAT: "pat-value-1", DB_PASS: "pass-value-2", MONGO_PWD: "pwd-value-3", PAT: "pat-value-4", PASS: "pass-value-5", PWD: "pwd-value-6", github_pat: "pat-value-7" });
+    assert.deepEqual(found.sort(), ["pass-value-2", "pass-value-5", "pat-value-1", "pat-value-4", "pat-value-7", "pwd-value-3", "pwd-value-6"]);
+    const kept = secrets.envFileSecrets({ CONFIG_PATH: "/etc/app", WORK_DIR: "/work", PATIENT: "alice", BYPASS: "yes", COMPASS_URL: "https://compass.example", PATH: "/usr/bin" });
+    assert.deepEqual(kept, []);
+  });
+
+  it("treats a PEM block or a service-account JSON as secret, with the embedded key and client secret alone", () => {
+    const pem = "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkq\\n-----END PRIVATE KEY-----";
+    const account = JSON.stringify({ type: "service_account", project_id: "demo", private_key: pem, client_email: "svc@demo.iam.example" });
+    const oauth = JSON.stringify({ client_id: "id-1", client_secret: "oauth-client-secret-55" });
+    const found = secrets.envFileSecrets({ GOOGLE_CREDENTIALS_JSON_BLOB: account, SERVICE_ACCOUNT: oauth, CERT_BLOCK: pem });
+    for (const value of [account, pem, oauth, "oauth-client-secret-55"]) assert.ok(found.includes(value), value);
+    const truncated = '{ "private_key": "abc-truncated';
+    assert.deepEqual(secrets.envFileSecrets({ SERVICE_ACCOUNT: truncated }), [truncated]);
+    assert.deepEqual(secrets.envFileSecrets({ LIST: "[1,2]", NULLISH: "null", NUMBER: "42" }), []);
+    assert.deepEqual(secrets.envFileSecrets({ SETTINGS: JSON.stringify({ project_id: "demo", region: "sa-east" }) }), []);
+  });
+
+  it("takes everything between :// and the last @ as userinfo, so a raw slash or hash in the password is covered", () => {
+    const url = "mongodb+srv://u:ab/cd#ef@cluster0.example.net/db?x=1";
+    const found = secrets.envFileSecrets({ MONGO_URL: url });
+    assert.deepEqual(found.sort(), [url, "ab/cd#ef"].sort());
+    assert.deepEqual(secrets.envFileSecrets({ A_URL: "redis://:only-pass-1@cache.example:6379" }).sort(), ["only-pass-1", "redis://:only-pass-1@cache.example:6379"].sort());
+    assert.ok(secrets.envFileSecrets({ A_URL: "amqp://svc:p@ss@broker.example/vhost" }).includes("p@ss"));
+    assert.deepEqual(secrets.envFileSecrets({ SITE_URL: "https://example.com/docs/a@b", FILE_URL: "file:///srv/data", WS_URL: "wss://ws.example:443/a/b" }), []);
+  });
+
   it("ignores empty values and values that only look like URLs without credentials", () => {
     assert.deepEqual(secrets.envFileSecrets({ API_KEY: "", SITE_URL: "https://example.com/path@not-userinfo", NOTE: "mail me at a@b.c" }), []);
   });
