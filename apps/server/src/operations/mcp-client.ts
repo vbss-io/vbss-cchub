@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { delimiter, extname, join } from "node:path";
-import { redactSecrets, secretValues } from "../secrets.js";
+import { envFileSecrets, redactSecrets, secretValues } from "../secrets.js";
 
 const PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_NAME = "cchub-operations";
@@ -319,7 +319,7 @@ function assertNoNul(label: string, values: Record<string, string>): void {
 export async function openMcpClient(options: McpClientOptions): Promise<McpClient> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fileEnv = options.envFile ? loadEnvFile(options.envFile) : {};
-  const redactor = buildRedactor(Object.values(fileEnv));
+  const redactor = buildRedactor(envFileSecrets(fileEnv));
   const redact = redactor.redact;
   const failure = (phase: McpFailurePhase, message: string): McpClientError => new McpClientError(phase, redact(message));
 

@@ -5,11 +5,12 @@ import { insertCollectionRun, insertSnapshot, lastSourceChangeRunAt, latestSnaps
 import { McpClientError, openMcpClient, type McpClient } from "./mcp-client.js";
 import { OpsRunRefused, pluginGate, runAgent } from "./runner.js";
 import { redactDeep } from "./source-check.js";
-import { parseSourceSnapshot, SOURCE_SNAPSHOT_TOOL, type SourceSnapshot } from "./source-contract.js";
+import { parseSourceSnapshot, SOURCE_SNAPSHOT_TOOL, type SnapshotSeries, type SourceSnapshot } from "./source-contract.js";
 import { getSource, getTimezone, isPaused, listAgents, listSources, recordSourceCollection } from "./store.js";
 import { DEFAULT_AGENT_TRIGGERS, DEFAULT_COLLECT_SETTINGS, type AgentTriggers, type CollectSettings, type SourceConfig, type SourceRecord } from "./types.js";
 
 export const COLLECT_CALL_TIMEOUT_MS = 120_000;
+export const NO_DATA_ERROR = "no data returned (every value unknown)";
 export const MAX_COLLECTIONS_PER_TICK = 3;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -152,6 +153,8 @@ export function triggerAgentsOnSourceChange(event: SourceChangedEvent, now: numb
 
 onSourceChanged((event) => void triggerAgentsOnSourceChange(event));
 
+const hasKnownPoint = (series: readonly SnapshotSeries[]): boolean => series.some((entry) => entry.points.some((point) => point.value !== null));
+
 export async function collectSource(source: SourceRecord, options: CollectOptions = {}): Promise<CollectionRunRecord> {
   const startedAt = options.now ?? Date.now();
   const settings = collectSettingsOf(source.config);
@@ -166,6 +169,12 @@ export async function collectSource(source: SourceRecord, options: CollectOption
     return failed;
   }
   const previous = latestSnapshot(source.id);
+  if (previous && hasKnownPoint(previous.series) && !hasKnownPoint(snapshot.series)) {
+    const empty = insertCollectionRun({ sourceId: source.id, startedAt, finishedAt: Date.now(), status: "failed", snapshotId: null, error: NO_DATA_ERROR, changes: null });
+    recordSourceCollection(source.id, startedAt, "failed");
+    broadcast("operations", { changedAt: Date.now() });
+    return empty;
+  }
   if (previous && previous.revision === snapshot.revision) {
     const unchanged = insertCollectionRun({ sourceId: source.id, startedAt, finishedAt: Date.now(), status: "unchanged", snapshotId: previous.id, error: null, changes: null });
     recordSourceCollection(source.id, startedAt, "unchanged");

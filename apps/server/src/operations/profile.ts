@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { config } from "../config.js";
 import { getSettings } from "../delegation-store.js";
+import { envFileSecrets } from "../secrets.js";
 import { ASK_DISALLOWED_TOOLS, READ_TOOLS, type GuardPolicy, type GuardRoot, type RunProfile } from "../share-types.js";
 import { findWorkspace, isDirectory } from "../workspaces.js";
 import { ACTION_HUB_TOOLS, AGENT_API_MOUNT, hubToolName, hubToolsFor, OPS_HUB_SCRIPT, OPS_HUB_SERVER } from "./hub-tools.js";
@@ -307,7 +308,7 @@ function sourceServers(source: SourceRecord, secrets: string[], gaps: Unavailabl
   if (sourceConfig.kind === "mcp") {
     const fromFile = sourceConfig.envFile ? readEnvFile(sourceConfig.envFile, source.name) : {};
     const inSettings = serverSecrets({ command: sourceConfig.command, args: sourceConfig.args, env: sourceConfig.env });
-    secrets.push(...Object.values(fromFile), ...inSettings);
+    secrets.push(...envFileSecrets(fromFile), ...inSettings);
     if (inSettings.length > 0) throw new Error(`source "${source.name}" keeps a credential in its settings; move it to the env file`);
     const envFile = sourceConfig.envFile ? ["--source-env-file", sourceConfig.envFile] : [];
     const entry = { command: config.nodeBin, args: [launcher, ...envFile, "--", sourceConfig.command, ...sourceConfig.args], env: { ...sourceConfig.env } };

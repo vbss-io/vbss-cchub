@@ -172,7 +172,6 @@ describe("per-run redaction set", () => {
       const secrets = new Set(built.secrets);
       for (const value of [
         "sk-file-secret-0123456789abcdef",
-        "value-1",
         "hunter2hunter2",
         "postgres://u:pw123456@db.example/x",
         "ghp_abcdefghijklmnopqrstuvwxyz0123",
@@ -183,7 +182,7 @@ describe("per-run redaction set", () => {
       ]) {
         assert.ok(secrets.has(value), value);
       }
-      for (const value of ["useast-region-1", "production", "5432", "application/json", "eu-west-region", "server.js", "--verbose", "https://api.example/mcp", ""]) {
+      for (const value of ["useast-region-1", "production", "5432", "application/json", "eu-west-region", "server.js", "--verbose", "https://api.example/mcp", "value-1", ""]) {
         assert.equal(secrets.has(value), false, value);
       }
     } finally {

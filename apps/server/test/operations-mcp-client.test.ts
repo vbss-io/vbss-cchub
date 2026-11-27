@@ -298,26 +298,26 @@ describe("envFile", () => {
 
   it("loads a file and reaches the child, while redaction hides the secret everywhere", async () => {
     const envFile = join(tmp, "creds.env");
-    writeFileSync(envFile, `# fictional\nDEMO_API_VALUE="${SECRET}"\nOTHER=1\n`);
-    assert.equal(loadEnvFile(envFile).DEMO_API_VALUE, SECRET);
+    writeFileSync(envFile, `# fictional\nDEMO_API_KEY="${SECRET}"\nOTHER=1\n`);
+    assert.equal(loadEnvFile(envFile).DEMO_API_KEY, SECRET);
 
-    const client = await synth({ SYNTH_LEAK: "DEMO_API_VALUE" }, { envFile });
+    const client = await synth({ SYNTH_LEAK: "DEMO_API_KEY" }, { envFile });
     const raw = JSON.parse(await client.callTool("source_health")) as { problems: string[] };
     assert.ok(raw.problems.some((problem) => problem.includes(SECRET)), "child received the envFile value");
     assert.equal(client.redact(raw.problems.join("|")).includes(SECRET), false);
     assert.match(client.redact(`x ${SECRET} y`), /x \[redacted\] y/);
     await client.close();
 
-    const crashed = await rejection(synth({ SYNTH_LEAK: "DEMO_API_VALUE", SYNTH_CRASH: "1" }, { envFile }));
+    const crashed = await rejection(synth({ SYNTH_LEAK: "DEMO_API_KEY", SYNTH_CRASH: "1" }, { envFile }));
     assert.equal(crashed.message.includes(SECRET), false);
     assert.match(crashed.message, /\[redacted\]/);
   });
 
   it("keeps the stderr tail bounded and redacted", async () => {
     const script = join(tmp, "noisy.mjs");
-    writeFileSync(script, 'process.stderr.write("a".repeat(30000) + " token=" + process.env.DEMO_API_VALUE + "\\n"); process.stdin.resume(); setInterval(() => undefined, 1000);\n');
+    writeFileSync(script, 'process.stderr.write("a".repeat(30000) + " token=" + process.env.DEMO_API_KEY + "\\n"); process.stdin.resume(); setInterval(() => undefined, 1000);\n');
     const envFile = join(tmp, "noisy.env");
-    writeFileSync(envFile, `DEMO_API_VALUE=${SECRET}\n`);
+    writeFileSync(envFile, `DEMO_API_KEY=${SECRET}\n`);
     const err = await rejection(openMcpClient({ command: process.execPath, args: [script], envFile, timeoutMs: 500 }));
     assert.equal(err.message.includes(SECRET), false);
   });
@@ -327,7 +327,7 @@ describe("envFile", () => {
     writeFileSync(
       script,
       `import { createInterface } from "node:readline";
-process.stderr.write("b".repeat(30000) + " token=" + process.env.DEMO_API_VALUE + "\\n");
+process.stderr.write("b".repeat(30000) + " token=" + process.env.DEMO_API_KEY + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id } = JSON.parse(line);
   if (id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: {} }) + "\\n");
@@ -335,7 +335,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 `,
     );
     const envFile = join(tmp, "noisy-ok.env");
-    writeFileSync(envFile, `DEMO_API_VALUE=${SECRET}\n`);
+    writeFileSync(envFile, `DEMO_API_KEY=${SECRET}\n`);
     const client = await openMcpClient({ command: process.execPath, args: [script], envFile, timeoutMs: 5000 });
     open.push(client);
     const deadline = Date.now() + 15_000;
@@ -476,8 +476,8 @@ describe("stderr redaction under overflow", () => {
   it("never exposes any fragment of a long secret when stderr overflows the buffer", async () => {
     const secret = longSecret("overflow", 1000);
     const envFile = join(tmp, "overflow.env");
-    writeFileSync(envFile, `DEMO_API_VALUE=${secret}\n`);
-    const err = await rejection(synth({ SYNTH_STDERR_SECRET_VAR: "DEMO_API_VALUE", SYNTH_STDERR_LINES: "30", SYNTH_CRASH: "1" }, { envFile }));
+    writeFileSync(envFile, `DEMO_API_KEY=${secret}\n`);
+    const err = await rejection(synth({ SYNTH_STDERR_SECRET_VAR: "DEMO_API_KEY", SYNTH_STDERR_LINES: "30", SYNTH_CRASH: "1" }, { envFile }));
     assert.ok(err instanceof McpClientError && err.phase === "protocol");
     assert.match(err.message, /exited \(code 3\)/);
     assert.match(err.message, /Bearer \[redacted\]/);
@@ -491,14 +491,14 @@ describe("stderr redaction under overflow", () => {
     const script = join(tmp, "split-stderr.mjs");
     writeFileSync(
       script,
-      `const value = process.env.DEMO_API_VALUE;
+      `const value = process.env.DEMO_API_KEY;
 process.stderr.write("first " + value.slice(0, ${half}));
 setTimeout(() => process.stderr.write(value.slice(${half}) + " last\\n", () => process.exit(3)), 150);
 process.stdin.resume();
 `,
     );
     const envFile = join(tmp, "split.env");
-    writeFileSync(envFile, `DEMO_API_VALUE=${secret}\n`);
+    writeFileSync(envFile, `DEMO_API_KEY=${secret}\n`);
     const err = await rejection(openMcpClient({ command: process.execPath, args: [script], envFile, timeoutMs: 15_000 }));
     assert.match(err.message, /first \[redacted\] last/);
     assert.equal(leakedFragment(err.message, secret), null);
@@ -510,7 +510,7 @@ process.stdin.resume();
     writeFileSync(
       script,
       `import { createInterface } from "node:readline";
-const value = process.env.DEMO_API_VALUE;
+const value = process.env.DEMO_API_KEY;
 for (let index = 0; index < 3000; index += 1) process.stderr.write("noise " + index + "\\n");
 for (let index = 0; index < 40; index += 1) process.stderr.write("line " + index + " Bearer " + value + " end\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -520,7 +520,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 `,
     );
     const envFile = join(tmp, "bounded.env");
-    writeFileSync(envFile, `DEMO_API_VALUE=${secret}\n`);
+    writeFileSync(envFile, `DEMO_API_KEY=${secret}\n`);
     const client = await openMcpClient({ command: process.execPath, args: [script], envFile, timeoutMs: 15_000 });
     open.push(client);
     assert.equal(await waitFor(() => client.stderrTail().includes("line 39")), true);
@@ -535,11 +535,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 describe("spawn input validation", () => {
   it("rejects an envFile value that contains NUL and names only the key", async () => {
     const envFile = join(tmp, "nul.env");
-    writeFileSync(envFile, Buffer.from("DEMO_API_VALUE=before-nul-secret\u0000after-nul-secret\n", "utf8"));
+    writeFileSync(envFile, Buffer.from("DEMO_API_KEY=before-nul-secret\u0000after-nul-secret\n", "utf8"));
     const err = await rejection(openMcpClient({ command: process.execPath, args: [SYNTH], envFile, timeoutMs: 2000 }));
     assert.ok(err instanceof McpClientError);
     assert.equal(err.phase, "spawn");
-    assert.match(err.message, /DEMO_API_VALUE/);
+    assert.match(err.message, /DEMO_API_KEY/);
     assert.match(err.message, /NUL/);
     assert.equal(err.message.includes("before-nul-secret"), false);
     assert.equal(err.message.includes("after-nul-secret"), false);

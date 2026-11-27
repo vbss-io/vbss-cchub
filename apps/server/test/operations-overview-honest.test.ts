@@ -62,8 +62,8 @@ function makeSource(id: string, projects: string[], state: SourceState = "ready"
     { name: `Source ${id}`, kind: "mcp", projects, config: { kind: "mcp", serverName: "demo", command: "node", args: [], env: {}, envFile: null, collect: { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 } }, mode: "collect" },
     id,
   );
-  if (state !== "ready") store.recordSourceCheck(id, state, { ok: false, checkedAt: Date.now(), summary: "bad", tools: [], health: null, problems: ["API key missing", "second problem"] });
-  else store.recordSourceCheck(id, "ready", { ok: true, checkedAt: Date.now(), summary: "ok", tools: [], health: null, problems: [] });
+  if (state !== "ready") store.recordSourceCheck(id, state, { ok: false, connectionChecked: true, checkedAt: Date.now(), summary: "bad", tools: [], health: null, problems: ["API key missing", "second problem"] });
+  else store.recordSourceCheck(id, "ready", { ok: true, connectionChecked: true, checkedAt: Date.now(), summary: "ok", tools: [], health: null, problems: [] });
   return source.id;
 }
 
@@ -218,7 +218,7 @@ describe("reasons for a missing value", () => {
 
   it("treats a ready non-collect source as having no source-level problem", () => {
     const investigation = store.createSource({ name: "Docs", kind: "path", projects: ["alpha"], config: { kind: "path", path: "C:/x" }, mode: "investigation" }, "docs");
-    store.recordSourceCheck(investigation.id, "ready", { ok: true, checkedAt: Date.now(), summary: "ok", tools: [], health: null, problems: [] });
+    store.recordSourceCheck(investigation.id, "ready", { ok: true, connectionChecked: true, checkedAt: Date.now(), summary: "ok", tools: [], health: null, problems: [] });
     assert.equal(reason.sourceProblem(store.getSource("docs") as NonNullable<ReturnType<typeof store.getSource>>, null), null);
     assert.deepEqual(overview.projectGaps().missingSources, []);
   });

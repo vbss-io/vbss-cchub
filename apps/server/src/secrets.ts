@@ -5,6 +5,44 @@ const REDACTED = "[redacted]";
 
 export const isSecretEnvName = (name: string): boolean => SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name);
 
+const URL_USERINFO = /[a-z][a-z0-9+.-]*:\/\/([^/\s?#]*)@/gi;
+
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function urlPasswords(value: string): string[] {
+  const found: string[] = [];
+  for (const match of value.matchAll(URL_USERINFO)) {
+    const userinfo = match[1] as string;
+    const colon = userinfo.indexOf(":");
+    if (colon < 0) continue;
+    const password = userinfo.slice(colon + 1);
+    if (password === "") continue;
+    found.push(password);
+    const plain = decoded(password);
+    if (plain !== password) found.push(plain);
+  }
+  return found;
+}
+
+export function envFileSecrets(entries: Record<string, string>): string[] {
+  const found = new Set<string>();
+  for (const [key, value] of Object.entries(entries)) {
+    if (value === "") continue;
+    if (isSecretEnvName(key)) found.add(value);
+    const passwords = urlPasswords(value);
+    if (passwords.length === 0) continue;
+    found.add(value);
+    for (const password of passwords) found.add(password);
+  }
+  return [...found];
+}
+
 let cached: string[] | null = null;
 
 export function secretValues(env: NodeJS.ProcessEnv = process.env): string[] {

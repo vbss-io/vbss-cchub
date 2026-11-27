@@ -73,7 +73,7 @@ const synthConfig = (env: Record<string, string>, options: MakeOptions = {}): So
   ...(options.collect ? { collect: options.collect } : {}),
 });
 
-const check = { ok: true, checkedAt: NOW, summary: "ok", tools: [], health: null, problems: [] };
+const check = { ok: true, connectionChecked: true, checkedAt: NOW, summary: "ok", tools: [], health: null, problems: [] };
 
 function makeSource(name: string, env: Record<string, string> = {}, options: MakeOptions = {}): SourceRecord {
   const created = store.createSource({ name, kind: "mcp", projects: ["acme"], config: synthConfig(env, options), mode: options.mode ?? "collect" });
@@ -245,6 +245,41 @@ describe("collector against the synthetic MCP", () => {
     assert.equal(changed.length, 0);
   });
 
+  it("keeps the last good snapshot when every value comes back unknown", async () => {
+    const source = makeSource("Went dark", { SYNTH_REVISION: "r1" });
+    const first = await collect(source);
+    const good = collectStore.getSnapshot(first.snapshotId ?? "");
+    const dark = await collect(setEnv(source.id, { SYNTH_REVISION: "r2", SYNTH_SNAPSHOT: "unknown" }), NOW + HOUR);
+    assert.equal(dark.status, "failed");
+    assert.equal(dark.error, collector.NO_DATA_ERROR);
+    assert.equal(dark.error, "no data returned (every value unknown)");
+    assert.equal(dark.snapshotId, null);
+    assert.equal(dark.changes, null);
+    assert.equal(snapshotCount(source.id), 1);
+    assert.deepEqual(collectStore.latestSnapshot(source.id), good);
+    assert.equal(store.getSource(source.id)?.lastCollectionStatus, "failed");
+    assert.equal(store.getSource(source.id)?.lastCollectedAt, NOW + HOUR);
+    assert.equal(changed.length, 0);
+    const sameRevision = await collect(setEnv(source.id, { SYNTH_REVISION: "r1", SYNTH_SNAPSHOT: "unknown" }), NOW + 2 * HOUR);
+    assert.equal(sameRevision.status, "failed");
+    assert.equal(sameRevision.error, collector.NO_DATA_ERROR);
+    const recovered = await collect(setEnv(source.id, { SYNTH_REVISION: "r3" }), NOW + 3 * HOUR);
+    assert.equal(recovered.status, "ok", recovered.error ?? "");
+    assert.equal(snapshotCount(source.id), 2);
+    assert.equal(store.getSource(source.id)?.lastCollectionStatus, "ok");
+  });
+
+  it("stores a first-ever all-unknown snapshot and keeps storing while nothing known came before", async () => {
+    const source = makeSource("Never had data", { SYNTH_REVISION: "u1", SYNTH_SNAPSHOT: "unknown" });
+    const first = await collect(source);
+    assert.equal(first.status, "ok", first.error ?? "");
+    const stored = collectStore.getSnapshot(first.snapshotId ?? "");
+    assert.ok(stored?.series[0]?.points.every((point) => point.value === null && point.completeness === "unknown"));
+    const second = await collect(setEnv(source.id, { SYNTH_REVISION: "u2", SYNTH_SNAPSHOT: "unknown" }), NOW + HOUR);
+    assert.equal(second.status, "ok", second.error ?? "");
+    assert.equal(snapshotCount(source.id), 2);
+  });
+
   it("reads the env file in the hub process and never stores or writes its values", async () => {
     const source = makeSource("Secretive", { SYNTH_LEAK: "SYNTH_SECRET", SYNTH_REVISION: "r1" }, { envFile });
     const run = await collect(source);
@@ -406,6 +441,19 @@ describe("collection routes", () => {
     assert.match(badLimit.text, /limit must be an integer/);
   });
 
+  it("GET /snapshots/:id returns the stored record exactly as the list does and 404s otherwise", async () => {
+    const source = makeSource("Readable", { SYNTH_REVISION: "r1" });
+    const run = await collect(source);
+    const listed = await s1Request(web.base, "GET", `/ops/snapshots?sourceId=${source.id}&limit=1`);
+    const one = await s1Request(web.base, "GET", `/ops/snapshots/${run.snapshotId}`);
+    assert.equal(one.status, 200, one.text);
+    assert.deepEqual(one.json, (listed.json as unknown[])[0]);
+    assert.deepEqual(one.json, collectStore.getSnapshot(run.snapshotId ?? ""));
+    const missing = await s1Request(web.base, "GET", `/ops/snapshots/does-not-exist`);
+    assert.equal(missing.status, 404);
+    assert.equal((missing.json as { error: string }).error, "snapshot not found");
+  });
+
   it("refuses unknown, archived, non-collect and paused sources", async () => {
     const investigation = makeSource("Investigation", {}, { mode: "investigation" });
     const archived = makeSource("Archived");
@@ -423,5 +471,71 @@ describe("collection routes", () => {
     assert.equal(paused.status, 409);
     assert.deepEqual(paused.json, { error: "Operations are paused", code: "blocked" });
     assert.equal(collectStore.listCollectionRuns(collectable.id).length, 0);
+  });
+});
+
+describe("collection after a successful test", () => {
+  const test = (id: string) => s1Request(web.base, "POST", `/ops/sources/${id}/test`, {});
+  const runs = (id: string): number => collectStore.listCollectionRuns(id).length;
+
+  it("collects once when the test passes and the last collection failed", async () => {
+    const source = makeSource("Recovering", { SYNTH_REVISION: "r1", SYNTH_SNAPSHOT: "fail" });
+    await collect(source);
+    assert.equal(store.getSource(source.id)?.lastCollectionStatus, "failed");
+    setEnv(source.id, { SYNTH_REVISION: "r1" });
+    const res = await test(source.id);
+    assert.equal(res.status, 200, res.text);
+    assert.equal((res.json as { check: { ok: boolean } }).check.ok, true);
+    await s2Until(() => runs(source.id) === 2, 15_000);
+    await s2Until(() => !collector.isCollecting());
+    assert.equal(store.getSource(source.id)?.lastCollectionStatus, "ok");
+    assert.equal(runs(source.id), 2);
+  });
+
+  it("does not collect when the last collection was fine, the test failed or the source is not collect mode", async () => {
+    const healthy = makeSource("Healthy", { SYNTH_REVISION: "r1" });
+    await collect(healthy);
+    assert.equal((await test(healthy.id)).status, 200);
+
+    const unhealthy = makeSource("Unhealthy", { SYNTH_REVISION: "r1", SYNTH_SNAPSHOT: "fail" });
+    await collect(unhealthy);
+    setEnv(unhealthy.id, { SYNTH_REVISION: "r1", SYNTH_SNAPSHOT: "fail", SYNTH_HEALTH: "fail" });
+    const failedCheck = await test(unhealthy.id);
+    assert.equal((failedCheck.json as { check: { ok: boolean } }).check.ok, false);
+
+    const investigation = makeSource("Investigation", { SYNTH_REVISION: "r1" }, { mode: "investigation" });
+    store.recordSourceCollection(investigation.id, NOW, "failed");
+    assert.equal((await test(investigation.id)).status, 200);
+
+    assert.equal(collector.isCollecting(), false);
+    assert.equal(runs(healthy.id), 1);
+    assert.equal(runs(unhealthy.id), 1);
+    assert.equal(runs(investigation.id), 0);
+  });
+
+  it("joins a collection already in progress instead of starting a second one", async () => {
+    const source = makeSource("Busy", { SYNTH_REVISION: "r1", SYNTH_SNAPSHOT: "fail" });
+    await collect(source);
+    setEnv(source.id, { SYNTH_REVISION: "r1", SYNTH_SLOW_MS: "300" });
+    const started = await s1Request(web.base, "POST", `/ops/sources/${source.id}/collect`);
+    assert.equal(started.status, 202);
+    const res = await test(source.id);
+    assert.equal(res.status, 200, res.text);
+    await s2Until(() => !collector.isCollecting(), 20_000);
+    assert.equal(runs(source.id), 2);
+  });
+
+  it("does not collect while Operations are paused", async () => {
+    const source = makeSource("Paused after test", { SYNTH_REVISION: "r1", SYNTH_SNAPSHOT: "fail" });
+    await collect(source);
+    setEnv(source.id, { SYNTH_REVISION: "r1" });
+    store.setPaused(true);
+    try {
+      assert.equal((await test(source.id)).status, 200);
+      await s2Until(() => !collector.isCollecting());
+    } finally {
+      store.setPaused(false);
+    }
+    assert.equal(runs(source.id), 1);
   });
 });

@@ -247,6 +247,30 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     assert.match(result.check.summary, /no source_health tool/);
   });
 
+  it("marks the connection as checked only when source_health answered", async () => {
+    const answered = await run(mcpConfig());
+    assert.equal(answered.check.connectionChecked, true);
+    assert.equal(store.getSource(answered.source.id)?.lastCheck?.connectionChecked, true);
+    const unhealthy = await run(mcpConfig({ SYNTH_HEALTH: "fail" }));
+    assert.equal(unhealthy.check.connectionChecked, true);
+    const expired = await run(mcpConfig({ SYNTH_HEALTH: "expired" }));
+    assert.equal(expired.check.connectionChecked, true);
+    const noHealth = await run(mcpConfig({}, { script: scriptFor("plain-conn", ["list_items"]) }));
+    assert.equal(noHealth.state, "ready");
+    assert.equal(noHealth.check.connectionChecked, false);
+    const garbage = await run(mcpConfig({ SYNTH_HEALTH: "garbage" }));
+    assert.equal(garbage.state, "degraded");
+    assert.equal(garbage.check.connectionChecked, false);
+    const collectPlain = await run(mcpConfig({}, { script: scriptFor("collect-conn", ["list_items"]) }), "collect");
+    assert.equal(collectPlain.check.connectionChecked, false);
+    const crashed = await run(mcpConfig({ SYNTH_CRASH: "1" }));
+    assert.equal(crashed.check.connectionChecked, false);
+    const unspawnable = await run({ ...(mcpConfig() as Extract<SourceConfig, { kind: "mcp" }>), command: join(box.tmp, "missing-binary") });
+    assert.equal(unspawnable.check.connectionChecked, false);
+    const midCall = await run(mcpConfig({ SYNTH_CRASH: "call" }));
+    assert.equal(midCall.check.connectionChecked, false);
+  });
+
   it("degrades collect mode without the contract tools", async () => {
     const plain = await run(mcpConfig({}, { script: scriptFor("collect-plain", ["list_items"]) }), "collect");
     assert.equal(plain.state, "degraded");
@@ -259,15 +283,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   it("never lets an envFile secret reach the check, the summary, the problems or the database", async () => {
     const envFile = join(box.tmp, "secret.env");
-    writeFileSync(envFile, `DEMO_API_VALUE="${SECRET}"\n`);
-    const config = mcpConfig({ SYNTH_LEAK: "DEMO_API_VALUE", SYNTH_HEALTH: "fail" }, { envFile });
+    writeFileSync(envFile, `DEMO_API_KEY="${SECRET}"\n`);
+    const config = mcpConfig({ SYNTH_LEAK: "DEMO_API_KEY", SYNTH_HEALTH: "fail" }, { envFile });
 
     const leaky = await run(config);
     assert.equal(leaky.state, "degraded");
     assert.match(leaky.check.problems.join("|"), /debug \[redacted\]/);
-    const crashed = await run(mcpConfig({ SYNTH_LEAK: "DEMO_API_VALUE", SYNTH_CRASH: "1" }, { envFile }));
+    const crashed = await run(mcpConfig({ SYNTH_LEAK: "DEMO_API_KEY", SYNTH_CRASH: "1" }, { envFile }));
     assert.match(crashed.check.summary, /\[redacted\]/);
-    const broken = await run(mcpConfig({ SYNTH_LEAK: "DEMO_API_VALUE", SYNTH_CRASH: "call" }, { envFile }));
+    const broken = await run(mcpConfig({ SYNTH_LEAK: "DEMO_API_KEY", SYNTH_CRASH: "call" }, { envFile }));
     assert.match(broken.check.problems.join("|"), /\[redacted\]/);
 
     for (const result of [leaky, crashed, broken]) {
@@ -279,12 +303,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   it("walks arrays, objects and scalars when redacting health details", async () => {
     const envFile = join(box.tmp, "secret-details.env");
-    writeFileSync(envFile, `DEMO_API_VALUE=${SECRET}\n`);
+    writeFileSync(envFile, `DEMO_API_KEY=${SECRET}\n`);
     const script = join(box.tmp, "leaky-details.mjs");
     writeFileSync(
       script,
       `import { createInterface } from "node:readline";
-const health = { contractVersion: 1, ok: true, checkedAt: "2026-03-02T10:00:00Z", credential: { state: "valid", expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: { echo: process.env.DEMO_API_VALUE, count: 3, live: true, none: null }, problems: [] };
+const health = { contractVersion: 1, ok: true, checkedAt: "2026-03-02T10:00:00Z", credential: { state: "valid", expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details: { echo: process.env.DEMO_API_KEY, count: 3, live: true, none: null }, problems: [] };
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method } = JSON.parse(line);
   if (id === undefined) return;
@@ -301,12 +325,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   it("redacts secrets used as object keys in health details and drops colliding keys", async () => {
     const envFile = join(box.tmp, "secret-keys.env");
-    writeFileSync(envFile, `DEMO_API_VALUE=${SECRET}\n`);
+    writeFileSync(envFile, `DEMO_API_KEY=${SECRET}\n`);
     const script = join(box.tmp, "leaky-keys.mjs");
     writeFileSync(
       script,
       `import { createInterface } from "node:readline";
-const secret = process.env.DEMO_API_VALUE;
+const secret = process.env.DEMO_API_KEY;
 const details = { [secret]: true, "[redacted]": "collides", [secret + "-tail"]: 1 };
 const health = { contractVersion: 1, ok: true, checkedAt: "2026-03-02T10:00:00Z", credential: { state: "valid", expiresAt: null }, coverage: { from: null, to: null }, latestDataAt: null, details, problems: [] };
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -326,10 +350,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   it("is not-configured, naming only the key, when an envFile value contains NUL", async () => {
     const envFile = join(box.tmp, "nul.env");
-    writeFileSync(envFile, Buffer.from("DEMO_API_VALUE=nul-part-one\u0000nul-part-two\n", "utf8"));
+    writeFileSync(envFile, Buffer.from("DEMO_API_KEY=nul-part-one\u0000nul-part-two\n", "utf8"));
     const result = await run(mcpConfig({}, { envFile }));
     assert.equal(result.state, "not-configured");
-    assert.match(result.check.problems.join("|"), /DEMO_API_VALUE/);
+    assert.match(result.check.problems.join("|"), /DEMO_API_KEY/);
     for (const text of [JSON.stringify(result.check), JSON.stringify(result.source), rowText(result.source.id)]) {
       assert.equal(text.includes("nul-part-one"), false);
       assert.equal(text.includes("nul-part-two"), false);
@@ -527,6 +551,17 @@ describe("workspace sources", () => {
     assert.deepEqual(result.check.problems, []);
     assert.equal(JSON.stringify(result.check).includes(MCP_JSON_SECRET), false);
     assert.equal(rowText(result.source.id).includes(MCP_JSON_SECRET), false);
+  });
+
+  it("counts as a checked connection, like path sources", async () => {
+    writeWorkspace("pilot", servers);
+    const workspace = await run({ kind: "workspace", workspace: "pilot", mcpServers: ["demo-store"] });
+    assert.equal(workspace.check.connectionChecked, true);
+    const missing = await run({ kind: "path", path: join(box.tmp, "not-there") });
+    assert.equal(missing.check.connectionChecked, true);
+    const file = join(box.tmp, "conn.csv");
+    writeFileSync(file, "a\n");
+    assert.equal((await run({ kind: "path", path: file })).check.connectionChecked, true);
   });
 
   it("is ready without a server selection once the workspace exists", async () => {
