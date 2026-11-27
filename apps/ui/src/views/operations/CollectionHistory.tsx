@@ -63,9 +63,7 @@ export function CollectionHistory({ sourceId, version }: Props) {
                       </ul>
                     )}
                     {run.snapshotId !== null && opened.has(run.id) && (
-                      <div hidden={!viewing.has(run.id)}>
-                        <SnapshotView snapshotId={run.snapshotId} />
-                      </div>
+                      <SnapshotView snapshotId={run.snapshotId} visible={viewing.has(run.id)} />
                     )}
                   </li>
                 ))}

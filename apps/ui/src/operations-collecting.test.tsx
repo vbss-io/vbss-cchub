@@ -102,6 +102,31 @@ test("a run with the old id that started earlier than the margin does not count"
   expect(result.current.collecting.has("s2")).toBe(true);
 });
 
+test("when the baseline could not be read an hour-old finished run is not the new one", async () => {
+  const hourOld = collectionRun({ id: "x", startedAt: Date.now() - 3_600_000, finishedAt: Date.now() - 3_599_000 });
+  api.fetchOpsCollections.mockResolvedValueOnce([hourOld]).mockResolvedValueOnce([hourOld]).mockResolvedValue([finished()]);
+  const { result } = renderHook(() => useCollecting(async () => undefined));
+  act(() => result.current.start("s2", { at: Date.now(), baselineId: null }));
+  await tick(COLLECT_POLL_MS * 2);
+  expect(result.current.collecting.has("s2")).toBe(true);
+  await tick(COLLECT_POLL_MS);
+  expect(result.current.collecting.has("s2")).toBe(false);
+});
+
+test("starting the same source again replaces its timer instead of leaving an orphan", async () => {
+  api.fetchOpsCollections.mockResolvedValue([running()]);
+  const { result } = renderHook(() => useCollecting(async () => undefined));
+  act(() => result.current.start("s2", click()));
+  await tick(COLLECT_POLL_MS - 1000);
+  act(() => result.current.start("s2", click()));
+  await tick(1000);
+  expect(api.fetchOpsCollections).not.toHaveBeenCalled();
+  await tick(COLLECT_POLL_MS - 1000);
+  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(1);
+  await tick(COLLECT_POLL_MS);
+  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(2);
+});
+
 test("with no run before the click any run that finished is the new one", async () => {
   api.fetchOpsCollections.mockResolvedValue([finished()]);
   const { result } = renderHook(() => useCollecting(async () => undefined));
