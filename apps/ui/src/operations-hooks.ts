@@ -247,7 +247,8 @@ export interface CollectingControls {
   start: (sourceId: string, click: CollectClick) => void;
 }
 
-const isFromClick = (run: OpsCollectionRun, click: CollectClick): boolean => run.id !== click.baselineId || run.startedAt >= click.at - COLLECT_CLOCK_SKEW_MS;
+const isFromClick = (run: OpsCollectionRun, click: CollectClick): boolean =>
+  run.startedAt >= click.at - COLLECT_CLOCK_SKEW_MS || (click.baselineId !== null && run.id !== click.baselineId);
 
 const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set([...set].filter((item) => item !== id));
 
@@ -269,6 +270,8 @@ export function useCollecting(onSettled: () => Promise<void>): CollectingControl
     (sourceId: string, click: CollectClick) => {
       setCollecting((current) => new Set(current).add(sourceId));
       setGaveUp((current) => without(current, sourceId));
+      const existing = timers.current.get(sourceId);
+      if (existing !== undefined) window.clearTimeout(existing);
       const next = (attempt: number, done: boolean) => {
         if (done) finish(sourceId, false);
         else if (attempt >= COLLECT_POLL_MAX) finish(sourceId, true);

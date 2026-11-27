@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { rawSnapshot, SNAPSHOT_RAW_MAX, SNAPSHOT_SERIES_SHOWN, summarizeSnapshot } from "./operations-snapshot";
+import { rawSnapshot, SNAPSHOT_NOTES_SHOWN, SNAPSHOT_RAW_MAX, SNAPSHOT_SERIES_SHOWN, summarizeSnapshot } from "./operations-snapshot";
 import type { OpsSnapshotRecord, OpsSnapshotSeries } from "./operations-types";
 
 const series = (overrides: Partial<OpsSnapshotSeries> = {}): OpsSnapshotSeries => ({
@@ -33,6 +33,14 @@ test("the summary counts series and points with a value, names the period and ke
   expect(summary.period).toBe("Oct 1 - Nov 17");
   expect(summary.notes).toEqual(["One note"]);
   expect(summary.hiddenSeries).toBe(0);
+});
+
+test("at most 50 notes are kept and the rest are counted", () => {
+  const notes = Array.from({ length: SNAPSHOT_NOTES_SHOWN + 4 }, (_, index) => `n${index}`);
+  const summary = summarizeSnapshot(record({ notes }));
+  expect(summary.notes).toHaveLength(SNAPSHOT_NOTES_SHOWN);
+  expect(summary.hiddenNotes).toBe(4);
+  expect(summarizeSnapshot(record()).hiddenNotes).toBe(0);
 });
 
 test("a row shows the metric, its dimensions, the last value and its completeness", () => {

@@ -170,7 +170,18 @@ test("a collection that never finishes stops after three minutes and says to che
   expect(state.reload).toHaveBeenCalledTimes(2);
 });
 
-test("a collection whose baseline cannot be read still starts and treats any run from the click as new", async () => {
+test("when the baseline cannot be read an hour-old finished run is not the new one, a run from the click is", async () => {
+  const old = collectionRun({ id: "c1", startedAt: NOW - 3_600_000, finishedAt: NOW - 3_599_000 });
+  api.fetchOpsCollections.mockRejectedValueOnce(new Error("blip")).mockResolvedValueOnce([old]).mockResolvedValueOnce([old]).mockResolvedValue([fresh()]);
+  setup();
+  await user().click(card("Metrics server").getByRole("button", { name: "Collect now" }));
+  await tick(6000);
+  expect(card("Metrics server").getByText("Collecting...")).toBeTruthy();
+  await tick(3000);
+  expect(card("Metrics server").queryByText("Collecting...")).toBeNull();
+});
+
+test("a collection whose baseline cannot be read still starts and a run from the click ends it", async () => {
   api.fetchOpsCollections.mockRejectedValueOnce(new Error("blip")).mockResolvedValue([fresh()]);
   setup();
   await user().click(card("Metrics server").getByRole("button", { name: "Collect now" }));
@@ -265,14 +276,49 @@ test("a snapshot with no series and no period shows only the counts and the raw 
   expect(data.getByText("Raw JSON")).toBeTruthy();
 });
 
-test("a snapshot bigger than 200 KB is cut in the raw JSON with a note", async () => {
+test("a snapshot bigger than 200 KB is cut at 200,000 characters in the raw JSON with a note", async () => {
   api.fetchOpsSnapshot.mockResolvedValue(snapshot({ notes: ["y".repeat(250_000)] }));
   const actor = user();
   const history = await openHistory(actor);
   await actor.click(history.getByRole("button", { name: "View data" }));
   const data = within(screen.getByRole("region", { name: "Collected data" }));
-  expect(data.getByText("Truncated at 200 KB.")).toBeTruthy();
+  expect(data.getByText("Truncated at 200,000 characters.")).toBeTruthy();
   expect((data.getByText("Raw JSON").closest("details")?.querySelector("pre")?.textContent ?? "").length).toBe(200_000);
+});
+
+test("the summary and the raw JSON are computed once per record and only while visible", async () => {
+  const record = snapshot();
+  let finish: (value: unknown) => void = () => undefined;
+  api.fetchOpsSnapshot.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const stringify = vi.spyOn(JSON, "stringify");
+  const computed = () => stringify.mock.calls.filter((call) => call[0] === record).length;
+  try {
+    const actor = user();
+    const history = await openHistory(actor);
+    await actor.click(history.getByRole("button", { name: "View data" }));
+    await actor.click(history.getByRole("button", { name: "View data" }));
+    await act(async () => finish(record));
+    expect(computed()).toBe(0);
+    await actor.click(history.getByRole("button", { name: "View data" }));
+    expect(computed()).toBe(1);
+    await actor.click(history.getByRole("button", { name: "View data" }));
+    await actor.click(history.getByRole("button", { name: "View data" }));
+    expect(computed()).toBe(1);
+    expect(screen.getByRole("region", { name: "Collected data" })).toBeTruthy();
+  } finally {
+    stringify.mockRestore();
+  }
+});
+
+test("a long list of notes shows the first 50 and counts the rest", async () => {
+  api.fetchOpsSnapshot.mockResolvedValue(snapshot({ notes: Array.from({ length: 53 }, (_, index) => `note ${index}`) }));
+  const actor = user();
+  const history = await openHistory(actor);
+  await actor.click(history.getByRole("button", { name: "View data" }));
+  const data = within(screen.getByRole("region", { name: "Collected data" }));
+  expect(data.getByText("note 49")).toBeTruthy();
+  expect(data.queryByText("note 50")).toBeNull();
+  expect(data.getByText("3 more notes are in the raw JSON.")).toBeTruthy();
 });
 
 test("a snapshot that cannot be loaded says so", async () => {
