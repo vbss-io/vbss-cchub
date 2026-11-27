@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { broadcast } from "../sse.js";
-import { describeChange, diffSnapshots, type ChangeSummary } from "./collect-diff.js";
+import { describeChange, diffSnapshots, sortedDimensions, type ChangeSummary } from "./collect-diff.js";
 import { insertCollectionRun, insertSnapshot, lastSourceChangeRunAt, latestSnapshot, type CollectionRunRecord } from "./collect-store.js";
 import { McpClientError, openMcpClient, type McpClient } from "./mcp-client.js";
 import { OpsRunRefused, pluginGate, runAgent } from "./runner.js";
@@ -155,6 +155,11 @@ onSourceChanged((event) => void triggerAgentsOnSourceChange(event));
 
 const hasKnownPoint = (series: readonly SnapshotSeries[]): boolean => series.some((entry) => entry.points.some((point) => point.value !== null));
 
+const valuesOf = (series: readonly SnapshotSeries[]): string => JSON.stringify(series.map((entry) => [entry.metric, entry.unit, entry.points.map((point) => [point.from, point.to, point.value, point.completeness])]));
+
+const contentOf = (series: readonly SnapshotSeries[], notes: readonly string[]): string =>
+  JSON.stringify([series.map((entry) => [entry.metric, entry.unit, sortedDimensions(entry.dimensions), entry.points.map((point) => [point.from, point.to, point.value, point.completeness])]), notes]);
+
 export async function collectSource(source: SourceRecord, options: CollectOptions = {}): Promise<CollectionRunRecord> {
   const startedAt = options.now ?? Date.now();
   const settings = collectSettingsOf(source.config);
@@ -175,14 +180,16 @@ export async function collectSource(source: SourceRecord, options: CollectOption
     broadcast("operations", { changedAt: Date.now() });
     return empty;
   }
-  if (previous && previous.revision === snapshot.revision) {
+  const sameContent = previous !== null && contentOf(previous.series, previous.notes) === contentOf(snapshot.series, snapshot.notes);
+  if (previous && previous.revision === snapshot.revision && sameContent) {
     const unchanged = insertCollectionRun({ sourceId: source.id, startedAt, finishedAt: Date.now(), status: "unchanged", snapshotId: previous.id, error: null, changes: null });
     recordSourceCollection(source.id, startedAt, "unchanged");
     broadcast("operations", { changedAt: Date.now() });
     return unchanged;
   }
   const stored = insertSnapshot(source.id, snapshot, startedAt);
-  const changes = previous
+  const relabelOnly = previous !== null && previous.revision === snapshot.revision && valuesOf(previous.series) === valuesOf(stored.series);
+  const changes = previous && !relabelOnly
     ? diffSnapshots(previous.series, stored.series, settings.changeThresholdPct, { previous: { from: previous.periodFrom, to: previous.periodTo }, current: { from: stored.periodFrom, to: stored.periodTo } })
     : null;
   const run = insertCollectionRun({ sourceId: source.id, startedAt, finishedAt: Date.now(), status: "ok", snapshotId: stored.id, error: null, changes });

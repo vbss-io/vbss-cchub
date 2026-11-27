@@ -139,6 +139,41 @@ describe("collector against the synthetic MCP", () => {
     assert.equal(changed.length, 0);
   });
 
+  it("stores the new snapshot on the same revision when only a redacted label differs, without a change event", async () => {
+    const source = makeSource("Relabelled", { SYNTH_REVISION: "r1", SYNTH_PROJECT: "[redacted]" });
+    const first = await collect(source);
+    const second = await collect(setEnv(source.id, { SYNTH_REVISION: "r1", SYNTH_PROJECT: "plataforma" }), NOW + HOUR);
+    assert.equal(second.status, "ok", second.error ?? "");
+    assert.notEqual(second.snapshotId, first.snapshotId);
+    assert.equal(second.changes, null);
+    assert.equal(snapshotCount(source.id), 2);
+    assert.equal(collectStore.latestSnapshot(source.id)?.series[0]?.dimensions.project, "plataforma");
+    assert.equal(changed.length, 0);
+    const third = await collect(setEnv(source.id, { SYNTH_REVISION: "r1", SYNTH_PROJECT: "plataforma" }), NOW + 2 * HOUR);
+    assert.equal(third.status, "unchanged");
+    assert.equal(third.snapshotId, second.snapshotId);
+    assert.equal(snapshotCount(source.id), 2);
+  });
+
+  it("stores the new snapshot on the same revision when the notes differ", async () => {
+    const source = makeSource("Noted", { SYNTH_REVISION: "r1" });
+    const first = await collect(source);
+    const second = await collect(setEnv(source.id, { SYNTH_REVISION: "r1", SYNTH_LEAK: "SYNTH_NOTE", SYNTH_NOTE: "a visible note" }), NOW + HOUR);
+    assert.equal(second.status, "ok", second.error ?? "");
+    assert.notEqual(second.snapshotId, first.snapshotId);
+    assert.deepEqual(collectStore.latestSnapshot(source.id)?.notes, ["debug a visible note"]);
+    assert.equal(second.changes, null);
+  });
+
+  it("diffs normally on the same revision when values differ", async () => {
+    const source = makeSource("Same revision new values", { SYNTH_REVISION: "r1" });
+    await collect(source);
+    const second = await collect(setEnv(source.id, { SYNTH_REVISION: "r1", SYNTH_VALUE_SCALE: "2" }), NOW + HOUR);
+    assert.equal(second.status, "ok", second.error ?? "");
+    assert.ok((second.changes?.total ?? 0) > 0);
+    assert.equal(changed.length, 1);
+  });
+
   it("keeps a single snapshot row while the revision does not change", async () => {
     const source = makeSource("Stable", { SYNTH_REVISION: "r1" });
     const first = await collect(source);
