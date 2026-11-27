@@ -29,6 +29,14 @@ const FILTER_TEXT: Readonly<Record<SourceFilter, string>> = {
 
 type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; source: OpsSource };
 
+async function newestRunId(sourceId: string): Promise<string | null> {
+  try {
+    return (await fetchOpsCollections(sourceId, 1))[0]?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function CollectionFailure({ source, version }: { source: OpsSource; version: number }) {
   const { value } = useRemote(() => fetchOpsCollections(source.id, 1), `failure|${source.id}|${source.lastCollectedAt}`, version, "Could not load the last collection.");
   const kept = useRef<string | null>(null);
@@ -99,7 +107,7 @@ function CheckPanel({ check, onClose }: { check: OpsSourceCheck; onClose: () => 
 
 export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
   const { sources, projects, since, reload, version } = state;
-  const { collecting, start: startCollecting } = useCollecting(reload);
+  const { collecting, gaveUp, start: startCollecting } = useCollecting(reload);
   const projectList = dataOf(projects) ?? [];
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [busy, setBusy] = useState<string | null>(null);
@@ -151,9 +159,10 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
     setError(null);
     setNotice(null);
     try {
+      const click = { at: Date.now(), baselineId: await newestRunId(source.id) };
       const started = await collectOpsSource(source.id);
       setNotice(started.status === "queued" ? `Collection of ${source.name} is queued behind another one.` : `Collection of ${source.name} started.`);
-      startCollecting(source.id);
+      startCollecting(source.id, click);
       await reload();
     } catch (err) {
       setError(errorText(err, "Could not start the collection."));
@@ -255,6 +264,11 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                         {collecting.has(source.id) && (
                           <span className="muted small" role="status">
                             Collecting...
+                          </span>
+                        )}
+                        {gaveUp.has(source.id) && !collecting.has(source.id) && (
+                          <span className="muted small" role="status">
+                            Still collecting, check History later
                           </span>
                         )}
                         <span className="spacer" />

@@ -16,7 +16,7 @@ import {
   resumeOperations,
 } from "./operations-api";
 import { dataOf, failedOf, LOADING, loadedOf, settle } from "./operations-model";
-import type { Loadable, OpsAgent, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
+import type { Loadable, OpsAgent, OpsCollectionRun, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
 
 const COALESCE_MS = 150;
 
@@ -234,30 +234,46 @@ export const COLLECT_POLL_MS = 3000;
 
 export const COLLECT_POLL_MAX = 60;
 
+export const COLLECT_CLOCK_SKEW_MS = 2000;
+
+export interface CollectClick {
+  at: number;
+  baselineId: string | null;
+}
+
 export interface CollectingControls {
   collecting: ReadonlySet<string>;
-  start: (sourceId: string) => void;
+  gaveUp: ReadonlySet<string>;
+  start: (sourceId: string, click: CollectClick) => void;
 }
+
+const isFromClick = (run: OpsCollectionRun, click: CollectClick): boolean => run.id !== click.baselineId || run.startedAt >= click.at - COLLECT_CLOCK_SKEW_MS;
+
+const without = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set([...set].filter((item) => item !== id));
 
 export function useCollecting(onSettled: () => Promise<void>): CollectingControls {
   const [collecting, setCollecting] = useState<ReadonlySet<string>>(new Set());
+  const [gaveUp, setGaveUp] = useState<ReadonlySet<string>>(new Set());
   const timers = useRef(new Map<string, number>());
   const settled = useRef(onSettled);
   settled.current = onSettled;
 
-  const finish = useCallback((sourceId: string) => {
+  const finish = useCallback((sourceId: string, capped: boolean) => {
     timers.current.delete(sourceId);
-    setCollecting((current) => {
-      const next = new Set(current);
-      next.delete(sourceId);
-      return next;
-    });
+    setCollecting((current) => without(current, sourceId));
+    if (capped) setGaveUp((current) => new Set(current).add(sourceId));
     void settled.current();
   }, []);
 
   const start = useCallback(
-    (sourceId: string) => {
+    (sourceId: string, click: CollectClick) => {
       setCollecting((current) => new Set(current).add(sourceId));
+      setGaveUp((current) => without(current, sourceId));
+      const next = (attempt: number, done: boolean) => {
+        if (done) finish(sourceId, false);
+        else if (attempt >= COLLECT_POLL_MAX) finish(sourceId, true);
+        else poll(attempt + 1);
+      };
       const poll = (attempt: number) => {
         timers.current.set(
           sourceId,
@@ -265,13 +281,11 @@ export function useCollecting(onSettled: () => Promise<void>): CollectingControl
             void fetchOpsCollections(sourceId, 1).then(
               (runs) => {
                 if (!timers.current.has(sourceId)) return;
-                if (runs[0]?.finishedAt !== null || attempt >= COLLECT_POLL_MAX) finish(sourceId);
-                else poll(attempt + 1);
+                const run = runs[0];
+                next(attempt, run !== undefined && isFromClick(run, click) && run.finishedAt !== null);
               },
               () => {
-                if (!timers.current.has(sourceId)) return;
-                if (attempt >= COLLECT_POLL_MAX) finish(sourceId);
-                else poll(attempt + 1);
+                if (timers.current.has(sourceId)) next(attempt, false);
               },
             );
           }, COLLECT_POLL_MS),
@@ -290,5 +304,5 @@ export function useCollecting(onSettled: () => Promise<void>): CollectingControl
     };
   }, []);
 
-  return { collecting, start };
+  return { collecting, gaveUp, start };
 }
