@@ -119,17 +119,26 @@ test("the card of a source whose last check proved the connection adds nothing",
   expect(card("Billing server").queryByText(/connection not checked/)).toBeNull();
 });
 
-test("Collect now shows Collecting... and polls the newest run every 3 seconds until it is not running, then refreshes", async () => {
-  api.fetchOpsCollections.mockResolvedValueOnce([running()]).mockResolvedValue([collectionRun()]);
+const fresh = (overrides: Parameters<typeof collectionRun>[0] = {}) => collectionRun({ id: "c9", startedAt: NOW + 1000, finishedAt: NOW + 5000, ...overrides });
+
+test("Collect now shows Collecting... and polls every 3 seconds until the new run, not an older one, has finished, then refreshes", async () => {
+  api.fetchOpsCollections
+    .mockResolvedValueOnce([collectionRun()])
+    .mockResolvedValueOnce([collectionRun()])
+    .mockResolvedValueOnce([fresh({ finishedAt: null })])
+    .mockResolvedValue([fresh()]);
   const { state } = setup();
   await user().click(card("Metrics server").getByRole("button", { name: "Collect now" }));
   expect(card("Metrics server").getByText("Collecting...")).toBeTruthy();
   expect((card("Metrics server").getByRole("button", { name: "Collect now" }) as HTMLButtonElement).disabled).toBe(true);
   expect(state.reload).toHaveBeenCalledTimes(1);
+  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(1);
   await tick(2999);
-  expect(api.fetchOpsCollections).not.toHaveBeenCalled();
+  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(1);
   await tick(1);
-  expect(api.fetchOpsCollections).toHaveBeenCalledWith("s2", 1);
+  expect(api.fetchOpsCollections).toHaveBeenLastCalledWith("s2", 1);
+  expect(card("Metrics server").getByText("Collecting...")).toBeTruthy();
+  await tick(3000);
   expect(card("Metrics server").getByText("Collecting...")).toBeTruthy();
   expect(state.reload).toHaveBeenCalledTimes(1);
   await tick(3000);
@@ -138,16 +147,36 @@ test("Collect now shows Collecting... and polls the newest run every 3 seconds u
   expect((card("Metrics server").getByRole("button", { name: "Collect now" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
-test("a collection that never finishes stops being polled after three minutes", async () => {
-  api.fetchOpsCollections.mockResolvedValue([running()]);
+test("a queued collection with no new run yet keeps polling", async () => {
+  api.collectOpsSource.mockResolvedValue({ sourceId: "s2", status: "queued" });
+  setup();
+  await user().click(card("Metrics server").getByRole("button", { name: "Collect now" }));
+  await tick(9000);
+  expect(card("Metrics server").getByText("Collecting...")).toBeTruthy();
+  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(4);
+});
+
+test("a collection that never finishes stops after three minutes and says to check History", async () => {
+  api.fetchOpsCollections.mockResolvedValueOnce([collectionRun()]).mockResolvedValue([fresh({ finishedAt: null })]);
   const { state } = setup();
   await user().click(card("Metrics server").getByRole("button", { name: "Collect now" }));
   await tick(179_000);
   expect(card("Metrics server").getByText("Collecting...")).toBeTruthy();
+  expect(card("Metrics server").queryByText("Still collecting, check History later")).toBeNull();
   await tick(1000);
   expect(card("Metrics server").queryByText("Collecting...")).toBeNull();
-  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(60);
+  expect(card("Metrics server").getByText("Still collecting, check History later").className).toContain("muted");
+  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(61);
   expect(state.reload).toHaveBeenCalledTimes(2);
+});
+
+test("a collection whose baseline cannot be read still starts and treats any run from the click as new", async () => {
+  api.fetchOpsCollections.mockRejectedValueOnce(new Error("blip")).mockResolvedValue([fresh()]);
+  setup();
+  await user().click(card("Metrics server").getByRole("button", { name: "Collect now" }));
+  expect(card("Metrics server").getByText("Collecting...")).toBeTruthy();
+  await tick(3000);
+  expect(card("Metrics server").queryByText("Collecting...")).toBeNull();
 });
 
 test("a refused collection never starts the Collecting... state", async () => {
@@ -156,7 +185,7 @@ test("a refused collection never starts the Collecting... state", async () => {
   await user().click(card("Metrics server").getByRole("button", { name: "Collect now" }));
   expect(card("Metrics server").queryByText("Collecting...")).toBeNull();
   await tick(10_000);
-  expect(api.fetchOpsCollections).not.toHaveBeenCalled();
+  expect(api.fetchOpsCollections).toHaveBeenCalledTimes(1);
 });
 
 const openHistory = async (actor: ReturnType<typeof user>) => {
