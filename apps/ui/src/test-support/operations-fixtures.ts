@@ -97,6 +97,7 @@ export const check = (overrides: Partial<OpsSourceCheck> = {}): OpsSourceCheck =
     problems: [],
   },
   problems: [],
+  connectionChecked: true,
   ...overrides,
 });
 

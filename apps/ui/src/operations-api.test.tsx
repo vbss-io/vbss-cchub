@@ -68,6 +68,7 @@ test("the F2 calls use the contract methods, URLs and bodies", async () => {
     [() => ops.collectOpsSource("s1"), "POST", "/sources/s1/collect", undefined],
     [() => ops.fetchOpsCollections("s1"), "GET", "/sources/s1/collections?limit=20", undefined],
     [() => ops.fetchOpsCollections("s1", 5), "GET", "/sources/s1/collections?limit=5", undefined],
+    [() => ops.fetchOpsSnapshot("snap/1"), "GET", "/snapshots/snap%2F1", undefined],
     [() => ops.uploadOpsSourceFile("s1", { fileName: "a.csv", contentBase64: "QQ==" }), "POST", "/sources/s1/upload", { fileName: "a.csv", contentBase64: "QQ==" }],
     [() => ops.uploadOpsSourceFile("s1", { fileName: "a.csv", contentBase64: "QQ==", replace: true }), "POST", "/sources/s1/upload", { fileName: "a.csv", contentBase64: "QQ==", replace: true }],
     [() => ops.fetchOpsDecisions(), "GET", "/decisions", undefined],

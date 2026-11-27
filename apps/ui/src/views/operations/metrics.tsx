@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { COMPLETENESS_LABEL, COMPLETENESS_TONE, describeDelta, formatMetricValue } from "../../operations-format";
-import { sourceHasProblem, sourceViewOf } from "../../operations-model";
+import { isUnclassified, sourceHasProblem, sourceViewOf } from "../../operations-model";
 import { dimensionSuffix, dimensionTitle, humanMetricLabel, humanPeriod, readMetric, splitDimensions, type ShortDelta } from "../../operations-readable";
 import type { OpsAverageWindow, OpsCompleteness, OpsMetricDelta, OpsOverviewMetric, OpsOverviewPoint, OpsOverviewSource, OpsProjectOverview, OpsSharedGroup, OpsSource, OpsSourceState } from "../../operations-types";
 import { Section, StateChip } from "./parts";
@@ -84,6 +84,7 @@ export function SourceBadges({ id, state, stale, sources, title = NOT_READY_TITL
 }
 
 export function sourceNeedsStaleTag(id: string, state: OpsSourceState, stale: boolean, sources: readonly OpsSource[]): boolean {
+  if (isUnclassified(id, state, sources)) return stale;
   const view = sourceViewOf(id, state, sources);
   return !view.setup && (stale || sourceHasProblem(state, view));
 }
