@@ -133,7 +133,7 @@ const SETUP_TEXT = "The MCP server did not initialize: MCP server exited (code 1
 
 const degraded = (overrides: Parameters<typeof source>[0] = {}) => source({ id: "s2", name: "Metrics server", state: "degraded", ...overrides });
 
-const overviewSource = (state: "degraded" | "not-configured" | "ready", stale = false) => ({ id: "s2", name: "Metrics server", state, lastCollectedAt: NOW - 7_200_000, stale, reason: null });
+const overviewSource = (state: "degraded" | "not-configured" | "paused" | "ready", stale = false) => ({ id: "s2", name: "Metrics server", state, lastCollectedAt: NOW - 7_200_000, stale, reason: null });
 
 test("a source in a real error carries its state and one stale label in the group header, not on each row", () => {
   const broken = degraded({ lastCheck: check({ ok: false, summary: "Boom.", problems: ["Boom."] }) });
@@ -164,6 +164,16 @@ test("a source that is not configured shows its state and no Stale unless it is 
   const group = within(numbers().getByRole("group", { name: "Metrics server" }));
   expect(group.getByText("Not set up")).toBeTruthy();
   expect(group.queryByText("Stale")).toBeNull();
+});
+
+test.each(["not-configured", "paused"] as const)("a %s source shows Stale only when it is actually stale, in the numbers and the Sources line", (state) => {
+  api.fetchOpsProjectDetail.mockReturnValue(new Promise(() => undefined));
+  const idle = setup(baseState({ sources: [source({ id: "s2", name: "Metrics server", state })], projectOverviews: [projectOverview({ sources: [overviewSource(state)] })] }), "p1");
+  expect(screen.queryByText("Stale")).toBeNull();
+  idle.unmount();
+  setup(baseState({ sources: [source({ id: "s2", name: "Metrics server", state })], projectOverviews: [projectOverview({ sources: [overviewSource(state, true)] })] }), "p1");
+  expect(within(screen.getByRole("region", { name: "Sources" })).getByText("Stale")).toBeTruthy();
+  expect(within(numbers().getByRole("group", { name: "Metrics server" })).getByText("Stale")).toBeTruthy();
 });
 
 test("a stale source waiting for setup shows Needs setup and never Stale, in the numbers and the Sources line", () => {

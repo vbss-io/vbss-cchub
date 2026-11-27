@@ -30,6 +30,7 @@ import type {
   OpsReport,
   OpsRun,
   OpsSettings,
+  OpsSnapshotRecord,
   OpsSource,
   OpsSourceInput,
   OpsSourceTestResult,
@@ -103,6 +104,8 @@ export const fetchOpsProjectDetail = (id: string): Promise<OpsProjectDetail> => 
 export const collectOpsSource = (id: string): Promise<OpsCollectStarted> => hubRequest("POST", `${root}/sources/${enc(id)}/collect`);
 
 export const fetchOpsCollections = (id: string, limit = 20): Promise<OpsCollectionRun[]> => hubRequest("GET", `${root}/sources/${enc(id)}/collections?limit=${limit}`);
+
+export const fetchOpsSnapshot = (id: string): Promise<OpsSnapshotRecord> => hubRequest("GET", `${root}/snapshots/${enc(id)}`);
 
 export const uploadOpsSourceFile = (id: string, input: OpsUploadInput): Promise<OpsUploadResult> => hubRequest("POST", `${root}/sources/${enc(id)}/upload`, input);
 
