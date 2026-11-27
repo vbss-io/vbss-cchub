@@ -247,7 +247,7 @@ describe("sources", () => {
 
   it("merges a partial update, resets the check when the config changes and archives on delete", async () => {
     const created = (await hub.http("POST", `${BASE}/sources`, { name: "Files", config: { kind: "path", path: "/data/a" } })).json as { id: string };
-    store.recordSourceCheck(created.id, "ready", { ok: true, checkedAt: 1, summary: "", tools: [], health: null, problems: [] });
+    store.recordSourceCheck(created.id, "ready", { ok: true, connectionChecked: true, checkedAt: 1, summary: "", tools: [], health: null, problems: [] });
 
     const renamed = await hub.http("PUT", `${BASE}/sources/${created.id}`, { name: "Files renamed" });
     assert.equal(renamed.status, 200, renamed.text);

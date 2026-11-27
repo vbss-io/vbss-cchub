@@ -133,7 +133,7 @@ describe("MCP config", () => {
     assert.equal(existsSync(launcher), true);
     assert.deepEqual(built.mcpServers["demo-source"], { command: process.execPath, args: [launcher, "--source-env-file", envFile, "--", "node", "server.js"], env: { REGION: "eu" } });
     assert.deepEqual(built.mcpServers.alpha, { command: process.execPath, args: [launcher, "--workspace-mcp", join(box.contextDir, ".mcp.json"), "--server", "alpha"] });
-    assert.deepEqual(built.secrets.sort(), [SECRET, "abc", "value-1", WS_SECRET].sort());
+    assert.deepEqual(built.secrets.sort(), [SECRET, WS_SECRET].sort());
     assert.deepEqual(built.unavailable, []);
   });
 
@@ -165,7 +165,7 @@ describe("secret-free run config", () => {
     const longFile = join(box.tmp, "long.env");
     const fileSecrets = ["file-secret-one-0123456789", "file-plain-value-abcdef"];
     writeFileSync(longFile, `ONE_TOKEN=${fileSecrets[0]}
-PLAIN_SETTING='${fileSecrets[1]}'
+CLIENT_SECRET='${fileSecrets[1]}'
 `);
     const ids = [
       source("Demo MCP", mcpConfig("demo-source", { envFile: longFile, env: { REGION: "eu-north" } })),

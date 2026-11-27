@@ -40,7 +40,7 @@ export interface SourceTestResult extends SourceCheckResult {
 
 const outcome = (state: SourceState, summary: string, problems: string[], extra: Partial<SourceCheck> = {}): SourceCheckResult => ({
   state,
-  check: { ok: state === "ready", checkedAt: Date.now(), summary, tools: [], health: null, problems, ...extra },
+  check: { ok: state === "ready", connectionChecked: true, checkedAt: Date.now(), summary, tools: [], health: null, problems, ...extra },
 });
 
 const messageOf = (err: unknown, fallback: string): string => (err instanceof Error ? err.message : fallback);
@@ -108,6 +108,8 @@ async function evaluateConnected(client: McpClient, mode: SourceRecord["mode"], 
   return { state: judged.state, check: { ...judged.check, tools } };
 }
 
+const connectionProven = (result: SourceCheckResult): SourceCheckResult => ({ ...result, check: { ...result.check, connectionChecked: result.check.health !== null } });
+
 async function checkMcp(source: SourceRecord, config: McpSourceConfig, options: SourceCheckOptions): Promise<SourceCheckResult> {
   const timeoutMs = options.timeoutMs ?? CHECK_REQUEST_TIMEOUT_MS;
   const healthTimeoutMs = options.healthTimeoutMs ?? options.timeoutMs ?? CHECK_HEALTH_TIMEOUT_MS;
@@ -116,15 +118,15 @@ async function checkMcp(source: SourceRecord, config: McpSourceConfig, options: 
     client = await openMcpClient({ command: config.command, args: config.args, env: config.env, envFile: config.envFile, timeoutMs });
   } catch (err) {
     const message = err instanceof McpClientError ? err.message : "cannot start the MCP server";
-    if (err instanceof McpClientError && err.phase === "spawn") return outcome("not-configured", `Cannot start the MCP server: ${message}`, [message]);
-    return outcome("degraded", `The MCP server did not initialize: ${message}`, [message]);
+    if (err instanceof McpClientError && err.phase === "spawn") return connectionProven(outcome("not-configured", `Cannot start the MCP server: ${message}`, [message]));
+    return connectionProven(outcome("degraded", `The MCP server did not initialize: ${message}`, [message]));
   }
   try {
     const result = await evaluateConnected(client, source.mode, healthTimeoutMs);
-    return redactDeep(result, client.redact);
+    return redactDeep(connectionProven(result), client.redact);
   } catch (err) {
     const message = client.redact(messageOf(err, "the MCP server failed"));
-    return outcome("degraded", `The MCP server failed: ${message}`, [message]);
+    return connectionProven(outcome("degraded", `The MCP server failed: ${message}`, [message]));
   } finally {
     await client.close();
   }

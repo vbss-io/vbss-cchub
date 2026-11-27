@@ -1,7 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
-import { listCollectionRuns, listSnapshots } from "./collect-store.js";
+import { getSnapshot, listCollectionRuns, listSnapshots } from "./collect-store.js";
 import { collectionGate, enqueueCollection, isCollecting, isCollectSource } from "./collector.js";
 import { projectGaps, projectOverview, projectsOverview } from "./overview.js";
 import { getSource } from "./store.js";
@@ -60,6 +60,15 @@ export function collectRouter(): Router {
     "/snapshots",
     handle((req, res) => {
       res.json(listSnapshots({ sourceId: asString(req.query.sourceId), limit: queryLimit(req.query.limit, 200) }));
+    }),
+  );
+
+  router.get(
+    "/snapshots/:id",
+    handle((req, res) => {
+      const snapshot = getSnapshot(String(req.params.id));
+      if (!snapshot) throw new NotFoundError("snapshot not found");
+      res.json(snapshot);
     }),
   );
 

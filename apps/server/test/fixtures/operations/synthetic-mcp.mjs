@@ -102,6 +102,7 @@ function snapshot(args) {
     });
   }
   if (DROP_FIRST) points.shift();
+  if (SNAPSHOT_MODE === "unknown") for (const entry of points) Object.assign(entry, { value: null, completeness: "unknown" });
   const dimensions = PROJECT ? { store: STORE, project: PROJECT } : { store: STORE };
   return text({
     contractVersion: 1,

@@ -96,7 +96,7 @@ describe("agent triggers validation", () => {
 describe("source updates", () => {
   it("keeps the state and last check when only collect settings change", () => {
     const source = store.createSource(validation.parseSourceInput({ name: "Demo", config: mcp({ collect: { everyHours: 6 } }), mode: "collect" }));
-    store.recordSourceCheck(source.id, "ready", { ok: true, checkedAt: 1, summary: "ok", tools: [], health: null, problems: [] });
+    store.recordSourceCheck(source.id, "ready", { ok: true, connectionChecked: true, checkedAt: 1, summary: "ok", tools: [], health: null, problems: [] });
     const tuned = store.updateSource(source.id, validation.parseSourceInput({ name: "Demo", config: mcp({ collect: { everyHours: 12 } }), mode: "collect" }));
     assert.equal(tuned.state, "ready");
     assert.equal(tuned.lastCheck?.summary, "ok");
@@ -110,7 +110,7 @@ describe("source updates", () => {
 
   it("PUT /sources/:id with new collect settings keeps the source ready", async () => {
     const source = store.createSource(validation.parseSourceInput({ name: "Demo", config: mcp(), mode: "collect" }));
-    store.recordSourceCheck(source.id, "ready", { ok: true, checkedAt: 1, summary: "ok", tools: [], health: null, problems: [] });
+    store.recordSourceCheck(source.id, "ready", { ok: true, connectionChecked: true, checkedAt: 1, summary: "ok", tools: [], health: null, problems: [] });
     const res = await s1Request(web.base, "PUT", `/ops/sources/${source.id}`, { config: mcp({ collect: { everyHours: 2, lookbackDays: 10, changeThresholdPct: 5 } }) });
     assert.equal(res.status, 200, res.text);
     const body = res.json as { state: string; config: McpSourceConfig; lastCollectedAt: number | null; lastCollectionStatus: string | null };

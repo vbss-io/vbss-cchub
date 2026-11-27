@@ -124,7 +124,7 @@ describe("sources", () => {
 
   it("keeps state on a rename and resets it when the config changes", () => {
     const source = store.createSource(pathSource("Files"));
-    const check: SourceCheck = { ok: true, checkedAt: 1000, summary: "fine", tools: ["source_health"], health: null, problems: [] };
+    const check: SourceCheck = { ok: true, connectionChecked: true, checkedAt: 1000, summary: "fine", tools: ["source_health"], health: null, problems: [] };
     const checked = store.recordSourceCheck(source.id, "ready", check);
     assert.equal(checked.state, "ready");
     assert.equal(checked.lastCheckAt, 1000);
@@ -270,7 +270,7 @@ describe("settings, audiences and overview", () => {
 
   it("summarises counts, unread reports and the five most recent reports", () => {
     const source = store.createSource(pathSource("Files"));
-    store.recordSourceCheck(source.id, "ready", { ok: true, checkedAt: 1, summary: "", tools: [], health: null, problems: [] });
+    store.recordSourceCheck(source.id, "ready", { ok: true, connectionChecked: true, checkedAt: 1, summary: "", tools: [], health: null, problems: [] });
     store.createSource(pathSource("Other"));
     const active = store.createAgent("Active", agentConfig());
     store.setAgentState(active.id, "active");

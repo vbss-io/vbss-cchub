@@ -120,7 +120,7 @@ describe("importPack apply", () => {
 
   it("updates changed projects, sources and audiences and keeps the source state when unchanged", () => {
     pack.importPack(loadPack(), { dryRun: false });
-    store.recordSourceCheck("demo-files", "ready", { ok: true, checkedAt: 1, summary: "", tools: [], health: null, problems: [] });
+    store.recordSourceCheck("demo-files", "ready", { ok: true, connectionChecked: true, checkedAt: 1, summary: "", tools: [], health: null, problems: [] });
     const doc = edited((copy) => {
       (copy.projects as Record<string, unknown>[])[0] = { id: "acme-retail", name: "Acme Retail Group" };
       sourcesOf(copy)[0] = { ...sourcesOf(copy)[0], name: "Demo source v2" };
@@ -419,7 +419,7 @@ describe("exportPack", () => {
   it("exports the current revision of non-archived agents without check data", () => {
     pack.importPack(loadPack(), { dryRun: false });
     store.updateAgent("weekly-review", { config: { ...(store.getAgent("weekly-review")?.config as AgentConfig), objective: "Summarise the fortnight" } });
-    store.recordSourceCheck("demo-files", "ready", { ok: true, checkedAt: 5, summary: "secret-ish summary", tools: ["t"], health: null, problems: [] });
+    store.recordSourceCheck("demo-files", "ready", { ok: true, connectionChecked: true, checkedAt: 5, summary: "secret-ish summary", tools: ["t"], health: null, problems: [] });
     store.createAgent("Gone", validation.parseAgentConfig({ objective: "x" }), "gone-agent");
     store.setAgentState("gone-agent", "archived");
     const exported = pack.exportPack();

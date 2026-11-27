@@ -64,6 +64,7 @@ export type SourceConfig = McpSourceConfig | PathSourceConfig | WorkspaceSourceC
 
 export interface SourceCheck {
   ok: boolean;
+  connectionChecked: boolean;
   checkedAt: number;
   summary: string;
   tools: string[];
