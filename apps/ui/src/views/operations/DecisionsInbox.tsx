@@ -167,15 +167,20 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
         ))}
       <p className="ops__meta">
         {agentName(agents, decision.agentId)}
-        {decision.projects.length > 0 &&
-          (projectsLabel.title === null ? (
-            <> · {projectsLabel.text}</>
-          ) : (
-            <>
-              {" · "}
-              <span title={projectsLabel.title}>{projectsLabel.text}</span>
-            </>
-          ))}{" "}
+        {" · "}
+        {decision.projects.length === 0 ? (
+          <span className="chip">General</span>
+        ) : projectsLabel.title === null ? (
+          decision.projects.map((id) => (
+            <span key={id} className="chip">
+              {projectName(projects, id)}
+            </span>
+          ))
+        ) : (
+          <span className="chip" title={projectsLabel.title}>
+            {projectsLabel.text}
+          </span>
+        )}{" "}
         · Owner: {decision.owner ?? "not set"} · Due: {decision.due ?? "not set"} · Asked {relativeTime(decision.createdAt)}
       </p>
       {status === "snoozed" && <p className="ops__meta">{decision.snoozedUntil === null ? "Snoozed until unknown" : `Snoozed until ${formatLocalTime(decision.snoozedUntil, now)}`}</p>}

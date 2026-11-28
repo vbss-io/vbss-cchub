@@ -131,7 +131,8 @@ test("a decision shows its options, agent, project, owner, due date and the age"
   const first = card("Keep the item?");
   expect(first.getByText("Keep")).toBeTruthy();
   expect(first.getByText("Remove")).toBeTruthy();
-  expect(first.getByText(/Cost watcher · Platform · Owner: Alex · Due: 2026-12-01 · Asked 1h ago/)).toBeTruthy();
+  expect(first.getByText(/Cost watcher · .*Owner: Alex · Due: 2026-12-01 · Asked 1h ago/)).toBeTruthy();
+  expect(first.getByText("Platform").className).toBe("chip");
 });
 
 test("missing owner and due date read as not set, and no options means no list", async () => {
@@ -371,7 +372,8 @@ test("another tab starts loading again instead of showing the previous tab", asy
 test("an unknown agent and project fall back to neutral wording", async () => {
   api.fetchOpsDecisions.mockResolvedValue([decision({ agentId: "gone", projects: ["lost"] })]);
   await setup({ agents: [], projects: [] });
-  expect(await screen.findByText(/Unknown agent · lost · Owner/)).toBeTruthy();
+  expect(await screen.findByText(/Unknown agent · .*Owner/)).toBeTruthy();
+  expect((await screen.findByText("lost")).className).toBe("chip");
 });
 
 test("a decision that lists more than three projects shows a count and keeps the full list in the title", async () => {
@@ -387,7 +389,7 @@ test("a decision that lists exactly three projects names them all", async () => 
   const ids = ["a", "b", "c"];
   api.fetchOpsDecisions.mockResolvedValue([decision({ projects: ids })]);
   await setup({ projects: ids.map((id) => project({ id, name: `Project ${id}`, slug: id })) });
-  expect(await screen.findByText(/Project a, Project b, Project c · Owner/)).toBeTruthy();
+  for (const name of ["Project a", "Project b", "Project c"]) expect((await screen.findByText(name)).className).toBe("chip");
 });
 
 test("each option is a button that resolves the decision with that option", async () => {
@@ -546,4 +548,10 @@ test("a merged decision reads Duplicate of the question it went into", async () 
   await waitFor(() => expect(card("Keep that item?").getByText("Duplicate of Keep the item?")).toBeTruthy());
   expect(card("Lost target?").getByText("Duplicate of another decision")).toBeTruthy();
   all.splice(-2);
+});
+
+test("a decision tied to no project shows a General chip", async () => {
+  api.fetchOpsDecisions.mockResolvedValue([decision({ projects: [] })]);
+  await setup();
+  expect((await screen.findByText("General")).className).toBe("chip");
 });
