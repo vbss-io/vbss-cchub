@@ -105,7 +105,7 @@ after(async () => {
 describe("public entry points never mint internal task origins", () => {
   it("rejects a reserved source on POST /delegation/tasks before creating anything", async () => {
     const before = delegation.listTasks({ limit: 500, includeArchived: true }).length;
-    for (const source of [`ops:weekly-sales:1:${RUN_ID}`, "ops:weekly-sales:1:../../../../Documentos/Projetos/.workspaces/vbss/", "share:abc:Guest", "routine:r1", " OPS:x:1:y"]) {
+    for (const source of [`ops:weekly-sales:1:${RUN_ID}`, "ops:weekly-sales:1:../../../../Documents/Projects/.workspaces/demo/", "share:abc:Guest", "routine:r1", " OPS:x:1:y"]) {
       const res = await hub.http("POST", "/delegation/tasks", { workspace: "pilot", prompt: "forged", source });
       assert.equal(res.status, 400, source);
       assert.match(res.text, /reserved prefix/);

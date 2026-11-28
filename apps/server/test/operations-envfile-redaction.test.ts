@@ -18,13 +18,13 @@ const API_KEY = "demo-api-key-abcdef123";
 const CLIENT_SECRET = "demo-client-secret-xyz9";
 const SECRET_VALUES = [MONGO_URL, MONGO_PASSWORD, ENCODED_URL, ENCODED_PASSWORD, TOKEN, API_KEY, CLIENT_SECRET];
 const PLAIN = {
-  ORGS: "vbss",
-  PROJECT: "plataforma",
-  LABEL: "imaginaria",
-  TIMEZONE: "America/Sao_Paulo",
+  ORGS: "acme",
+  PROJECT: "platform",
+  LABEL: "gadget",
+  TIMEZONE: "America/New_York",
   FEATURES: "certificates",
-  HOSTS: "vbss-portfolio.example.com",
-  REPOS: "vbss-ui,vbss-services",
+  HOSTS: "acme-site.example.com",
+  REPOS: "acme-ui,acme-api",
 };
 
 const ENV_TEXT = [
@@ -143,7 +143,7 @@ describe("client redactor", () => {
       for (const value of SECRET_VALUES) assert.equal(client.redact(`x ${value} y`), "x [redacted] y", value);
       assert.equal(client.redact(`x ${JSON.stringify(MONGO_URL)} y`).includes(MONGO_PASSWORD), false);
       for (const value of Object.values(PLAIN)) assert.equal(client.redact(`keep ${value} here`), `keep ${value} here`, value);
-      assert.equal(client.redact("vbss-portfolio and America/Sao_Paulo"), "vbss-portfolio and America/Sao_Paulo");
+      assert.equal(client.redact("acme-site and America/New_York"), "acme-site and America/New_York");
     } finally {
       await client.close();
     }
@@ -154,7 +154,7 @@ describe("collector snapshot", () => {
   it("keeps non-secret values from the source and redacts the secret ones", async () => {
     const plain = await collector.collectSource(makeSource(mcpConfig({ SYNTH_LEAK: "ORGS", SYNTH_REVISION: "plain" })), { timeoutMs: 8000 });
     assert.equal(plain.status, "ok", plain.error ?? "");
-    assert.deepEqual(collectStore.getSnapshot(plain.snapshotId ?? "")?.notes, ["debug vbss"]);
+    assert.deepEqual(collectStore.getSnapshot(plain.snapshotId ?? "")?.notes, ["debug acme"]);
     for (const [key, secret] of [["MONGO_PRIMARY_URL", MONGO_URL], ["GITHUB_TOKEN", TOKEN], ["SEARCH_API_KEY", API_KEY], ["OAUTH_CLIENT_SECRET", CLIENT_SECRET]] as const) {
       const source = makeSource(mcpConfig({ SYNTH_LEAK: key, SYNTH_REVISION: key }));
       const run = await collector.collectSource(source, { timeoutMs: 8000 });
@@ -168,7 +168,7 @@ describe("collector snapshot", () => {
   it("redacts a collection failure message the same way", async () => {
     const leakingFailure = await collector.collectSource(makeSource(mcpConfig({ SYNTH_LEAK: "PROJECT", SYNTH_SNAPSHOT: "fail" })), { timeoutMs: 8000 });
     assert.equal(leakingFailure.status, "failed");
-    assert.match(leakingFailure.error ?? "", /snapshot unavailable plataforma/);
+    assert.match(leakingFailure.error ?? "", /snapshot unavailable platform/);
     const secretFailure = await collector.collectSource(makeSource(mcpConfig({ SYNTH_LEAK: "GITHUB_TOKEN", SYNTH_SNAPSHOT: "fail" })), { timeoutMs: 8000 });
     assert.match(secretFailure.error ?? "", /snapshot unavailable \[redacted\]/);
   });
