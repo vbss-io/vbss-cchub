@@ -21,6 +21,7 @@ const WINDOWS = process.platform === "win32";
 const FOLDING = WINDOWS || process.platform === "darwin";
 const LISTING_PROBE = "\u0000";
 const GLOB_CHARS = /[*?[\]{}]/;
+const UNSUPPORTED_FORM = /[$%]/;
 const WINDOWS_FORBIDDEN = /[<>:"|?*]/;
 
 const SECRET_PATH = /(^|[\\/])(\.env(\.[^\\/]*)?|[^\\/]*\.(pem|key|pfx|p12)|id_rsa[^\\/]*|id_ed25519[^\\/]*|\.mcp\.json|\.claude\.json|settings\.local\.json|credentials[^\\/]*|hub\.token|hub\.db)$/i;
@@ -135,7 +136,7 @@ function excludedPath(base: string, rel: string, glob: string): string {
 
 function overridesOf(entry: Base, abs: string, folder: boolean): string[] | null {
   if (entry.file) return null;
-  const rel = relative(entry.base, abs).split(sep).filter(Boolean).join("/");
+  const rel = relative(fold(entry.base), fold(abs)).split(sep).join("/");
   const hits = entry.globs.filter((_, index) => {
     const matcher = entry.matchers[index] as RegExp;
     return (rel !== "" && matcher.test(rel)) || (folder && matcher.test(rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`));
@@ -144,6 +145,7 @@ function overridesOf(entry: Base, abs: string, folder: boolean): string[] | null
 }
 
 function hidden(context: Context, abs: string, folder: boolean): boolean {
+  if (UNSUPPORTED_FORM.test(abs)) return true;
   if (isSecretPath(abs)) return true;
   if (context.realData !== null && within(abs, context.realData)) return true;
   const matches = context.bases.filter((entry) => (entry.file ? fold(abs) === fold(entry.base) : within(abs, entry.base)));
