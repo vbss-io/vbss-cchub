@@ -30,6 +30,7 @@ interface HubServer {
   protocol(): string;
 }
 interface HubModule {
+  MAX_TEXT_CHARS: number;
   READ_TOOLS: string[];
   ACTION_TOOLS: string[];
   TOOLS: HubTool[];
@@ -129,13 +130,15 @@ describe("tool catalogue", () => {
     assert.equal(hub.buildUrl("http://h/api/", "/snapshots", { sourceId: "a b", metric: undefined, limit: 2, empty: "" }), "http://h/api/snapshots?sourceId=a+b&limit=2");
     const byName = new Map(hub.TOOLS.map((tool) => [tool.name, tool]));
     const req = (name: string, args: Json = {}) => byName.get(name)?.request(args);
-    assert.deepEqual(req("ops_list_projects"), { method: "GET", path: "/projects" });
-    assert.deepEqual(req("ops_unmatched_series"), { method: "GET", path: "/unmatched" });
-    assert.deepEqual(req("ops_project_overview", { projectId: "a/../b" }), { method: "GET", path: "/projects/a%2F..%2Fb/overview" });
+    assert.deepEqual(req("ops_list_projects"), { method: "GET", path: "/projects", query: { limit: undefined, cursor: undefined } });
+    assert.deepEqual(req("ops_unmatched_series", { sourceId: "s", limit: 5 }), { method: "GET", path: "/unmatched", query: { sourceId: "s", metric: undefined, limit: 5, cursor: undefined } });
+    assert.deepEqual(req("ops_project_overview", { projectId: "a/../b" }), { method: "GET", path: "/projects/a%2F..%2Fb/overview", query: { sourceId: undefined, metric: undefined, limit: undefined, cursor: undefined } });
     assert.deepEqual(req("ops_list_agents"), { method: "GET", path: "/agents" });
     assert.equal(req("ops_latest_report", { agentId: "x" })?.path, "/reports/latest");
     assert.equal(req("ops_snapshots", { sourceId: "s" })?.path, "/snapshots");
-    assert.deepEqual(req("ops_decisions", { status: "open" })?.query, { status: "open" });
+    assert.deepEqual(req("ops_decisions", { status: "open" })?.query, { status: "open", limit: undefined, cursor: undefined });
+    assert.deepEqual(req("ops_snapshots", { projectId: "alpha", metric: "visits", limit: 20, cursor: "20", full: true })?.query, { projectId: "alpha", sourceId: undefined, metric: "visits", limit: 20, cursor: "20", full: "true" });
+    assert.equal(req("ops_snapshots", { full: false })?.query?.full, undefined);
     assert.deepEqual(req("ops_ask", { agentId: "b", question: "q" })?.body, { agentId: "b", question: "q", projectId: undefined });
     assert.equal(req("ops_create_decision", { question: "q", options: [], projects: [] })?.path, "/decisions");
     assert.equal(req("ops_notify", { title: "t", body: "b" })?.path, "/notify");
@@ -193,7 +196,7 @@ describe("JSON-RPC handling", () => {
     await server.handle({ jsonrpc: "2.0", id: 8, method: "tools/call", params: {} });
     const results = out.map((message) => message.result as { content: { text: string }[]; isError: boolean } | undefined);
     assert.equal(results[0]?.isError, false);
-    assert.match(results[0]?.content[0]?.text ?? "", /"id": "a"/);
+    assert.match(results[0]?.content[0]?.text ?? "", /"id":"a"/);
     assert.equal(results[1]?.isError, true);
     assert.match(results[1]?.content[0]?.text ?? "", /refused the call \(403\): not allowed/);
     assert.match(results[2]?.content[0]?.text ?? "", /\(500\): HTTP 500/);
@@ -296,8 +299,8 @@ describe("JSON-RPC handling", () => {
     const { config: cfg, out } = fakeConfig(() => new Response("x".repeat(90_000), { status: 200 }));
     await hub.createOpsHubServer(cfg).handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ops_list_agents" } });
     const text = (out[0]?.result as { content: { text: string }[] }).content[0]?.text ?? "";
-    assert.ok(text.endsWith("(truncated)"));
-    assert.ok(text.length < 81_000);
+    assert.match(text, /\(truncated at 48000 characters: narrow the call with projectId, sourceId or metric, or page with cursor\)$/);
+    assert.ok(text.length < hub.MAX_TEXT_CHARS + 200);
   });
 
   it("serves line-delimited JSON on a stream, reports parse errors and finishes after the input ends", async () => {
@@ -338,8 +341,10 @@ describe("stdio server against a running Hub", () => {
       assert.deepEqual((await client.listTools()).map((tool) => tool.name), [...hubTools.READ_HUB_TOOLS]);
       const agents = JSON.parse(await client.callTool("ops_list_agents")) as { id: string; consultable: boolean }[];
       assert.deepEqual(agents.find((item) => item.id === helper.id)?.consultable, true);
-      const projects = JSON.parse(await client.callTool("ops_list_projects")) as { project: { id: string } }[];
-      assert.deepEqual(projects.map((item) => item.project.id), ["alpha"]);
+      const projects = JSON.parse(await client.callTool("ops_list_projects")) as { total: number; nextCursor: string | null; projects: { id: string; slug: string; name: string; sourceIds: string[] }[] };
+      assert.deepEqual(projects.projects, [{ id: "alpha", slug: "alpha", name: "Alpha", sourceIds: [] }]);
+      assert.equal(projects.total, 1);
+      assert.equal(projects.nextCursor, null);
       const asked = JSON.parse(await client.callTool("ops_ask", { agentId: helper.id, question: "How are visits?" })) as { status: string; requestId: string };
       assert.equal(asked.status, "queued");
       await assert.rejects(client.callTool("ops_create_decision", { question: "Renew?", options: ["yes"], projects: ["alpha"] }), /unknown tool: ops_create_decision/);

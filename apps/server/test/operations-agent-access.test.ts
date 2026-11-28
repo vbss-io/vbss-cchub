@@ -220,8 +220,9 @@ describe("agent api for a snapshots-only source", () => {
     const runToken = analyzing(agent.id);
     const snapshots = await call("GET", `/snapshots?sourceId=${payments}`, runToken);
     assert.equal(snapshots.status, 200, snapshots.text);
-    const rows = snapshots.json as { sourceId: string; series: { points: { value: number }[] }[] }[];
-    assert.deepEqual(rows.map((row) => [row.sourceId, row.series[0]?.points[0]?.value]), [[payments, 42]]);
+    const rows = snapshots.json as { sources: { sourceId: string }[]; series: { sourceId: string; recent: { value: number }[] }[] };
+    assert.deepEqual(rows.series.map((row) => [row.sourceId, row.recent[0]?.value]), [[payments, 42]]);
+    assert.deepEqual(rows.sources.map((row) => row.sourceId), [payments]);
     assert.deepEqual((await call("GET", "/snapshots", runToken)).json, snapshots.json);
     const overview = await call("GET", "/projects/alpha/overview", runToken);
     assert.equal(overview.status, 200, overview.text);
@@ -238,7 +239,7 @@ describe("agent api for a snapshots-only source", () => {
     const runToken = analyzing(agent.id);
     const windowed = await call("GET", `/snapshots?sourceId=${payments}&from=2020-01-01&to=2020-01-31&lookbackDays=900`, runToken);
     assert.equal(windowed.status, 200);
-    assert.deepEqual((windowed.json as { periodFrom: string; periodTo: string }[]).map((row) => [row.periodFrom, row.periodTo]), [["2026-10-01", "2026-10-31"]]);
+    assert.deepEqual((windowed.json as { sources: { periodFrom: string; periodTo: string }[] }).sources.map((row) => [row.periodFrom, row.periodTo]), [["2026-10-01", "2026-10-31"]]);
     for (const [method, path] of [
       ["POST", `/sources/${payments}/collect`],
       ["POST", "/collect"],
@@ -259,7 +260,7 @@ describe("agent api for a snapshots-only source", () => {
   it("exposes no Hub MCP tool that collects or takes a window", () => {
     assert.ok(hub.TOOLS.every((tool) => !/collect|window|refresh/i.test(tool.name)));
     const snapshots = hub.TOOLS.find((tool) => tool.name === "ops_snapshots") ?? assert.fail("ops_snapshots missing");
-    assert.deepEqual(Object.keys(snapshots.inputSchema.properties).sort(), ["limit", "metric", "sourceId"]);
+    assert.deepEqual(Object.keys(snapshots.inputSchema.properties).sort(), ["cursor", "full", "limit", "metric", "projectId", "sourceId"]);
     assert.equal(snapshots.inputSchema.additionalProperties, false);
     assert.equal(snapshots.request({ sourceId: "payments" }).method, "GET");
     assert.ok(hub.TOOLS.every((tool) => !tool.request({ projectId: "alpha", agentId: "a", sourceId: "s" }).path.includes("collect")));
