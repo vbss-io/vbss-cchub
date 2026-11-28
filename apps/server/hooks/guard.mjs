@@ -233,14 +233,15 @@ function excludedPath(match, rel, glob) {
   return match.base;
 }
 
-const excludedVerdict = (match, rel, glob, label) => ({ refusal: `excluded by the source (${label})`, override: excludedPath(match, rel, glob) });
+const excludedVerdict = (match, rel, globs, label) => ({ refusal: `excluded by the source (${label})`, overrides: globs.map((glob) => excludedPath(match, rel, glob)) });
 
 function settle(matches, verdicts) {
   const refused = verdicts.filter((verdict) => verdict !== null);
   if (refused.length === 0) return null;
-  const hard = refused.find((verdict) => verdict.override === null);
+  const hard = refused.find((verdict) => verdict.overrides === null);
   if (hard) return hard.refusal;
-  const granted = matches.some((match, index) => verdicts[index] === null && refused.every((verdict) => within(match.base, verdict.override)));
+  const limits = refused.flatMap((verdict) => verdict.overrides);
+  const granted = matches.some((match, index) => verdicts[index] === null && limits.every((limit) => within(match.base, limit)));
   return granted ? null : (refused[0]?.refusal ?? null);
 }
 
@@ -254,11 +255,10 @@ function handedOver(policy, match, glob, depth) {
 function targetVerdict(policy, match, candidate, target, contentSearch, depth) {
   if (match.root.file) return null;
   const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
-  const hit = rel === "" ? undefined : match.root.exclude.find((glob) => excludeMatcher(glob).test(rel));
-  if (hit !== undefined) return excludedVerdict(match, rel, hit, target);
-  if (contentSearch && isDir(candidate) && match.root.exclude.some((glob) => mayContain(rel, glob) && !handedOver(policy, match, glob, depth))) {
-    return { refusal: `the search covers a folder excluded by the source; search a narrower folder or read files directly (${target})`, override: null };
-  }
+  const hits = rel === "" ? [] : match.root.exclude.filter((glob) => excludeMatcher(glob).test(rel));
+  const covers = contentSearch && isDir(candidate) && match.root.exclude.some((glob) => mayContain(rel, glob) && !handedOver(policy, match, glob, depth));
+  if (hits.length > 0) return { ...excludedVerdict(match, rel, hits, target), overrides: covers ? null : hits.map((glob) => excludedPath(match, rel, glob)) };
+  if (covers) return { refusal: `the search covers a folder excluded by the source; search a narrower folder or read files directly (${target})`, overrides: null };
   return null;
 }
 
@@ -452,18 +452,18 @@ function listingVerdict(policy, match, candidate, rest, label) {
   const globstar = pattern.includes(GLOBSTAR);
   const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
   const inside = rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`;
-  const hit = match.root.exclude.find((glob) => excludeMatcher(glob).test(inside));
-  if (hit !== undefined) return excludedVerdict(match, rel, hit, label);
+  const hits = match.root.exclude.filter((glob) => excludeMatcher(glob).test(inside));
   const listed = [...(rel === "" ? [] : rel.split("/")).map((part) => ({ literal: part })), ...pattern];
   for (const glob of match.root.exclude) {
+    if (hits.includes(glob)) continue;
     const { name, reach } = excludedContent(glob);
     if (!intersects(listed, reach)) continue;
     if (globstar && name !== null && !holdsFolderNamed(candidate, name)) continue;
     if (handedOver(policy, match, glob, 0)) continue;
     const refusal = globstar ? `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})` : `excluded by the source (${label})`;
-    return { refusal, override: null };
+    return hits.length > 0 ? { refusal: `excluded by the source (${label})`, overrides: null } : { refusal, overrides: null };
   }
-  return null;
+  return hits.length > 0 ? excludedVerdict(match, rel, hits, label) : null;
 }
 
 function checkListing(policy, dir, rest, label) {
