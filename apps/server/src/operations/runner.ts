@@ -202,6 +202,11 @@ function sourceLines(plan: SourcePlan, agentConfig: AgentConfig, access?: Prompt
   return lines.length > 0 ? lines : agentConfig.sources.length === 0 ? ["- none: this agent has no sources"] : lines;
 }
 
+function projectLine(id: string): string {
+  const project = getProject(id);
+  return project ? `${project.id} (slug ${project.slug}, "${project.name}")` : id;
+}
+
 const listOrNone = (items: readonly string[]): string[] => (items.length > 0 ? items.map((item) => `- ${item}`) : ["- none"]);
 
 const clipBody = (body: string, max: number): string => (body.length > max ? `${body.slice(0, max)}\n[truncated]` : body);
@@ -318,8 +323,8 @@ export function buildAgentPrompt(agent: AgentRecord, agentConfig: AgentConfig, p
     "## Expected outcomes",
     ...listOrNone(agentConfig.expectedOutcomes),
     "",
-    "## Projects",
-    ...listOrNone(agentConfig.projects),
+    "## Projects (id, slug, name)",
+    ...listOrNone(agentConfig.projects.map(projectLine)),
     "",
     "## Sources (the only resources you can use)",
     ...sourceLines(plan, agentConfig, extras.access),
