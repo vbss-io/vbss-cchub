@@ -34,7 +34,9 @@ export const lengthProblem = (text: string, label: string, max: number): string 
 
 export const questionProblem = (text: string): string | null => lengthProblem(text.trim(), "The question", QUESTION_MAX);
 
-export const resolutionProblem = (text: string): string | null => lengthProblem(text.trim(), "The resolution note", RESOLUTION_MAX);
+export const noteLimit = (options: readonly string[]): number => RESOLUTION_MAX - options.reduce((longest, option) => Math.max(longest, choiceNote(option, undefined).length + 2), 0);
+
+export const resolutionProblem = (text: string, options: readonly string[] = []): string | null => lengthProblem(text.trim(), "The resolution note", noteLimit(options));
 
 export const DEFAULT_SNOOZE_KEY = "1";
 

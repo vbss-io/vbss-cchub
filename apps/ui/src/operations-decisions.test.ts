@@ -14,6 +14,7 @@ import {
   duplicateCandidates,
   raisedLabel,
   reopenPatch,
+  noteLimit,
   resolutionNote,
   resolvePatch,
   snoozePatch,
@@ -78,6 +79,14 @@ test("a long question is cut with an ellipsis", () => {
   expect(cutQuestion("short")).toBe("short");
   expect(cutQuestion("x".repeat(100))).toHaveLength(80);
   expect(cutQuestion("x".repeat(100)).endsWith("…")).toBe(true);
+});
+
+test("the note limit leaves room for the Chosen prefix of the longest option", () => {
+  expect(noteLimit([])).toBe(2000);
+  expect(noteLimit(["Keep", "Remove"])).toBe(1984);
+  expect(resolutionProblem("x".repeat(1984), ["Keep", "Remove"])).toBeNull();
+  expect(resolutionProblem("x".repeat(1985), ["Keep", "Remove"])).toBe("The resolution note can have up to 1984 characters. It has 1985.");
+  expect(resolutionProblem("x".repeat(2000))).toBeNull();
 });
 
 test("the note is shown without the choice prefix once the hub keeps the choice", () => {

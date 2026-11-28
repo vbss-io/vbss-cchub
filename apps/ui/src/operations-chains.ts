@@ -1,7 +1,7 @@
 import { statusLabel, statusTone } from "./operations-collab";
 import { formatElapsed } from "./operations-flow-model";
 import type { Tone } from "./operations-model";
-import type { OpsAgent, OpsChain, OpsChainInput, OpsChainRun, OpsChainState } from "./operations-types";
+import type { OpsAgent, OpsChain, OpsChainInput, OpsChainRun, OpsChainState, OpsNextRun } from "./operations-types";
 import { DEFAULT_TIME, emptyRoutineForm, scheduleFromForm, type ScheduleKind } from "./routine-model";
 
 export const CHAIN_NAME_MAX = 80;
@@ -25,6 +25,8 @@ export const ON_FAILURE_EXPLANATION: Readonly<Record<OpsChain["config"]["onFailu
   stop: "If an agent fails or is cancelled, the later stages are skipped and the chain ends as failed.",
   continue: "If an agent fails or is cancelled, the later stages still run and the chain ends as partly done.",
 };
+
+export const CANCELS_ACTIVE_RUN = "If the chain has a run in progress, it is cancelled. The agent that is running at that moment finishes on its own and no later stage starts.";
 
 export const CHAIN_EXPLANATION = "A chain runs agents in order. All agents of a stage must finish before the next stage starts. Agents in the same stage have no order among them.";
 
@@ -131,6 +133,11 @@ export function ownScheduleConflicts(chainAgents: readonly string[], scheduled: 
   if (!scheduled) return [];
   const members = new Set(chainAgents);
   return agents.filter((agent) => members.has(agent.id) && agent.state !== "archived" && agent.config.schedule !== null).map((agent) => agent.name);
+}
+
+export function chainNextAt(chain: Pick<OpsChain, "id" | "nextRunAt">, nextRuns: readonly OpsNextRun[] | undefined): number | null {
+  if (chain.nextRunAt !== undefined) return chain.nextRunAt;
+  return nextRuns?.find((item) => item.kind === "chain" && item.chainId === chain.id)?.nextFireAt ?? null;
 }
 
 export const chainAgentCount = (chain: OpsChain): number => agentsInChain(chain.config.stages.map((stage) => stage.agents)).length;

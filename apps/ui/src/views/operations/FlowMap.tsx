@@ -9,7 +9,7 @@ import {
   type FlowLink,
   type TalkLink,
 } from "../../operations-flow-layout";
-import { agentView, attentionLines, chainNext, LEVEL_LABEL, memberships, sourceView, stageSummary, stepOf, STEP_LABEL, stepTone, talkLabel, type Membership } from "../../operations-flow-model";
+import { agentView, attentionLines, chainNext, LEVEL_LABEL, memberships, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, waitingForAnswers, type Membership } from "../../operations-flow-model";
 import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowSource } from "../../operations-types";
 
 interface Props {
@@ -77,8 +77,8 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, children }
   );
 }
 
-function AgentNode({ box, agent, now, chains, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[] } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
-  const view = agentView(agent, now);
+function AgentNode({ box, agent, now, chains, waiting, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+  const view = agentView(agent, now, waiting);
   const room = box.w - 44;
   const label = `${agent.name}. ${view.headline}. ${LEVEL_LABEL[agent.level]}. ${view.status}. ${view.next}`;
   const live = view.live === null ? "" : `ops-flow__node--${view.live}`;
@@ -178,13 +178,14 @@ function ChainNode({ box, chain, color, now, ...rest }: { box: FlowBox; chain: O
   );
 }
 
-function ChipNode({ box, agent, chain, ...rest }: { box: FlowBox; agent: OpsFlowAgent | null; chain: OpsFlowChain } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+function ChipNode({ box, agent, chain, waiting, ...rest }: { box: FlowBox; agent: OpsFlowAgent | null; chain: OpsFlowChain; waiting: boolean } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
   const step = stepOf(chain.activeRun, box.stage ?? 0, box.refId);
   const name = agent?.name ?? "Unknown agent";
+  const askingAround = waiting && step?.status === "running";
   const tone = step === null ? "muted" : stepTone(step.status);
-  const stepLabel = step === null ? null : STEP_LABEL[step.status];
+  const stepLabel = step === null ? null : stepLabelOf(step.status, waiting);
   return (
-    <Shell box={box} label={`${name}, stage ${(box.stage ?? 0) + 1} of ${chain.name}${stepLabel === null ? "" : `, ${stepLabel.toLowerCase()}`}`} className={`ops-flow__node--chip ops-flow__node--${tone} ${step?.status === "running" ? "ops-flow__node--analyzing" : ""}`} {...rest}>
+    <Shell box={box} label={`${name}, stage ${(box.stage ?? 0) + 1} of ${chain.name}${stepLabel === null ? "" : `, ${stepLabel.toLowerCase()}`}`} className={`ops-flow__node--chip ops-flow__node--${tone} ${step?.status === "running" && !askingAround ? "ops-flow__node--analyzing" : ""}`} {...rest}>
       <text className="ops-flow__title ops-flow__title--chip" x={14} y={stepLabel === null ? 27 : 19}>
         {clip(name, box.w - 28, FLOW_TEXT_PX.chip)}
       </text>
@@ -231,6 +232,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
   const sources = useMemo(() => new Map(flow.sources.map((source) => [source.id, source])), [flow.sources]);
   const chains = useMemo(() => new Map(flow.chains.map((chain, index) => [chain.id, { chain, color: index % 6 }])), [flow.chains]);
   const member = useMemo(() => memberships(flow.chains), [flow.chains]);
+  const waiting = useMemo(() => waitingForAnswers(flow), [flow]);
   const talks = useMemo(() => talkLinks(layout, flow.conversations), [layout, flow.conversations]);
   const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
 
@@ -308,7 +310,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
   const node = (box: FlowBox): ReactNode => {
     if (box.kind === "agent") {
       const agent = agents.get(box.refId);
-      return agent === undefined ? null : <AgentNode key={box.id} box={box} agent={agent} now={now} chains={member.get(agent.id) ?? []} {...shared(box, box.id)} />;
+      return agent === undefined ? null : <AgentNode key={box.id} box={box} agent={agent} now={now} chains={member.get(agent.id) ?? []} waiting={waiting.has(agent.id)} {...shared(box, box.id)} />;
     }
     if (box.kind === "source") {
       const source = sources.get(box.refId);
@@ -319,7 +321,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
     if (entry === undefined) return null;
     if (box.kind === "chain") return <ChainNode key={box.id} box={box} chain={entry.chain} color={entry.color} now={now} {...shared(box, box.id)} />;
     const agent = agents.get(box.refId) ?? null;
-    return <ChipNode key={box.id} box={box} agent={agent} chain={entry.chain} {...shared(box, agent === null ? null : agentBoxId(agent.id))} />;
+    return <ChipNode key={box.id} box={box} agent={agent} chain={entry.chain} waiting={agent !== null && waiting.has(agent.id)} {...shared(box, agent === null ? null : agentBoxId(agent.id))} />;
   };
 
   const frameClass = (frame: FlowFrame): string => {

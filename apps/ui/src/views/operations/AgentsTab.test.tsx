@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { failedOf, LOADING } from "../../operations-model";
 import { agent, agentConfig, agentDetail, NOW, operationsState, overview, pauseControls, project, run, source, stats, withoutNextRuns } from "../../test-support/operations-fixtures";
+import { HubRequestError } from "../../hub-request";
 import type { OperationsState } from "../../operations-hooks";
 import { AgentsTab } from "./AgentsTab";
 
@@ -486,6 +487,17 @@ test("archiving asks for confirmation", async () => {
   await user.click(screen.getByRole("button", { name: "Archive" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
   await waitFor(() => expect(api.setOpsAgentState).toHaveBeenCalledWith("a1", "archived"));
+});
+
+test("an agent that is part of a chain is refused by the server and the message naming the chains is shown as is", async () => {
+  const user = userEvent.setup();
+  const message = 'This agent is part of the chains "Weekly review" and "Morning round". Remove it from them first.';
+  api.setOpsAgentState.mockRejectedValueOnce(new HubRequestError(message, 409, { error: message, code: "in-chain" }));
+  setup(operationsState(), "a1");
+  await user.click(await screen.findByRole("button", { name: "Archive" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("an archived agent opens read-only with its runs, stats and revisions", async () => {
