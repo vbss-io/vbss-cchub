@@ -14,6 +14,8 @@ const routineStore = await import("../src/routine-store.js");
 const delegationStore = await import("../src/delegation-store.js");
 const store = await import("../src/operations/store.js");
 const runner = await import("../src/operations/runner.js");
+const chainStore = await import("../src/operations/chain-store.js");
+const chainRunner = await import("../src/operations/chain-runner.js");
 
 let hub: S2Hub;
 const DAILY = { kind: "daily" as const, time: "09:00" };
@@ -256,5 +258,22 @@ describe("routine routes", () => {
     assert.match(done.summary ?? "", /^handled: tidy up/);
     const deleted = await hub.http("DELETE", `/delegation/routines/${normal.id}`);
     assert.equal(deleted.status, 200, deleted.text);
+  });
+});
+
+describe("chain routines", () => {
+  it("refuses edits and deletes of a routine mirrored from a chain", async () => {
+    const agent = store.createAgent("Chain member", config(), undefined, "active");
+    const chain = chainStore.createChain("Nightly chain", { description: null, stages: [{ agents: [agent.id] }], schedule: DAILY, onFailure: "continue" }, undefined, "active");
+    chainRunner.syncChainRoutine(chain.id);
+    const mirrored = routineStore.getRoutineByChain(chain.id);
+    assert.ok(mirrored);
+    const patch = await hub.http("PATCH", `/delegation/routines/${mirrored.id}`, { name: "Renamed" });
+    assert.equal(patch.status, 409);
+    assert.match(errorOf(patch.json), /managed by Operations; change the agent or chain instead/);
+    const removed = await hub.http("DELETE", `/delegation/routines/${mirrored.id}`);
+    assert.equal(removed.status, 409);
+    assert.match(errorOf(removed.json), /managed by Operations/);
+    assert.ok(routineStore.getRoutine(mirrored.id));
   });
 });

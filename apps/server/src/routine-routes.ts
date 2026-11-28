@@ -31,7 +31,7 @@ import { broadcast } from "./sse.js";
 import { isDirectory } from "./workspaces.js";
 
 const NAME_MAX = 80;
-const MANAGED_BY_OPERATIONS = "this routine is managed by Operations; change the agent instead";
+const MANAGED_BY_OPERATIONS = "this routine is managed by Operations; change the agent or chain instead";
 const PROMPT_MAX = 20_000;
 const PREVIEW_COUNT = 5;
 
@@ -215,7 +215,7 @@ export function routinesRouter(): Router {
       res.status(404).json({ error: "routine not found" });
       return;
     }
-    if (current.agentId) {
+    if (current.agentId || current.chainId) {
       res.status(409).json({ error: MANAGED_BY_OPERATIONS });
       return;
     }
@@ -234,7 +234,7 @@ export function routinesRouter(): Router {
       res.status(404).json({ error: "routine not found" });
       return;
     }
-    if (routine.agentId) {
+    if (routine.agentId || routine.chainId) {
       res.status(409).json({ error: MANAGED_BY_OPERATIONS });
       return;
     }
