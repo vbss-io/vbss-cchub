@@ -27,7 +27,7 @@ export function CollectionHistory({ sourceId, version }: Props) {
       return next;
     });
   };
-  const { value, since } = useRemote(() => fetchOpsCollections(sourceId, HISTORY_LIMIT), sourceId, version, "Could not load the collection history.");
+  const { value, since } = useRemote(() => fetchOpsCollections(sourceId, HISTORY_LIMIT), `collections|${sourceId}`, version, "Could not load the collection history.");
 
   return (
     <div className="ops__check" role="region" aria-label="Collection history">

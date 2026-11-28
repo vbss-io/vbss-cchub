@@ -307,7 +307,7 @@ const mergedAway = (items: readonly OpsDecision[] | null): boolean => (items ?? 
 
 export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
   const [status, setStatus] = useState<OpsDecisionStatus>("open");
-  const key = `${status}|${projectId ?? ""}`;
+  const key = `decisions|${status}|${projectId ?? ""}`;
   const { value, since } = useRemote(() => fetchOpsDecisions({ status, ...(projectId === undefined ? {} : { projectId }) }), key, version, "Could not load the decisions.");
   const items = dataOf(value);
   const needTargets = (status === "resolved" && mergedAway(items)) || hasSimilar(items);

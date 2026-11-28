@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import type { WorkspaceRecord } from "../delegation";
 import { usePauseControls, useOperations } from "../operations-hooks";
@@ -26,6 +26,7 @@ import {
   type PlaceNames,
 } from "../operations-nav";
 import { needsYouCount } from "../operations-needs";
+import { RemoteProvider, RemoteStore } from "../operations-remote";
 import type { OpsSubscribe } from "../operations-types";
 import { HomeTab } from "./operations/HomeTab";
 import { BackBar, ErrorLine, Figure } from "./operations/parts";
@@ -55,6 +56,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const [trail, setTrail] = useState<readonly Step[]>([]);
   const [crossed, setCrossed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const remotes = useMemo(() => new RemoteStore(), []);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
@@ -106,6 +108,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const inlineBack = !crossed;
 
   return (
+    <RemoteProvider value={remotes}>
     <div className="view ops">
       <div className="ops__tabs" role="tablist" aria-label="Operations sections">
         {AREAS.map((item) => (
@@ -195,5 +198,6 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
         />
       )}
     </div>
+    </RemoteProvider>
   );
 }

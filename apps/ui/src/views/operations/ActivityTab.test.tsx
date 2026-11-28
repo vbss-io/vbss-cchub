@@ -131,7 +131,8 @@ test("filtering by project asks the hub for that project only, and both filters 
   await waitFor(() => expect(api.fetchOpsActivity).toHaveBeenLastCalledWith({ limit: 100, agentId: "a1", projectId: "p1" }));
   await user.selectOptions(screen.getByLabelText("Agent"), "");
   await user.selectOptions(screen.getByLabelText("Project"), "");
-  await waitFor(() => expect(api.fetchOpsActivity).toHaveBeenLastCalledWith({ limit: 100 }));
+  expect(await screen.findByRole("list", { name: "Timeline" })).toBeTruthy();
+  expect(api.fetchOpsActivity).toHaveBeenCalledTimes(3);
 });
 
 test("changing a filter shows a loading line, not the previous timeline", async () => {
