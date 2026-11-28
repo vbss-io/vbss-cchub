@@ -26,6 +26,8 @@ export const ON_FAILURE_EXPLANATION: Readonly<Record<OpsChain["config"]["onFailu
   continue: "If an agent fails or is cancelled, the later stages still run and the chain ends as partly done.",
 };
 
+export const CANCELS_ACTIVE_RUN = "If the chain has a run in progress, it is cancelled. The agent that is running at that moment finishes on its own and no later stage starts.";
+
 export const CHAIN_EXPLANATION = "A chain runs agents in order. All agents of a stage must finish before the next stage starts. Agents in the same stage have no order among them.";
 
 export interface ChainForm {
