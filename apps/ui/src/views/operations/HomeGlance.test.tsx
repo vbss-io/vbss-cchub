@@ -57,8 +57,32 @@ test("the summary row has the next run, the sources and the decisions, each with
   setup(operationsState({ projectOverviews: [], decisions: [decision(), decision({ id: "d2" })], sources: [source(), source({ id: "s9", state: "degraded" })] }));
   expect(tile("Next run").getByText("Cost watcher")).toBeTruthy();
   expect(tile("Next run").getByText("Today 13:00")).toBeTruthy();
+  expect(tile("Sources").getByText("1 of 2 ready")).toBeTruthy();
   expect(tile("Sources").getByText("1 needs attention")).toBeTruthy();
   expect(tile("Decisions").getByText("2 open decisions")).toBeTruthy();
+});
+
+test("the Sources tile agrees with the status line: sources not set up or waiting are not All good", async () => {
+  const user = userEvent.setup();
+  const waiting = Array.from({ length: 18 }, (_, index) => source({ id: `s${index}`, state: index % 2 === 0 ? "not-configured" : "waiting-file" }));
+  const { onOpenSources, onOpenAttention } = setup(operationsState({ projectOverviews: [], sources: waiting }));
+  expect(tile("Sources").getByText("0 of 18 ready")).toBeTruthy();
+  expect(tile("Sources").getByText("18 need attention")).toBeTruthy();
+  expect(tile("Sources").queryByText("All good")).toBeNull();
+  await user.click(tile("Sources").getByRole("button"));
+  expect(onOpenSources).toHaveBeenCalledTimes(1);
+  expect(onOpenAttention).not.toHaveBeenCalled();
+});
+
+test("paused sources do not break All good, and are mentioned", () => {
+  setup(operationsState({ projectOverviews: [], sources: [source(), source({ id: "s2", state: "paused" })] }));
+  expect(tile("Sources").getByText("All good")).toBeTruthy();
+  expect(tile("Sources").getByText("1 paused")).toBeTruthy();
+});
+
+test("an archived source is not counted in the Sources tile", () => {
+  setup(operationsState({ projectOverviews: [], sources: [source(), source({ id: "s2", state: "degraded", archivedAt: NOW })] }));
+  expect(tile("Sources").getByText("All good")).toBeTruthy();
 });
 
 test("a quiet operation reads plainly: nothing scheduled, all good, none open", () => {
