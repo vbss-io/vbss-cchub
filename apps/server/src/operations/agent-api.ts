@@ -582,8 +582,7 @@ function actionRouter(router: Router): void {
       const question = requiredText(body.question, "question", QUESTION_MAX).trim();
       const options = stringList(body.options, "options");
       if (options.length > OPTIONS_MAX) throw new BadRequestError(`options must have at most ${OPTIONS_MAX} items`);
-      const projects = [...new Set(stringList(body.projects, "projects"))];
-      for (const project of projects) requireProject(caller, project);
+      const projects = [...new Set(stringList(body.projects, "projects").map((reference) => ownProject(caller, reference)))];
       const topic = parseTopic(body.topic);
       const decisionId = nullableField(body.decisionId, "decisionId", 200);
       if (body.distinct !== undefined && body.distinct !== null && typeof body.distinct !== "boolean") throw new BadRequestError("distinct must be a boolean");

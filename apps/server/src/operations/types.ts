@@ -209,7 +209,7 @@ export interface OpsReportPayload {
   gaps: string[];
   hypotheses: { text: string; confidence: "low" | "medium" | "high" }[];
   recommendations: string[];
-  decisions: { question: string; options: string[]; owner: string | null; due: string | null; topic?: string | null; decisionId?: string | null }[];
+  decisions: { question: string; options: string[]; owner: string | null; due: string | null; topic?: string | null; decisionId?: string | null; projects?: string[] }[];
   sourcesUsed: { sourceId: string; freshness: string | null }[];
 }
 

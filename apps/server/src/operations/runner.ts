@@ -419,7 +419,7 @@ export function buildAgentPrompt(agent: AgentRecord, agentConfig: AgentConfig, p
     '  "gaps": [string],',
     '  "hypotheses": [{ "text": string, "confidence": "low" | "medium" | "high" }],',
     '  "recommendations": [string],',
-    '  "decisions": [{ "question": string, "options": [string], "owner": string | null, "due": string | null, "topic"?: string, "decisionId"?: string }],',
+    '  "decisions": [{ "question": string, "options": [string], "owner": string | null, "due": string | null, "topic"?: string, "decisionId"?: string, "projects"?: [string] }],',
     '  "sourcesUsed": [{ "sourceId": string, "freshness": string | null }]',
     "}",
   ];
@@ -464,6 +464,7 @@ export function buildAgentPrompt(agent: AgentRecord, agentConfig: AgentConfig, p
     ...contract,
     "```",
     "The markdown before that block is the report body.",
+    "For each decision, list in projects only the projects (ids or slugs from your project list) it is really about; leave it empty when it is about the whole operation.",
   ].join("\n");
 }
 
@@ -686,7 +687,8 @@ export function parseOpsReportPayload(value: unknown): OpsReportPayload | null {
     const due = optionalText(entry.due);
     const topic = isText(entry.topic) && TOPIC_RE.test(entry.topic) ? entry.topic : null;
     const decisionId = isText(entry.decisionId) && entry.decisionId.trim() !== "" ? entry.decisionId.trim() : null;
-    return options === null || owner === undefined || due === undefined ? null : { question: entry.question, options, owner, due, ...(topic === null ? {} : { topic }), ...(decisionId === null ? {} : { decisionId }) };
+    const projects = Array.isArray(entry.projects) ? entry.projects.filter(isText).map((item) => item.trim()).filter((item) => item !== "") : [];
+    return options === null || owner === undefined || due === undefined ? null : { question: entry.question, options, owner, due, ...(topic === null ? {} : { topic }), ...(decisionId === null ? {} : { decisionId }), ...(projects.length === 0 ? {} : { projects }) };
   });
   const sourcesUsed = listOf(value.sourcesUsed, (entry) => {
     if (!isRecord(entry) || !isText(entry.sourceId)) return null;
