@@ -176,7 +176,7 @@ describe("text echoed by a source's server", () => {
     assert.deepEqual(pair.check.problems, ["x [redacted]"]);
     const snapshot = mask.maskSecrets({ id: "snap", sourceId, notes: [`note ${ECHO}`], series: [{ metric: `m-${TOKEN}` }] }) as { notes: string[]; series: { metric: string }[] };
     assert.deepEqual(snapshot.notes, ["note [redacted]"]);
-    assert.equal(snapshot.series[0]?.metric, "m-[redacted]");
+    assert.equal(snapshot.series[0]?.metric, `m-${TOKEN}`, "series names are data, not diagnostics");
   });
 
   it("does not touch the same words in an answer that belongs to no source, nor short values", () => {
@@ -213,6 +213,96 @@ describe("text echoed by a source's server", () => {
   });
 });
 
+describe("identity and config fields of a source are never rewritten", () => {
+  const REGION = "production-eu";
+  let identityId: string;
+
+  const identityConfig = (): Record<string, unknown> => ({
+    kind: "mcp",
+    serverName: "production-eu",
+    command: "node production-eu.mjs --mode collect",
+    args: ["--region", REGION, "--kind", "collect"],
+    env: { API_TOKEN: TOKEN, KIND_HINT: "collect", REGION },
+    envFile: "/work/production-eu.env",
+  });
+
+  before(() => {
+    identityId = store.createSource({ name: `Stripe ${REGION}`, kind: "mcp", projects: [REGION], mode: "collect", config: identityConfig() as never }).id;
+    store.recordSourceCheck(identityId, "degraded", { ok: false, connectionChecked: true, checkedAt: 1234, summary: `region ${REGION} failed`, tools: [], health: null, problems: [`cannot reach ${REGION}`, `mode collect is on`] });
+  });
+
+  it("keeps name, mode, kind, state, projects, serverName, command, args and paths as stored while diagnostics are redacted", async () => {
+    const got = JSON.parse((await tool("ops_get", { what: "sources", id: identityId })).text) as Record<string, unknown> & { config: Record<string, unknown>; lastCheck: { summary: string; problems: string[] } };
+    assert.equal(got.name, `Stripe ${REGION}`);
+    assert.equal(got.mode, "collect");
+    assert.equal(got.kind, "mcp");
+    assert.equal(got.state, "degraded");
+    assert.deepEqual(got.projects, [REGION]);
+    assert.equal(got.config.serverName, REGION);
+    assert.equal(got.config.command, "node production-eu.mjs --mode collect");
+    assert.deepEqual(got.config.args, ["--region", REGION, "--kind", "collect"]);
+    assert.equal(got.config.envFile, "/work/production-eu.env");
+    assert.equal(got.lastCheck.summary, "region [redacted] failed");
+    assert.deepEqual(got.lastCheck.problems, ["cannot reach [redacted]", "mode [redacted] is on"]);
+  });
+
+  it("round trips the whole record get then save with every non-config field byte-identical in the store", async () => {
+    const before = JSON.stringify(store.getSource(identityId));
+    const got = JSON.parse((await tool("ops_get", { what: "sources", id: identityId })).text) as { name: string; mode: string; projects: string[]; config: unknown };
+    const saved = await tool("ops_save_source", { id: identityId, name: got.name, mode: got.mode, projects: got.projects, config: got.config });
+    assert.equal(saved.isError, false, saved.text);
+    const after = store.getSource(identityId);
+    assert.equal(after?.name, `Stripe ${REGION}`);
+    assert.equal(after?.mode, "collect");
+    assert.deepEqual(after?.projects, [REGION]);
+    assert.deepEqual(after?.config, identityConfig());
+    const strip = (record: string): Record<string, unknown> => {
+      const { updatedAt: _updatedAt, ...rest } = JSON.parse(record) as Record<string, unknown>;
+      return rest;
+    };
+    assert.deepEqual(strip(JSON.stringify(after)), strip(before));
+  });
+
+  it("applies the exact-value redaction only to the allowlisted diagnostic fields", () => {
+    const node = {
+      sourceId: identityId,
+      id: REGION,
+      name: REGION,
+      kind: REGION,
+      mode: "collect",
+      state: REGION,
+      projects: [REGION],
+      serverName: REGION,
+      path: `/data/${REGION}`,
+      problems: [REGION],
+      detail: REGION,
+      details: { nested: REGION },
+      error: REGION,
+      reason: REGION,
+      notes: [REGION],
+      summary: REGION,
+    };
+    const masked = mask.maskSecrets(node) as Record<string, unknown>;
+    for (const field of ["problems", "detail", "error", "reason", "notes", "summary"]) assert.ok(JSON.stringify(masked[field]).includes("[redacted]"), field);
+    assert.deepEqual(masked.details, { nested: "[redacted]" });
+    for (const field of ["id", "name", "kind", "mode", "state", "projects", "serverName", "path", "sourceId"]) assert.deepEqual(masked[field], node[field as keyof typeof node], field);
+  });
+
+  it("redacts an activity item title that carries the source in refs, and nothing else of it", async () => {
+    const item = { kind: "collection", id: "run-1", at: 1, agentId: null, title: `Collection of Name - snapshot unavailable ${ECHO}`, status: "failed", investigationId: null, refs: { sourceId, snapshotId: null } };
+    const masked = mask.maskSecrets([item]) as (typeof item)[];
+    assert.equal(masked[0]?.title, "Collection of Name - snapshot unavailable [redacted]");
+    assert.deepEqual({ ...masked[0], title: "" }, { ...item, title: "" });
+    const collect = await import("../src/operations/collect-store.js");
+    collect.insertCollectionRun({ sourceId, startedAt: Date.now(), finishedAt: Date.now(), status: "failed", snapshotId: null, error: `snapshot unavailable ${ECHO}`, changes: null });
+    const plain = await hub.http("GET", `${BASE}/activity`);
+    assert.ok(plain.text.includes(ECHO));
+    const asked = await hub.http("GET", `${BASE}/activity`, undefined, ASK);
+    assert.equal(asked.text.includes(ECHO), false);
+    assert.ok(asked.text.includes("snapshot unavailable [redacted]"));
+  });
+});
+
 describe("free text of everything that is not a source passes through untouched", () => {
   const OBJECTIVE = "Compare utm_keyword=abc with author=me sessions; sort with --key value; check password= handling and --api-key abc";
   const INSTRUCTIONS = "Use token=xyz in examples, never real ones; flag -p 8080 as the port\nsecond line: Server=db;Password=notreal;";
@@ -234,7 +324,7 @@ describe("free text of everything that is not a source passes through untouched"
   });
 
   it("returns the same bytes with and without the mask header", async () => {
-    for (const path of ["/agents", `/agents/${agentId}`, "/chains", `/chains/${chainId}`, "/reports", `/reports/${reportId}`, "/decisions", `/decisions/${decisionId}`, "/projects", "/overview", "/activity"]) {
+    for (const path of ["/agents", `/agents/${agentId}`, "/chains", `/chains/${chainId}`, "/reports", `/reports/${reportId}`, "/decisions", `/decisions/${decisionId}`, "/projects", "/overview"]) {
       const plain = await hub.http("GET", `${BASE}${path}`);
       const masked = await hub.http("GET", `${BASE}${path}`, undefined, ASK);
       assert.equal(plain.status, 200, path);
