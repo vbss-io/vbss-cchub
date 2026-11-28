@@ -134,6 +134,37 @@ describe("setup guide statements stay true", () => {
     for (const code of ["busy", "paused", "archived", "not-active"]) assert.ok(markdown.includes("`" + code + "`"), code);
   });
 
+  it("matches the final contracts: similar decisions, chain merge, in-chain, cancel on pause, ask wait, env names", () => {
+    assert.ok(markdown.includes('the tool answers `outcome: "similar"` with up to 3 candidates'));
+    assert.ok(markdown.includes("`decisionId` of a candidate"));
+    assert.ok(markdown.includes("`distinct: true`"));
+    assert.ok(markdown.includes("(`similarTo`)"));
+    assert.doesNotMatch(markdown, /very similar question raises the count/);
+    assert.ok(markdown.includes("merges a partial config into the stored one"));
+    assert.ok(markdown.includes("Pausing or archiving a chain cancels its active run"));
+    assert.ok(markdown.includes("ops_agent_state answers with the code `in-chain`"));
+    assert.ok(markdown.includes("collaboration that agent started with ops_ask in `now` mode"));
+    assert.ok(markdown.includes("exactly `.env` or `<name>.env`"));
+    assert.doesNotMatch(markdown, /\.env\.<name>`, for example/);
+    assert.ok(markdown.includes("ops_settings returns only presetDirs"));
+    assert.ok(markdown.includes("env value of 6 or more characters"));
+    assert.ok(markdown.includes("replace [set] with the real value, or keep secrets in the env file"));
+  });
+
+  it("builds its numbers from the contract constants of this tree", async () => {
+    const decisions = await import("../src/operations/decision-store.js");
+    const deferred = await import("../src/operations/deferred-store.js");
+    const memory = await import("../src/operations/agent-memory.js");
+    const types = await import("../src/operations/types.js");
+    assert.equal(guide.GUIDE_LIMITS.resolvedWindowDays, decisions.RESOLVED_WINDOW_DAYS);
+    assert.equal(guide.GUIDE_LIMITS.topicRule, decisions.TOPIC_RE.source);
+    assert.equal(guide.GUIDE_LIMITS.deferredPerPair, deferred.DEFERRED_PER_PAIR);
+    assert.equal(guide.GUIDE_LIMITS.notesPerRun, memory.MAX_NOTES_PER_RUN);
+    assert.equal(guide.GUIDE_LIMITS.chainStagesMax, types.CHAIN_MAX_STAGES);
+    assert.equal(guide.GUIDE_LIMITS.areaMax, validation.AREA_MAX);
+    assert.ok(markdown.includes(`word overlap of ${decisions.SIMILARITY_THRESHOLD} or more`));
+  });
+
   it("says how to retire things, where preset folders are set and that secrets are masked", () => {
     assert.ok(markdown.includes("There is no tool to retire a source or remove a project"));
     assert.ok(markdown.includes("ops_agent_state (archived)"));
