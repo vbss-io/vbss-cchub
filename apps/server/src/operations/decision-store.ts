@@ -29,6 +29,7 @@ if (!decisionTableColumns.has("topic")) db.exec(`ALTER TABLE ops_decisions ADD C
 if (!decisionTableColumns.has("duplicate_of")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN duplicate_of TEXT`);
 if (!decisionTableColumns.has("chosen_option")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN chosen_option TEXT`);
 if (!decisionTableColumns.has("similar_to")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN similar_to TEXT`);
+if (!decisionTableColumns.has("contributed")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN contributed INTEGER NOT NULL DEFAULT 0`);
 if (!decisionTableColumns.has("raised_count")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN raised_count INTEGER NOT NULL DEFAULT 1`);
 
 export const MAX_RESOLUTION = 2000;
@@ -263,8 +264,10 @@ function rows(where: string, ...params: (string | number)[]): DecisionRecord[] {
   return (db.prepare(`SELECT ${columns} FROM ops_decisions WHERE ${where} ORDER BY created_at, rowid`).all(...params) as DecisionRow[]).map(toDecision);
 }
 
-function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string | null, now: number): void {
-  const same = existing.agentId === input.agentId;
+const hasDuplicates = (id: string): boolean => db.prepare(`SELECT 1 FROM ops_decisions WHERE duplicate_of = ? LIMIT 1`).get(id) !== undefined;
+
+function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string | null, now: number, landing: boolean): void {
+  const same = existing.agentId === input.agentId && !landing && !hasDuplicates(existing.id);
   db.prepare(`UPDATE ops_decisions SET report_id = ?, projects = ?, question = ?, options = ?, owner = ?, due = ?, topic = ?, raised_count = raised_count + 1, updated_at = ? WHERE id = ?`).run(
     input.reportId,
     JSON.stringify(same ? (input.projects.length > 0 ? input.projects : existing.projects) : union(existing.projects, input.projects)),
@@ -294,8 +297,8 @@ export function raiseDecision(input: RaisedDecision): RaiseResult | null {
   const topic = parseTopic(input.topic);
   const report = input.source === "report";
   const overridden = !report && input.distinct === true;
-  const updated = (record: DecisionRecord): RaiseResult => {
-    reraise(record, input, topic, now);
+  const updated = (record: DecisionRecord, landing: boolean): RaiseResult => {
+    reraise(record, input, topic, now, landing);
     return { outcome: "updated", decision: getDecision(record.id, now) as DecisionRecord, candidates: [] };
   };
   return db.transaction((): RaiseResult => {
@@ -303,11 +306,11 @@ export function raiseDecision(input: RaisedDecision): RaiseResult | null {
     const since = now - RESOLVED_WINDOW_DAYS * DAY_MS;
     const active = rows(`status != 'resolved'`);
     const direct = (input.decisionId ? active.find((item) => item.id === input.decisionId) : undefined) ?? (topic ? active.find((item) => item.topic === topic) : undefined) ?? active.find((item) => normalizeQuestion(item.question) === key);
-    if (direct) return updated(direct);
+    if (direct) return updated(direct, false);
     const merged = rows(`status = 'resolved' AND duplicate_of IS NOT NULL`);
-    const viaMerged = (topic ? merged.find((item) => item.topic === topic) : undefined) ?? merged.find((item) => normalizeQuestion(item.question) === key);
+    const viaMerged = (input.decisionId ? merged.find((item) => item.id === input.decisionId) : undefined) ?? (topic ? merged.find((item) => item.topic === topic) : undefined) ?? merged.find((item) => normalizeQuestion(item.question) === key);
     const target = viaMerged ? finalTarget(viaMerged) : null;
-    if (target && target.status !== "resolved") return updated(target);
+    if (target && target.status !== "resolved") return updated(target, true);
     if (target && target.updatedAt >= since && projectsOverlap(target.projects, input.projects) && !overridden) return { outcome: "already-resolved", decision: target, candidates: [] };
     const settled = rows(`status = 'resolved' AND duplicate_of IS NULL AND updated_at >= ?`, since).filter((item) => projectsOverlap(item.projects, input.projects));
     const closed = (topic ? settled.find((item) => item.topic === topic) : undefined) ?? settled.find((item) => normalizeQuestion(item.question) === key);
@@ -374,8 +377,7 @@ export function updateDecision(id: string, patch: DecisionPatch, now: number = D
   const chosenOption = patch.status === "resolved" ? (patch.chosenOption ?? null) : null;
   if (chosenOption !== null && !current.options.includes(chosenOption)) throw new BadRequestError("chosenOption must be one of the options of the decision");
   db.transaction((): void => {
-    const receiver = current.duplicateOf !== null && patch.status !== "resolved" ? finalTarget(current) : null;
-    if (receiver) db.prepare(`UPDATE ops_decisions SET raised_count = MAX(1, raised_count - ?) WHERE id = ?`).run(current.raisedCount, receiver.id);
+    if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current);
     db.prepare(`UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END, updated_at = ? WHERE id = ?`).run(
       patch.status,
       snoozedUntil,
@@ -389,6 +391,21 @@ export function updateDecision(id: string, patch: DecisionPatch, now: number = D
   return getDecision(id, now) as DecisionRecord;
 }
 
+function giveBack(duplicate: DecisionRecord): void {
+  const stored = (db.prepare(`SELECT contributed FROM ops_decisions WHERE id = ?`).get(duplicate.id) as { contributed: number }).contributed;
+  const amount = stored > 0 ? stored : duplicate.raisedCount;
+  const seen = new Set<string>([duplicate.id]);
+  let next: string | null = duplicate.duplicateOf;
+  while (next !== null && !seen.has(next)) {
+    seen.add(next);
+    const row = db.prepare(`SELECT duplicate_of FROM ops_decisions WHERE id = ?`).get(next) as { duplicate_of: string | null } | undefined;
+    if (!row) break;
+    db.prepare(`UPDATE ops_decisions SET raised_count = MAX(1, raised_count - ?), contributed = MAX(0, contributed - ?) WHERE id = ?`).run(amount, row.duplicate_of === null ? 0 : amount, next);
+    next = row.duplicate_of;
+  }
+  db.prepare(`UPDATE ops_decisions SET contributed = 0 WHERE id = ?`).run(duplicate.id);
+}
+
 export function mergeDecision(id: string, intoId: string, now: number = Date.now()): DecisionRecord {
   if (id === intoId) throw new BadRequestError("a decision cannot be merged into itself");
   const apply = db.transaction((): void => {
@@ -399,7 +416,7 @@ export function mergeDecision(id: string, intoId: string, now: number = Date.now
     if (source.status === "resolved") throw new DecisionConflictError("a resolved decision cannot be merged");
     if (target.status === "resolved") throw new DecisionConflictError("a decision cannot be merged into a resolved decision");
     db.prepare(`UPDATE ops_decisions SET raised_count = raised_count + ?, options = ?, updated_at = ? WHERE id = ?`).run(source.raisedCount, JSON.stringify(mergeOptions(target.options, source.options)), now, target.id);
-    db.prepare(`UPDATE ops_decisions SET status = 'resolved', snoozed_until = NULL, resolution = ?, duplicate_of = ?, chosen_option = NULL, similar_to = NULL, updated_at = ? WHERE id = ?`).run(`Duplicate of ${target.id}`, target.id, now, source.id);
+    db.prepare(`UPDATE ops_decisions SET status = 'resolved', snoozed_until = NULL, resolution = ?, duplicate_of = ?, chosen_option = NULL, similar_to = NULL, contributed = ?, updated_at = ? WHERE id = ?`).run(`Duplicate of ${target.id}`, target.id, source.raisedCount, now, source.id);
   });
   apply();
   return getDecision(id, now) as DecisionRecord;
