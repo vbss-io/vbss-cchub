@@ -96,9 +96,9 @@ describe("search query building", () => {
   });
 
   it("adds client, workspace, period start and session grouping when set", () => {
-    const params = new URLSearchParams(buildSearchQuery(filters({ q: "x", client: "codex", workspace: "vbss", period: "week", sort: "recent", group: true }), 40, 20, now));
+    const params = new URLSearchParams(buildSearchQuery(filters({ q: "x", client: "codex", workspace: "acme", period: "week", sort: "recent", group: true }), 40, 20, now));
     assert.equal(params.get("client"), "codex");
-    assert.equal(params.get("workspace"), "vbss");
+    assert.equal(params.get("workspace"), "acme");
     assert.equal(params.get("from"), "2026-11-09");
     assert.equal(params.get("sort"), "recent");
     assert.equal(params.get("group"), "session");
@@ -325,7 +325,7 @@ describe("index stats", () => {
 });
 
 describe("handoffView", () => {
-  const preview = (text: string | null) => ({ workspace: "vbss", enabled: false, sessions: [], openLoops: [], text, chars: text?.length ?? 0 });
+  const preview = (text: string | null) => ({ workspace: "acme", enabled: false, sessions: [], openLoops: [], text, chars: text?.length ?? 0 });
 
   it("shows the text with its size against the cap", () => {
     assert.deepEqual(handoffView(preview("hello")), { kind: "text", text: "hello", size: "5 of 1500 characters" });

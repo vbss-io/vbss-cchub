@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { approveOpsProposal, markOpsNotificationRead, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
+import { approveOpsProposal, markOpsNotificationRead, mergeOpsDecision, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
 import { pastProposals, pendingProposals, promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE, unreadNotifications } from "../../operations-collab";
 import type { OperationsState } from "../../operations-hooks";
+import { similarQuestion } from "../../operations-decisions";
 import { NEEDS_PREVIEW, needsYouItems, type NeedsItem } from "../../operations-needs";
 import { agentName, dataOf, staleInfo } from "../../operations-model";
 import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsNotification, OpsProposal } from "../../operations-types";
@@ -51,6 +52,7 @@ function useNeedsActions(reload: () => Promise<void>) {
     confirming,
     ask: setConfirming,
     patchDecision: (decision: OpsDecision, change: OpsDecisionPatch) => void act(`decision:${decision.id}`, () => updateOpsDecision(decision.id, change), "Could not update the decision."),
+    mergeDecision: (decision: OpsDecision, into: string) => void act(`decision:${decision.id}`, () => mergeOpsDecision(decision.id, into), "Could not merge the decision."),
     markRead: (notification: OpsNotification) => void act(`notification:${notification.id}`, () => markOpsNotificationRead(notification.id), "Could not mark the notification as read."),
     approve: (proposal: OpsProposal) => void act(`proposal:${proposal.id}`, () => approveOpsProposal(proposal.id), "Could not approve the proposal."),
     reject: (proposal: OpsProposal) => void act(`proposal:${proposal.id}`, () => rejectOpsProposal(proposal.id), "Could not reject the proposal."),
@@ -95,6 +97,16 @@ function NotificationCard({ notification, agents, busy, onMarkRead }: { notifica
   );
 }
 
+const criticalNotifications = (items: readonly OpsNotification[]): OpsNotification[] =>
+  unreadNotifications(items)
+    .filter((notification) => notification.severity === "critical")
+    .sort((a, b) => b.createdAt - a.createdAt);
+
+const otherNotifications = (items: readonly OpsNotification[]): OpsNotification[] =>
+  unreadNotifications(items)
+    .filter((notification) => notification.severity !== "critical")
+    .sort((a, b) => b.createdAt - a.createdAt);
+
 const failuresOf = (state: OperationsState): string[] => [state.decisions, state.proposals, state.notifications].flatMap((value) => (value.status === "failed" && value.last === null ? [value.error] : []));
 
 export const needsHidden = (state: OperationsState): boolean => needsYouItems(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications)).length === 0 && failuresOf(state).length === 0;
@@ -112,7 +124,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
-      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
+      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "proposal") {
       const proposal = item.proposal;
@@ -172,11 +184,22 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
   const agentList = dataOf(agents) ?? [];
   const projectList = dataOf(projects) ?? [];
   const actions = useNeedsActions(reload);
+  const critical = criticalNotifications(dataOf(notifications) ?? []);
 
   return (
     <div className="ops__stack">
       <h2 className="ops__title">Needs you</h2>
       <ErrorLine text={actions.error} />
+
+      {critical.length > 0 && (
+        <Section title="Critical alerts">
+          <ul className="ops__cards" aria-label="Critical alerts">
+            {critical.map((notification) => (
+              <NotificationCard key={notification.id} notification={notification} agents={agentList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} />
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title="Decisions">
         <DecisionsInbox agents={agentList} projects={projectList} now={now} version={version} onChanged={reload} onOpenReport={onOpenReport} />
@@ -185,7 +208,7 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
       <Section title="Proposals">
         <LoadableBlock value={proposals} since={since.proposals} loading="Loading the proposals...">
           {(items) => {
-            const pending = pendingProposals(items);
+            const pending = [...pendingProposals(items)].sort((a, b) => b.createdAt - a.createdAt);
             const past = pastProposals(items);
             return (
               <>
@@ -217,9 +240,9 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
       <Section title="Notifications">
         <LoadableBlock value={notifications} since={since.notifications} loading="Loading the notifications...">
           {(items) => {
-            const unread = unreadNotifications(items);
+            const unread = otherNotifications(items);
             return unread.length === 0 ? (
-              <p className="hint">No unread notifications.</p>
+              <p className="hint">{criticalNotifications(items).length > 0 ? "No other unread notifications." : "No unread notifications."}</p>
             ) : (
               <ul className="ops__cards" aria-label="Unread notifications">
                 {unread.map((notification) => (

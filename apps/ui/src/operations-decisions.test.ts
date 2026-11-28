@@ -9,12 +9,15 @@ import {
   questionProblem,
   RESOLUTION_MAX,
   resolutionProblem,
+  cutQuestion,
   decisionsWithStatus,
+  duplicateCandidates,
+  raisedLabel,
   reopenPatch,
+  resolutionNote,
   resolvePatch,
   snoozePatch,
-  snoozeUntil,
-} from "./operations-decisions";
+  snoozeUntil, choiceNote, decisionsByDue, hasSimilar, isMissingRoute, MERGE_UNSUPPORTED, similarQuestion } from "./operations-decisions";
 import { decision, NOW } from "./test-support/operations-fixtures";
 
 const sample = [
@@ -53,4 +56,70 @@ test("builds the PATCH bodies for each action", () => {
   expect(snoozeUntil(NOW, 1)).toBe(NOW + 86_400_000);
   expect(resolvePatch("  Kept it  ")).toEqual({ status: "resolved", resolution: "Kept it" });
   expect(resolvePatch("   ")).toEqual({ status: "resolved" });
+});
+
+test("a resolve can carry the chosen option and keeps the note optional", () => {
+  expect(resolvePatch("", "Keep")).toEqual({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep" });
+  expect(resolvePatch(" Because ", "Keep")).toEqual({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Because" });
+});
+
+test("the raised label only shows above one", () => {
+  expect(raisedLabel(undefined)).toBeNull();
+  expect(raisedLabel(1)).toBeNull();
+  expect(raisedLabel(3)).toBe("raised 3 times");
+});
+
+test("duplicate candidates are the other unresolved decisions, newest first", () => {
+  const list = [decision({ id: "a", updatedAt: 1 }), decision({ id: "b", status: "snoozed", updatedAt: 9 }), decision({ id: "c", status: "resolved" }), decision({ id: "d", status: "acknowledged", updatedAt: 5 })];
+  expect(duplicateCandidates(list, "a").map((item) => item.id)).toEqual(["b", "d"]);
+});
+
+test("a long question is cut with an ellipsis", () => {
+  expect(cutQuestion("short")).toBe("short");
+  expect(cutQuestion("x".repeat(100))).toHaveLength(80);
+  expect(cutQuestion("x".repeat(100)).endsWith("…")).toBe(true);
+});
+
+test("the note is shown without the choice prefix once the hub keeps the choice", () => {
+  expect(resolutionNote({ resolution: null, chosenOption: "Keep" })).toBeNull();
+  expect(resolutionNote({ resolution: "Chosen: Keep", chosenOption: "Keep" })).toBeNull();
+  expect(resolutionNote({ resolution: "Chosen: Keep. Because", chosenOption: "Keep" })).toBe("Because");
+  expect(resolutionNote({ resolution: "Chosen: Keep. Because", chosenOption: null })).toBe("Chosen: Keep. Because");
+  expect(resolutionNote({ resolution: "Other words", chosenOption: "Keep" })).toBe("Other words");
+});
+
+test("the choice is written into the note for a hub that does not keep it", () => {
+  expect(choiceNote("Keep", undefined)).toBe("Chosen: Keep");
+  expect(choiceNote("Keep", "  ")).toBe("Chosen: Keep");
+  expect(choiceNote("Keep", " Because it pays ")).toBe("Chosen: Keep. Because it pays");
+  expect(isMissingRoute("not found")).toBe(true);
+  expect(isMissingRoute("Not Found")).toBe(true);
+  expect(isMissingRoute("Cannot POST /x/merge")).toBe(true);
+  expect(isMissingRoute("")).toBe(true);
+  expect(isMissingRoute("decision not found")).toBe(false);
+  expect(isMissingRoute("target is resolved")).toBe(false);
+  expect(MERGE_UNSUPPORTED).toBe("This Hub version cannot merge decisions.");
+});
+
+test("a similar decision is named only when it is loaded and still unresolved", () => {
+  const list = [decision({ id: "d1", question: "Keep the item?" }), decision({ id: "d2", question: "Settled?", status: "resolved" })];
+  expect(similarQuestion({ similarTo: "d1", status: "open" }, list)).toBe("Keep the item?");
+  expect(similarQuestion({ similarTo: "d2", status: "open" }, list)).toBeNull();
+  expect(similarQuestion({ similarTo: "gone", status: "open" }, list)).toBeNull();
+  expect(similarQuestion({ similarTo: null, status: "open" }, list)).toBeNull();
+  expect(similarQuestion({ status: "open" }, list)).toBeNull();
+  expect(similarQuestion({ similarTo: "d1", status: "resolved" }, list)).toBeNull();
+  expect(hasSimilar(null)).toBe(false);
+  expect(hasSimilar([decision({ similarTo: "d1" })])).toBe(true);
+  expect(hasSimilar([decision({ similarTo: "d1", status: "resolved" }), decision({ similarTo: null })])).toBe(false);
+});
+
+test("decisions by due go dated first, earliest first, then the rest newest first", () => {
+  const sorted = decisionsByDue([
+    decision({ id: "text", due: "soon", createdAt: 5 }),
+    decision({ id: "late", due: "2026-12-30" }),
+    decision({ id: "early", due: "2026-11-01" }),
+    decision({ id: "none", due: null, createdAt: 9 }),
+  ]);
+  expect(sorted.map((item) => item.id)).toEqual(["early", "late", "none", "text"]);
 });

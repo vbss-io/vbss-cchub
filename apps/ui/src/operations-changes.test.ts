@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { CHANGE_LIMIT, changeReading, changesOf, groupByScope, projectChangesOf } from "./operations-changes";
+import { CHANGE_LIMIT, changeReading, changesOf, groupByScope, KEY_NUMBER_LIMIT, keyNumbersOf, projectChangesOf } from "./operations-changes";
 import type { OpsMetricDelta, OpsOverviewMetric } from "./operations-types";
 import { metric, projectOverview } from "./test-support/operations-fixtures";
 
@@ -228,5 +228,31 @@ describe("grouping what changed by project", () => {
 
   test("an empty list stays empty", () => {
     expect(groupByScope([])).toEqual([]);
+  });
+});
+
+describe("key numbers for a project row", () => {
+  const quiet = (name: string, overrides: Partial<OpsOverviewMetric> = {}) => withDelta({ kind: "no_change", pct: 0, abs: 0, reason: null }, { metric: name, ...overrides });
+  const unknownMetric = (name: string) => quiet(name, { latestComplete: null, previousComplete: null, current: null, average: null, latest: null, previous: null, completeDelta: { kind: "unknown", pct: null, abs: null, reason: null } });
+
+  test("holds at most four numbers", () => {
+    expect(KEY_NUMBER_LIMIT).toBe(4);
+    const list = keyNumbersOf(overviewOf(["a", "b", "c", "d", "e", "f"].map((name) => quiet(name))));
+    expect(list).toHaveLength(4);
+  });
+
+  test("the numbers that moved come first, biggest move first, then the quiet ones in order", () => {
+    const list = keyNumbersOf(overviewOf([quiet("calm_one"), change(20, { metric: "small" }), quiet("calm_two"), change(90, { metric: "big" })]));
+    expect(list.map((item) => item.metric)).toEqual(["big", "small", "calm_one", "calm_two"]);
+  });
+
+  test("unknown numbers come after the known ones and never get a made-up value", () => {
+    const list = keyNumbersOf(overviewOf([unknownMetric("gap"), quiet("known")]));
+    expect(list.map((item) => item.metric)).toEqual(["known", "gap"]);
+  });
+
+  test("a project with no metrics has no key numbers, and the limit can be lowered", () => {
+    expect(keyNumbersOf(overviewOf([]))).toEqual([]);
+    expect(keyNumbersOf(overviewOf([quiet("a"), quiet("b")]), 1)).toHaveLength(1);
   });
 });

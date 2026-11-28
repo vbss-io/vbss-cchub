@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { hubBase } from "./api";
+import { OPS_ALERTS_EVENT } from "./operations-nav";
 import * as ops from "./operations-api";
 import type { OpsAgentConfig, OpsSourceInput } from "./operations-types";
 import { json, stubFetch, type FetchStub } from "./test-support/u5-fetch";
@@ -124,4 +125,108 @@ test("a proposal that was already decided surfaces the server message", async ()
 test("a blocked collection surfaces the server message", async () => {
   stub = stubFetch(() => json({ error: "operations are paused", code: "blocked" }, 409));
   await expect(ops.collectOpsSource("s1")).rejects.toThrow("operations are paused");
+});
+
+test("the OPS2 calls use the contract methods, URLs and bodies", async () => {
+  stub = stubFetch(() => json({ ok: true }));
+  const limits = { maxRunsPerDay: 3, maxTokensPerDay: null };
+  const cases: [() => Promise<unknown>, string, string, unknown][] = [
+    [() => ops.saveOpsPresetDirs(limits, ["/presets"]), "PUT", "/settings", { limits, presetDirs: ["/presets"] }],
+    [() => ops.mergeOpsDecision("d/1", "d2"), "POST", "/decisions/d%2F1/merge", { into: "d2" }],
+    [() => ops.createOpsEnvTemplate("web/analytics", "/home/me/a.env"), "POST", "/presets/web%2Fanalytics/env-template", { path: "/home/me/a.env" }],
+    [() => ops.deleteOpsAgentNote("a1", "n/1"), "DELETE", "/agents/a1/memory/n%2F1", undefined],
+    [() => ops.clearOpsAgentMemory("a1"), "DELETE", "/agents/a1/memory", undefined],
+  ];
+  for (const [call, method, path, body] of cases) {
+    await expect(call()).resolves.toEqual({ ok: true });
+    const sent = stub.last();
+    expect(sent.url).toBe(`${root}${path}`);
+    expect(sent.method).toBe(method);
+    expect(sent.body).toEqual(body);
+  }
+});
+
+test("the OPS2 reads ask the contract URLs and pass the answer through", async () => {
+  stub = stubFetch(() => json({ critical: [{ id: "n1" }], presets: [{ id: "p" }], problems: [], notes: [{ id: "x" }], agents: [] }));
+  await expect(ops.fetchOpsAlerts()).resolves.toMatchObject({ critical: [{ id: "n1" }] });
+  expect(stub.last().url).toBe(`${root}/alerts`);
+  await expect(ops.fetchOpsPresets()).resolves.toMatchObject({ presets: [{ id: "p" }] });
+  expect(stub.last().url).toBe(`${root}/presets`);
+  await expect(ops.fetchOpsAgentMemory("a/1")).resolves.toMatchObject({ notes: [{ id: "x" }] });
+  expect(stub.last().url).toBe(`${root}/agents/a%2F1/memory`);
+  await expect(ops.fetchOpsFlowSummary()).resolves.toMatchObject({ agents: [] });
+  expect(stub.last().url).toBe(`${root}/flow`);
+});
+
+test("an older hub answering 404 reads as nothing available, never as a failure", async () => {
+  stub = stubFetch(() => json({ error: "not found" }, 404));
+  await expect(ops.fetchOpsAlerts()).resolves.toEqual({ critical: [] });
+  await expect(ops.fetchOpsPresets()).resolves.toEqual({ presets: [], problems: [] });
+  await expect(ops.fetchOpsAgentMemory("a1")).resolves.toBeNull();
+  await expect(ops.fetchOpsFlowSummary()).resolves.toBeNull();
+  await expect(ops.fetchOpsChains()).resolves.toEqual([]);
+  await expect(ops.fetchOpsChainRuns("c1")).resolves.toEqual([]);
+});
+
+test("any other failure of those reads still surfaces", async () => {
+  stub = stubFetch(() => json({ error: "boom" }, 500));
+  await expect(ops.fetchOpsAlerts()).rejects.toThrow("boom");
+  await expect(ops.fetchOpsPresets()).rejects.toThrow("boom");
+  await expect(ops.fetchOpsChains()).rejects.toThrow("boom");
+});
+
+test("chains and their runs accept a plain list or a wrapped one", async () => {
+  stub = stubFetch(() => json([{ id: "c1" }]));
+  await expect(ops.fetchOpsChains()).resolves.toEqual([{ id: "c1" }]);
+  expect(stub.last().url).toBe(`${root}/chains?archived=1`);
+  await expect(ops.fetchOpsChainRuns("c/1", 1)).resolves.toEqual([{ id: "c1" }]);
+  expect(stub.last().url).toBe(`${root}/chains/c%2F1/runs?limit=1`);
+  stub.restore();
+  stub = stubFetch(() => json({ chains: [{ id: "c2" }], runs: [{ id: "r2" }] }));
+  await expect(ops.fetchOpsChains()).resolves.toEqual([{ id: "c2" }]);
+  await expect(ops.fetchOpsChainRuns("c1")).resolves.toEqual([{ id: "r2" }]);
+  expect(stub.last().url).toBe(`${root}/chains/c1/runs?limit=20`);
+  stub.restore();
+  stub = stubFetch(() => json({}));
+  await expect(ops.fetchOpsChains()).resolves.toEqual([]);
+});
+
+test("marking a notification read or changing a decision tells the app that the alerts may have changed, and a failure does not", async () => {
+  stub = stubFetch(() => json({ ok: true }));
+  const heard = vi.fn();
+  window.addEventListener(OPS_ALERTS_EVENT, heard);
+  try {
+    await ops.markOpsNotificationRead("n1");
+    await ops.updateOpsDecision("d1", { status: "acknowledged" });
+    await ops.mergeOpsDecision("d1", "d2");
+    expect(heard).toHaveBeenCalledTimes(3);
+    stub.restore();
+    stub = stubFetch(() => json({ error: "no" }, 500));
+    await expect(ops.markOpsNotificationRead("n1")).rejects.toThrow();
+    await expect(ops.updateOpsDecision("d1", { status: "open" })).rejects.toThrow();
+    expect(heard).toHaveBeenCalledTimes(3);
+  } finally {
+    window.removeEventListener(OPS_ALERTS_EVENT, heard);
+  }
+});
+
+test("resolving with an option is one request that carries the choice in chosenOption and in the note", async () => {
+  stub = stubFetch(() => json({ id: "d1", status: "resolved", resolution: "Chosen: Keep. Because" }));
+  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Because" });
+  expect(stub.calls).toHaveLength(1);
+  expect(stub.last()).toMatchObject({ method: "PATCH", url: `${root}/decisions/d1`, body: { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Because" } });
+});
+
+test("merging on a hub without the route says the version cannot merge, while a missing decision and other failures keep the server message", async () => {
+  stub = stubFetch(() => json({ error: "not found" }, 404));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("This Hub version cannot merge decisions.");
+  stub.restore();
+  stub = stubFetch(() => json({ error: "Cannot POST /delegation/operations/decisions/d1/merge" }, 404));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("This Hub version cannot merge decisions.");
+  stub.restore();
+  stub = stubFetch(() => json({ error: "decision not found" }, 404));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("decision not found");
+  stub.restore();
+  stub = stubFetch(() => json({ error: "Cannot merge into a resolved decision" }, 409));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("Cannot merge into a resolved decision");
 });

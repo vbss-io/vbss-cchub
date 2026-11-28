@@ -46,7 +46,7 @@ test("the folder placeholder points inside the second brain when one is set", ()
 
 test("editing any field and saving sends the whole tasks block, trimmed and parsed", async () => {
   const { onSaveSettings } = setup();
-  change(screen.getByPlaceholderText("D:/vault/projects"), "  projetos/vbss ");
+  change(screen.getByPlaceholderText("D:/vault/projects"), "  projects/acme ");
   change(field("Open loops"), " Loops ");
   change(field("BLOCK, BLOCKED"), "BLOCK, STUCK");
   change(field("HOLD"), "HOLD,  WAIT ,");
@@ -67,7 +67,7 @@ test("editing any field and saving sends the whole tasks block, trimmed and pars
   await userEvent.click(save());
   expect(onSaveSettings).toHaveBeenCalledWith({
     tasks: {
-      root: "projetos/vbss",
+      root: "projects/acme",
       section: "Loops",
       prefixes: { blocked: ["BLOCK", "STUCK"], hold: ["HOLD", "WAIT"], archived: ["ARCHIVED"] },
       separator: ": ",

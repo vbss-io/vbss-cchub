@@ -1,0 +1,406 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  agentBoxId,
+  neighbours,
+  talkLinks,
+  type FlowBox,
+  type FlowFrame,
+  type FlowLayout,
+  type FlowLink,
+  type TalkLink,
+} from "../../operations-flow-layout";
+import { agentView, attentionLines, chainNext, LEVEL_LABEL, memberships, sourceView, stageSummary, stepOf, STEP_LABEL, stepTone, talkLabel, type Membership } from "../../operations-flow-model";
+import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowSource } from "../../operations-types";
+
+interface Props {
+  flow: OpsFlow;
+  layout: FlowLayout;
+  now: number;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+}
+
+interface View {
+  x: number;
+  y: number;
+  k: number;
+}
+
+export const FLOW_TEXT_PX = { title: 8.6, sub: 7, chip: 7.8, frame: 8.8, tag: 7.2 } as const;
+const TITLE_PX = FLOW_TEXT_PX.title;
+const SUB_PX = FLOW_TEXT_PX.sub;
+const MIN_ZOOM = 0.2;
+const START_ZOOM_FLOOR = 0.6;
+const MAX_ZOOM = 2.5;
+
+const clip = (text: string, room: number, px: number): string => {
+  const chars = Math.max(4, Math.floor(room / px));
+  return text.length > chars ? `${text.slice(0, chars - 1).trimEnd()}…` : text;
+};
+
+const onActivate = (act: () => void) => (event: KeyboardEvent) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    act();
+  }
+};
+
+interface NodeShell {
+  box: FlowBox;
+  label: string;
+  dim: boolean;
+  selected: boolean;
+  className: string;
+  onPick: (event: MouseEvent) => void;
+  onKey: (event: KeyboardEvent) => void;
+  children: ReactNode;
+}
+
+function Shell({ box, label, dim, selected, className, onPick, onKey, children }: NodeShell) {
+  return (
+    <g
+      className={`ops-flow__node ${className} ${selected ? "ops-flow__node--sel" : ""} ${dim ? "ops-flow__node--dim" : ""}`}
+      transform={`translate(${box.x} ${box.y})`}
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      aria-pressed={selected}
+      onClick={onPick}
+      onKeyDown={onKey}
+    >
+      <title>{label}</title>
+      <rect className="ops-flow__halo" x={-4} y={-4} width={box.w + 8} height={box.h + 8} rx={14} />
+      <rect className="ops-flow__body" width={box.w} height={box.h} rx={10} />
+      <rect className="ops-flow__stripe" width={4} height={box.h} rx={2} />
+      {children}
+    </g>
+  );
+}
+
+function AgentNode({ box, agent, now, chains, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[] } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+  const view = agentView(agent, now);
+  const room = box.w - 44;
+  const label = `${agent.name}. ${view.headline}. ${LEVEL_LABEL[agent.level]}. ${view.status}. ${view.next}`;
+  const live = view.live === null ? "" : `ops-flow__node--${view.live}`;
+  return (
+    <Shell box={box} label={label} className={`ops-flow__node--agent ops-flow__node--${view.tone} ${live}`} {...rest}>
+      <text className="ops-flow__title" x={16} y={24}>
+        {clip(agent.name, room - 14, TITLE_PX)}
+      </text>
+      {view.live !== null && <circle className="ops-flow__live" cx={box.w - 18} cy={19} r={5} />}
+      <text className="ops-flow__sub" x={16} y={44}>
+        {clip(view.headline, room, SUB_PX)}
+      </text>
+      <text className="ops-flow__sub" x={16} y={62}>
+        {LEVEL_LABEL[agent.level]}
+      </text>
+      <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={16} y={82}>
+        {clip(view.status, room, SUB_PX)}
+      </text>
+      <text className="ops-flow__sub" x={16} y={100}>
+        {clip(view.next, room, SUB_PX)}
+      </text>
+      {view.notes !== null && (
+        <text className="ops-flow__sub" x={16} y={box.h - 8}>
+          {clip(view.notes, box.w - 100, SUB_PX)}
+        </text>
+      )}
+      {chains.slice(0, 3).map((item, index) => (
+        <g key={item.chainId} className={`ops-flow__badge ops-flow__chain--c${item.color}`} transform={`translate(${box.w - 20 - index * 22} ${box.h - 16})`}>
+          <title>{`${item.chainName}, stage ${item.stage}`}</title>
+          <circle r={9} />
+          <text textAnchor="middle" y={4}>
+            {item.stage}
+          </text>
+        </g>
+      ))}
+      {chains.length > 3 && (
+        <text className="ops-flow__sub" x={box.w - 20 - 3 * 22 + 8} y={box.h - 12} textAnchor="end">
+          +{chains.length - 3}
+        </text>
+      )}
+    </Shell>
+  );
+}
+
+function SourceNode({ box, source, ...rest }: { box: FlowBox; source: OpsFlowSource } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+  const view = sourceView(source);
+  return (
+    <Shell box={box} label={`${source.name}. ${view.subtitle}`} className={`ops-flow__node--source ops-flow__node--${view.tone}`} {...rest}>
+      <text className="ops-flow__title" x={16} y={22}>
+        {clip(source.name, box.w - 28, TITLE_PX)}
+      </text>
+      <text className="ops-flow__sub" x={16} y={40}>
+        {clip(view.state, box.w - 28, SUB_PX)}
+      </text>
+    </Shell>
+  );
+}
+
+function YouNode({ box, flow, ...rest }: { box: FlowBox; flow: OpsFlow } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+  const lines = attentionLines(flow.attention);
+  const total = lines.reduce((sum, line) => sum + line.count, 0);
+  return (
+    <Shell box={box} label={`You. ${lines.map((line) => `${line.count} ${line.label}`).join(", ")}`} className={`ops-flow__node--you ${total > 0 ? "ops-flow__node--pend" : "ops-flow__node--muted"}`} {...rest}>
+      <text className="ops-flow__title" x={16} y={24}>
+        You
+      </text>
+      {lines.map((line, index) => (
+        <text key={line.label} className={line.count > 0 ? "ops-flow__status ops-flow__status--pend" : "ops-flow__sub"} x={16} y={48 + index * 20}>
+          {clip(`${line.count} ${line.label}`, box.w - 32, SUB_PX)}
+        </text>
+      ))}
+    </Shell>
+  );
+}
+
+function ChainNode({ box, chain, color, now, ...rest }: { box: FlowBox; chain: OpsFlowChain; color: number; now: number } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+  const run = chain.activeRun;
+  const stage = stageSummary(run);
+  const state = chain.state === "paused" ? "Paused" : "Active";
+  return (
+    <Shell box={box} label={`Chain ${chain.name}. ${state}. ${chainNext(chain, now)}${stage === null ? "" : `. Running, ${stage.toLowerCase()} of ${chain.stages.length}`}`} className={`ops-flow__node--chain ops-flow__chain--c${color} ${stage === null ? "" : "ops-flow__node--analyzing"}`} {...rest}>
+      <text className="ops-flow__title" x={16} y={24}>
+        {clip(chain.name, box.w - 44, TITLE_PX)}
+      </text>
+      <text className="ops-flow__sub" x={16} y={44}>
+        {clip(`${state} · ${chain.stages.length} ${chain.stages.length === 1 ? "stage" : "stages"}`, box.w - 28, SUB_PX)}
+      </text>
+      <text className="ops-flow__sub" x={16} y={62}>
+        {clip(chainNext(chain, now), box.w - 28, SUB_PX)}
+      </text>
+      {stage !== null && (
+        <text className="ops-flow__status ops-flow__status--pend" x={16} y={80}>
+          {clip(`Running · ${stage} of ${chain.stages.length}`, box.w - 28, SUB_PX)}
+        </text>
+      )}
+    </Shell>
+  );
+}
+
+function ChipNode({ box, agent, chain, ...rest }: { box: FlowBox; agent: OpsFlowAgent | null; chain: OpsFlowChain } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+  const step = stepOf(chain.activeRun, box.stage ?? 0, box.refId);
+  const name = agent?.name ?? "Unknown agent";
+  const tone = step === null ? "muted" : stepTone(step.status);
+  const stepLabel = step === null ? null : STEP_LABEL[step.status];
+  return (
+    <Shell box={box} label={`${name}, stage ${(box.stage ?? 0) + 1} of ${chain.name}${stepLabel === null ? "" : `, ${stepLabel.toLowerCase()}`}`} className={`ops-flow__node--chip ops-flow__node--${tone} ${step?.status === "running" ? "ops-flow__node--analyzing" : ""}`} {...rest}>
+      <text className="ops-flow__title ops-flow__title--chip" x={14} y={stepLabel === null ? 27 : 19}>
+        {clip(name, box.w - 28, FLOW_TEXT_PX.chip)}
+      </text>
+      {stepLabel !== null && (
+        <text className={`ops-flow__status ops-flow__status--${tone}`} x={14} y={35}>
+          {step?.note ? clip(`${stepLabel} · ${step.note}`, box.w - 28, SUB_PX) : stepLabel}
+        </text>
+      )}
+    </Shell>
+  );
+}
+
+function Talk({ link, dim }: { link: TalkLink; dim: boolean }) {
+  const text = talkLabel(link.live, link.deferred);
+  const width = text.length * FLOW_TEXT_PX.tag + 16;
+  return (
+    <g className={`ops-flow__talk ${link.live === null ? "ops-flow__talk--deferred" : `ops-flow__talk--${link.live}`} ${dim ? "ops-flow__link--dim" : ""}`}>
+      <path className="ops-flow__talkline" d={link.path} markerEnd="url(#ops-flow-arrow-live)" />
+      <g transform={`translate(${link.mx} ${link.my})`}>
+        <rect className="ops-flow__tag" x={-width / 2} y={-11} width={width} height={22} rx={11} />
+        <text className="ops-flow__tagtext" textAnchor="middle" y={4}>
+          {text}
+        </text>
+      </g>
+    </g>
+  );
+}
+
+const LINK_MARKER: Readonly<Record<FlowLink["kind"], string | undefined>> = {
+  reads: undefined,
+  consults: "url(#ops-flow-arrow)",
+  raises: "url(#ops-flow-arrow)",
+  order: "url(#ops-flow-arrow)",
+};
+
+export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
+  const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
+  const svgRef = useRef<SVGSVGElement>(null);
+  const drag = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(null);
+  const touched = useRef(false);
+  const suppress = useRef(false);
+
+  const agents = useMemo(() => new Map(flow.agents.map((agent) => [agent.id, agent])), [flow.agents]);
+  const sources = useMemo(() => new Map(flow.sources.map((source) => [source.id, source])), [flow.sources]);
+  const chains = useMemo(() => new Map(flow.chains.map((chain, index) => [chain.id, { chain, color: index % 6 }])), [flow.chains]);
+  const member = useMemo(() => memberships(flow.chains), [flow.chains]);
+  const talks = useMemo(() => talkLinks(layout, flow.conversations), [layout, flow.conversations]);
+  const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
+
+  const fit = useCallback(
+    (floor: number) => {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (rect === undefined || rect.width === 0 || layout.width === 0) return;
+      const wanted = Math.min(rect.width / layout.width, rect.height / layout.height) * 0.94;
+      const k = Math.min(1.2, Math.max(floor, wanted));
+      setView({ x: wanted < floor ? 16 : Math.max(8, (rect.width - layout.width * k) / 2), y: 8, k });
+    },
+    [layout.width, layout.height],
+  );
+
+  useEffect(() => {
+    if (!touched.current) fit(START_ZOOM_FLOOR);
+  }, [fit]);
+
+  const zoomAt = (clientX: number, clientY: number, factor: number) => {
+    touched.current = true;
+    const rect = svgRef.current?.getBoundingClientRect();
+    const px = clientX - (rect?.left ?? 0);
+    const py = clientY - (rect?.top ?? 0);
+    setView((current) => {
+      const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current.k * factor));
+      return { x: px - (px - current.x) * (k / current.k), y: py - (py - current.y) * (k / current.k), k };
+    });
+  };
+
+  const zoomCenter = (factor: number) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    zoomAt((rect?.left ?? 0) + (rect?.width ?? 0) / 2, (rect?.top ?? 0) + (rect?.height ?? 0) / 2, factor);
+  };
+
+  const zoomRef = useRef(zoomAt);
+  zoomRef.current = zoomAt;
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (svg === null) return;
+    const onWheel = (event: globalThis.WheelEvent) => {
+      event.preventDefault();
+      zoomRef.current(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 0.89);
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const onMouseMove = (event: MouseEvent<SVGSVGElement>) => {
+    const active = drag.current;
+    if (active === null) return;
+    const dx = event.clientX - active.x;
+    const dy = event.clientY - active.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) {
+      active.moved = true;
+      touched.current = true;
+    }
+    setView((current) => ({ ...current, x: active.ox + dx, y: active.oy + dy }));
+  };
+
+  const pick = (id: string | null) => (event: MouseEvent) => {
+    event.stopPropagation();
+    if (!suppress.current) onSelect(id);
+  };
+
+  const shared = (box: FlowBox, target: string | null) => ({
+    dim: lit !== null && !lit.has(box.id),
+    selected: selected !== null && selected === box.id,
+    onPick: pick(target),
+    onKey: onActivate(() => onSelect(target)),
+  });
+
+  const dimmed = (from: string, to: string): boolean => lit !== null && !(lit.has(from) && lit.has(to));
+
+  const node = (box: FlowBox): ReactNode => {
+    if (box.kind === "agent") {
+      const agent = agents.get(box.refId);
+      return agent === undefined ? null : <AgentNode key={box.id} box={box} agent={agent} now={now} chains={member.get(agent.id) ?? []} {...shared(box, box.id)} />;
+    }
+    if (box.kind === "source") {
+      const source = sources.get(box.refId);
+      return source === undefined ? null : <SourceNode key={box.id} box={box} source={source} {...shared(box, box.id)} />;
+    }
+    if (box.kind === "you") return <YouNode key={box.id} box={box} flow={flow} {...shared(box, box.id)} />;
+    const entry = chains.get(box.chainId ?? "");
+    if (entry === undefined) return null;
+    if (box.kind === "chain") return <ChainNode key={box.id} box={box} chain={entry.chain} color={entry.color} now={now} {...shared(box, box.id)} />;
+    const agent = agents.get(box.refId) ?? null;
+    return <ChipNode key={box.id} box={box} agent={agent} chain={entry.chain} {...shared(box, agent === null ? null : agentBoxId(agent.id))} />;
+  };
+
+  const frameClass = (frame: FlowFrame): string => {
+    if (frame.kind === "area") return "ops-flow__frame ops-flow__frame--area";
+    const entry = chains.get(frame.chainId ?? "");
+    const stage = Number(frame.label) - 1;
+    const current = entry?.chain.activeRun?.status === "running" && entry.chain.activeRun.stage === stage;
+    return `ops-flow__frame ops-flow__frame--stage ops-flow__chain--c${entry?.color ?? 0} ${current ? "ops-flow__frame--current" : ""}`;
+  };
+
+  return (
+    <div className="ops-flow">
+      <div className="ops-flow__controls">
+        <button type="button" className="act" onClick={() => {
+            touched.current = false;
+            fit(MIN_ZOOM);
+          }}>
+          Fit
+        </button>
+        <button type="button" className="act act--icon" aria-label="Zoom out" onClick={() => zoomCenter(0.89)}>
+          −
+        </button>
+        <button type="button" className="act act--icon" aria-label="Zoom in" onClick={() => zoomCenter(1.12)}>
+          +
+        </button>
+      </div>
+      <svg
+        ref={svgRef}
+        className="ops-flow__svg"
+        role="group"
+        aria-label="Map of your agents, sources and chains"
+        onMouseDown={(event) => {
+          if (event.button === 0) drag.current = { x: event.clientX, y: event.clientY, ox: view.x, oy: view.y, moved: false };
+        }}
+        onMouseMove={onMouseMove}
+        onMouseUp={() => {
+          suppress.current = drag.current?.moved === true;
+          drag.current = null;
+          setTimeout(() => (suppress.current = false), 0);
+        }}
+        onMouseLeave={() => (drag.current = null)}
+        onClick={() => {
+          if (!suppress.current) onSelect(null);
+        }}
+      >
+        <defs>
+          <marker id="ops-flow-arrow" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto-start-reverse">
+            <path className="ops-flow__arrow" d="M 0 0 L 10 5 L 0 10 z" />
+          </marker>
+          <marker id="ops-flow-arrow-live" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={8} markerHeight={8} orient="auto-start-reverse">
+            <path className="ops-flow__arrow ops-flow__arrow--live" d="M 0 0 L 10 5 L 0 10 z" />
+          </marker>
+        </defs>
+        <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+          {layout.headers.map((header) => (
+            <g key={header.id} transform={`translate(${header.x} ${header.y})`}>
+              <text className="ops-flow__header" y={14}>
+                {header.label}
+              </text>
+              <text className="ops-flow__headerhint" y={32}>
+                {header.hint}
+              </text>
+            </g>
+          ))}
+          {layout.frames.map((frame) => (
+            <g key={frame.id} className={frameClass(frame)}>
+              <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx={12} />
+              <text className="ops-flow__framelabel" x={frame.x + 12} y={frame.y + 19}>
+                {frame.kind === "stage" ? `Stage ${frame.label}` : clip(frame.label, frame.w - 24, FLOW_TEXT_PX.frame)}
+              </text>
+            </g>
+          ))}
+          {layout.links.map((link) => (
+            <path key={link.id} className={`ops-flow__link ops-flow__link--${link.kind} ${dimmed(link.from, link.to) ? "ops-flow__link--dim" : lit === null ? "" : "ops-flow__link--lit"}`} d={link.path} markerEnd={LINK_MARKER[link.kind]} />
+          ))}
+          {talks.map((link) => (
+            <Talk key={link.id} link={link} dim={lit !== null && !(lit.has(agentBoxId(link.from)) && lit.has(agentBoxId(link.to)))} />
+          ))}
+          {layout.boxes.map(node)}
+        </g>
+      </svg>
+    </div>
+  );
+}

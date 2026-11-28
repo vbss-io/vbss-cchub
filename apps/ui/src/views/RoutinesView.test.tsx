@@ -36,7 +36,7 @@ vi.mock("../components/ShowMore", () => ({
 const NOW = new Date(2026, 10, 16, 15, 0).getTime();
 const at = (hour: number, minute: number): number => new Date(2026, 10, 16, hour, minute).getTime();
 
-const workspaces = [{ name: "vbss", file: "vbss.code-workspace", contextPath: null, repos: [], error: null }] as WorkspaceRecord[];
+const workspaces = [{ name: "main", file: "main.code-workspace", contextPath: null, repos: [], error: null }] as WorkspaceRecord[];
 
 const listOf = (routines: RoutineRecord[], extra: Partial<{ gate: string | null; schedulerGate: string | null }> = {}) => ({ routines, gate: null, schedulerGate: null, unread: 0, ...extra });
 
@@ -235,7 +235,7 @@ test("a routine card shows its schedule, agent, target, next run and last result
   await routines.findByText("Morning triage");
   const node = card("Morning triage");
   expect(node.textContent).toContain("Next Today 18:00");
-  expect(node.textContent).toContain("Weekdays at 09:00 · Codex · vbss / cchub");
+  expect(node.textContent).toContain("Weekdays at 09:00 · Codex · main / cchub");
   expect(node.textContent).toContain("$1.50 total");
   expect(node.textContent).toContain("Last run Failed Today 09:00");
 });
@@ -343,7 +343,7 @@ test("New routine opens the form, disables itself, and a created routine closes 
   await userEvent.type(screen.getByPlaceholderText("Read the board, list what is blocked and write a short summary."), "Check");
   const loads = api.fetchRoutines.mock.calls.length;
   await userEvent.click(screen.getByRole("button", { name: "Create routine" }));
-  expect(api.createRoutine).toHaveBeenCalledWith(expect.objectContaining({ name: "Triage", prompt: "Check", workspace: "vbss", schedule: { kind: "daily", time: "09:00" } }));
+  expect(api.createRoutine).toHaveBeenCalledWith(expect.objectContaining({ name: "Triage", prompt: "Check", workspace: "main", schedule: { kind: "daily", time: "09:00" } }));
   await waitFor(() => expect(screen.queryByRole("region", { name: "New routine" })).toBeNull());
   expect(api.fetchRoutines.mock.calls.length).toBeGreaterThan(loads);
 });

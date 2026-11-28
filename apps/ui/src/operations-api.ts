@@ -1,18 +1,28 @@
-import { hubRequest } from "./hub-request";
+import { HubRequestError, hubRequest } from "./hub-request";
+import { isMissingRoute, MERGE_UNSUPPORTED } from "./operations-decisions";
+import { OPS_ALERTS_EVENT } from "./operations-nav";
 import type {
   OpsActivityFilter,
   OpsActivityItem,
   OpsAgent,
   OpsAgentConfig,
   OpsAgentDetail,
+  OpsAgentNote,
   OpsAgentState,
+  OpsAlerts,
   OpsAskResult,
+  OpsChain,
+  OpsChainInput,
+  OpsChainRun,
+  OpsChainState,
   OpsCollectionRun,
   OpsCollectStarted,
   OpsDecision,
   OpsDecisionPatch,
   OpsDecisionStatus,
   OpsExportResult,
+  OpsFlow,
+  OpsFlowSummary,
   OpsGlobalLimits,
   OpsImportResult,
   OpsInvestigation,
@@ -21,6 +31,7 @@ import type {
   OpsNotification,
   OpsOverview,
   OpsPauseResult,
+  OpsPresets,
   OpsProject,
   OpsProjectDetail,
   OpsProjectGaps,
@@ -48,6 +59,17 @@ export const fetchOpsOverview = (): Promise<OpsOverview> => hubRequest("GET", `$
 export const fetchOpsSettings = (): Promise<OpsSettings> => hubRequest("GET", `${root}/settings`);
 
 export const saveOpsLimits = (limits: OpsGlobalLimits): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { limits });
+
+export const saveOpsPresetDirs = (limits: OpsGlobalLimits, presetDirs: string[]): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { limits, presetDirs });
+
+async function orMissing<T>(load: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await load();
+  } catch (err) {
+    if (err instanceof HubRequestError && err.status === 404) return fallback;
+    throw err;
+  }
+}
 
 export const pauseOperations = (cancelActive: boolean): Promise<OpsPauseResult> => hubRequest("POST", `${root}/pause-all`, { cancelActive });
 
@@ -117,7 +139,57 @@ export function fetchOpsDecisions(filter: { status?: OpsDecisionStatus; projectI
   return hubRequest("GET", `${root}/decisions${text.length > 0 ? `?${text}` : ""}`);
 }
 
-export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => hubRequest("PATCH", `${root}/decisions/${enc(id)}`, patch);
+async function alertsMayHaveChanged<T>(change: Promise<T>): Promise<T> {
+  const done = await change;
+  window.dispatchEvent(new Event(OPS_ALERTS_EVENT));
+  return done;
+}
+
+export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch));
+
+export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> =>
+  alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/merge`, { into })).catch((err: unknown) => {
+    if (err instanceof HubRequestError && err.status === 404 && isMissingRoute(err.message)) throw new HubRequestError(MERGE_UNSUPPORTED, 404, err.body);
+    throw err;
+  });
+
+export const fetchOpsAlerts = (): Promise<OpsAlerts> => orMissing(() => hubRequest<OpsAlerts>("GET", `${root}/alerts`), { critical: [] });
+
+export const fetchOpsPresets = (): Promise<OpsPresets> => orMissing(() => hubRequest<OpsPresets>("GET", `${root}/presets`), { presets: [], problems: [] });
+
+export const createOpsEnvTemplate = (presetId: string, path: string): Promise<{ path: string }> => hubRequest("POST", `${root}/presets/${enc(presetId)}/env-template`, { path });
+
+export const fetchOpsAgentMemory = (id: string): Promise<{ notes: OpsAgentNote[] } | null> => orMissing(() => hubRequest<{ notes: OpsAgentNote[] } | null>("GET", `${root}/agents/${enc(id)}/memory`), null);
+
+export const deleteOpsAgentNote = (id: string, noteId: string): Promise<unknown> => hubRequest("DELETE", `${root}/agents/${enc(id)}/memory/${enc(noteId)}`);
+
+export const clearOpsAgentMemory = (id: string): Promise<unknown> => hubRequest("DELETE", `${root}/agents/${enc(id)}/memory`);
+
+export const fetchOpsFlowSummary = (): Promise<OpsFlowSummary | null> => orMissing(() => hubRequest<OpsFlowSummary | null>("GET", `${root}/flow`), null);
+
+const listOf = <T>(value: T[] | Record<string, T[] | undefined> | null, key: string): T[] => (Array.isArray(value) ? value : (value?.[key] ?? []));
+
+export const fetchOpsFlow = (): Promise<OpsFlow | null> => orMissing(() => hubRequest<OpsFlow | null>("GET", `${root}/flow`), null);
+
+export const fetchOpsChainsIfAvailable = async (): Promise<OpsChain[] | null> => {
+  const found = await orMissing(() => hubRequest<OpsChain[] | { chains: OpsChain[] } | null>("GET", `${root}/chains?archived=1`), null);
+  return found === null ? null : listOf(found, "chains");
+};
+
+export const fetchOpsChains = async (): Promise<OpsChain[]> => (await fetchOpsChainsIfAvailable()) ?? [];
+
+export const createOpsChain = (input: OpsChainInput): Promise<OpsChain> => hubRequest("POST", `${root}/chains`, input);
+
+export const updateOpsChain = (id: string, input: OpsChainInput): Promise<OpsChain> => hubRequest("PUT", `${root}/chains/${enc(id)}`, input);
+
+export const setOpsChainState = (id: string, state: OpsChainState): Promise<OpsChain> => hubRequest("POST", `${root}/chains/${enc(id)}/state`, { state });
+
+export const runOpsChain = (id: string): Promise<unknown> => hubRequest("POST", `${root}/chains/${enc(id)}/run`);
+
+export const cancelOpsChainRun = (id: string): Promise<unknown> => hubRequest("POST", `${root}/chain-runs/${enc(id)}/cancel`);
+
+export const fetchOpsChainRuns = async (id: string, limit = 20): Promise<OpsChainRun[]> =>
+  listOf(await orMissing(() => hubRequest<OpsChainRun[] | { runs: OpsChainRun[] }>("GET", `${root}/chains/${enc(id)}/runs?limit=${limit}`), []), "runs");
 
 export const followUpOpsReport = (id: string, question: string): Promise<OpsAskResult> => hubRequest("POST", `${root}/reports/${enc(id)}/follow-up`, { question });
 
@@ -148,4 +220,4 @@ export const rejectOpsProposal = (id: string): Promise<OpsProposal> => hubReques
 export const fetchOpsNotifications = (filter: { unread?: boolean; limit?: number } = {}): Promise<OpsNotification[]> =>
   hubRequest("GET", `${root}/notifications${queryOf({ unread: filter.unread === true ? 1 : undefined, limit: filter.limit })}`);
 
-export const markOpsNotificationRead = (id: string): Promise<OpsNotification> => hubRequest("POST", `${root}/notifications/${enc(id)}/read`);
+export const markOpsNotificationRead = (id: string): Promise<OpsNotification> => alertsMayHaveChanged(hubRequest<OpsNotification>("POST", `${root}/notifications/${enc(id)}/read`));

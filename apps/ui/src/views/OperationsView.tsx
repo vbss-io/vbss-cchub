@@ -6,9 +6,12 @@ import { dataOf, isStale } from "../operations-model";
 import {
   agentAt,
   AREAS,
+  chainsAt,
+  flowAt,
   gapsAt,
   investigationAt,
   needsAt,
+  OPS_NEEDS_EVENT,
   placeLabel,
   projectAt,
   reportAt,
@@ -26,6 +29,7 @@ import { needsYouCount } from "../operations-needs";
 import type { OpsSubscribe } from "../operations-types";
 import { HomeTab } from "./operations/HomeTab";
 import { BackBar, ErrorLine, Figure } from "./operations/parts";
+import { FlowTab } from "./operations/FlowTab";
 import { ProjectsTab } from "./operations/ProjectsTab";
 import { SetupArea } from "./operations/SetupArea";
 import { PausedBanner, StatusLine } from "./operations/StatusLine";
@@ -55,6 +59,16 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const show = () => {
+      setTrail([]);
+      setPlace((current) => needsAt(current));
+      setCrossed(false);
+    };
+    window.addEventListener(OPS_NEEDS_EVENT, show);
+    return () => window.removeEventListener(OPS_NEEDS_EVENT, show);
   }, []);
 
   if (!enabled) return <p className="empty">The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.</p>;
@@ -87,6 +101,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
     report: (id) => (dataOf(state.reports) ?? []).find((item) => item.id === id)?.title ?? null,
     project: (id) => (dataOf(state.projectOverviews) ?? []).find((item) => item.project.id === id)?.project.name ?? (dataOf(state.projects) ?? []).find((item) => item.id === id)?.name ?? null,
     agent: (id) => (dataOf(state.agents) ?? []).find((item) => item.id === id)?.name ?? null,
+    chain: () => null,
   };
   const inlineBack = !crossed;
 
@@ -123,11 +138,27 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             onOpenAgent={(id) => go(agentAt(place, id))}
             onOpenProject={(id) => go(projectAt(place, id))}
             onOpenSources={() => go(sourcesAt(place, null))}
+            onOpenAttention={() => go(sourcesAt(place, "attention"))}
+            onOpenAgents={() => go(agentAt(place, null))}
+            onOpenChains={(id) => go(chainsAt(place, id))}
+            onOpenFlow={() => go(flowAt(place))}
             onOpenGaps={() => go(gapsAt(place))}
           />
         )}
         {place.area === "projects" && (
           <ProjectsTab state={state} now={now} selectedId={place.projectId} inlineBack={inlineBack} onSelect={(id) => move({ ...place, projectId: id })} onOpenReport={(id) => go(reportAt(place, id))} />
+        )}
+        {place.area === "flow" && (
+          <FlowTab
+            state={state}
+            actions={{
+              onOpenAgent: (id) => go(agentAt(place, id)),
+              onOpenSources: () => go(sourcesAt(place, null)),
+              onOpenNeeds: () => go(needsAt(place)),
+              onOpenChain: (id) => go(chainsAt(place, id)),
+            }}
+            onOpenSetup={() => go(sourcesAt(place, null))}
+          />
         )}
         {place.area === "setup" && (
           <SetupArea
@@ -139,10 +170,13 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             inlineBack={inlineBack}
             sourceFilter={place.sourceFilter}
             agentId={place.agentId}
+            chainId={place.chainId}
             investigationId={place.investigationId}
             onTab={(tab) => move(showSetup(place, tab))}
             onShowAllSources={() => move({ ...place, sourceFilter: null })}
             onSelectAgent={(id) => move(agentAt(place, id))}
+            onSelectChain={(id) => move(chainsAt(place, id))}
+            onOpenFlow={() => go(flowAt(place))}
             onSelectInvestigation={(id) => move(investigationAt(place, id))}
             onOpenReport={(id) => go(reportAt(place, id))}
             onOpenProposals={() => go(needsAt(place))}

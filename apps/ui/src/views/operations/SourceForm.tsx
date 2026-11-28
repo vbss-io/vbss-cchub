@@ -1,11 +1,13 @@
 import { useState } from "react";
 import type { WorkspaceRecord } from "../../delegation";
 import { AGENT_ACCESS_LABEL, AGENT_ACCESS_MODES, buildSourcePayload, projectIdOf, SOURCE_KIND_LABEL, SOURCE_KINDS, SOURCE_MODE_LABEL, SOURCE_MODES, type SourceForm as SourceFormState } from "../../operations-model";
-import type { OpsAgentAccess, OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode } from "../../operations-types";
+import type { OpsAgentAccess, OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode, OpsSourcePreset } from "../../operations-types";
 import { ChipPicker, EnvEditor, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
+import { PresetGuide } from "./PresetGuide";
 
 interface Props {
   initial: SourceFormState;
+  preset?: OpsSourcePreset | null;
   editing: boolean;
   projects: OpsProject[];
   projectsNote: string | null;
@@ -17,7 +19,7 @@ interface Props {
   onCancel: () => void;
 }
 
-export function SourceForm({ initial, editing, projects, projectsNote, stale, workspaces, busy, error, onSubmit, onCancel }: Props) {
+export function SourceForm({ initial, preset = null, editing, projects, projectsNote, stale, workspaces, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<SourceFormState>(initial);
   const patch = (change: Partial<SourceFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildSourcePayload(form);
@@ -27,6 +29,7 @@ export function SourceForm({ initial, editing, projects, projectsNote, stale, wo
     <section className="panel ops__form" aria-label={editing ? "Edit source" : "New source"}>
       <h3>{editing ? "Edit source" : "New source"}</h3>
       <StaleBanners items={stale} />
+      {preset !== null && <PresetGuide preset={preset} onTemplateCreated={(path) => setForm((current) => (current.kind === "mcp" && current.envFile.trim() === "" ? { ...current, envFile: path } : current))} />}
       <div className="form">
         <div className="rt__row">
           <label className="field rt__grow">

@@ -1,11 +1,12 @@
 import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { createOpsProject, deleteOpsProject, exportOpsPack, importOpsPack, saveOpsLimits, updateOpsProject } from "../../operations-api";
-import type { OperationsState } from "../../operations-hooks";
-import { bucketTotal, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL, SLUG_MAX, validateSlug } from "../../operations-model";
+import { createOpsProject, deleteOpsProject, exportOpsPack, fetchOpsPresets, importOpsPack, saveOpsLimits, saveOpsPresetDirs, updateOpsProject } from "../../operations-api";
+import { useRemote, type OperationsState } from "../../operations-hooks";
+import { bucketTotal, cleanList, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL, SLUG_MAX, validateSlug } from "../../operations-model";
 import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject } from "../../operations-types";
-import { ErrorLine, LoadableBlock, ProjectSlug, Section } from "./parts";
+import { ErrorLine, LoadableBlock, ProjectSlug, Section, StringListEditor } from "./parts";
+import { PresetProblems } from "./PresetPicker";
 
 function LimitsPanel({ state }: { state: OperationsState }) {
   const limits = dataOf(state.settings)?.limits ?? null;
@@ -70,6 +71,73 @@ function LimitsPanel({ state }: { state: OperationsState }) {
           </>
         )}
       </LoadableBlock>
+    </Section>
+  );
+}
+
+const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/;
+
+export const presetDirsProblem = (dirs: readonly string[]): string | null => {
+  const bad = dirs.find((dir) => !ABSOLUTE_PATH.test(dir));
+  return bad === undefined ? null : `"${bad}" is not an absolute folder path.`;
+};
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((item, index) => item === b[index]);
+
+function PresetDirsPanel({ state }: { state: OperationsState }) {
+  const settings = dataOf(state.settings);
+  const saved = settings?.presetDirs;
+  const [dirs, setDirs] = useState<string[]>(saved ?? []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const key = JSON.stringify(saved ?? null);
+  const presets = useRemote(fetchOpsPresets, "presets", state.version, "Could not load the presets.");
+
+  useEffect(() => {
+    setDirs(saved ?? []);
+  }, [key]);
+
+  if (settings === undefined || settings === null || saved === undefined) return null;
+
+  const edit = (next: string[]) => {
+    setDirs(next);
+    setDone(false);
+  };
+  const cleaned = cleanList(dirs);
+  const problem = presetDirsProblem(cleaned);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    setDone(false);
+    try {
+      await saveOpsPresetDirs(settings.limits, [...new Set(cleaned)]);
+      await state.reload();
+      setDone(true);
+    } catch (err) {
+      setError(errorText(err, "Could not save the preset folders."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Preset folders">
+      <p className="hint">Source presets are ready-made starting points for the New source form. Add folders that hold preset files (each one ends in .preset.json). The hub reads them and never runs anything from them.</p>
+      <StringListEditor label="Folder" items={dirs} addLabel="Add folder" placeholder="Absolute path of a folder" onChange={edit} />
+      {problem !== null && <p className="hint">{problem}</p>}
+      <PresetProblems problems={dataOf(presets.value)?.problems ?? []} />
+      <ErrorLine text={error} />
+      <div className="actions">
+        {done && (
+          <span className="muted small" role="status">
+            Preset folders saved.
+          </span>
+        )}
+        <button type="button" className="act act--focus" disabled={busy || problem !== null || sameList(cleaned, saved)} onClick={() => void save()}>
+          Save preset folders
+        </button>
+      </div>
     </Section>
   );
 }
@@ -362,6 +430,7 @@ export function SettingsTab({ state }: { state: OperationsState }) {
   return (
     <div className="ops__stack">
       <LimitsPanel state={state} />
+      <PresetDirsPanel state={state} />
       <PackPanel state={state} />
       <ProjectsPanel state={state} />
     </div>

@@ -9,6 +9,7 @@ import { SettingsTab } from "./SettingsTab";
 
 const api = vi.hoisted(() => ({
   saveOpsLimits: vi.fn<(limits: unknown) => Promise<unknown>>(),
+  fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
   exportOpsPack: vi.fn<() => Promise<unknown>>(),
   importOpsPack: vi.fn<(pack: unknown, dryRun: boolean) => Promise<unknown>>(),
   createOpsProject: vi.fn<(name: string) => Promise<unknown>>(),
@@ -34,6 +35,7 @@ const PACK = '{"format":"cchub-operations-pack","version":1,"timezone":"UTC","pr
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.saveOpsLimits.mockResolvedValue({ paused: false, limits: { maxRunsPerDay: 5, maxTokensPerDay: 100000 } });
   api.exportOpsPack.mockResolvedValue({ format: "cchub-operations-pack", version: 1, timezone: "UTC", projects: [], sources: [], agents: [], audiences: [], warnings: [] });
   api.importOpsPack.mockResolvedValue({ dryRun: true, plan: plan() });

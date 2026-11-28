@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
   agentAt,
   AREAS,
+  chainsAt,
+  flowAt,
   gapsAt,
   investigationAt,
   placeLabel,
@@ -18,9 +20,9 @@ import {
 } from "./operations-nav";
 
 describe("operations navigation", () => {
-  test("there are three areas, Home first, and five Setup sections", () => {
-    expect(AREAS.map((area) => area.label)).toEqual(["Home", "Projects", "Setup"]);
-    expect(SETUP_TABS.map((tab) => tab.label)).toEqual(["Sources", "Agents", "Activity", "Data gaps", "Settings"]);
+  test("there are four areas, Home first, and six Setup sections", () => {
+    expect(AREAS.map((area) => area.label)).toEqual(["Home", "Projects", "Flow", "Setup"]);
+    expect(SETUP_TABS.map((tab) => tab.label)).toEqual(["Sources", "Agents", "Chains", "Activity", "Data gaps", "Settings"]);
     expect(START.area).toBe("home");
   });
 
@@ -48,6 +50,9 @@ describe("operations navigation", () => {
     expect(sourcesAt(START, "waiting")).toMatchObject({ area: "setup", setup: "sources", sourceFilter: "waiting" });
     expect(sourcesAt(START, null).sourceFilter).toBeNull();
     expect(gapsAt(START)).toMatchObject({ area: "setup", setup: "gaps" });
+    expect(chainsAt(START, "c1")).toMatchObject({ area: "setup", setup: "chains", chainId: "c1" });
+    expect(chainsAt({ ...START, chainId: "c1" }, null).chainId).toBeNull();
+    expect(flowAt(START)).toMatchObject({ area: "flow" });
     expect(needsAt({ ...START, reportId: "r1" })).toMatchObject({ area: "home", home: "needs", reportId: null });
   });
 
@@ -70,18 +75,24 @@ describe("operations navigation", () => {
     expect(placeLabel(agentAt(START, "a1"))).toBe("agent");
     expect(placeLabel(agentAt(START, null))).toBe("Agents");
     expect(placeLabel(investigationAt(START, "inv1"))).toBe("investigation");
+    expect(placeLabel(flowAt(START))).toBe("Flow");
+    expect(placeLabel(chainsAt(START, null))).toBe("Chains");
+    expect(placeLabel(chainsAt(START, "c1"))).toBe("chain");
   });
 
   test("a place is named after the item when the lookup knows it, cut at 40 characters", () => {
     const names = {
       report: (id: string) => (id === "r1" ? "Weekly cost review" : id === "long" ? "x".repeat(60) : id === "blank" ? "   " : null),
-      project: (id: string) => (id === "p1" ? "Imaginaria" : null),
+      project: (id: string) => (id === "p1" ? "Atlas" : null),
       agent: (id: string) => (id === "a1" ? "Cost watcher" : null),
+      chain: (id: string) => (id === "c1" ? "Weekly review" : null),
     };
     expect(placeLabel(reportAt(START, "r1"), names)).toBe("Weekly cost review");
     expect(placeLabel(reportAt(START, "long"), names)).toBe(`${"x".repeat(39)}…`);
-    expect(placeLabel(projectAt(START, "p1"), names)).toBe("Imaginaria");
+    expect(placeLabel(projectAt(START, "p1"), names)).toBe("Atlas");
     expect(placeLabel(agentAt(START, "a1"), names)).toBe("Cost watcher");
+    expect(placeLabel(chainsAt(START, "c1"), names)).toBe("Weekly review");
+    expect(placeLabel(chainsAt(START, "c9"), names)).toBe("chain");
   });
 
   test("an unknown or blank name falls back to the generic word", () => {
