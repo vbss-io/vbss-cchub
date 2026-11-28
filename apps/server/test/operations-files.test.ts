@@ -26,7 +26,7 @@ const root = join(tmp, "src-root");
 const outside = join(tmp, "outside");
 const dataDir = join(root, "hub-data");
 const EXCLUDE = ["private/**", "docs/*.md", "**/*.log", "build"];
-const source = (extra: Partial<{ exclude: string[]; root: string }> = {}) => ({ root: extra.root ?? root, exclude: extra.exclude ?? EXCLUDE, hubDataDir: dataDir });
+const source = (extra: Partial<{ exclude: string[]; root: string }> = {}) => ({ root: extra.root ?? root, roots: [{ path: extra.root ?? root, file: false, exclude: extra.exclude ?? EXCLUDE }], hubDataDir: dataDir });
 
 let linked = false;
 let web: S1Listening;
@@ -147,10 +147,10 @@ describe("listing", () => {
 
   it("lists a single file source by its name and honours a source without excludes", async () => {
     const only = join(root, "a", "one.txt");
-    assert.deepEqual((await files.listFolder({ root: only, exclude: [], hubDataDir: dataDir }, null, 1)).entries, [{ path: "one.txt", type: "file", size: 4 }]);
-    assert.deepEqual((await files.searchFolder({ root: only, exclude: [], hubDataDir: dataDir }, null, "ONE", null)).matches, [{ file: "one.txt", line: 1, text: "one" }]);
+    assert.deepEqual((await files.listFolder({ root: only, roots: [{ path: only, file: true, exclude: [] }], hubDataDir: dataDir }, null, 1)).entries, [{ path: "one.txt", type: "file", size: 4 }]);
+    assert.deepEqual((await files.searchFolder({ root: only, roots: [{ path: only, file: true, exclude: [] }], hubDataDir: dataDir }, null, "ONE", null)).matches, [{ file: "one.txt", line: 1, text: "one" }]);
     assert.ok(paths((await files.listFolder(source({ exclude: [] }), "docs", 1))).includes("docs/readme.md"));
-    await assert.rejects(() => files.listFolder({ root: join(tmp, "nowhere"), exclude: [], hubDataDir: dataDir }, null, 1), /source folder is not available/);
+    await assert.rejects(() => files.listFolder({ root: join(tmp, "nowhere"), roots: [], hubDataDir: dataDir }, null, 1), /source folder is not available/);
   });
 });
 
@@ -412,8 +412,88 @@ describe("the files tool of an agent", () => {
     assert.match(refused.text, /only reads folder sources/);
     assert.equal((await call(`sourceId=${workspace}&action=list&depth=1`)).status, 200);
     const missing = await call(`sourceId=${ghost}&action=list`);
-    assert.equal(missing.status, 404);
-    assert.match(missing.text, /not found/);
+    assert.equal(missing.status, 409);
+    assert.match(missing.text, /not readable in this run: .*not found/);
     assert.equal((await call(`sourceId=${gone}&action=list`)).status, 404);
+  });
+
+  const overlapFiles = ["ov/top.txt", "ov/sub/ok.txt", "ov/sub/secret/y.txt", "ov/sub/open/z.txt", "ov/other/w.txt"];
+
+  async function overlap(a: { exclude: string[] }, b: { exclude: string[] }): Promise<{ a: string; b: string; agentId: string }> {
+    for (const file of overlapFiles) write(file, "ovneedle" + String.fromCharCode(10));
+    const first = store.createSource({ name: "Wide", kind: "path", projects: [], config: { kind: "path", path: join(root, "ov"), excludePaths: a.exclude } as SourceConfig, mode: "investigation" }).id;
+    const second = store.createSource({ name: "Narrow", kind: "path", projects: [], config: { kind: "path", path: join(root, "ov", "sub"), excludePaths: b.exclude } as SourceConfig, mode: "investigation" }).id;
+    const agent = store.createAgent("Overlap reader", settingsConfig([first, second]));
+    const run = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "analyzing" });
+    runToken = token.issueRunToken(run.id);
+    return { a: first, b: second, agentId: agent.id };
+  }
+
+  const shownBy = async (sourceId: string, path: string | null = null): Promise<string[]> => {
+    const listed = (await call(`sourceId=${sourceId}&action=list&depth=4${path ? `&path=${path}` : ""}`)).json as { entries?: { path: string; type: string }[] };
+    return (listed.entries ?? []).filter((entry) => entry.type === "file").map((entry) => entry.path);
+  };
+
+  it("never shows through one source what an overlapping source of the same run excludes", async () => {
+    const { a, b } = await overlap({ exclude: [] }, { exclude: ["secret"] });
+    const search = (await call(`sourceId=${a}&action=search&query=ovneedle&path=sub`)).json as { matches: { file: string }[] };
+    assert.deepEqual(search.matches.map((match) => match.file).sort(), ["sub/ok.txt", "sub/open/z.txt"]);
+    assert.ok(!(await shownBy(a)).some((path) => path.includes("secret")));
+    assert.equal((await call(`sourceId=${a}&action=list&path=sub/secret`)).status, 404);
+    assert.equal((await call(`sourceId=${b}&action=list&path=secret`)).status, 404);
+    assert.ok((await shownBy(b)).includes("open/z.txt"));
+  });
+
+  it("applies the exclude of the wide source when reading through the narrow one", async () => {
+    const { a, b } = await overlap({ exclude: ["sub/open"] }, { exclude: [] });
+    assert.deepEqual((await shownBy(b)).sort(), ["ok.txt", "secret/y.txt"]);
+    assert.equal((await call(`sourceId=${b}&action=list&path=open`)).status, 404);
+    const search = (await call(`sourceId=${b}&action=search&query=ovneedle`)).json as { matches: { file: string }[] };
+    assert.ok(!search.matches.some((match) => match.file.startsWith("open/")));
+    assert.ok((await shownBy(a)).includes("sub/secret/y.txt"));
+  });
+
+  it("refuses a source the run file guard dropped", async () => {
+    const dropped = store.createSource({ name: "Pilot with a missing server", kind: "workspace", projects: [], config: { kind: "workspace", workspace: "pilot", mcpServers: ["no-such-server"], excludePaths: [] } as SourceConfig, mode: "investigation" }).id;
+    const agent = store.createAgent("Dropped reader", settingsConfig([pathSource, dropped]));
+    const run = store.createAgentRun({ agentId: agent.id, revision: 1, trigger: "manual", status: "analyzing" });
+    runToken = token.issueRunToken(run.id);
+    const refused = await call(`sourceId=${dropped}&action=list`);
+    assert.equal(refused.status, 409);
+    assert.match(refused.text, /not readable in this run/);
+    assert.equal((await call(`sourceId=${pathSource}&action=list&depth=1`)).status, 200);
+  });
+
+  it("shows exactly the files the real guard of the run allows, with overlapping roots", async () => {
+    const profile = await import("../src/operations/profile.js");
+    for (const [wide, narrow] of [
+      [[], ["secret"]],
+      [["sub/open"], []],
+      [["other/**"], ["secret", "ok.txt"]],
+      [["sub/secret"], ["open"]],
+    ] as const) {
+      db.exec(`DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions;`);
+      const { a, b, agentId } = await overlap({ exclude: [...wide] }, { exclude: [...narrow] });
+      const agent = store.getAgent(agentId) ?? assert.fail("agent");
+      const view = profile.runGuardView(agent.config);
+      assert.equal(view.roots.length, 2);
+      const policy = JSON.stringify({ mcp: [], roots: view.roots.map(({ path, file, exclude }) => ({ path, file, exclude: [...exclude] })), deny: [dataDir] });
+      const allowed = (path: string): boolean => {
+        const result = spawnSync(process.execPath, [guardPath], {
+          input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: path }, cwd: root }),
+          encoding: "utf8",
+          env: { ...process.env, HUB_GUARD_SHELL: "0", HUB_GUARD_POLICY: policy },
+          timeout: 10_000,
+        });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout.trim() === "";
+      };
+      const shown = new Set([...(await shownBy(a)).map((path) => join(root, "ov", path)), ...(await shownBy(b)).map((path) => join(root, "ov", "sub", path))]);
+      for (const file of overlapFiles) {
+        const absolute = join(root, file);
+        assert.equal(allowed(absolute), shown.has(absolute), `${file} wide=${wide} narrow=${narrow}`);
+      }
+      for (const path of await shownBy(b)) assert.ok(allowed(join(root, "ov", "sub", path)), `narrow ${path}`);
+    }
   });
 });
