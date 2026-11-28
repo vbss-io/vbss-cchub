@@ -665,3 +665,14 @@
   white-space: normal;
   text-align: left;
 }
+
+.ops__noteText {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ops__notemeta {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
