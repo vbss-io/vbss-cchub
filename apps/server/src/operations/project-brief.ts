@@ -138,10 +138,10 @@ export function projectBrief(reference: string): unknown {
       items: decisions.slice(0, DECISIONS_MAX).map((item) => ({ id: item.id, status: item.status, question: item.question, options: item.options, due: item.due, raisedCount: item.raisedCount })),
     },
     dataGaps: {
-      missingSources: missing.slice(0, GAPS_MAX).map((entry) => ({ id: entry.id, name: entry.name, state: entry.state, reason: entry.reason })),
+      missingSources: missing.slice(0, GAPS_MAX).map((entry) => ({ id: entry.id, sourceId: entry.id, name: entry.name, state: entry.state, reason: entry.reason })),
       unmatchedSeries: { total: unmatched.length, items: unmatched.slice(0, GAPS_MAX).map((entry) => ({ sourceId: entry.sourceId, sourceName: entry.sourceName, metric: entry.metric.metric, dimensions: entry.metric.dimensions })) },
     },
-    sources: overview.sources.map((source) => ({ id: source.id, name: source.name, state: source.state, stale: source.stale, lastCollectedAt: source.lastCollectedAt, reason: source.reason })),
+    sources: overview.sources.map((source) => ({ id: source.id, sourceId: source.id, name: source.name, state: source.state, stale: source.stale, lastCollectedAt: source.lastCollectedAt, reason: source.reason })),
     latestReports: overview.latestReports.slice(0, 3),
   };
 }
