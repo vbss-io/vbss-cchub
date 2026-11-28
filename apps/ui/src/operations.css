@@ -841,7 +841,7 @@
 }
 
 .ops-flow-tab {
-  --flow-height: clamp(460px, calc(100vh - 340px), 900px);
+  --flow-height: max(520px, calc(100vh - var(--head-h, 0px) - 300px));
 }
 
 .ops-flow__empty {
@@ -1128,7 +1128,42 @@
 }
 
 .ops-flow__title--chip {
-  font-size: 12px;
+  font-size: 13px;
+}
+
+.ops-flow__node--source .ops-flow__stripe {
+  display: none;
+}
+
+.ops-flow__dot {
+  fill: var(--muted);
+}
+
+.ops-flow__dot--go {
+  fill: var(--go);
+}
+
+.ops-flow__dot--pend {
+  fill: var(--pend);
+}
+
+.ops-flow__dot--hold {
+  fill: var(--hold);
+}
+
+.ops-flow__level path,
+.ops-flow__level circle {
+  fill: var(--muted);
+}
+
+.ops-flow__level--read path:first-child {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.4;
+}
+
+.ops-flow__level--hub-actions path {
+  fill: var(--amber);
 }
 
 .ops-flow__sub {

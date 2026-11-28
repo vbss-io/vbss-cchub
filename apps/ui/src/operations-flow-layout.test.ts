@@ -87,6 +87,14 @@ describe("layoutOpsFlow with 20 sources, 12 agents in 4 areas and 2 chains", () 
     expect(chips[0]!.w).toBe(CHIP_SIZE.w);
   });
 
+  test("sources are single-line pills about 28px tall, so 20 of them stay shorter than the agents beside them", () => {
+    const sources = layout.boxes.filter((item) => item.kind === "source");
+    expect(new Set(sources.map((item) => item.h))).toEqual(new Set([28]));
+    const bottom = Math.max(...sources.map((item) => item.y + item.h));
+    const top = Math.min(...sources.map((item) => item.y));
+    expect(bottom - top).toBe(20 * 28 + 19 * 8);
+  });
+
   test("everything fits inside the reported size", () => {
     for (const item of [...layout.boxes, ...layout.frames]) {
       expect(item.x).toBeGreaterThanOrEqual(0);
