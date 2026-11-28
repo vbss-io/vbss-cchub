@@ -809,3 +809,42 @@ test("the Home Running now tile opens Flow and the chain tiles open the chains",
   expect(screen.getByRole("tab", { name: "Chains" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByRole("heading", { name: "Weekly review" })).toBeTruthy();
 });
+
+test("going to Projects or Flow and back to Home asks for nothing again and shows Home at once", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(flowWithOneAgent());
+  api.fetchOpsFlowSummary.mockResolvedValue({ agents: [{ id: "a1", running: null }] });
+  setup();
+  await loaded();
+  await waitFor(() => expect(api.fetchOpsProjectGaps).toHaveBeenCalled());
+  await waitFor(() => expect(api.fetchOpsFlowSummary).toHaveBeenCalled());
+  const gaps = api.fetchOpsProjectGaps.mock.calls.length;
+  const pulse = api.fetchOpsFlowSummary.mock.calls.length;
+  const chains = api.fetchOpsChains.mock.calls.length;
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  await user.click(screen.getByRole("tab", { name: "Flow" }));
+  await screen.findByRole("group", { name: "Map of your agents, sources and chains" });
+  const flow = api.fetchOpsFlow.mock.calls.length;
+  await user.click(screen.getByRole("tab", { name: /^Home/ }));
+  expect(screen.getByRole("region", { name: "What changed" })).toBeTruthy();
+  expect(screen.queryByText("Loading the status...")).toBeNull();
+  expect(api.fetchOpsProjectGaps.mock.calls.length).toBe(gaps);
+  expect(api.fetchOpsFlowSummary.mock.calls.length).toBe(pulse);
+  expect(api.fetchOpsChains.mock.calls.length).toBe(chains);
+  await user.click(screen.getByRole("tab", { name: "Flow" }));
+  await screen.findByRole("group", { name: "Map of your agents, sources and chains" });
+  expect(api.fetchOpsFlow.mock.calls.length).toBe(flow);
+});
+
+test("after the operations stream says something changed, returning to Home shows the old values and refreshes them behind", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  await waitFor(() => expect(api.fetchOpsProjectGaps).toHaveBeenCalled());
+  await user.click(screen.getByRole("tab", { name: "Projects" }));
+  const before = api.fetchOpsProjectGaps.mock.calls.length;
+  await reloadFromStream();
+  await user.click(screen.getByRole("tab", { name: /^Home/ }));
+  expect(screen.getByRole("region", { name: "What changed" })).toBeTruthy();
+  await waitFor(() => expect(api.fetchOpsProjectGaps.mock.calls.length).toBeGreaterThan(before));
+});

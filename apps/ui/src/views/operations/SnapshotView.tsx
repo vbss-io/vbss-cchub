@@ -60,7 +60,7 @@ function SnapshotBody({ summary, raw }: Pick<Computed, "summary" | "raw">) {
 }
 
 export function SnapshotView({ snapshotId, visible }: { snapshotId: string; visible: boolean }) {
-  const { value, since } = useRemote(() => fetchOpsSnapshot(snapshotId), snapshotId, 0, "Could not load the collected data.");
+  const { value, since } = useRemote(() => fetchOpsSnapshot(snapshotId), `snapshot|${snapshotId}`, 0, "Could not load the collected data.");
   const cache = useRef<Computed | null>(null);
   if (!visible) return null;
   const computed = (record: OpsSnapshotRecord): Computed => {

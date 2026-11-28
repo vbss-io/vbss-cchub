@@ -66,7 +66,7 @@ export function ChainDetail({ chain, agents, now, nextAt, version, onBack, onEdi
   const [notice, setNotice] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [pausing, setPausing] = useState(false);
-  const runs = useRemote(() => fetchOpsChainRuns(chain.id), chain.id, `${version}:${tick}`, "Could not load the runs.");
+  const runs = useRemote(() => fetchOpsChainRuns(chain.id), `chain-runs|${chain.id}`, `${version}:${tick}`, "Could not load the runs.");
   const list = dataOf(runs.value) ?? [];
   const live = isChainRunning(list);
   const names = new Map(agents.map((agent) => [agent.id, agent.name]));

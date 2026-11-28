@@ -214,6 +214,17 @@ export const YOU_BOX_ID = "you";
 
 export const chainBoxId = (id: string): string => `chain:${id}`;
 
+const layouts = new WeakMap<OpsFlow, FlowLayout>();
+
+export function layoutOf(flow: OpsFlow): FlowLayout {
+  let found = layouts.get(flow);
+  if (found === undefined) {
+    found = layoutOpsFlow(flow);
+    layouts.set(flow, found);
+  }
+  return found;
+}
+
 export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
   if (flow.agents.length === 0) return EMPTY_LAYOUT;
   const known = new Set(flow.agents.map((agent) => agent.id));

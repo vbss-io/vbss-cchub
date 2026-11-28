@@ -18,7 +18,7 @@ import {
   resumeOperations,
 } from "./operations-api";
 import { OPS_ALERTS_EVENT } from "./operations-nav";
-import { dataOf, failedOf, LOADING, loadedOf, settle } from "./operations-model";
+import { LOADING, settle } from "./operations-model";
 import type { Loadable, OpsAgent, OpsCollectionRun, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
 
 const COALESCE_MS = 150;
@@ -50,10 +50,7 @@ export interface OperationsState extends OperationsSections {
   reload: () => Promise<void>;
 }
 
-export interface Remote<T> {
-  value: Loadable<T>;
-  since: number | null;
-}
+export { useRemote, type Remote } from "./operations-remote";
 
 type Section<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -160,33 +157,6 @@ export function useOperations(subscribe: OpsSubscribe, enabled: boolean): Operat
   }, [enabled, subscribe, reload]);
 
   return { ...sections, since, version, reload };
-}
-
-interface RemoteState<T> extends Remote<T> {
-  key: string;
-}
-
-export function useRemote<T>(load: () => Promise<T>, key: string, refresh: number | string, message: string): Remote<T> {
-  const [state, setState] = useState<RemoteState<T>>({ key, value: LOADING, since: null });
-
-  useEffect(() => {
-    let alive = true;
-    load().then(
-      (data) => {
-        if (alive) setState({ key, value: loadedOf(data), since: Date.now() });
-      },
-      (err: unknown) => {
-        if (!alive) return;
-        const error = errorText(err, message);
-        setState((current) => (current.key === key ? { key, value: failedOf(error, dataOf(current.value)), since: current.since } : { key, value: failedOf(error), since: null }));
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [key, refresh]);
-
-  return state.key === key ? { value: state.value, since: state.since } : { value: LOADING, since: null };
 }
 
 export interface PauseControls {

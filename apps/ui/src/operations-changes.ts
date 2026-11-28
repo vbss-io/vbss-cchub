@@ -79,10 +79,13 @@ const rank = (items: readonly ChangeItem[]): ChangeItem[] =>
     return aGroup !== bGroup ? aGroup - bGroup : b.magnitude - a.magnitude;
   });
 
+const sourcesById = (overview: OpsProjectOverview): ReadonlyMap<string, OpsOverviewSource> => new Map(overview.sources.map((item) => [item.id, item]));
+
 function ownChanges(overview: OpsProjectOverview): ChangeItem[] {
   const scope: ChangeScope = { kind: "project", projectId: overview.project.id, projectName: overview.project.name };
+  const sources = sourcesById(overview);
   return overview.metrics.flatMap((metric) => {
-    const source = overview.sources.find((item) => item.id === metric.sourceId);
+    const source = sources.get(metric.sourceId);
     return candidate(metric, scope, source, source?.name ?? metric.sourceId) ?? [];
   });
 }
@@ -99,9 +102,10 @@ export function changesOf(overviews: readonly OpsProjectOverview[], limit: numbe
   };
   for (const overview of overviews) {
     ownChanges(overview).forEach(add);
+    const sources = sourcesById(overview);
     for (const group of overview.shared) {
       const scope: ChangeScope = { kind: "shared", sourceId: group.sourceId, sourceName: group.sourceName };
-      const source = overview.sources.find((item) => item.id === group.sourceId);
+      const source = sources.get(group.sourceId);
       for (const metric of group.metrics) add(candidate(metric, scope, source, group.sourceName));
     }
   }
@@ -112,8 +116,15 @@ export const KEY_NUMBER_LIMIT = 4;
 
 export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): OpsOverviewMetric[] {
   const changed = projectChangesOf(overview).map((item) => item.metric);
-  const rest = overview.metrics.filter((metric) => !changed.includes(metric));
-  const known = rest.filter((metric) => readMetric(metric).value !== null);
-  const unknown = rest.filter((metric) => readMetric(metric).value === null);
+  if (changed.length >= limit) return changed.slice(0, limit);
+  const taken = new Set(changed);
+  const known: OpsOverviewMetric[] = [];
+  const unknown: OpsOverviewMetric[] = [];
+  for (const metric of overview.metrics) {
+    if (taken.has(metric)) continue;
+    if (readMetric(metric).value !== null) known.push(metric);
+    else unknown.push(metric);
+    if (changed.length + known.length >= limit) break;
+  }
   return [...changed, ...known, ...unknown].slice(0, limit);
 }

@@ -1,4 +1,6 @@
-import { changesOf, groupByScope, type ChangeItem } from "../../operations-changes";
+import { useState } from "react";
+import type { ChangeItem } from "../../operations-changes";
+import { projectsModel } from "../../operations-derived";
 import type { OperationsState, Remote } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
 import type { OpsProjectGaps, OpsSource } from "../../operations-types";
@@ -55,21 +57,35 @@ function GapsNote({ gaps, onOpenGaps }: { gaps: Remote<OpsProjectGaps>; onOpenGa
   );
 }
 
+export const CHANGES_SHOWN = 12;
+
 export function WhatChanged({ state, gaps, onOpenProject, onOpenSources, onOpenGaps }: Props) {
   const { projectOverviews, since } = state;
+  const [all, setAll] = useState(false);
   return (
     <Section title="What changed">
       <LoadableBlock value={projectOverviews} since={since.projectOverviews} loading="Loading what changed...">
         {(list) => {
-          const items = groupByScope(changesOf(list));
+          const items = projectsModel(list).changes;
+          const shown = all ? items : items.slice(0, CHANGES_SHOWN);
+          const sources = dataOf(state.sources) ?? [];
           return items.length === 0 ? (
             <p className="hint">Nothing changed beyond the usual since the last complete period.</p>
           ) : (
-            <ul className="ops__rows ops__changes" aria-label="Changes">
-              {items.map((item) => (
-                <ChangeRow key={item.key} item={item} sources={dataOf(state.sources) ?? []} onOpenProject={onOpenProject} onOpenSources={onOpenSources} />
-              ))}
-            </ul>
+            <>
+              <ul className="ops__rows ops__changes" aria-label="Changes">
+                {shown.map((item) => (
+                  <ChangeRow key={item.key} item={item} sources={sources} onOpenProject={onOpenProject} onOpenSources={onOpenSources} />
+                ))}
+              </ul>
+              {items.length > CHANGES_SHOWN && (
+                <div>
+                  <button type="button" className="act act--ghost" aria-expanded={all} onClick={() => setAll(!all)}>
+                    {all ? "Show fewer" : `Show all (${items.length})`}
+                  </button>
+                </div>
+              )}
+            </>
           );
         }}
       </LoadableBlock>
