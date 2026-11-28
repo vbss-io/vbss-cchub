@@ -196,11 +196,13 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
     }
   };
 
-  if (mode.kind === "pick" && presetData !== null) {
-    return <PresetPicker presets={presetData} onPick={(preset) => setMode({ kind: "new", preset })} onScratch={() => setMode({ kind: "new", preset: null })} onCancel={close} />;
+  const pickerLoading = mode.kind === "pick" && presets.value.status === "loading";
+  const nothingToPick = presetData === null || (presetData.presets.length === 0 && presetData.problems.length === 0);
+  if (mode.kind === "pick" && (pickerLoading || !nothingToPick)) {
+    return <PresetPicker presets={pickerLoading ? null : presetData} onPick={(preset) => setMode({ kind: "new", preset })} onScratch={() => setMode({ kind: "new", preset: null })} onCancel={close} />;
   }
 
-  if (mode.kind === "new" || mode.kind === "edit") {
+  if (mode.kind === "pick" || mode.kind === "new" || mode.kind === "edit") {
     const preset = mode.kind === "new" ? mode.preset : null;
     return (
       <SourceForm
@@ -225,7 +227,7 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
       <div className="ops__cardhead">
         <h2 className="ops__title">Sources</h2>
         <span className="spacer" />
-        <button type="button" className="act act--focus" onClick={() => setMode(presetData !== null && presetData.presets.length > 0 ? { kind: "pick" } : { kind: "new", preset: null })}>
+        <button type="button" className="act act--focus" onClick={() => setMode({ kind: "pick" })}>
           New source
         </button>
       </div>

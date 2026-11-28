@@ -206,6 +206,41 @@ test("one unreadable file reads in the singular", async () => {
   expect((await openPicker(user)).getByText("1 preset file could not be loaded")).toBeTruthy();
 });
 
+test("while the presets are still loading the picker shows a loading line instead of jumping to the blank form", async () => {
+  const user = userEvent.setup();
+  let release: (value: OpsPresets) => void = () => undefined;
+  api.fetchOpsPresets.mockReturnValue(new Promise<OpsPresets>((resolve) => (release = resolve)));
+  await setup();
+  const picker = await openPicker(user);
+  expect(picker.getByText("Loading the presets...")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "New source" })).toBeNull();
+  expect(picker.getByRole("button", { name: "Start from scratch" })).toBeTruthy();
+  await act(async () => release(catalog()));
+  expect(await screen.findByRole("list", { name: "Source presets" })).toBeTruthy();
+  expect(screen.queryByText("Loading the presets...")).toBeNull();
+});
+
+test("the loading picker can start from scratch or be cancelled", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsPresets.mockReturnValue(new Promise<OpsPresets>(() => undefined));
+  await setup();
+  const picker = await openPicker(user);
+  await user.click(picker.getByRole("button", { name: "Start from scratch" }));
+  expect(screen.getByRole("region", { name: "New source" })).toBeTruthy();
+});
+
+test("when every preset file failed the picker still opens and shows the problems with a way forward", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [{ file: "/presets/broken.preset.json", reason: "Invalid JSON" }] });
+  await setup();
+  const picker = await openPicker(user);
+  expect(picker.getByText(/No presets are available yet/)).toBeTruthy();
+  expect(picker.getByText("/presets/broken.preset.json")).toBeTruthy();
+  expect(picker.getByText(/Invalid JSON/)).toBeTruthy();
+  await user.click(picker.getByRole("button", { name: "Start from scratch" }));
+  expect(screen.getByRole("region", { name: "New source" })).toBeTruthy();
+});
+
 test("without presets, or on an older hub, New source opens the blank form straight away", async () => {
   const user = userEvent.setup();
   api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });

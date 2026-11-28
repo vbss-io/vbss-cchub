@@ -1,11 +1,12 @@
 import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { createOpsProject, deleteOpsProject, exportOpsPack, importOpsPack, saveOpsLimits, saveOpsPresetDirs, updateOpsProject } from "../../operations-api";
-import type { OperationsState } from "../../operations-hooks";
+import { createOpsProject, deleteOpsProject, exportOpsPack, fetchOpsPresets, importOpsPack, saveOpsLimits, saveOpsPresetDirs, updateOpsProject } from "../../operations-api";
+import { useRemote, type OperationsState } from "../../operations-hooks";
 import { bucketTotal, cleanList, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL, SLUG_MAX, validateSlug } from "../../operations-model";
 import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject } from "../../operations-types";
 import { ErrorLine, LoadableBlock, ProjectSlug, Section, StringListEditor } from "./parts";
+import { PresetProblems } from "./PresetPicker";
 
 function LimitsPanel({ state }: { state: OperationsState }) {
   const limits = dataOf(state.settings)?.limits ?? null;
@@ -91,6 +92,7 @@ function PresetDirsPanel({ state }: { state: OperationsState }) {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const key = JSON.stringify(saved ?? null);
+  const presets = useRemote(fetchOpsPresets, "presets", state.version, "Could not load the presets.");
 
   useEffect(() => {
     setDirs(saved ?? []);
@@ -124,6 +126,7 @@ function PresetDirsPanel({ state }: { state: OperationsState }) {
       <p className="hint">Source presets are ready-made starting points for the New source form. Add folders that hold preset files (each one ends in .preset.json). The hub reads them and never runs anything from them.</p>
       <StringListEditor label="Folder" items={dirs} addLabel="Add folder" placeholder="Absolute path of a folder" onChange={edit} />
       {problem !== null && <p className="hint">{problem}</p>}
+      <PresetProblems problems={dataOf(presets.value)?.problems ?? []} />
       <ErrorLine text={error} />
       <div className="actions">
         {done && (
