@@ -6,9 +6,11 @@ import {
   AGENT_STATES,
   DEFAULT_AGENT_ACCESS,
   DEFAULT_AGENT_LIMITS,
+  DEFAULT_AGENT_MEMORY,
   DEFAULT_AGENT_PERMISSIONS,
   DEFAULT_AGENT_TRIGGERS,
   DEFAULT_COLLECT_SETTINGS,
+  MEMORY_MODES,
   PERMISSION_LEVELS,
   SERVER_NAME_RE,
   SOURCE_KINDS,
@@ -16,6 +18,7 @@ import {
   type AgentAccess,
   type AgentConfig,
   type AgentLimits,
+  type AgentMemoryConfig,
   type AgentPermissions,
   type AgentState,
   type AgentTriggers,
@@ -145,6 +148,30 @@ export function parseAgentPermissions(value: unknown): AgentPermissions {
   return { level, consults: [...new Set(stringList(source.consults, "config.permissions.consults"))] };
 }
 
+export const AREA_MAX = 40;
+export const MEMORY_MAX_NOTES = 50;
+export const MEMORY_MAX_TTL_DAYS = 365;
+
+export function parseAgentArea(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return bad("config.area must be a string or null");
+  const area = value.trim();
+  if (area.length > AREA_MAX) return bad(`config.area must be at most ${AREA_MAX} characters`);
+  return area === "" ? null : area;
+}
+
+export function parseAgentMemory(value: unknown): AgentMemoryConfig {
+  const source = object(value, "config.memory");
+  const mode = source.mode === undefined ? DEFAULT_AGENT_MEMORY.mode : (MEMORY_MODES.find((item) => item === source.mode) ?? bad(`config.memory.mode must be one of: ${MEMORY_MODES.join(", ")}`));
+  return {
+    mode,
+    maxNotes: boundedInt(source.maxNotes, "config.memory.maxNotes", DEFAULT_AGENT_MEMORY.maxNotes, MEMORY_MAX_NOTES),
+    ttlDays: boundedInt(source.ttlDays, "config.memory.ttlDays", DEFAULT_AGENT_MEMORY.ttlDays, MEMORY_MAX_TTL_DAYS),
+  };
+}
+
+export const memoryOf = (config: AgentConfig): AgentMemoryConfig => config.memory ?? { ...DEFAULT_AGENT_MEMORY };
+
 export const permissionsOf = (config: AgentConfig): AgentPermissions => config.permissions ?? { ...DEFAULT_AGENT_PERMISSIONS, consults: [] };
 
 export function assertConsults(config: AgentConfig, selfId: string | null, exists: (id: string) => boolean): void {
@@ -185,6 +212,8 @@ export function parseAgentConfig(value: unknown): AgentConfig {
     instructions: optionalText(source.instructions, "config.instructions", ""),
     ...(source.triggers === undefined || source.triggers === null ? {} : { triggers: parseAgentTriggers(source.triggers) }),
     ...(source.permissions === undefined || source.permissions === null ? {} : { permissions: parseAgentPermissions(source.permissions) }),
+    ...(source.area === undefined ? {} : { area: parseAgentArea(source.area) }),
+    ...(source.memory === undefined || source.memory === null ? {} : { memory: parseAgentMemory(source.memory) }),
   };
 }
 

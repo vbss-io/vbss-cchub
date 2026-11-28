@@ -1,0 +1,287 @@
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { BadRequestError, NotFoundError } from "../delegation-launch.js";
+
+export const LIST_ENTRIES_MAX = 400;
+export const SEARCH_MATCHES_MAX = 100;
+export const LIST_WALK_MAX = 5000;
+export const SEARCH_WALK_MAX = 1000;
+export const FILE_SIZE_MAX = 1_000_000;
+export const LINE_CHARS_MAX = 200;
+export const SCAN_FILES_MAX = 20_000;
+export const DEPTH_DEFAULT = 2;
+export const DEPTH_MAX = 4;
+export const QUERY_MAX = 200;
+const BINARY_PROBE = 8000;
+const WINDOWS = process.platform === "win32";
+const FOLDING = WINDOWS || process.platform === "darwin";
+const LISTING_PROBE = "\u0000";
+const GLOB_CHARS = /[*?[\]{}]/;
+const WINDOWS_FORBIDDEN = /[<>:"|?*]/;
+
+const SECRET_PATH = /(^|[\\/])(\.env(\.[^\\/]*)?|[^\\/]*\.(pem|key|pfx|p12)|id_rsa[^\\/]*|id_ed25519[^\\/]*|\.mcp\.json|\.claude\.json|settings\.local\.json|credentials[^\\/]*|hub\.token|hub\.db)$/i;
+const PROC_ENV = /(^|[\\/])proc[\\/]([^\\/]+[\\/])?environ$|(^|[\\/])proc[\\/]self([\\/]|$)/i;
+const SECRET_DIR = /[\\/]\.(ssh|aws|azure|gnupg)([\\/]|$)|[\\/]\.git[\\/]config$/i;
+const OPS_SECRET_SEGMENT = /^\.(ssh|aws|azure|kube|gnupg|docker)$/i;
+const OPS_SECRET_NAME = /^(\.env|\.env\..*|.*\.env|.*\.mcp\.json.*|.*\.(pem|key|pfx|p12)|id_rsa.*|id_ed25519.*|\.?credentials.*|.*kubeconfig.*|settings\.local\.json|\.claude\.json|hub\.db.*|hub\.token)$/i;
+const GCLOUD_DIR = /(^|[\\/])\.config[\\/]+gcloud([\\/]|$)/i;
+
+const fold = (path: string): string => (FOLDING ? path.toLowerCase() : path);
+
+export function isSecretPath(path: string): boolean {
+  const segments = path.split(/[\\/]+/).filter(Boolean);
+  if (SECRET_PATH.test(path) || SECRET_DIR.test(path) || PROC_ENV.test(path) || GCLOUD_DIR.test(path)) return true;
+  if (segments.some((segment) => OPS_SECRET_SEGMENT.test(segment))) return true;
+  return OPS_SECRET_NAME.test(segments[segments.length - 1] ?? "");
+}
+
+export function stripTrailing(path: string): string | null {
+  if (!WINDOWS) return path;
+  let invalid = false;
+  const stripped = path.replace(/[^\\/]+/g, (segment) => {
+    if (segment === "." || segment === "..") return segment;
+    const kept = segment.replace(/[. ]+$/, "");
+    if (kept === "") invalid = true;
+    return kept;
+  });
+  return invalid ? null : stripped;
+}
+
+const declared = (path: string): string => stripTrailing(path) ?? path;
+
+const globText = (glob: string): string => declared(glob).replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+
+export function excludePattern(glob: string): string {
+  const pattern = globText(glob);
+  if (pattern.startsWith("/")) return pattern.replace(/^\/+/, "");
+  return pattern.includes("/") ? pattern : `**/${pattern}`;
+}
+
+export function excludeMatcher(glob: string): RegExp {
+  const pattern = excludePattern(glob);
+  let out = "";
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index] as string;
+    if (char === "*" && pattern[index + 1] === "*") {
+      const slash = pattern[index + 2] === "/";
+      out += slash ? "(?:[^/]*/)*" : ".*";
+      index += slash ? 2 : 1;
+    } else if (char === "*") out += "[^/]*";
+    else if (char === "?") out += "[^/]";
+    else out += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}(?:/.*)?$`, "i");
+}
+
+export interface FolderSource {
+  root: string;
+  exclude: readonly string[];
+  hubDataDir: string;
+}
+
+interface Context {
+  source: FolderSource;
+  realRoot: string;
+  matchers: RegExp[];
+  realData: string | null;
+}
+
+function realOf(path: string): string | null {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return null;
+  }
+}
+
+function within(target: string, root: string): boolean {
+  const rel = relative(fold(root), fold(target));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function contextOf(source: FolderSource): Context {
+  const realRoot = realOf(source.root);
+  if (realRoot === null) throw new NotFoundError("the source folder is not available");
+  return { source, realRoot, matchers: source.exclude.map(excludeMatcher), realData: realOf(source.hubDataDir) };
+}
+
+function hidden(context: Context, rel: string, abs: string, folder: boolean): boolean {
+  if (isSecretPath(abs)) return true;
+  if (context.realData !== null && within(abs, context.realData)) return true;
+  const probe = `${rel}/${LISTING_PROBE}`;
+  return context.matchers.some((matcher) => (rel !== "" && matcher.test(rel)) || (folder && matcher.test(rel === "" ? LISTING_PROBE : probe)));
+}
+
+const MISSING = "path not found in this source";
+
+function segmentsOf(path: string | null): string[] {
+  if (path === null || path.trim() === "") return [];
+  if (path.includes("\u0000") || isAbsolute(path) || /^[A-Za-z]:/.test(path) || /^[\\/]/.test(path)) throw new BadRequestError("path must be relative to the source root");
+  const cleaned = stripTrailing(path.replace(/\\/g, "/"));
+  if (cleaned === null) throw new BadRequestError(MISSING);
+  const segments = cleaned.split("/").filter((segment) => segment !== "" && segment !== ".");
+  if (segments.includes("..")) throw new BadRequestError("path must stay inside the source root");
+  if (WINDOWS && segments.some((segment) => WINDOWS_FORBIDDEN.test(segment))) throw new BadRequestError(MISSING);
+  return segments;
+}
+
+interface Target {
+  abs: string;
+  rel: string;
+  folder: boolean;
+}
+
+function targetOf(context: Context, path: string | null): Target {
+  const segments = segmentsOf(path);
+  const abs = join(context.source.root, ...segments);
+  const real = realOf(abs);
+  if (real === null || !within(real, context.realRoot)) throw new NotFoundError(MISSING);
+  const rel = relative(context.realRoot, real).split(sep).filter(Boolean).join("/");
+  const folder = statSync(real).isDirectory();
+  if (hidden(context, rel, real, folder) || hidden(context, segments.join("/"), abs, folder)) throw new NotFoundError(MISSING);
+  return { abs: real, rel, folder };
+}
+
+interface Child {
+  name: string;
+  abs: string;
+  rel: string;
+  folder: boolean;
+  size: number;
+}
+
+function childrenOf(context: Context, dir: string, rel: string): Child[] {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const children: Child[] = [];
+  for (const entry of entries) {
+    const abs = join(dir, entry.name);
+    let info;
+    try {
+      info = lstatSync(abs);
+    } catch {
+      continue;
+    }
+    if (entry.isSymbolicLink() || info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) continue;
+    const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
+    if (hidden(context, childRel, abs, info.isDirectory())) continue;
+    if (info.isDirectory() && fold(realOf(abs) ?? "") !== fold(abs)) continue;
+    children.push({ name: entry.name, abs, rel: childRel, folder: info.isDirectory(), size: info.size });
+  }
+  return children.sort((a, b) => Number(b.folder) - Number(a.folder) || fold(a.name).localeCompare(fold(b.name)));
+}
+
+export interface ListEntry {
+  path: string;
+  type: "dir" | "file";
+  size?: number;
+}
+
+export interface ListResult {
+  entries: ListEntry[];
+  capped: boolean;
+}
+
+export function listFolder(source: FolderSource, path: string | null, depth: number, walkMax: number = LIST_WALK_MAX): ListResult {
+  const context = contextOf(source);
+  const target = targetOf(context, path);
+  if (!target.folder) return { entries: [{ path: target.rel === "" ? basename(target.abs) : target.rel, type: "file", size: lstatSync(target.abs).size }], capped: false };
+  const entries: ListEntry[] = [];
+  let capped = false;
+  const visit = (dir: string, rel: string, level: number): void => {
+    for (const child of childrenOf(context, dir, rel)) {
+      if (entries.length >= walkMax) {
+        capped = true;
+        return;
+      }
+      entries.push(child.folder ? { path: child.rel, type: "dir" } : { path: child.rel, type: "file", size: child.size });
+      if (child.folder && level < depth) visit(child.abs, child.rel, level + 1);
+    }
+  };
+  visit(target.abs, target.rel, 1);
+  return { entries, capped };
+}
+
+export interface SearchMatch {
+  file: string;
+  line: number;
+  text: string;
+}
+
+export interface SearchResult {
+  matches: SearchMatch[];
+  capped: boolean;
+  scannedFiles: number;
+  skippedLarge: number;
+  scanLimitReached: boolean;
+}
+
+function nameFilter(fileGlob: string | null): (name: string) => boolean {
+  if (fileGlob === null || fileGlob.trim() === "") return () => true;
+  const text = fileGlob.trim().toLowerCase();
+  if (!/[*?]/.test(text)) return (name) => name.toLowerCase().includes(text);
+  const body = [...text].map((char) => (char === "*" ? ".*" : char === "?" ? "." : char.replace(/[.+^${}()|[\]\\]/g, "\\$&"))).join("");
+  const matcher = new RegExp(`^${body}$`, "i");
+  return (name) => matcher.test(name);
+}
+
+export interface SearchLimits {
+  matchesMax?: number;
+  scanFilesMax?: number;
+}
+
+export function searchFolder(source: FolderSource, path: string | null, query: string, fileGlob: string | null, limits: SearchLimits = {}): SearchResult {
+  if (query.trim() === "") throw new BadRequestError("query is required for a search");
+  if (query.length > QUERY_MAX) throw new BadRequestError(`query must be at most ${QUERY_MAX} characters`);
+  const context = contextOf(source);
+  const target = targetOf(context, path);
+  const wanted = query.toLowerCase();
+  const accepts = nameFilter(fileGlob);
+  const result: SearchResult = { matches: [], capped: false, scannedFiles: 0, skippedLarge: 0, scanLimitReached: false };
+  const scan = (abs: string, rel: string, size: number): void => {
+    if (!accepts(rel.slice(rel.lastIndexOf("/") + 1))) return;
+    if (size > FILE_SIZE_MAX) {
+      result.skippedLarge += 1;
+      return;
+    }
+    result.scannedFiles += 1;
+    let data: Buffer;
+    try {
+      data = readFileSync(abs);
+    } catch {
+      return;
+    }
+    if (data.subarray(0, BINARY_PROBE).includes(0)) return;
+    const lines = data.toString("utf8").split(/\r?\n/);
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index] as string;
+      if (!line.toLowerCase().includes(wanted)) continue;
+      if (result.matches.length >= (limits.matchesMax ?? SEARCH_WALK_MAX)) {
+        result.capped = true;
+        return;
+      }
+      result.matches.push({ file: rel, line: index + 1, text: line.length > LINE_CHARS_MAX ? `${line.slice(0, LINE_CHARS_MAX)}...` : line });
+    }
+  };
+  const visit = (dir: string, rel: string): void => {
+    for (const child of childrenOf(context, dir, rel)) {
+      if (result.capped || result.scanLimitReached) return;
+      if (child.folder) {
+        visit(child.abs, child.rel);
+        continue;
+      }
+      if (result.scannedFiles >= (limits.scanFilesMax ?? SCAN_FILES_MAX)) {
+        result.scanLimitReached = true;
+        return;
+      }
+      scan(child.abs, child.rel, child.size);
+    }
+  };
+  if (target.folder) visit(target.abs, target.rel);
+  else scan(target.abs, target.rel === "" ? basename(target.abs) : target.rel, lstatSync(target.abs).size);
+  return result;
+}
