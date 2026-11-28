@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { serverDir } from "./helpers.js";
+import { s2Sandbox, s2StartHub, type S2Hub } from "./helpers/s2-env.js";
+
+const box = s2Sandbox("cch-ops-guide-", { HUB_DELEGATION: "1" });
+
+type Guide = typeof import("../src/operations/setup-guide.js");
+type Validation = typeof import("../src/operations/validation.js");
+type Contract = typeof import("../src/operations/source-contract.js");
+let guide: Guide;
+let validation: Validation;
+let contract: Contract;
+let hub: S2Hub;
+let dbHandle: import("better-sqlite3").Database;
+let markdown: string;
+
+before(async () => {
+  guide = await import("../src/operations/setup-guide.js");
+  validation = await import("../src/operations/validation.js");
+  contract = await import("../src/operations/source-contract.js");
+  dbHandle = (await import("../src/db.js")).db;
+  markdown = guide.setupGuideMarkdown();
+  hub = await s2StartHub(box);
+  const res = await hub.http("PUT", "/delegation/settings", { features: { operations: true } });
+  assert.equal(res.status, 200, res.text);
+});
+
+after(async () => {
+  await hub.close();
+  if (dbHandle.open) dbHandle.close();
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+});
+
+const jsonBlocks = (): unknown[] =>
+  guide
+    .buildSetupGuide()
+    .sections.flatMap((section) => section.blocks)
+    .flatMap((block) => (block.kind === "code" && block.language === "json" ? [JSON.parse(block.text) as unknown] : []));
+
+const accepts = (run: () => unknown): void => void run();
+
+const bounds = (label: string, ok: () => unknown, over: () => unknown, pattern: RegExp): void => {
+  accepts(ok);
+  assert.throws(over, pattern, label);
+};
+
+describe("setup guide structure", () => {
+  it("has a version, unique section ids and renders every section", () => {
+    const built = guide.buildSetupGuide();
+    assert.equal(built.version, guide.SETUP_GUIDE_VERSION);
+    const ids = built.sections.map((section) => section.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.deepEqual(ids, [
+      "overview",
+      "working-with-the-hub",
+      "concepts",
+      "source-contract",
+      "secrets",
+      "presets",
+      "agents",
+      "chains-memory-decisions-alerts",
+      "recommended-order",
+      "limits",
+      "common-errors",
+      "examples",
+    ]);
+    assert.match(markdown, new RegExp(`^# ${built.title}\\n\\nGuide version ${built.version}\\.`));
+    for (const section of built.sections) assert.ok(markdown.includes(`## ${section.title}\n`), section.id);
+    assert.equal(guide.renderGuideMarkdown(built), markdown);
+  });
+
+  it("stays within what an MCP answer can carry and declares a language on every code fence", () => {
+    assert.ok(markdown.length < 60_000, `${markdown.length} characters`);
+    const fences = markdown.split("\n").filter((line) => line.startsWith("```"));
+    assert.equal(fences.length % 2, 0);
+    fences.forEach((line, index) => {
+      if (index % 2 === 0) assert.match(line, /^```[a-z]+$/);
+    });
+  });
+
+  it("is generic: no real paths, people, companies or products, and no em dash", () => {
+    assert.doesNotMatch(markdown, /[A-Za-z]:\\/);
+    assert.doesNotMatch(markdown, /\/Users\/|\/home\/|C:\//);
+    assert.doesNotMatch(markdown, /\u2014/);
+    assert.doesNotMatch(markdown, /@[a-z0-9-]+\.(com|io|org)/i);
+  });
+
+  it("covers every topic the setup needs", () => {
+    for (const topic of [
+      "project",
+      "source contract",
+      "source_health",
+      "source_snapshot",
+      "envFile",
+      "hub-actions",
+      "consults",
+      "schedule",
+      "chains",
+      "Memory notes",
+      "Decisions",
+      "Alerts",
+      "Recommended order",
+      "Solo product",
+      "Small SaaS",
+      "Content site",
+    ]) {
+      assert.ok(markdown.toLowerCase().includes(topic.toLowerCase()), topic);
+    }
+  });
+
+  it("names every Operations tool", () => {
+    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 17);
+    for (const tool of guide.OPERATIONS_MCP_TOOLS) assert.ok(markdown.includes(tool), tool);
+  });
+
+  it("follows the recommended order from projects to chain", () => {
+    const order = markdown.slice(markdown.indexOf("## Recommended order"), markdown.indexOf("## Validation rules and limits"));
+    const steps = ["Projects:", "Sources:", "Env files:", "Test:", "Collect:", "Agents as draft:", "Run now:", "Activate:", "Chain:"];
+    const positions = steps.map((step) => order.indexOf(step));
+    assert.ok(positions.every((position) => position >= 0));
+    assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+  });
+});
+
+describe("setup guide examples are real", () => {
+  it("embeds a source_health example that the Hub contract parser accepts", () => {
+    const health = jsonBlocks().find((block) => (block as { credential?: unknown }).credential !== undefined);
+    assert.ok(health);
+    assert.equal(contract.parseSourceHealth(health).contractVersion, contract.SOURCE_CONTRACT_VERSION);
+  });
+
+  it("embeds a source_snapshot example that the Hub contract parser accepts", () => {
+    const snapshot = jsonBlocks().find((block) => (block as { series?: unknown }).series !== undefined);
+    assert.ok(snapshot);
+    const parsed = contract.parseSourceSnapshot(snapshot);
+    assert.equal(parsed.series[0]?.points[1]?.value, null);
+    assert.equal(parsed.series[0]?.points[1]?.completeness, "unknown");
+  });
+
+  it("embeds an agent config that the Hub validator accepts and that defaults to read level", () => {
+    const agent = jsonBlocks().find((block) => (block as { objective?: unknown }).objective !== undefined);
+    assert.ok(agent);
+    const parsed = validation.parseAgentConfig(agent);
+    assert.equal(parsed.permissions?.level, "read");
+    assert.equal(parsed.schedule?.kind, "weekdays");
+  });
+});
+
+describe("setup guide numbers match the validators", () => {
+  it("names, text and list limits", () => {
+    const { nameMax, textMax, listMax } = guide.GUIDE_LIMITS;
+    bounds("name", () => validation.parseName("n".repeat(nameMax), "name"), () => validation.parseName("n".repeat(nameMax + 1), "name"), /at most 120/);
+    bounds("text", () => validation.requiredText("t".repeat(textMax), "text"), () => validation.requiredText("t".repeat(textMax + 1), "text"), /at most 20000/);
+    bounds("list", () => validation.stringList(Array.from({ length: listMax }, () => "a"), "list"), () => validation.stringList(Array.from({ length: listMax + 1 }, () => "a"), "list"), /at most 200/);
+  });
+
+  it("agent limits and their defaults", async () => {
+    const { DEFAULT_AGENT_LIMITS } = await import("../src/operations/types.js");
+    const { maxTurnsMax, maxDurationMinMax } = guide.GUIDE_LIMITS;
+    bounds("turns", () => validation.parseAgentLimits({ maxTurns: maxTurnsMax }), () => validation.parseAgentLimits({ maxTurns: maxTurnsMax + 1 }), /between 1 and 200/);
+    bounds("duration", () => validation.parseAgentLimits({ maxDurationMin: maxDurationMinMax }), () => validation.parseAgentLimits({ maxDurationMin: maxDurationMinMax + 1 }), /between 1 and 240/);
+    assert.deepEqual(validation.parseAgentLimits({}), DEFAULT_AGENT_LIMITS);
+    assert.ok(markdown.includes(`1-${maxTurnsMax} (default ${DEFAULT_AGENT_LIMITS.maxTurns})`));
+    assert.ok(markdown.includes(`1-${maxDurationMinMax} (default ${DEFAULT_AGENT_LIMITS.maxDurationMin})`));
+  });
+
+  it("collect settings, triggers and schedules read from the code", async () => {
+    const { DEFAULT_COLLECT_SETTINGS } = await import("../src/operations/types.js");
+    const schedule = await import("../src/routine-schedule.js");
+    bounds("every", () => validation.parseCollectSettings({ everyHours: validation.MAX_COLLECT_EVERY_HOURS }), () => validation.parseCollectSettings({ everyHours: validation.MAX_COLLECT_EVERY_HOURS + 1 }), /between 1 and 168/);
+    bounds("lookback", () => validation.parseCollectSettings({ lookbackDays: validation.MAX_LOOKBACK_DAYS }), () => validation.parseCollectSettings({ lookbackDays: validation.MAX_LOOKBACK_DAYS + 1 }), /between 1 and 400/);
+    bounds("threshold", () => validation.parseCollectSettings({ changeThresholdPct: validation.MAX_CHANGE_THRESHOLD_PCT }), () => validation.parseCollectSettings({ changeThresholdPct: validation.MAX_CHANGE_THRESHOLD_PCT + 1 }), /between 0 and 1000/);
+    bounds("debounce", () => validation.parseAgentTriggers({ debounceHours: validation.MAX_DEBOUNCE_HOURS }), () => validation.parseAgentTriggers({ debounceHours: validation.MAX_DEBOUNCE_HOURS + 1 }), /between 0 and 720/);
+    assert.equal(schedule.parseSchedule({ kind: "interval", everyHours: schedule.INTERVAL_HOURS_MAX }) instanceof Object, true);
+    assert.equal(typeof schedule.parseSchedule({ kind: "interval", everyHours: schedule.INTERVAL_HOURS_MAX + 1 }), "string");
+    assert.ok(markdown.includes(`1-${validation.MAX_COLLECT_EVERY_HOURS} (default ${DEFAULT_COLLECT_SETTINGS.everyHours})`));
+    assert.ok(markdown.includes(`1-${validation.MAX_LOOKBACK_DAYS} (default ${DEFAULT_COLLECT_SETTINGS.lookbackDays})`));
+    assert.ok(markdown.includes(`0-${validation.MAX_CHANGE_THRESHOLD_PCT} (default ${DEFAULT_COLLECT_SETTINGS.changeThresholdPct})`));
+    assert.ok(markdown.includes(`${schedule.INTERVAL_HOURS_MIN}-${schedule.INTERVAL_HOURS_MAX}`));
+  });
+
+  it("project slugs", async () => {
+    const { SLUG_MAX } = await import("../src/operations/project-slug.js");
+    bounds("slug", () => validation.parseSlug("s".repeat(SLUG_MAX), "slug"), () => validation.parseSlug("s".repeat(SLUG_MAX + 1), "slug"), /1-40/);
+    assert.ok(markdown.includes(`up to ${SLUG_MAX} characters`));
+  });
+
+  it("source mode, kind and state names come from the types", async () => {
+    const types = await import("../src/operations/types.js");
+    for (const name of [...types.SOURCE_KINDS, ...types.SOURCE_MODES, ...types.SOURCE_STATES, ...types.AGENT_STATES, ...types.PERMISSION_LEVELS, ...types.DECISION_STATUSES]) {
+      assert.ok(markdown.includes(name), name);
+    }
+  });
+});
+
+describe("setup guide error templates", () => {
+  it("quotes the messages the Hub produces", async () => {
+    const { REMOTE_MCP_PROBLEM, SNAPSHOTS_NEED_COLLECT } = validation;
+    const { RESERVED_SERVER_PROBLEM } = await import("../src/operations/profile.js");
+    const { NO_DATA_ERROR } = await import("../src/operations/collector.js");
+    for (const message of [REMOTE_MCP_PROBLEM, SNAPSHOTS_NEED_COLLECT, RESERVED_SERVER_PROBLEM, NO_DATA_ERROR]) assert.ok(markdown.includes(message), message);
+    const check = readFileSync(join(serverDir, "src", "operations", "source-check.ts"), "utf8");
+    assert.ok(check.includes("collect mode needs source_health and source_snapshot"));
+    assert.ok(markdown.includes("collect mode needs source_health and source_snapshot"));
+  });
+
+  it("explains every run refusal code the runner can raise", () => {
+    for (const code of ["busy", "paused", "not-active", "archived", "run-limit", "plugin-off"]) assert.ok(markdown.includes(`\`${code}\``), code);
+    const runner = readFileSync(join(serverDir, "src", "operations", "runner.ts"), "utf8");
+    for (const code of ["plugin-off", "paused", "archived", "not-active", "busy", "run-limit"]) assert.ok(runner.includes(`"${code}"`), code);
+  });
+});
+
+describe("GET /setup-guide", () => {
+  it("serves the markdown and the version", async () => {
+    const res = await hub.http("GET", "/delegation/operations/setup-guide");
+    assert.equal(res.status, 200, res.text);
+    assert.deepEqual(res.json, { markdown, version: guide.SETUP_GUIDE_VERSION });
+  });
+});
