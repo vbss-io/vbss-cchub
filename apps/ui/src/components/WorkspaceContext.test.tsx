@@ -12,16 +12,16 @@ const api = vi.hoisted(() => ({
 
 vi.mock("../memory-api", () => api);
 
-const preview = (overrides: Partial<HandoffPreview> = {}): HandoffPreview => ({ workspace: "vbss", enabled: true, sessions: [], openLoops: [], text: "Recap line one", chars: 14, ...overrides });
+const preview = (overrides: Partial<HandoffPreview> = {}): HandoffPreview => ({ workspace: "acme", enabled: true, sessions: [], openLoops: [], text: "Recap line one", chars: 14, ...overrides });
 
 beforeEach(() => {
   api.fetchHandoffPreview.mockReset().mockResolvedValue(preview());
-  api.setHandoffWorkspace.mockReset().mockResolvedValue({ historyIndex: true, handoffWorkspaces: ["vbss"], summaryHeading: "Summary" } satisfies MemorySettings);
+  api.setHandoffWorkspace.mockReset().mockResolvedValue({ historyIndex: true, handoffWorkspaces: ["acme"], summaryHeading: "Summary" } satisfies MemorySettings);
 });
 
 const setup = (props: Partial<Parameters<typeof WorkspaceContext>[0]> = {}) => {
   const onChanged = vi.fn();
-  const view = render(<WorkspaceContext name="vbss" enabled={false} onChanged={onChanged} {...props} />);
+  const view = render(<WorkspaceContext name="acme" enabled={false} onChanged={onChanged} {...props} />);
   return { onChanged, ...view };
 };
 
@@ -31,7 +31,7 @@ test("explains the feature and shows the preview of what a new session would rec
   expect(screen.getByText("Loading the preview...")).toBeTruthy();
   expect(await screen.findByText("Recap line one")).toBeTruthy();
   expect(screen.getByText(/Preview of what a new session would receive \(14 of \d+ characters\)/)).toBeTruthy();
-  expect(api.fetchHandoffPreview).toHaveBeenCalledWith("vbss");
+  expect(api.fetchHandoffPreview).toHaveBeenCalledWith("acme");
 });
 
 test("an empty preview says there is nothing to carry over", async () => {
@@ -57,7 +57,7 @@ test("the checkbox reflects the setting and saves the flip, reporting the result
   const box = screen.getByRole("checkbox", { name: "Context for new sessions" }) as HTMLInputElement;
   expect(box.checked).toBe(false);
   await userEvent.click(box);
-  expect(api.setHandoffWorkspace).toHaveBeenCalledWith("vbss", true);
+  expect(api.setHandoffWorkspace).toHaveBeenCalledWith("acme", true);
   await vi.waitFor(() => expect(onChanged).toHaveBeenCalledWith(true));
 });
 
@@ -65,7 +65,7 @@ test("the reported state follows the list the hub returns, not the click", async
   api.setHandoffWorkspace.mockResolvedValue({ historyIndex: true, handoffWorkspaces: [], summaryHeading: "Summary" });
   const { onChanged } = setup({ enabled: true });
   await userEvent.click(screen.getByRole("checkbox"));
-  expect(api.setHandoffWorkspace).toHaveBeenCalledWith("vbss", false);
+  expect(api.setHandoffWorkspace).toHaveBeenCalledWith("acme", false);
   await vi.waitFor(() => expect(onChanged).toHaveBeenCalledWith(false));
 });
 

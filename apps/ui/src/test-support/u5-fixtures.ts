@@ -21,7 +21,7 @@ export const fullSettings = (overrides: Partial<DelegationSettings> = {}): Deleg
     focusSource: "scheduled",
   },
   tasks: {
-    root: "projetos",
+    root: "projects",
     section: "Open loops",
     prefixes: { blocked: ["BLOCK"], hold: ["HOLD"], archived: ["ARCHIVED"] },
     separator: " - ",

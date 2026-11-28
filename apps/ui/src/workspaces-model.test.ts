@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { contextLabel, decodeWorkspaceParam, filterWorkspaces, repoCountLabel, splitRepoLines, workspaceMenuEntries } from "./workspaces-model";
 
-const NAMES = [{ name: "preview" }, { name: "Storefront" }, { name: "vbss.io" }];
+const NAMES = [{ name: "preview" }, { name: "Storefront" }, { name: "acme.io" }];
 
 describe("filterWorkspaces", () => {
   it("returns everything for an empty or blank query", () => {
@@ -12,7 +12,7 @@ describe("filterWorkspaces", () => {
 
   it("matches the name case-insensitively and by substring", () => {
     assert.deepEqual(filterWorkspaces(NAMES, "STORE"), [{ name: "Storefront" }]);
-    assert.deepEqual(filterWorkspaces(NAMES, " io"), [{ name: "vbss.io" }]);
+    assert.deepEqual(filterWorkspaces(NAMES, " io"), [{ name: "acme.io" }]);
   });
 
   it("returns nothing when no name matches", () => {

@@ -225,12 +225,12 @@ describe("toastView", () => {
   it("builds client · where · time with the extras behind +N", () => {
     const view = toastView(
       fired("sessionIdle", { id: "s", name: "A" }),
-      { client: "Claude", clientTitle: "Claude Code · terminal", where: "VBSS/vbss-cchub", whereTitle: "C:/VBSS/vbss-cchub", extras: ["2 subagents running"] },
+      { client: "Claude", clientTitle: "Claude Code · terminal", where: "ACME/vbss-cchub", whereTitle: "C:/ACME/vbss-cchub", extras: ["2 subagents running"] },
       NOW + 4 * 60_000,
     );
     assert.deepEqual(view.parts, [
       { key: "client", text: "Claude", title: "Claude Code · terminal" },
-      { key: "where", text: "VBSS/vbss-cchub", title: "C:/VBSS/vbss-cchub" },
+      { key: "where", text: "ACME/vbss-cchub", title: "C:/ACME/vbss-cchub" },
       { key: "time", text: "4m ago", title: "4m ago" },
     ]);
     assert.deepEqual(view.extras, ["2 subagents running"]);
@@ -244,12 +244,12 @@ describe("toastView", () => {
 
 describe("sessionToastContext", () => {
   it("names the folder and counts running subagents", () => {
-    const ctx = sessionToastContext({ cwd: "C:\\Projetos\\VBSS\\vbss-cchub", agentsRunning: 2 }, "Claude", "Claude Code · terminal");
+    const ctx = sessionToastContext({ cwd: "C:\\Projects\\ACME\\vbss-cchub", agentsRunning: 2 }, "Claude", "Claude Code · terminal");
     assert.deepEqual(ctx, {
       client: "Claude",
       clientTitle: "Claude Code · terminal",
-      where: "VBSS/vbss-cchub",
-      whereTitle: "C:\\Projetos\\VBSS\\vbss-cchub",
+      where: "ACME/vbss-cchub",
+      whereTitle: "C:\\Projects\\ACME\\vbss-cchub",
       extras: ["2 subagents running"],
     });
   });

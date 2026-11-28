@@ -47,14 +47,14 @@ const workspace = (name: string, overrides: Partial<WorkspaceRecord> = {}): Work
 beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   api.createWorkspace.mockResolvedValue(workspace("fresh"));
-  api.updateWorkspace.mockResolvedValue(workspace("vbss"));
+  api.updateWorkspace.mockResolvedValue(workspace("acme"));
   api.deleteWorkspace.mockResolvedValue({ file: "f", contextPath: null, contextDeleted: false });
   api.openWorkspace.mockResolvedValue({ ok: true, error: null, command: "code" });
 });
 
 const setup = (props: Partial<Parameters<typeof WorkspacesView>[0]> = {}) => {
   const handlers = { onChanged: vi.fn(async () => undefined), onOpenSettings: vi.fn(), onNotice: vi.fn(), onError: vi.fn() };
-  const view = render(<WorkspacesView workspaces={[workspace("vbss"), workspace("space", { contextPath: null, repos: [{ name: "a", path: "C:/a" }, { name: "b", path: "C:/b" }], error: "bad file" })]} settings={fullSettings()} enabled {...handlers} {...props} />);
+  const view = render(<WorkspacesView workspaces={[workspace("acme"), workspace("space", { contextPath: null, repos: [{ name: "a", path: "C:/a" }, { name: "b", path: "C:/b" }], error: "bad file" })]} settings={fullSettings()} enabled {...handlers} {...props} />);
   return { ...handlers, ...view };
 };
 
@@ -67,12 +67,12 @@ const row = (name: string): HTMLElement => {
 test("lists each workspace with its repo count, context and unreadable marker, plus the root", () => {
   setup();
   expect(screen.getByText("C:/work/workspaces")).toBeTruthy();
-  expect(within(row("vbss")).getByText("1 repo")).toBeTruthy();
-  expect(within(row("vbss")).getByText("C:/ws/vbss")).toBeTruthy();
+  expect(within(row("acme")).getByText("1 repo")).toBeTruthy();
+  expect(within(row("acme")).getByText("C:/ws/acme")).toBeTruthy();
   expect(within(row("space")).getByText("2 repos")).toBeTruthy();
   expect(within(row("space")).getByText("no context folder")).toBeTruthy();
   expect(within(row("space")).getByText("unreadable")).toBeTruthy();
-  expect(within(row("vbss")).queryByText("unreadable")).toBeNull();
+  expect(within(row("acme")).queryByText("unreadable")).toBeNull();
 });
 
 test("the search narrows the list and says when nothing matches", async () => {
@@ -85,20 +85,20 @@ test("the search narrows the list and says when nothing matches", async () => {
 
 test("Open runs the workspace, refreshes and shows the command used", async () => {
   const { onChanged, onNotice } = setup();
-  await userEvent.click(within(row("vbss")).getByRole("button", { name: "Open" }));
-  expect(api.openWorkspace).toHaveBeenCalledWith("vbss");
-  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Opening vbss with code."));
+  await userEvent.click(within(row("acme")).getByRole("button", { name: "Open" }));
+  expect(api.openWorkspace).toHaveBeenCalledWith("acme");
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Opening acme with code."));
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 
 test("Open that the hub refuses reports the hub message or a default", async () => {
   api.openWorkspace.mockResolvedValueOnce({ ok: false, error: "editor missing", command: "code" }).mockResolvedValueOnce({ ok: false, error: null, command: "code" }).mockRejectedValueOnce("odd");
   const { onError, onNotice } = setup();
-  await userEvent.click(within(row("vbss")).getByRole("button", { name: "Open" }));
+  await userEvent.click(within(row("acme")).getByRole("button", { name: "Open" }));
   await waitFor(() => expect(onError).toHaveBeenLastCalledWith("editor missing"));
-  await userEvent.click(within(row("vbss")).getByRole("button", { name: "Open" }));
+  await userEvent.click(within(row("acme")).getByRole("button", { name: "Open" }));
   await waitFor(() => expect(onError).toHaveBeenLastCalledWith("could not open"));
-  await userEvent.click(within(row("vbss")).getByRole("button", { name: "Open" }));
+  await userEvent.click(within(row("acme")).getByRole("button", { name: "Open" }));
   await waitFor(() => expect(onError).toHaveBeenLastCalledWith("action failed"));
   expect(onNotice).not.toHaveBeenCalled();
 });
@@ -107,7 +107,7 @@ test("the buttons lock while an action is running", async () => {
   let finish: (value: unknown) => void = () => undefined;
   api.openWorkspace.mockReturnValueOnce(new Promise((done) => (finish = done)));
   setup();
-  await userEvent.click(within(row("vbss")).getByRole("button", { name: "Open" }));
+  await userEvent.click(within(row("acme")).getByRole("button", { name: "Open" }));
   expect((within(row("space")).getByRole("button", { name: "Open" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "New workspace" }) as HTMLButtonElement).disabled).toBe(true);
   finish({ ok: true, error: null, command: "code" });
@@ -116,40 +116,40 @@ test("the buttons lock while an action is running", async () => {
 
 test("Edit repos shows the repos and the paths, saves the edited list and closes", async () => {
   const { onNotice, onChanged } = setup();
-  await userEvent.click(within(row("vbss")).getByRole("menuitem", { name: "Edit repos" }));
-  expect(within(row("vbss")).getByText("C:/ws/vbss.code-workspace")).toBeTruthy();
-  const area = within(row("vbss")).getByRole("textbox") as HTMLTextAreaElement;
+  await userEvent.click(within(row("acme")).getByRole("menuitem", { name: "Edit repos" }));
+  expect(within(row("acme")).getByText("C:/ws/acme.code-workspace")).toBeTruthy();
+  const area = within(row("acme")).getByRole("textbox") as HTMLTextAreaElement;
   expect(area.value).toBe("C:/code/api");
   await userEvent.clear(area);
   await userEvent.type(area, "C:/code/web{enter}C:/code/api");
-  await userEvent.click(within(row("vbss")).getByRole("button", { name: "Save repos" }));
-  expect(api.updateWorkspace).toHaveBeenCalledWith("vbss", ["C:/code/web", "C:/code/api"]);
-  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Workspace vbss updated."));
+  await userEvent.click(within(row("acme")).getByRole("button", { name: "Save repos" }));
+  expect(api.updateWorkspace).toHaveBeenCalledWith("acme", ["C:/code/web", "C:/code/api"]);
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Workspace acme updated."));
   expect(onChanged).toHaveBeenCalledTimes(1);
-  expect(within(row("vbss")).queryByRole("button", { name: "Save repos" })).toBeNull();
+  expect(within(row("acme")).queryByRole("button", { name: "Save repos" })).toBeNull();
 });
 
 test("the editor can be closed from its button and from the menu, and only one is open at a time", async () => {
   setup();
-  await userEvent.click(within(row("vbss")).getByRole("menuitem", { name: "Edit repos" }));
+  await userEvent.click(within(row("acme")).getByRole("menuitem", { name: "Edit repos" }));
   await userEvent.click(within(row("space")).getByRole("menuitem", { name: "Edit repos" }));
-  expect(within(row("vbss")).queryByRole("button", { name: "Save repos" })).toBeNull();
+  expect(within(row("acme")).queryByRole("button", { name: "Save repos" })).toBeNull();
   expect((within(row("space")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("C:/a\nC:/b");
   await userEvent.click(within(row("space")).getByRole("button", { name: "Close" }));
   expect(within(row("space")).queryByRole("textbox")).toBeNull();
-  await userEvent.click(within(row("vbss")).getByRole("menuitem", { name: "Edit repos" }));
-  await userEvent.click(within(row("vbss")).getByRole("menuitem", { name: "Close repos editor" }));
-  expect(within(row("vbss")).queryByRole("textbox")).toBeNull();
+  await userEvent.click(within(row("acme")).getByRole("menuitem", { name: "Edit repos" }));
+  await userEvent.click(within(row("acme")).getByRole("menuitem", { name: "Close repos editor" }));
+  expect(within(row("acme")).queryByRole("textbox")).toBeNull();
 });
 
 test("Session context toggles the context panel and reflects the hub's answer in the row", async () => {
-  setup({ settings: fullSettings({ memory: { historyIndex: true, handoffWorkspaces: ["vbss"], summaryHeading: "Summary" } }) });
-  expect(within(row("vbss")).getByText("session context on")).toBeTruthy();
+  setup({ settings: fullSettings({ memory: { historyIndex: true, handoffWorkspaces: ["acme"], summaryHeading: "Summary" } }) });
+  expect(within(row("acme")).getByText("session context on")).toBeTruthy();
   expect(within(row("space")).queryByText("session context on")).toBeNull();
-  await userEvent.click(within(row("vbss")).getByRole("menuitem", { name: "Session context" }));
-  expect(screen.getByTestId("context-vbss").getAttribute("data-enabled")).toBe("true");
+  await userEvent.click(within(row("acme")).getByRole("menuitem", { name: "Session context" }));
+  expect(screen.getByTestId("context-acme").getAttribute("data-enabled")).toBe("true");
   await userEvent.click(within(row("space")).getByRole("menuitem", { name: "Session context" }));
-  expect(screen.queryByTestId("context-vbss")).toBeNull();
+  expect(screen.queryByTestId("context-acme")).toBeNull();
   await userEvent.click(within(row("space")).getByRole("button", { name: "flip space" }));
   expect(within(row("space")).getByText("session context on")).toBeTruthy();
   await userEvent.click(within(row("space")).getByRole("button", { name: "flip space" }));
@@ -162,23 +162,23 @@ test("the context list follows a settings update and treats missing settings as 
   const { rerender, ...rest } = setup({ settings: null });
   expect(document.querySelector(".wsrow__main .muted.small")).not.toBeNull();
   expect(screen.queryByText("session context on")).toBeNull();
-  rerender(<WorkspacesView workspaces={[workspace("vbss")]} settings={fullSettings({ memory: { historyIndex: true, handoffWorkspaces: ["vbss"], summaryHeading: "Summary" } })} enabled onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
+  rerender(<WorkspacesView workspaces={[workspace("acme")]} settings={fullSettings({ memory: { historyIndex: true, handoffWorkspaces: ["acme"], summaryHeading: "Summary" } })} enabled onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
   expect(screen.getByText("session context on")).toBeTruthy();
 });
 
 test("Delete asks first, can be cancelled, and deletes with or without the context folder", async () => {
   const { onNotice } = setup();
-  await userEvent.click(within(row("vbss")).getByRole("menuitem", { name: "Delete" }));
-  const dialog = screen.getByRole("dialog", { name: "Delete workspace vbss?" });
-  expect(within(dialog).getByText("Removes C:/ws/vbss.code-workspace. Repos are never touched.")).toBeTruthy();
+  await userEvent.click(within(row("acme")).getByRole("menuitem", { name: "Delete" }));
+  const dialog = screen.getByRole("dialog", { name: "Delete workspace acme?" });
+  expect(within(dialog).getByText("Removes C:/ws/acme.code-workspace. Repos are never touched.")).toBeTruthy();
   await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(api.deleteWorkspace).not.toHaveBeenCalled();
-  await userEvent.click(within(row("vbss")).getByRole("menuitem", { name: "Delete" }));
-  api.deleteWorkspace.mockResolvedValueOnce({ file: "f", contextPath: "C:/ws/vbss", contextDeleted: true });
-  await userEvent.click(within(screen.getByRole("dialog")).getByRole("checkbox", { name: "Also delete the context folder C:/ws/vbss" }));
+  await userEvent.click(within(row("acme")).getByRole("menuitem", { name: "Delete" }));
+  api.deleteWorkspace.mockResolvedValueOnce({ file: "f", contextPath: "C:/ws/acme", contextDeleted: true });
+  await userEvent.click(within(screen.getByRole("dialog")).getByRole("checkbox", { name: "Also delete the context folder C:/ws/acme" }));
   await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-  expect(api.deleteWorkspace).toHaveBeenCalledWith("vbss", true);
-  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Workspace vbss deleted with its context folder."));
+  expect(api.deleteWorkspace).toHaveBeenCalledWith("acme", true);
+  await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Workspace acme deleted with its context folder."));
   await userEvent.click(within(row("space")).getByRole("menuitem", { name: "Delete" }));
   expect(within(screen.getByRole("dialog")).queryByRole("checkbox")).toBeNull();
   await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
@@ -246,13 +246,13 @@ test("the focused workspace is highlighted and scrolled into view once", () => {
   const { rerender, ...rest } = setup({ focusName: "space" });
   expect(row("space").className).toContain("wsrow--focus");
   expect(row("space").getAttribute("aria-current")).toBe("true");
-  expect(row("vbss").getAttribute("aria-current")).toBeNull();
+  expect(row("acme").getAttribute("aria-current")).toBeNull();
   expect(scrollIntoView).toHaveBeenCalledTimes(1);
   expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
-  rerender(<WorkspacesView workspaces={[workspace("vbss"), workspace("space")]} settings={fullSettings()} enabled focusName="space" onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
+  rerender(<WorkspacesView workspaces={[workspace("acme"), workspace("space")]} settings={fullSettings()} enabled focusName="space" onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
   expect(scrollIntoView).toHaveBeenCalledTimes(1);
-  rerender(<WorkspacesView workspaces={[workspace("vbss"), workspace("space")]} settings={fullSettings()} enabled focusName={null} onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
-  rerender(<WorkspacesView workspaces={[workspace("vbss"), workspace("space")]} settings={fullSettings()} enabled focusName="vbss" onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
+  rerender(<WorkspacesView workspaces={[workspace("acme"), workspace("space")]} settings={fullSettings()} enabled focusName={null} onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
+  rerender(<WorkspacesView workspaces={[workspace("acme"), workspace("space")]} settings={fullSettings()} enabled focusName="acme" onChanged={rest.onChanged} onOpenSettings={rest.onOpenSettings} onNotice={rest.onNotice} onError={rest.onError} />);
   expect(scrollIntoView).toHaveBeenCalledTimes(2);
   delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
 });

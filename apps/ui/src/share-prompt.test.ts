@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { ShareRecord } from "./delegation";
 import { shareAboutUrl, sharePrompt } from "./share-prompt";
 
-const share = (trust: ShareRecord["trust"]): ShareRecord => ({ trust, workspace: "vbss" }) as unknown as ShareRecord;
+const share = (trust: ShareRecord["trust"]): ShareRecord => ({ trust, workspace: "acme" }) as unknown as ShareRecord;
 
 test("shareAboutUrl appends /about before the query string when there is one", () => {
   expect(shareAboutUrl("https://hub.example/s/abc")).toBe("https://hub.example/s/abc/about");
@@ -13,7 +13,7 @@ test("sharePrompt names the link, the about URL, the workspace and ends with an 
   const lines = sharePrompt(share("low"), "https://hub.example/s/abc?k=1").split("\n");
   expect(lines[0]).toBe("I'm sharing a CC Hub link so you can help me. Link: https://hub.example/s/abc?k=1");
   expect(lines[1]).toContain("GET https://hub.example/s/abc/about?k=1 first");
-  expect(lines[3]).toBe("Answers come from the owner's Claude, which has the \"vbss\" workspace open and sees every request.");
+  expect(lines[3]).toBe("Answers come from the owner's Claude, which has the \"acme\" workspace open and sees every request.");
   expect(lines[4]).toBe("Task: ");
 });
 

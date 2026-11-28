@@ -533,10 +533,10 @@ describe("BoardView delegation", () => {
     await screen.findByText("Write spec");
     await menuAction(user, "Write spec", "Delegate...");
     const dialog = screen.getByRole("dialog", { name: "Delegate task" });
-    expect((within(dialog).getByRole("combobox", { name: /^Workspace/ }) as HTMLSelectElement).value).toBe("vbss");
+    expect((within(dialog).getByRole("combobox", { name: /^Workspace/ }) as HTMLSelectElement).value).toBe("acme");
     await user.click(within(dialog).getByRole("button", { name: "Delegate" }));
     await waitFor(() => expect(onDelegated).toHaveBeenCalledWith("run-1", "Write spec"));
-    expect(api.delegate).toHaveBeenCalledWith({ projectId: "p1", line: 3, raw: "- [ ] Write spec", workspace: "vbss", prompt: "Do Write spec in Platform", runner: "claude" });
+    expect(api.delegate).toHaveBeenCalledWith({ projectId: "p1", line: 3, raw: "- [ ] Write spec", workspace: "acme", prompt: "Do Write spec in Platform", runner: "claude" });
     expect(screen.queryByRole("dialog", { name: "Delegate task" })).toBeNull();
   });
 

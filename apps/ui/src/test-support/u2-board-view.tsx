@@ -47,7 +47,7 @@ export function makeBoardTasks(): BoardTask[] {
 export function makeBoardPayload(patch: Partial<BoardPayload> = {}): BoardPayload {
   return makePayload({
     projects: [
-      makeProject("p1", { title: "Platform", workspace: "vbss", workspaceSource: "own", path: "/vault/platform.md" }),
+      makeProject("p1", { title: "Platform", workspace: "acme", workspaceSource: "own", path: "/vault/platform.md" }),
       makeProject("p2", { title: "API", parent: "p1", depth: 1, path: "/vault/platform/api.md" }),
       makeProject("p3", { title: "Garden", path: "/vault/garden.md" }),
     ],
@@ -96,7 +96,7 @@ export function renderBoard(options: BoardHarnessOptions = {}) {
   };
   const view = render(
     <BoardView
-      workspaces={options.workspaces ?? [makeWorkspace("vbss", ["api", "web"]), makeWorkspace("space")]}
+      workspaces={options.workspaces ?? [makeWorkspace("acme", ["api", "web"]), makeWorkspace("space")]}
       settings={options.settings === undefined ? defaultSettings : options.settings}
       subscribeBoard={boardBus.subscribe}
       subscribeDaily={dailyBus.subscribe}
