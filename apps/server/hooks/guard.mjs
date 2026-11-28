@@ -522,6 +522,10 @@ function expandRaw(raw) {
   return target;
 }
 
+const FILES_HINT = "; list or search this source with the ops_files tool of ops-hub instead";
+
+const withFilesHint = (tool, reason) => ((tool === "Glob" || tool === "Grep") && /excluded by the source/.test(reason) ? `${reason}${FILES_HINT}` : reason);
+
 function checkPolicy(policy, tool, input, cwd) {
   if (tool.startsWith("mcp__")) return policy.mcp.some((name) => tool.startsWith(`mcp__${name}__`)) ? ALLOW : `MCP server not allowed in this run (${tool})`;
   if (WRITE_TOOLS.has(tool)) return "operations runs are read-only";
@@ -531,7 +535,7 @@ function checkPolicy(policy, tool, input, cwd) {
     const target = expandTarget(raw);
     if (target === null) return `unsupported path form (${raw})`;
     const hit = checkTarget(policy, target, cwd, tool === "Grep");
-    if (hit) return hit;
+    if (hit) return withFilesHint(tool, hit);
   }
   const listing = expandTarget(text(input.path));
   const base = listing && listing !== "" ? resolve(cwd, listing) : cwd;
@@ -540,7 +544,7 @@ function checkPolicy(policy, tool, input, cwd) {
     const pattern = expandTarget(raw);
     if (pattern === null) return `unsupported pattern form (${raw})`;
     const hit = checkPattern(policy, pattern, base);
-    if (hit) return hit;
+    if (hit) return withFilesHint(tool, hit);
   }
   return null;
 }
