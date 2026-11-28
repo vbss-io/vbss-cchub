@@ -113,9 +113,9 @@ export function AgentDetail({ agent, agents, sources, projects, version, onBack,
   const [archiving, setArchiving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const detail = useRemote(() => fetchOpsAgent(agent.id), agent.id, version, "Could not load the revisions.");
-  const runs = useRemote(() => fetchOpsRuns(agent.id), agent.id, version, "Could not load the runs.");
-  const stats = useRemote(() => fetchOpsStats(agent.id, days), `${agent.id}|${days}`, version, "Could not load the stats.");
+  const detail = useRemote(() => fetchOpsAgent(agent.id), `agent-detail|${agent.id}`, version, "Could not load the revisions.");
+  const runs = useRemote(() => fetchOpsRuns(agent.id), `agent-runs|${agent.id}`, version, "Could not load the runs.");
+  const stats = useRemote(() => fetchOpsStats(agent.id, days), `agent-stats|${agent.id}|${days}`, version, "Could not load the stats.");
 
   const act = async (action: () => Promise<unknown>, fallback: string) => {
     setBusy(true);

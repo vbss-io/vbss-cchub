@@ -1,4 +1,4 @@
-import { projectChangesOf } from "../../operations-changes";
+import { changesOfProject } from "../../operations-derived";
 import type { OperationsState } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
 import type { OpsProjectOverview, OpsSource } from "../../operations-types";
@@ -18,7 +18,7 @@ interface Props {
 const CARD_NUMBERS = 3;
 
 function ProjectCard({ overview, sources, stale, onOpen }: { overview: OpsProjectOverview; sources: readonly OpsSource[]; stale: boolean; onOpen: () => void }) {
-  const changed = projectChangesOf(overview).slice(0, CARD_NUMBERS);
+  const changed = changesOfProject(overview).slice(0, CARD_NUMBERS);
   const sourceStale = overview.sources.some((source) => sourceNeedsStaleTag(source.id, source.state, source.stale, sources));
   return (
     <li className="ops__card" aria-label={overview.project.name}>

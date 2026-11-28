@@ -8,6 +8,7 @@ import {
   CHIP_SIZE,
   curveBetween,
   EMPTY_LAYOUT,
+  layoutOf,
   layoutOpsFlow,
   neighbours,
   NO_AREA,
@@ -186,6 +187,15 @@ describe("agent heights, area frames and column tops", () => {
 
   test("sources that feed the same agent sit together, those nobody reads come last", () => {
     expect(layout.boxes.filter((item) => item.kind === "source").map((item) => item.refId)).toEqual(["s2", "s3", "s1", "s4"]);
+  });
+});
+
+describe("layoutOf", () => {
+  test("lays a loaded flow out once and returns the same layout for the same object", () => {
+    const flow = bigFlow();
+    expect(layoutOf(flow)).toBe(layoutOf(flow));
+    expect(layoutOf(flow)).toEqual(layoutOpsFlow(flow));
+    expect(layoutOf(bigFlow())).not.toBe(layoutOf(flow));
   });
 });
 

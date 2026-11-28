@@ -44,6 +44,17 @@ const currencyCodes = (): ReadonlySet<string> | null => {
 
 const CURRENCIES = currencyCodes();
 
+const currencyFormats = new Map<string, Intl.NumberFormat>();
+
+const currencyFormat = (code: string): Intl.NumberFormat => {
+  let found = currencyFormats.get(code);
+  if (found === undefined) {
+    found = new Intl.NumberFormat("en-US", { style: "currency", currency: code });
+    currencyFormats.set(code, found);
+  }
+  return found;
+};
+
 export function isCurrencyCode(unit: string): boolean {
   return /^[A-Z]{3}$/.test(unit) && (CURRENCIES === null || CURRENCIES.has(unit));
 }
@@ -98,7 +109,7 @@ export function formatMetricValue(value: number | null, unit: string): string {
   const key = trimmed.toLowerCase();
   const code = trimmed.toUpperCase();
   if (trimmed.length === 0 || PLAIN_UNITS.has(key)) return plainNumber(value);
-  if (isCurrencyCode(code)) return new Intl.NumberFormat("en-US", { style: "currency", currency: code }).format(value);
+  if (isCurrencyCode(code)) return currencyFormat(code).format(value);
   if (PERCENT_UNITS.has(key)) return percentText(value, numberFormat);
   if (key === "ratio") return percentText(value * 100, ratioFormat);
   if (BYTE_UNITS.has(key)) return formatBytes(value);

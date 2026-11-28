@@ -98,7 +98,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const detail = useRemote(() => fetchOpsProjectDetail(id), id, `${version}|${refresh}`, "Could not load the project.");
+  const detail = useRemote(() => fetchOpsProjectDetail(id), `project-detail|${id}`, `${version}|${refresh}`, "Could not load the project.");
 
   const everyDecision = useRemote(() => fetchOpsDecisions({ projectId: id }), `decisions-any|${id}`, version, "Could not load the decisions.");
 
