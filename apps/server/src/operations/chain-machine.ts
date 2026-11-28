@@ -3,6 +3,7 @@ import type { ChainFailureMode, ChainRunStatus, ChainStep, ChainStepStatus, RunS
 export interface ObservedRun {
   status: RunStatus;
   error: string | null;
+  skip?: string | null;
 }
 
 export type Observe = (runId: string) => ObservedRun | null;
@@ -21,6 +22,7 @@ export interface Advance extends MachineState {
 export type StartOutcome =
   | { kind: "started"; runId: string; runStatus: "waiting" | "analyzing"; attachedTo: string | null }
   | { kind: "skipped"; note: string }
+  | { kind: "wait"; note: string }
   | { kind: "failed"; note: string; runId: string | null };
 
 const ACTIVE: readonly ChainStepStatus[] = ["waiting", "running"];
@@ -36,6 +38,7 @@ function observeStep(step: ChainStep, observe: Observe): ChainStep {
   if (!isActiveStep(step) || step.runId === null) return step;
   const seen = observe(step.runId);
   if (seen === null) return { ...step, status: "failed", note: joinNotes(step.note, "the agent run was lost") };
+  if (seen.skip) return { ...step, status: "skipped", note: joinNotes(step.note, seen.skip) };
   switch (seen.status) {
     case "waiting":
       return step.status === "waiting" ? step : { ...step, status: "waiting" };
@@ -91,6 +94,7 @@ export function advance(state: MachineState, onFailure: ChainFailureMode, observ
 export function applyStart(steps: ChainStep[], index: number, outcome: StartOutcome): ChainStep[] {
   return steps.map((step, position) => {
     if (position !== index) return step;
+    if (outcome.kind === "wait") return step.note === outcome.note ? step : { ...step, note: outcome.note };
     if (outcome.kind === "skipped") return { ...step, status: "skipped", note: outcome.note };
     if (outcome.kind === "failed") return { ...step, status: "failed", runId: outcome.runId, note: outcome.note };
     return {

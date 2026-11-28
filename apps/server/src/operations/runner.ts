@@ -190,7 +190,7 @@ function stateGate(agent: AgentRecord, trigger: RunTrigger): RefusalCode | null 
   return agent.state === "active" ? null : "not-active";
 }
 
-const STATE_MESSAGES: Record<string, string> = {
+export const STATE_MESSAGES: Record<string, string> = {
   archived: "the agent is archived",
   "not-active": "the agent is not active",
 };
