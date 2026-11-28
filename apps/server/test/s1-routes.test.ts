@@ -156,7 +156,7 @@ describe("settings routes", () => {
   it("applies a full valid patch, broadcasts it and returns it from GET", async () => {
     const res = await http("PUT", "/delegation/settings", {
       runTimeoutMinutes: "30",
-      ownerName: " Vitor ",
+      ownerName: " Sam ",
       autonomy: "auto",
       workspacesRoot: box.root,
       editorCommand: ` ${process.execPath} `,
@@ -199,7 +199,7 @@ describe("settings routes", () => {
     assert.equal(res.status, 200, JSON.stringify(res.json));
     const settings = res.json as ReturnType<typeof getSettings>;
     assert.equal(settings.runTimeoutMinutes, 30);
-    assert.equal(settings.ownerName, "Vitor");
+    assert.equal(settings.ownerName, "Sam");
     assert.equal(settings.editorCommand, process.execPath);
     assert.deepEqual(settings.daily.projectOrder, ["a", "b"]);
     assert.equal(settings.daily.headings.captures, "Capturas");
@@ -211,7 +211,7 @@ describe("settings routes", () => {
     assert.equal(settings.memory.summaryHeading, "Resumo");
     assert.ok(events.some((item) => item.event === "settings"));
     const read = await http("GET", "/delegation/settings");
-    assert.equal((read.json as { ownerName: string }).ownerName, "Vitor");
+    assert.equal((read.json as { ownerName: string }).ownerName, "Sam");
   });
 
   it("accepts nulls, empty feature patches and delegate prompts", async () => {

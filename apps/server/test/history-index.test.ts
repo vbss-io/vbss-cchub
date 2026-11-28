@@ -84,8 +84,8 @@ describe("history index", () => {
     writeFileSync(
       fileA,
       [
-        user("Como foi a decisão sobre o deploy do retrotrack?", "2026-11-14T10:00:00"),
-        assistant([{ type: "text", text: "Decidimos subir o deploy na sexta." }, { type: "tool_use", name: "Bash", input: { command: "TOOLINPUTSECRET ls" } }], "2026-11-14T10:00:05"),
+        user("How did the deploy decision go for the demo app?", "2026-11-14T10:00:00"),
+        assistant([{ type: "text", text: "We decided to ship the deploy on Friday." }, { type: "tool_use", name: "Bash", input: { command: "TOOLINPUTSECRET ls" } }], "2026-11-14T10:00:05"),
         user([{ type: "tool_result", content: "TOOLOUTPUTNOISE result" }], "2026-11-14T10:00:06"),
         user("<command-name>/clear</command-name>", "2026-11-14T10:00:07"),
         user("hidden meta prompt METAONLY", "2026-11-14T10:00:08", { isMeta: true }),
@@ -99,8 +99,8 @@ describe("history index", () => {
     assert.deepEqual(
       rows.map((row) => [row.role, row.text]),
       [
-        ["user", "Como foi a decisão sobre o deploy do retrotrack?"],
-        ["assistant", "Decidimos subir o deploy na sexta."],
+        ["user", "How did the deploy decision go for the demo app?"],
+        ["assistant", "We decided to ship the deploy on Friday."],
         ["user", "real follow up question"],
       ],
     );
@@ -119,14 +119,14 @@ describe("history index", () => {
     assert.equal(second.rows, 0);
     assert.equal(second.skipped >= 1, true);
     const sizeBefore = statSync(fileA).size;
-    appendFileSync(fileA, user("pergunta nova sobre kubernetes", "2026-11-14T11:00:00"));
+    appendFileSync(fileA, user("new question about kubernetes", "2026-11-14T11:00:00"));
     const grown = await history.runHistoryIndex();
     assert.equal(grown.rows, 1);
     assert.equal(grown.bytes, statSync(fileA).size - sizeBefore);
     const rows = rowsOf(sessionA);
     assert.equal(rows.length, 4);
     assert.deepEqual(rows.map((row) => row.seq), [1, 2, 3, 4]);
-    assert.equal(rows[3]?.text, "pergunta nova sobre kubernetes");
+    assert.equal(rows[3]?.text, "new question about kubernetes");
   });
 
   it("tolerates malformed lines and waits for a partial last line to be completed", async () => {
@@ -143,27 +143,27 @@ describe("history index", () => {
   });
 
   it("reindexes from scratch when the file was truncated or replaced", async () => {
-    writeFileSync(fileA, user("conteudo truncado sobre redis", "2026-11-14T13:00:00"));
+    writeFileSync(fileA, user("truncated content about redis", "2026-11-14T13:00:00"));
     const truncated = await history.runHistoryIndex();
     assert.equal(truncated.reset, 1);
-    assert.deepEqual(rowsOf(sessionA).map((row) => row.text), ["conteudo truncado sobre redis"]);
+    assert.deepEqual(rowsOf(sessionA).map((row) => row.text), ["truncated content about redis"]);
     assert.equal(history.searchHistory({ q: "kubernetes" }).hits.length, 0);
-    writeFileSync(fileA, `${user("outra coisa sobre mongo", "2026-11-14T13:30:00")}${user("e mais uma longa", "2026-11-14T13:31:00")}`);
+    writeFileSync(fileA, `${user("another thing about mongo", "2026-11-14T13:30:00")}${user("and one more long one", "2026-11-14T13:31:00")}`);
     const later = new Date(Date.now() + 5000);
     utimesSync(fileA, later, later);
     const replaced = await history.runHistoryIndex();
     assert.equal(replaced.reset, 1);
-    assert.deepEqual(rowsOf(sessionA).map((row) => row.text), ["outra coisa sobre mongo", "e mais uma longa"]);
+    assert.deepEqual(rowsOf(sessionA).map((row) => row.text), ["another thing about mongo", "and one more long one"]);
     assert.equal(history.searchHistory({ q: "redis" }).hits.length, 0);
   });
 
   it("skips a giant tool line without losing the lines after it and caps long messages", async () => {
     const giant = line({ type: "user", cwd: repoA, message: { role: "user", content: [{ type: "tool_result", content: "x".repeat(history.HISTORY_STEP_BYTES + 200_000) }] } });
-    const long = "palavra ".repeat(1200);
-    writeFileSync(fileB, `${user("antes do gigante", "2026-11-14T14:00:00")}${giant}${user("depois do gigante", "2026-11-14T14:00:02")}${user(long, "2026-11-14T14:00:03")}`);
+    const long = "word ".repeat(1200);
+    writeFileSync(fileB, `${user("before the giant", "2026-11-14T14:00:00")}${giant}${user("after the giant", "2026-11-14T14:00:02")}${user(long, "2026-11-14T14:00:03")}`);
     await history.runHistoryIndex();
     const rows = rowsOf(sessionB);
-    assert.deepEqual(rows.slice(0, 2).map((row) => row.text), ["antes do gigante", "depois do gigante"]);
+    assert.deepEqual(rows.slice(0, 2).map((row) => row.text), ["before the giant", "after the giant"]);
     assert.equal(rows[2]?.text.length, history.HISTORY_TEXT_CAP + 1);
   });
 
@@ -184,63 +184,63 @@ describe("history index", () => {
       [
         line({ timestamp: at("2026-11-14T09:00:00"), type: "session_meta", payload: { id: "cdx-thread-1", cwd: elsewhere, originator: "codex_cli_rs" } }),
         response({ type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>INJECTEDCTX</environment_context>" }] }, "2026-11-14T09:00:01"),
-        response({ type: "message", role: "user", content: [{ type: "input_text", text: "refatorar o parser de faturas" }] }, "2026-11-14T09:00:02"),
+        response({ type: "message", role: "user", content: [{ type: "input_text", text: "refactor the invoice parser" }] }, "2026-11-14T09:00:02"),
         response({ type: "function_call", name: "shell", arguments: "{\"command\":\"CODEXTOOLCALL\"}" }, "2026-11-14T09:00:03"),
         response({ type: "function_call_output", output: "CODEXTOOLOUT" }, "2026-11-14T09:00:04"),
-        response({ type: "message", role: "assistant", content: [{ type: "output_text", text: "Parser de faturas refatorado." }] }, "2026-11-14T09:00:05"),
-        line({ timestamp: at("2026-11-14T09:00:06"), type: "event_msg", payload: { type: "user_message", message: "refatorar o parser de faturas" } }),
+        response({ type: "message", role: "assistant", content: [{ type: "output_text", text: "Invoice parser refactored." }] }, "2026-11-14T09:00:05"),
+        line({ timestamp: at("2026-11-14T09:00:06"), type: "event_msg", payload: { type: "user_message", message: "refactor the invoice parser" } }),
       ].join(""),
     );
     await history.runHistoryIndex();
     const rows = rowsOf("cdx-thread-1");
     assert.deepEqual(rows.map((row) => [row.role, row.text]), [
-      ["user", "refatorar o parser de faturas"],
-      ["assistant", "Parser de faturas refatorado."],
+      ["user", "refactor the invoice parser"],
+      ["assistant", "Invoice parser refactored."],
     ]);
     for (const noise of ["INJECTEDCTX", "CODEXTOOLCALL", "CODEXTOOLOUT"]) assert.equal(history.searchHistory({ q: noise }).hits.length, 0, noise);
-    const hit = history.searchHistory({ q: "faturas", client: "codex" }).hits[0];
-    assert.equal(hit?.title, "refatorar o parser de faturas");
+    const hit = history.searchHistory({ q: "invoice", client: "codex" }).hits[0];
+    assert.equal(hit?.title, "refactor the invoice parser");
     assert.equal(hit?.workspace, null);
   });
 
   it("filters by text, client, workspace and period, pages, groups by session and highlights the match", () => {
-    assert.equal(history.searchHistory({ q: "gigante", client: "codex" }).hits.length, 0);
-    assert.equal(history.searchHistory({ q: "gigante", client: "claude" }).hits.length, 2);
-    assert.equal(history.searchHistory({ q: "faturas", workspace: "pilot" }).hits.length, 0);
-    assert.equal(history.searchHistory({ q: "gigante", workspace: "pilot" }).hits.length, 2);
-    assert.equal(history.searchHistory({ q: "gigante", workspace: "nope" }).hits.length, 0);
+    assert.equal(history.searchHistory({ q: "giant", client: "codex" }).hits.length, 0);
+    assert.equal(history.searchHistory({ q: "giant", client: "claude" }).hits.length, 2);
+    assert.equal(history.searchHistory({ q: "invoice", workspace: "pilot" }).hits.length, 0);
+    assert.equal(history.searchHistory({ q: "giant", workspace: "pilot" }).hits.length, 2);
+    assert.equal(history.searchHistory({ q: "giant", workspace: "nope" }).hits.length, 0);
     const from = new Date("2026-11-14T14:00:01").getTime();
-    const onlyAfter = history.searchHistory({ q: "gigante", from });
-    assert.deepEqual(onlyAfter.hits.map((hit) => hit.snippet), ["depois do gigante"]);
-    const onlyBefore = history.searchHistory({ q: "gigante", to: from });
-    assert.deepEqual(onlyBefore.hits.map((hit) => hit.snippet), ["antes do gigante"]);
-    const page1 = history.searchHistory({ q: "gigante", limit: 1, sort: "recent" });
-    const page2 = history.searchHistory({ q: "gigante", limit: 1, offset: 1, sort: "recent" });
+    const onlyAfter = history.searchHistory({ q: "giant", from });
+    assert.deepEqual(onlyAfter.hits.map((hit) => hit.snippet), ["after the giant"]);
+    const onlyBefore = history.searchHistory({ q: "giant", to: from });
+    assert.deepEqual(onlyBefore.hits.map((hit) => hit.snippet), ["before the giant"]);
+    const page1 = history.searchHistory({ q: "giant", limit: 1, sort: "recent" });
+    const page2 = history.searchHistory({ q: "giant", limit: 1, offset: 1, sort: "recent" });
     assert.equal(page1.hasMore, true);
     assert.equal(page2.hasMore, false);
-    assert.deepEqual([page1.hits[0]?.snippet, page2.hits[0]?.snippet], ["depois do gigante", "antes do gigante"]);
-    const grouped = history.searchHistory({ q: "gigante", group: "session" });
+    assert.deepEqual([page1.hits[0]?.snippet, page2.hits[0]?.snippet], ["after the giant", "before the giant"]);
+    const grouped = history.searchHistory({ q: "giant", group: "session" });
     assert.equal(grouped.hits.length, 1);
     assert.equal(grouped.hits[0]?.matches, 2);
-    const prefix = history.searchHistory({ q: "gigan" });
+    const prefix = history.searchHistory({ q: "gian" });
     assert.equal(prefix.hits.length, 2);
-    const hit = history.searchHistory({ q: "depois" }).hits[0];
+    const hit = history.searchHistory({ q: "after" }).hits[0];
     assert.ok(hit);
     const [start, end] = hit.highlights[0] ?? [0, 0];
-    assert.equal(hit.snippet.slice(start, end), "depois");
+    assert.equal(hit.snippet.slice(start, end), "after");
     assert.equal(typeof hit.at, "number");
   });
 
   it("folds accents in the query and the highlight", async () => {
-    writeFileSync(join(projectDir, "33333333-cccc-4ccc-8ccc-000000000003.jsonl"), user("A decisão final foi manter o Atlas", "2026-11-14T16:00:00"));
+    writeFileSync(join(projectDir, "33333333-cccc-4ccc-8ccc-000000000003.jsonl"), user("The final decision about the café menu was to keep Atlas", "2026-11-14T16:00:00"));
     await history.runHistoryIndex();
-    const hit = history.searchHistory({ q: "decisao final" }).hits.find((item) => item.snippet.includes("Atlas"));
+    const hit = history.searchHistory({ q: "cafe menu" }).hits.find((item) => item.snippet.includes("Atlas"));
     assert.ok(hit);
-    assert.deepEqual(hit.highlights.map(([start, end]) => hit.snippet.slice(start, end)), ["decisão", "final"]);
+    assert.deepEqual(hit.highlights.map(([start, end]) => hit.snippet.slice(start, end)), ["café", "menu"]);
   });
 
   it("falls back to LIKE search with the same filters", () => {
-    const like = history.searchHistory({ q: "gigante", engine: "like", workspace: "pilot" });
+    const like = history.searchHistory({ q: "giant", engine: "like", workspace: "pilot" });
     assert.equal(like.engine, "like");
     assert.equal(like.hits.length, 2);
     assert.equal(history.searchHistory({ q: "100%_", engine: "like" }).hits.length, 0);
@@ -250,7 +250,7 @@ describe("history index", () => {
     rmSync(fileB);
     const summary = await history.runHistoryIndex();
     assert.equal(summary.removed, 1);
-    assert.equal(history.searchHistory({ q: "gigante" }).hits.length, 0);
+    assert.equal(history.searchHistory({ q: "giant" }).hits.length, 0);
     const status = history.historyStatus();
     assert.equal(status.running, false);
     assert.equal(status.files, 3);
@@ -262,17 +262,17 @@ describe("history index", () => {
 
   it("returns nothing while the index is turned off and empties on clear", async () => {
     store.updateSettings({ memory: { historyIndex: false } });
-    const off = history.searchHistory({ q: "faturas" });
+    const off = history.searchHistory({ q: "invoice" });
     assert.equal(off.enabled, false);
     assert.equal(off.hits.length, 0);
     store.updateSettings({ memory: { historyIndex: true } });
-    assert.equal(history.searchHistory({ q: "faturas" }).hits.length, 2);
+    assert.equal(history.searchHistory({ q: "invoice" }).hits.length, 2);
     await history.clearHistoryIndex();
     assert.equal(history.historyStatus().rows, 0);
-    assert.equal(history.searchHistory({ q: "faturas" }).hits.length, 0);
+    assert.equal(history.searchHistory({ q: "invoice" }).hits.length, 0);
     const rebuilt = await history.rebuildHistoryIndex();
     assert.equal(rebuilt.rows > 0, true);
-    assert.equal(history.searchHistory({ q: "faturas" }).hits.length, 2);
+    assert.equal(history.searchHistory({ q: "invoice" }).hits.length, 2);
   });
 });
 
@@ -292,7 +292,7 @@ describe("history workspace names", () => {
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/delegation/memory`;
     writeFileSync(
       join(projectDir, `${contextSession}.jsonl`),
-      line({ type: "user", cwd: contextDir, sessionId: contextSession, timestamp: at("2026-11-14T18:00:00"), message: { role: "user", content: "pergunta no contexto do workspace sobre zeppelin" } }),
+      line({ type: "user", cwd: contextDir, sessionId: contextSession, timestamp: at("2026-11-14T18:00:00"), message: { role: "user", content: "question in the workspace context about zeppelin" } }),
     );
     await history.runHistoryIndex();
   });

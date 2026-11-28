@@ -86,6 +86,14 @@ the Claude Code registration (`~/.claude.json`), so keep both installed. The too
 | `hub_brain_today` | Today's diary, hub source and session trail from the linked vault |
 | `hub_shares`, `hub_share_create`, `hub_share_update`, `hub_share_activity` | Share links: list, create (workspace, trust level, optional session, expiry), pause/resume/revoke/rotate/relabel, recent remote requests |
 | `hub_tunnel` | Share endpoint and ngrok tunnel: `status`, `start` (installs ngrok on first use), `stop` |
+| `ops_setup_guide` | Operations plugin: the complete setup guide (concepts, source contract, order, limits, errors, examples); call it before any other `ops_` tool |
+| `ops_status`, `ops_list`, `ops_get` | Operations plugin: overview (counts, failing sources with their reason, next runs, open decisions, critical alerts); list or read projects, sources, agents, chains, presets, decisions and reports |
+| `ops_save_project`, `ops_save_source`, `ops_save_agent`, `ops_save_chain` | Operations plugin: create (no `id`) or update (with `id`) with the body of the Operations routes; new agents are always `draft`; secrets never go in the body; unknown fields are refused. Source answers show env values as `[set]` and mask credential-looking command and args values |
+| `ops_source_test`, `ops_source_collect`, `ops_source_data` | Operations plugin: test a source, collect a snapshot (waits briefly, `HUB_MCP_COLLECT_WAIT_MS`, default 20000), summarize the newest snapshot |
+| `ops_agent_run`, `ops_agent_state`, `ops_agent_runs` | Operations plugin: run now, set the state (`archived` retires, nothing is deleted), run history |
+| `ops_chain_run`, `ops_chain_state`, `ops_chain_runs`, `ops_chain_cancel` | Operations plugin: run a chain, set its state, read its runs, cancel a run; need a Hub that has chains |
+| `ops_settings`, `ops_save_settings` | Operations plugin: read the settings; set only `presetDirs` (absolute folders the Hub loads presets from) |
+| `ops_env_template` | Operations plugin: write an empty env file skeleton for a preset to a new absolute path (never overwrites, never writes values) |
 
 Shell alias: `POST /delegation/connect/shell` appends a guarded block to `~/.bashrc` or the
 PowerShell profile that exports `WORKSPACES_ROOT` and sources `shell/wk.sh` or `shell/wk.ps1`

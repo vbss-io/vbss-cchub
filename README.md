@@ -210,6 +210,29 @@ where agents arrive and report:
 
 Details, security model, MCP tools and the thin CLI in `apps/server/DELEGATION.md`.
 
+## Operations (opt-in)
+
+Operations runs scheduled analysis agents over your own data. You describe projects and data
+sources once (a folder of files, or any MCP server that follows the source contract); agents
+read them on a schedule or on demand, write reports, and raise decisions and alerts for you.
+Turn it on in Settings > Plugins.
+
+- **Set it up with your Claude**: with the `cchub` MCP connected, ask Claude to call
+  `ops_setup_guide` and then set Operations up for your business. The guide covers the concepts,
+  the source contract, the recommended order (projects, sources, test, collect, agents as draft,
+  run now, activate, chain), every limit and the common errors. The same tools list, create and
+  run everything; nothing is ever deleted (retire with the archived state) and secrets are never
+  passed through them.
+- **Set it up without Claude**: pick a preset when you add a source. The Hub ships two generic
+  presets (a folder of files, a custom MCP server); more load from preset folders you list in
+  the Operations setting `presetDirs` (each `*.preset.json` is one preset). A preset can create
+  an empty env file for its credentials; you fill in the values and the Hub never overwrites a
+  file or writes a value.
+- **Secrets stay in env files**: sources point at an `envFile`; the Hub rejects credentials
+  placed in a command, arguments or inline env.
+- **Everything is local**: agents run headless on this machine and only see the sources you give
+  them. Details of the tools in `apps/server/DELEGATION.md`.
+
 ## Track many Claudes (WSL / another subscription / another machine)
 
 Each session carries a `source` (env `HUB_SOURCE`, default = hostname). When there's more than
