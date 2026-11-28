@@ -99,6 +99,14 @@ const handle =
     }
   };
 
+const handleAsync =
+  (action: (req: Request, res: Response, caller: Caller) => Promise<void>): RequestHandler =>
+  (req, res) => {
+    action(req, res, callerOf(req)).catch((err: unknown) => {
+      res.status(statusOf(err)).json({ error: err instanceof Error ? err.message : "request failed" });
+    });
+  };
+
 const forbid = (message: string): never => {
   throw new AgentApiError(403, message);
 };
@@ -178,7 +186,7 @@ function folderSource(sourceId: string): FolderSource {
   return { root, exclude: sourceConfig.excludePaths ?? [], hubDataDir: hubConfig.dataDir };
 }
 
-function filesResponse(req: Request, caller: Caller): unknown {
+async function filesResponse(req: Request, caller: Caller): Promise<unknown> {
   const sourceId = queryText(req.query.sourceId);
   if (sourceId === null) throw new BadRequestError("sourceId is required");
   ownSource(caller, sourceId);
@@ -189,21 +197,22 @@ function filesResponse(req: Request, caller: Caller): unknown {
   const cursor = parseCursor(req.query.cursor);
   if (action === "list") {
     const depth = queryDepth(req.query.depth);
-    const listing = listFolder(folder, path, depth);
+    const listing = await listFolder(folder, path, depth);
     recordSourceServed(caller.run.id, sourceId);
     const header = { sourceId, action, path: path ?? "", depth };
     const page = pageOf(listing.entries, { limit: LIST_ENTRIES_MAX, cursor, budget: budgetAfter(header) });
-    return composePage(page, cursor, (items, meta) => ({ ...meta, ...header, ...(listing.capped ? { listingNote: "The folder is larger than the Hub walks in one call; narrow path or depth." } : {}), entries: items }));
+    return composePage(page, cursor, (items, meta) => ({ ...meta, ...header, ...(listing.capped || listing.timedOut ? { listingNote: `${listing.timedOut ? "The listing ran out of time." : "The folder is larger than the Hub walks in one call."} Narrow path or depth.` } : {}), entries: items }));
   }
   const query = queryText(req.query.query);
   if (query === null) throw new BadRequestError("query is required for a search");
-  const found = searchFolder(folder, path, query, queryText(req.query.fileGlob));
+  const found = await searchFolder(folder, path, query, queryText(req.query.fileGlob));
   recordSourceServed(caller.run.id, sourceId);
   const header = { sourceId, action, path: path ?? "", query };
   const page = pageOf(found.matches, { limit: SEARCH_MATCHES_MAX, cursor, budget: budgetAfter(header) });
   const notes = [
     found.skippedLarge > 0 ? `${found.skippedLarge} file(s) over 1 MB were skipped.` : null,
-    found.scanLimitReached ? "The search stopped after scanning the maximum number of files; narrow path or fileGlob." : null,
+    found.scanLimitReached ? "The search stopped after visiting the maximum number of files; narrow path or fileGlob." : null,
+    found.timedOut ? "The search ran out of time and stopped early; narrow path or fileGlob." : null,
     found.capped ? "More matches exist than the Hub collects in one call; narrow the query, path or fileGlob." : null,
   ].filter((note) => note !== null);
   return composePage(page, cursor, (items, meta) => ({ ...meta, ...header, ...(notes.length > 0 ? { searchNote: notes.join(" ") } : {}), matches: items }));
@@ -473,8 +482,8 @@ function readRouter(router: Router): void {
 
   router.get(
     "/files",
-    handle((req, res, caller) => {
-      res.json(filesResponse(req, caller));
+    handleAsync(async (req, res, caller) => {
+      res.json(await filesResponse(req, caller));
     }),
   );
 

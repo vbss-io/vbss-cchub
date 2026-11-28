@@ -85,11 +85,11 @@ after(async () => {
 const paths = (result: { entries: { path: string }[] }): string[] => result.entries.map((entry) => entry.path);
 
 describe("listing", () => {
-  it("lists to the requested depth, folders first, and leaves out excluded, secret and hub data paths silently", () => {
-    const top = files.listFolder(source(), null, 1);
+  it("lists to the requested depth, folders first, and leaves out excluded, secret and hub data paths silently", async () => {
+    const top = (await files.listFolder(source(), null, 1));
     assert.deepEqual(paths(top), ["a", "big", "bin", "certs", "config", "docs", "logs", "long", "src"]);
     assert.ok(!paths(top).some((path) => /private|build|\.env|\.ssh|hub-data/.test(path)));
-    const deeper = paths(files.listFolder(source(), null, 2));
+    const deeper = paths((await files.listFolder(source(), null, 2)));
     assert.ok(deeper.includes("docs/guide.txt"));
     assert.ok(deeper.includes("src/app.ts"));
     assert.ok(!deeper.includes("docs/readme.md"));
@@ -97,72 +97,70 @@ describe("listing", () => {
     assert.ok(!deeper.includes("certs/server.pem"));
     assert.ok(!deeper.includes("config/.env.local"));
     assert.ok(!deeper.some((path) => path.startsWith("hub-data")));
-    const folder = files.listFolder(source(), "src", 4);
+    const folder = (await files.listFolder(source(), "src", 4));
     assert.ok(paths(folder).includes("src/util/deep/very"));
     assert.ok(paths(folder).includes("src/util/deep/very/deep"));
     assert.ok(!paths(folder).includes("src/util/deep/very/deep/leaf.ts"));
-    assert.deepEqual(files.listFolder(source(), "src/app.ts", 2).entries, [{ path: "src/app.ts", type: "file", size: statSync(join(root, "src", "app.ts")).size }]);
-    assert.ok(files.listFolder(source(), "src", 1).entries.every((entry) => entry.type === "dir" || typeof entry.size === "number"));
+    assert.deepEqual((await files.listFolder(source(), "src/app.ts", 2)).entries, [{ path: "src/app.ts", type: "file", size: statSync(join(root, "src", "app.ts")).size }]);
+    assert.ok((await files.listFolder(source(), "src", 1)).entries.every((entry) => entry.type === "dir" || typeof entry.size === "number"));
   });
 
-  it("never follows links or junctions and never shows what they point at", () => {
+  it("never follows links or junctions and never shows what they point at", async () => {
     if (!linked) return;
-    const everything = paths(files.listFolder(source(), null, 4));
+    const everything = paths((await files.listFolder(source(), null, 4)));
     assert.ok(!everything.some((path) => /escape|to-private|stolen/.test(path)));
     for (const path of ["src/escape", "src/escape/stolen.txt", "src/to-private", "src/to-private/plan.txt", "src/stolen-link.txt"]) {
-      assert.throws(() => files.listFolder(source(), path, 2), /path not found in this source/, path);
+      await assert.rejects(() => files.listFolder(source(), path, 2), /path not found in this source/, path);
     }
-    assert.throws(() => files.searchFolder(source(), "src/escape", "needle", null), /path not found/);
+    await assert.rejects(() => files.searchFolder(source(), "src/escape", "needle", null), /path not found/);
   });
 
-  it("refuses to leave the source root in every spelling", () => {
+  it("refuses to leave the source root in every spelling", async () => {
     for (const path of ["..", "../outside", "src/../../outside", "src\\..\\..\\outside", "/etc", "\\Windows", "C:\\Windows", "C:Windows", "C:/Windows/System32", `${outside}`, "src/\u0000x"]) {
-      assert.throws(() => files.listFolder(source(), path, 1), /path must (be relative|stay inside)/, path);
+      await assert.rejects(() => files.listFolder(source(), path, 1), /path must (be relative|stay inside)/, path);
     }
-    assert.throws(() => files.listFolder(source(), "missing/dir", 1), /path not found/);
+    await assert.rejects(() => files.listFolder(source(), "missing/dir", 1), /path not found/);
   });
 
-  it("treats excluded and secret targets exactly like missing ones", () => {
+  it("treats excluded and secret targets exactly like missing ones", async () => {
     for (const path of ["private", "private/plan.txt", "private/nested", "docs/readme.md", "logs/app.log", "build", "build/out.js", ".env", ".ssh", ".ssh/id_rsa", "certs/server.pem", "hub-data", "hub-data/other.txt", "Private", "PRIVATE/plan.txt"]) {
-      assert.throws(() => files.listFolder(source(), path, 1), /path not found in this source/, path);
-      assert.throws(() => files.searchFolder(source(), path, "needle", null), /path not found in this source/, path);
+      await assert.rejects(() => files.listFolder(source(), path, 1), /path not found in this source/, path);
+      await assert.rejects(() => files.searchFolder(source(), path, "needle", null), /path not found in this source/, path);
     }
-    assert.ok(files.listFolder(source(), "docs/guide.txt", 1).entries.length === 1);
+    assert.ok((await files.listFolder(source(), "docs/guide.txt", 1)).entries.length === 1);
   });
 
-  it("handles trailing dots and spaces the way the guard does on Windows", () => {
+  it("handles trailing dots and spaces the way the guard does on Windows", async () => {
     if (process.platform !== "win32") return;
     for (const path of ["private.", "private /plan.txt", "PRIVATE./plan.txt", "private::$INDEX_ALLOCATION", "..."]) {
-      assert.throws(() => files.listFolder(source(), path, 1), /path (not found|must)/, path);
+      await assert.rejects(() => files.listFolder(source(), path, 1), /path (not found|must)/, path);
     }
-    assert.deepEqual(paths(files.listFolder(source(), "a./", 1)), ["a/one.txt"]);
+    assert.deepEqual(paths((await files.listFolder(source(), "a./", 1))), ["a/one.txt"]);
   });
 
-  it("caps the walk and reports it", () => {
-    const capped = files.listFolder(source(), null, 4, 3);
+  it("caps the walk and reports it", async () => {
+    const capped = (await files.listFolder(source(), null, 4, { walkMax: 3 }));
     assert.equal(capped.entries.length, 3);
     assert.equal(capped.capped, true);
-    assert.equal(files.listFolder(source(), null, 1).capped, false);
+    assert.equal((await files.listFolder(source(), null, 1)).capped, false);
   });
 
-  it("lists a single file source by its name and honours a source without excludes", () => {
+  it("lists a single file source by its name and honours a source without excludes", async () => {
     const only = join(root, "a", "one.txt");
-    assert.deepEqual(files.listFolder({ root: only, exclude: [], hubDataDir: dataDir }, null, 1).entries, [{ path: "one.txt", type: "file", size: 4 }]);
-    assert.deepEqual(files.searchFolder({ root: only, exclude: [], hubDataDir: dataDir }, null, "ONE", null).matches, [{ file: "one.txt", line: 1, text: "one" }]);
-    assert.ok(paths(files.listFolder(source({ exclude: [] }), "docs", 1)).includes("docs/readme.md"));
-    assert.throws(() => files.listFolder({ root: join(tmp, "nowhere"), exclude: [], hubDataDir: dataDir }, null, 1), /source folder is not available/);
+    assert.deepEqual((await files.listFolder({ root: only, exclude: [], hubDataDir: dataDir }, null, 1)).entries, [{ path: "one.txt", type: "file", size: 4 }]);
+    assert.deepEqual((await files.searchFolder({ root: only, exclude: [], hubDataDir: dataDir }, null, "ONE", null)).matches, [{ file: "one.txt", line: 1, text: "one" }]);
+    assert.ok(paths((await files.listFolder(source({ exclude: [] }), "docs", 1))).includes("docs/readme.md"));
+    await assert.rejects(() => files.listFolder({ root: join(tmp, "nowhere"), exclude: [], hubDataDir: dataDir }, null, 1), /source folder is not available/);
   });
 });
 
 describe("search", () => {
   const found = (query: string, fileGlob: string | null = null, path: string | null = null) => files.searchFolder(source(), path, query, fileGlob);
-  const hits = (query: string, fileGlob: string | null = null, path: string | null = null): string[] =>
-    found(query, fileGlob, path)
-      .matches.map((match) => `${match.file}:${match.line}`)
-      .sort();
+  const hits = async (query: string, fileGlob: string | null = null, path: string | null = null): Promise<string[]> =>
+    (await found(query, fileGlob, path)).matches.map((match) => `${match.file}:${match.line}`).sort();
 
-  it("finds literal text case-insensitively with file, line and a cut line, and skips excluded, secret, large and binary files", () => {
-    const result = found("needle");
+  it("finds literal text case-insensitively with file, line and a cut line, and skips excluded, secret, large and binary files", async () => {
+    const result = await found("needle");
     assert.deepEqual(
       result.matches.map((match) => match.file).sort(),
       ["long/line.txt", "src/app.ts", "src/notes.md", "src/util/deep/very/deep/leaf.ts", "docs/guide.txt"].sort(),
@@ -173,21 +171,21 @@ describe("search", () => {
     assert.equal(long?.text.length, 203);
     assert.ok(long?.text.endsWith("..."));
     assert.deepEqual(result.matches.find((match) => match.file === "src/app.ts"), { file: "src/app.ts", line: 1, text: "export const Needle = 1;" });
-    assert.deepEqual(hits("OTHER"), ["src/app.ts:2"]);
-    assert.deepEqual(hits("a literal (with) [regex] .* chars"), []);
+    assert.deepEqual(await hits("OTHER"), ["src/app.ts:2"]);
+    assert.deepEqual(await hits("a literal (with) [regex] .* chars"), []);
   });
 
-  it("narrows by path and by file name, with a simple glob or a name part", () => {
-    assert.deepEqual(hits("needle", "*.ts"), ["src/app.ts:1", "src/util/deep/very/deep/leaf.ts:1"]);
-    assert.deepEqual(hits("needle", "NOTES"), ["src/notes.md:1"]);
-    assert.deepEqual(hits("needle", "app.t?"), ["src/app.ts:1"]);
-    assert.deepEqual(hits("needle", "  "), hits("needle"));
-    assert.deepEqual(hits("needle", null, "src"), ["src/app.ts:1", "src/notes.md:1", "src/util/deep/very/deep/leaf.ts:1"]);
-    assert.deepEqual(hits("needle", null, "src/app.ts"), ["src/app.ts:1"]);
-    assert.deepEqual(hits("needle", "*.dat"), []);
+  it("narrows by path and by file name, with a simple glob or a name part", async () => {
+    assert.deepEqual(await hits("needle", "*.ts"), ["src/app.ts:1", "src/util/deep/very/deep/leaf.ts:1"]);
+    assert.deepEqual(await hits("needle", "NOTES"), ["src/notes.md:1"]);
+    assert.deepEqual(await hits("needle", "app.t?"), ["src/app.ts:1"]);
+    assert.deepEqual(await hits("needle", "  "), await hits("needle"));
+    assert.deepEqual(await hits("needle", null, "src"), ["src/app.ts:1", "src/notes.md:1", "src/util/deep/very/deep/leaf.ts:1"]);
+    assert.deepEqual(await hits("needle", null, "src/app.ts"), ["src/app.ts:1"]);
+    assert.deepEqual(await hits("needle", "*.dat"), []);
   });
 
-  it("matches wildcards in linear time and refuses a glob that is too long or has too many wildcards", () => {
+  it("matches wildcards in linear time and refuses a glob that is too long or has too many wildcards", async () => {
     const started = performance.now();
     assert.equal(files.wildcardMatch("*?*?*?*?*?*?*?*?#", "a".repeat(58)), false);
     assert.equal(files.wildcardMatch("*a*a*a*a*a*a*a*a*b", "a".repeat(58)), false);
@@ -203,20 +201,58 @@ describe("search", () => {
       ["*a*b", "xxaxxc", false],
       ["abc", "abcd", false],
     ] as const) assert.equal(files.wildcardMatch(pattern, name), expected, `${pattern} ${name}`);
-    assert.throws(() => found("needle", "x".repeat(101)), /at most 100 characters/);
-    assert.throws(() => found("needle", "*?*?*?*?*"), /at most 8 wildcards/);
-    assert.deepEqual(hits("needle", "*".repeat(8)), hits("needle"));
+    await assert.rejects(() => found("needle", "x".repeat(101)), /at most 100 characters/);
+    await assert.rejects(() => found("needle", "*?*?*?*?*"), /at most 8 wildcards/);
+    assert.deepEqual(await hits("needle", "*".repeat(8)), await hits("needle"));
   });
 
-  it("validates the query and stops at the match and scan limits", () => {
-    assert.throws(() => found("   "), /query is required/);
-    assert.throws(() => found("x".repeat(201)), /at most 200/);
-    const capped = files.searchFolder(source(), null, "needle", null, { matchesMax: 2 });
+  it("validates the query and stops at the match and scan limits", async () => {
+    await assert.rejects(() => found("   "), /query is required/);
+    await assert.rejects(() => found("x".repeat(201)), /at most 200/);
+    const capped = (await files.searchFolder(source(), null, "needle", null, { matchesMax: 2 }));
     assert.equal(capped.matches.length, 2);
     assert.equal(capped.capped, true);
-    const limited = files.searchFolder(source(), null, "needle", null, { scanFilesMax: 2 });
+    const limited = (await files.searchFolder(source(), null, "needle", null, { scanFilesMax: 2 }));
     assert.equal(limited.scanLimitReached, true);
-    assert.equal(limited.scannedFiles, 2);
+    assert.ok(limited.scannedFiles <= 2);
+  });
+
+  it("counts every visited file against the scan cap, even the ones a file filter rejects", async () => {
+    const limited = await files.searchFolder(source(), null, "needle", "*.nomatch", { scanFilesMax: 3 });
+    assert.equal(limited.scanLimitReached, true);
+    assert.equal(limited.scannedFiles, 0);
+    assert.deepEqual(limited.matches, []);
+  });
+
+  it("stops with what it found when the time budget is spent, in both listing and search", async () => {
+    const searched = await files.searchFolder(source(), null, "needle", null, { timeBudgetMs: -1 });
+    assert.equal(searched.timedOut, true);
+    assert.equal(searched.matches.length, 0);
+    const listed = await files.listFolder(source(), null, 4, { timeBudgetMs: -1 });
+    assert.equal(listed.timedOut, true);
+    assert.equal(listed.entries.length, 0);
+    assert.equal((await files.listFolder(source(), null, 1)).timedOut, false);
+  });
+
+  it("gives the event loop a turn while it walks", async () => {
+    for (let index = 0; index < 450; index += 1) write(`yield/f-${String(index).padStart(3, "0")}.txt`, "yieldneedle" + String.fromCharCode(10));
+    const order: string[] = [];
+    setImmediate(() => order.push("loop"));
+    const listed = await files.listFolder(source(), "yield", 1);
+    order.push("listed");
+    assert.deepEqual(order, ["loop", "listed"]);
+    assert.equal(listed.entries.length, 450);
+    const other: string[] = [];
+    setImmediate(() => other.push("loop"));
+    const found = await files.searchFolder(source(), "yield", "yieldneedle", null);
+    other.push("searched");
+    assert.deepEqual(other, ["loop", "searched"]);
+    assert.equal(found.matches.length, 450);
+    const small: string[] = [];
+    setImmediate(() => small.push("loop"));
+    await files.listFolder(source(), "a", 1);
+    small.push("listed");
+    assert.deepEqual(small, ["listed"]);
   });
 });
 
@@ -233,7 +269,7 @@ describe("matcher parity with the run guard", () => {
     [fn("stripTrailing"), fn("const declared"), fn("const globText"), fn("excludePattern"), fn("excludeMatcher"), "return { excludeMatcher, excludePattern, stripTrailing };"].join("\n"),
   )(process) as { excludeMatcher: (glob: string) => RegExp; excludePattern: (glob: string) => string; stripTrailing: (path: string) => string | null };
 
-  it("builds the same pattern and regular expression for every glob shape", () => {
+  it("builds the same pattern and regular expression for every glob shape", async () => {
     const globs = ["private/**", "docs/*.md", "**/*.log", "build", "*.key", "/abs/only", "./rel/dir/", "a/**/b", "x?y", "c.d+e", "dir\\win\\path", "trail./dot ", "**", "deep/**/*.tmp", "[ab]/c", "{a,b}/c"];
     for (const glob of globs) {
       assert.equal(files.excludePattern(glob), guard.excludePattern(glob), glob);
@@ -255,7 +291,7 @@ describe("matcher parity with the run guard", () => {
   };
   const read = (path: string): string | null => decide("Read", { file_path: path });
 
-  it("points Glob and Grep denials of an excluded source at ops_files and leaves every other denial as it was", () => {
+  it("points Glob and Grep denials of an excluded source at ops_files and leaves every other denial as it was", async () => {
     for (const [tool, input] of [
       ["Grep", { pattern: "needle", path: join(root, "private") }],
       ["Grep", { pattern: "needle", path: join(root, "docs") }],
@@ -278,13 +314,13 @@ describe("matcher parity with the run guard", () => {
     }
   });
 
-  it("never shows a file the guard would deny, and hides what the guard denies", () => {
-    const shown = paths(files.listFolder(source(), null, 4)).filter((path) => !/(^|\/)(a|big|bin|certs|config|docs|long|logs|src|util|deep|very)$/.test(path));
+  it("never shows a file the guard would deny, and hides what the guard denies", async () => {
+    const shown = paths((await files.listFolder(source(), null, 4))).filter((path) => !/(^|\/)(a|big|bin|certs|config|docs|long|logs|src|util|deep|very)$/.test(path));
     assert.ok(shown.length >= 7, shown.join(","));
     for (const path of shown) assert.equal(read(join(root, path)), null, path);
     for (const path of ["private/plan.txt", "docs/readme.md", "logs/app.log", "build/out.js", ".env", ".ssh/id_rsa", "certs/server.pem", "config/.env.local", "hub-data/other.txt", "hub-data/hub.db"]) {
       assert.notEqual(read(join(root, path)), null, path);
-      assert.ok(!paths(files.listFolder(source(), null, 4)).includes(path), path);
+      assert.ok(!paths((await files.listFolder(source(), null, 4))).includes(path), path);
     }
   });
 });

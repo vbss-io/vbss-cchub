@@ -13,6 +13,8 @@ export const DEPTH_DEFAULT = 2;
 export const DEPTH_MAX = 4;
 export const QUERY_MAX = 200;
 export const GLOB_MAX = 100;
+export const YIELD_EVERY = 200;
+export const TIME_BUDGET_MS = 5000;
 export const GLOB_WILDCARDS_MAX = 8;
 const BINARY_PROBE = 8000;
 const WINDOWS = process.platform === "win32";
@@ -186,26 +188,60 @@ export interface ListEntry {
 export interface ListResult {
   entries: ListEntry[];
   capped: boolean;
+  timedOut: boolean;
 }
 
-export function listFolder(source: FolderSource, path: string | null, depth: number, walkMax: number = LIST_WALK_MAX): ListResult {
+export interface WalkLimits {
+  timeBudgetMs?: number;
+  yieldEvery?: number;
+}
+
+export interface ListLimits extends WalkLimits {
+  walkMax?: number;
+}
+
+class Pace {
+  private visited = 0;
+  private readonly deadline: number;
+  private readonly every: number;
+
+  constructor(limits: WalkLimits) {
+    this.deadline = Date.now() + (limits.timeBudgetMs ?? TIME_BUDGET_MS);
+    this.every = limits.yieldEvery ?? YIELD_EVERY;
+  }
+
+  async spent(): Promise<boolean> {
+    this.visited += 1;
+    if (this.visited % this.every === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    return Date.now() > this.deadline;
+  }
+}
+
+export async function listFolder(source: FolderSource, path: string | null, depth: number, limits: ListLimits = {}): Promise<ListResult> {
   const context = contextOf(source);
   const target = targetOf(context, path);
-  if (!target.folder) return { entries: [{ path: target.rel === "" ? basename(target.abs) : target.rel, type: "file", size: lstatSync(target.abs).size }], capped: false };
+  if (!target.folder) return { entries: [{ path: target.rel === "" ? basename(target.abs) : target.rel, type: "file", size: lstatSync(target.abs).size }], capped: false, timedOut: false };
   const entries: ListEntry[] = [];
-  let capped = false;
-  const visit = (dir: string, rel: string, level: number): void => {
+  const pace = new Pace(limits);
+  const walkMax = limits.walkMax ?? LIST_WALK_MAX;
+  const result: ListResult = { entries, capped: false, timedOut: false };
+  const visit = async (dir: string, rel: string, level: number): Promise<void> => {
     for (const child of childrenOf(context, dir, rel)) {
+      if (result.capped || result.timedOut) return;
       if (entries.length >= walkMax) {
-        capped = true;
+        result.capped = true;
+        return;
+      }
+      if (await pace.spent()) {
+        result.timedOut = true;
         return;
       }
       entries.push(child.folder ? { path: child.rel, type: "dir" } : { path: child.rel, type: "file", size: child.size });
-      if (child.folder && level < depth) visit(child.abs, child.rel, level + 1);
+      if (child.folder && level < depth) await visit(child.abs, child.rel, level + 1);
     }
   };
-  visit(target.abs, target.rel, 1);
-  return { entries, capped };
+  await visit(target.abs, target.rel, 1);
+  return result;
 }
 
 export interface SearchMatch {
@@ -220,6 +256,7 @@ export interface SearchResult {
   scannedFiles: number;
   skippedLarge: number;
   scanLimitReached: boolean;
+  timedOut: boolean;
 }
 
 export function wildcardMatch(pattern: string, name: string): boolean {
@@ -257,19 +294,23 @@ function nameFilter(fileGlob: string | null): (name: string) => boolean {
   return (name) => wildcardMatch(text, name);
 }
 
-export interface SearchLimits {
+export interface SearchLimits extends WalkLimits {
   matchesMax?: number;
   scanFilesMax?: number;
 }
 
-export function searchFolder(source: FolderSource, path: string | null, query: string, fileGlob: string | null, limits: SearchLimits = {}): SearchResult {
+export async function searchFolder(source: FolderSource, path: string | null, query: string, fileGlob: string | null, limits: SearchLimits = {}): Promise<SearchResult> {
   if (query.trim() === "") throw new BadRequestError("query is required for a search");
   if (query.length > QUERY_MAX) throw new BadRequestError(`query must be at most ${QUERY_MAX} characters`);
   const context = contextOf(source);
   const target = targetOf(context, path);
   const wanted = query.toLowerCase();
   const accepts = nameFilter(fileGlob);
-  const result: SearchResult = { matches: [], capped: false, scannedFiles: 0, skippedLarge: 0, scanLimitReached: false };
+  const result: SearchResult = { matches: [], capped: false, scannedFiles: 0, skippedLarge: 0, scanLimitReached: false, timedOut: false };
+  const pace = new Pace(limits);
+  const matchesMax = limits.matchesMax ?? SEARCH_WALK_MAX;
+  const scanMax = limits.scanFilesMax ?? SCAN_FILES_MAX;
+  let visitedFiles = 0;
   const scan = (abs: string, rel: string, size: number): void => {
     if (!accepts(rel.slice(rel.lastIndexOf("/") + 1))) return;
     if (size > FILE_SIZE_MAX) {
@@ -288,28 +329,34 @@ export function searchFolder(source: FolderSource, path: string | null, query: s
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index] as string;
       if (!line.toLowerCase().includes(wanted)) continue;
-      if (result.matches.length >= (limits.matchesMax ?? SEARCH_WALK_MAX)) {
+      if (result.matches.length >= matchesMax) {
         result.capped = true;
         return;
       }
       result.matches.push({ file: rel, line: index + 1, text: line.length > LINE_CHARS_MAX ? `${line.slice(0, LINE_CHARS_MAX)}...` : line });
     }
   };
-  const visit = (dir: string, rel: string): void => {
+  const stopped = (): boolean => result.capped || result.scanLimitReached || result.timedOut;
+  const visit = async (dir: string, rel: string): Promise<void> => {
     for (const child of childrenOf(context, dir, rel)) {
-      if (result.capped || result.scanLimitReached) return;
+      if (stopped()) return;
+      if (await pace.spent()) {
+        result.timedOut = true;
+        return;
+      }
       if (child.folder) {
-        visit(child.abs, child.rel);
+        await visit(child.abs, child.rel);
         continue;
       }
-      if (result.scannedFiles >= (limits.scanFilesMax ?? SCAN_FILES_MAX)) {
+      visitedFiles += 1;
+      if (visitedFiles > scanMax) {
         result.scanLimitReached = true;
         return;
       }
       scan(child.abs, child.rel, child.size);
     }
   };
-  if (target.folder) visit(target.abs, target.rel);
+  if (target.folder) await visit(target.abs, target.rel);
   else scan(target.abs, target.rel === "" ? basename(target.abs) : target.rel, lstatSync(target.abs).size);
   return result;
 }
