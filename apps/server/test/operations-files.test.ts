@@ -187,6 +187,27 @@ describe("search", () => {
     assert.deepEqual(hits("needle", "*.dat"), []);
   });
 
+  it("matches wildcards in linear time and refuses a glob that is too long or has too many wildcards", () => {
+    const started = performance.now();
+    assert.equal(files.wildcardMatch("*?*?*?*?*?*?*?*?#", "a".repeat(58)), false);
+    assert.equal(files.wildcardMatch("*a*a*a*a*a*a*a*a*b", "a".repeat(58)), false);
+    assert.ok(performance.now() - started < 50, `${performance.now() - started} ms`);
+    for (const [pattern, name, expected] of [
+      ["*.ts", "App.TS", true],
+      ["a?c", "abc", true],
+      ["a?c", "ac", false],
+      ["*", "", true],
+      ["a*", "", false],
+      ["**b", "ab", true],
+      ["*a*b", "xxaxxb", true],
+      ["*a*b", "xxaxxc", false],
+      ["abc", "abcd", false],
+    ] as const) assert.equal(files.wildcardMatch(pattern, name), expected, `${pattern} ${name}`);
+    assert.throws(() => found("needle", "x".repeat(101)), /at most 100 characters/);
+    assert.throws(() => found("needle", "*?*?*?*?*"), /at most 8 wildcards/);
+    assert.deepEqual(hits("needle", "*".repeat(8)), hits("needle"));
+  });
+
   it("validates the query and stops at the match and scan limits", () => {
     assert.throws(() => found("   "), /query is required/);
     assert.throws(() => found("x".repeat(201)), /at most 200/);
