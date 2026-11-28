@@ -221,6 +221,20 @@ function ownSource(caller: Caller, sourceId: string | null): void {
   if (sourceId !== null && !caller.config.sources.includes(sourceId)) forbid(`source "${sourceId}" is not one of this agent's sources`);
 }
 
+export interface SnapshotScope {
+  sourceIds: readonly string[];
+  ownSource: (sourceId: string | null) => void;
+  project: (reference: string) => string;
+  served: (sourceId: string) => void;
+}
+
+const agentScope = (caller: Caller): SnapshotScope => ({
+  sourceIds: caller.config.sources,
+  ownSource: (sourceId) => ownSource(caller, sourceId),
+  project: (reference) => ownProject(caller, reference),
+  served: (sourceId) => recordSourceServed(caller.run.id, sourceId),
+});
+
 interface SnapshotEntry {
   sourceId: string;
   snapshot: SnapshotRecord;
@@ -235,11 +249,11 @@ interface SnapshotFilter {
   pinned: SnapshotRecord | null;
 }
 
-function snapshotEntries(caller: Caller, filter: SnapshotFilter): SnapshotEntry[] {
+function snapshotEntries(scope: SnapshotScope, filter: SnapshotFilter): SnapshotEntry[] {
   const projects = listProjects();
   const known = new Set(projects.map((project) => project.id));
   const entries: SnapshotEntry[] = [];
-  const ids = filter.pinned !== null ? [filter.pinned.sourceId] : filter.sourceId !== null ? [filter.sourceId] : caller.config.sources;
+  const ids = filter.pinned !== null ? [filter.pinned.sourceId] : filter.sourceId !== null ? [filter.sourceId] : scope.sourceIds;
   for (const id of ids) {
     const source = getSource(id);
     const snapshot = filter.pinned ?? latestSnapshot(id);
@@ -256,10 +270,10 @@ function snapshotEntries(caller: Caller, filter: SnapshotFilter): SnapshotEntry[
 
 const REACH_SOURCES_MAX = 5;
 
-function emptyReach(caller: Caller, filter: SnapshotFilter): string {
+function emptyReach(scope: SnapshotScope, filter: SnapshotFilter): string {
   const projects = listProjects();
   const known = new Set(projects.map((project) => project.id));
-  const ids = filter.pinned !== null ? [filter.pinned.sourceId] : filter.sourceId !== null ? [filter.sourceId] : caller.config.sources;
+  const ids = filter.pinned !== null ? [filter.pinned.sourceId] : filter.sourceId !== null ? [filter.sourceId] : scope.sourceIds;
   const parts: string[] = [];
   for (const id of ids.slice(0, REACH_SOURCES_MAX)) {
     const source = getSource(id);
@@ -297,10 +311,10 @@ function snapshotSources(entries: readonly SnapshotEntry[]): SnapshotHeader[] {
   return [...seen.values()];
 }
 
-function historyResponse(req: Request, caller: Caller, sourceId: string | null): unknown {
+function historyResponse(req: Request, scope: SnapshotScope, sourceId: string | null): unknown {
   if (sourceId === null) throw new BadRequestError("history needs a sourceId");
-  ownSource(caller, sourceId);
-  recordSourceServed(caller.run.id, sourceId);
+  scope.ownSource(sourceId);
+  scope.served(sourceId);
   const cursor = parseCursor(req.query.cursor);
   const limit = queryLimit(req.query.limit, HISTORY_DEFAULT, HISTORY_MAX);
   const rows = listSnapshotHeaders(sourceId, limit, cursor).map((snapshot) => ({
@@ -316,51 +330,51 @@ function historyResponse(req: Request, caller: Caller, sourceId: string | null):
   return composePage(page, cursor, (items, meta) => ({ ...meta, history: true, sourceId, snapshots: items }));
 }
 
-function pinnedSnapshot(caller: Caller, snapshotId: string | null, sourceId: string | null): SnapshotRecord | null {
+function pinnedSnapshot(scope: SnapshotScope, snapshotId: string | null, sourceId: string | null): SnapshotRecord | null {
   if (snapshotId === null) return null;
   const snapshot = getSnapshot(snapshotId);
   if (!snapshot) throw new NotFoundError("snapshot not found");
-  ownSource(caller, snapshot.sourceId);
+  scope.ownSource(snapshot.sourceId);
   if (sourceId !== null && sourceId !== snapshot.sourceId) throw new BadRequestError(`snapshot "${snapshotId}" belongs to another source than "${sourceId}"`);
   return snapshot;
 }
 
-function snapshotsResponse(req: Request, caller: Caller): unknown {
+export function snapshotsResponse(req: Request, scope: SnapshotScope): unknown {
   const sourceId = queryText(req.query.sourceId);
   const projectRef = queryText(req.query.projectId);
   const snapshotId = queryText(req.query.snapshotId);
   const full = isTrue(req.query.full);
   if (isTrue(req.query.history)) {
     if (snapshotId !== null) throw new BadRequestError("history and snapshotId cannot be combined");
-    return historyResponse(req, caller, sourceId);
+    return historyResponse(req, scope, sourceId);
   }
-  ownSource(caller, sourceId);
-  const pinned = pinnedSnapshot(caller, snapshotId, sourceId);
-  const projectId = projectRef === null ? null : ownProject(caller, projectRef);
-  const scope = pointsScope(queryText(req.query.pointsCursor));
-  if (scope !== null && !full) throw new BadRequestError("pointsCursor needs full");
+  scope.ownSource(sourceId);
+  const pinned = pinnedSnapshot(scope, snapshotId, sourceId);
+  const projectId = projectRef === null ? null : scope.project(projectRef);
+  const points = pointsScope(queryText(req.query.pointsCursor));
+  if (points !== null && !full) throw new BadRequestError("pointsCursor needs full");
   const limit = queryLimit(req.query.limit, full ? FULL_SERIES_MAX : SERIES_LIMIT_DEFAULT, full ? FULL_SERIES_MAX : SERIES_LIMIT_MAX);
   const cursor = parseCursor(req.query.cursor);
-  const entries = snapshotEntries(caller, { sourceId, projectId, metric: lower(queryText(req.query.metric)), pinned });
+  const entries = snapshotEntries(scope, { sourceId, projectId, metric: lower(queryText(req.query.metric)), pinned });
   const sources = snapshotSources(entries);
-  const empty = scope === null && entries.length === 0 ? emptyReach(caller, { sourceId, projectId, metric: lower(queryText(req.query.metric)), pinned }) : null;
-  const skip = scope?.skip ?? 0;
-  const scoped = scope === null ? entries : entries.slice(scope.start, scope.start + scope.count);
+  const empty = points === null && entries.length === 0 ? emptyReach(scope, { sourceId, projectId, metric: lower(queryText(req.query.metric)), pinned }) : null;
+  const skip = points?.skip ?? 0;
+  const scoped = points === null ? entries : entries.slice(points.start, points.start + points.count);
   const rows = scoped.map((entry) => (full ? fullSeries(entry.sourceId, entry.projectId, entry.series, skip) : compactSeries(entry.sourceId, entry.projectId, entry.series)));
-  const remaining = scope === null ? rows : rows.filter((row) => "points" in row && row.points.length > 0);
+  const remaining = points === null ? rows : rows.filter((row) => "points" in row && row.points.length > 0);
   const budget = budgetAfter({ sources: headList(sources).items });
-  const page = scope === null ? pageOf(remaining, { limit, cursor, budget }) : pageOf(remaining, { limit: Math.max(remaining.length, 1), cursor: 0, budget });
-  const from = scope === null ? cursor : 0;
-  for (const id of new Set(page.items.map((item) => item.sourceId))) recordSourceServed(caller.run.id, id);
+  const page = points === null ? pageOf(remaining, { limit, cursor, budget }) : pageOf(remaining, { limit: Math.max(remaining.length, 1), cursor: 0, budget });
+  const from = points === null ? cursor : 0;
+  for (const id of new Set(page.items.map((item) => item.sourceId))) scope.served(id);
   return composePage(page, from, (items, meta) => {
     const shown = new Set(items.map((item) => item.sourceId));
     const listed = headList(sources.filter((source) => shown.has(source.sourceId)));
     const older = full && items.some((item) => "pointsOlder" in item && item.pointsOlder > 0);
-    const next = `${scope?.start ?? cursor}.${scope?.count ?? items.length}.${skip + FULL_POINTS_MAX}`;
+    const next = `${points?.start ?? cursor}.${points?.count ?? items.length}.${skip + FULL_POINTS_MAX}`;
     return {
       ...meta,
       ...(empty !== null ? { note: empty } : {}),
-      ...(scope === null ? {} : { nextCursor: null, note: "These are the older points of the series of one earlier page; only series that still have older points are listed." }),
+      ...(points === null ? {} : { nextCursor: null, note: "These are the older points of the series of one earlier page; only series that still have older points are listed." }),
       full,
       snapshotId: pinned?.id ?? null,
       sources: listed.items,
@@ -518,7 +532,7 @@ function readRouter(router: Router): void {
   router.get(
     "/snapshots",
     handle((req, res, caller) => {
-      res.json(snapshotsResponse(req, caller));
+      res.json(snapshotsResponse(req, agentScope(caller)));
     }),
   );
 

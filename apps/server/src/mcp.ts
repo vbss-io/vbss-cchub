@@ -366,7 +366,7 @@ const HUB_TOOLS: ToolDefinition[] = [
     description:
       "Read today's second-brain context when the hub is linked to a vault: today's diary, the hub source (delegations and reports of the day) and the Claude session trail.",
     inputSchema: objectSchema({}),
-    call: () => http("GET", "/delegation/brain/today"),
+    call: async () => withOperationsBlock(await http("GET", "/delegation/brain/today")),
   },
   {
     name: "hub_shares",
@@ -481,7 +481,7 @@ const bad = (message: string): never => {
 
 const idArg = (args: Json, key = "id"): string => asString(args[key]) ?? bad(`${key} is required`);
 
-const whatArg = (args: Json): What => WHAT.find((item) => item === args.what) ?? bad(`what must be one of: ${WHAT.join(", ")}`);
+const whatArg = (args: Json): What => WHAT.find((item) => item === args.what || item === `${String(args.what)}s`) ?? bad(`what must be one of: ${WHAT.join(", ")}`);
 
 const enc = (value: string): string => encodeURIComponent(value);
 
@@ -591,7 +591,32 @@ async function listWhat(what: What, args: Json): Promise<Json> {
   }
 }
 
-async function getWhat(what: What, id: string): Promise<unknown> {
+const REPORT_CHARS = 45_000;
+const REPORT_ENVELOPE = 1_500;
+const SUMMARY_CUT = 1_500;
+const REPORTS_DEFAULT = 5;
+const REPORTS_MAX = 20;
+const BLOCK_CRITICAL_MAX = 3;
+
+function pageReport(report: unknown, cursorText: unknown): unknown {
+  if (!isJson(report) || typeof report.body !== "string") return report;
+  const cursor = cursorText === undefined || cursorText === null || cursorText === "" ? 0 : Number(cursorText);
+  if (!Number.isInteger(cursor) || cursor < 0 || cursor > report.body.length) throw new Error("cursor must be the nextCursor value of a previous call");
+  const { body, structured, ...rest } = report;
+  const head = cursor === 0 ? { ...rest, structured } : rest;
+  const room = Math.max(REPORT_CHARS - JSON.stringify(head).length - REPORT_ENVELOPE, 1_000);
+  const end = Math.min(cursor + room, body.length);
+  const more = end < body.length;
+  return {
+    ...head,
+    bodyChars: body.length,
+    body: body.slice(cursor, end),
+    ...(more ? { nextCursor: String(end), note: `The body is longer than one answer: ${end} of ${body.length} characters shown. Call ops_get again with cursor "${end}" for the next part.` } : { nextCursor: null }),
+    ...(cursor > 0 && !more ? { note: `Part of the body starting at character ${cursor}; the structured parts (facts, gaps, hypotheses, recommendations, decisions) were in the first part.` } : {}),
+  };
+}
+
+async function getWhat(what: What, id: string, cursor?: unknown): Promise<unknown> {
   switch (what) {
     case "projects":
     case "presets": {
@@ -602,8 +627,72 @@ async function getWhat(what: What, id: string): Promise<unknown> {
       return without(await ops("GET", `/agents/${enc(id)}`), "revisions");
     case "chains":
       return ops("GET", `/chains/${enc(id)}`, undefined, "chains");
+    case "reports":
+      return pageReport(await ops("GET", `/reports/${enc(id)}`), cursor);
     default:
       return ops("GET", `/${what}/${enc(id)}`);
+  }
+}
+
+async function latestReports(args: Json): Promise<Json> {
+  const limit = Math.min(Math.max(Math.trunc(Number(args.limit ?? REPORTS_DEFAULT)) || REPORTS_DEFAULT, 1), REPORTS_MAX);
+  const [reports, agents] = await Promise.all([ops("GET", `/reports${query({ agentId: args.agentId, projectId: args.projectId, limit })}`), ops("GET", "/agents")]);
+  const names = new Map(rows(agents).map((agent) => [String(agent.id), String(agent.name)]));
+  const items = rows(reports)
+    .slice(0, limit)
+    .map((report) => {
+      const structured = isJson(report.structured) ? report.structured : null;
+      return {
+        id: report.id,
+        agentId: report.agentId,
+        agentName: names.get(String(report.agentId)) ?? report.agentId,
+        title: report.title,
+        createdAt: report.createdAt,
+        period: { from: report.periodFrom, to: report.periodTo },
+        summary: structured && typeof structured.summary === "string" ? cut(structured.summary, SUMMARY_CUT) : null,
+        read: report.readAt !== null,
+      };
+    });
+  return { total: items.length, items, hint: 'Read a whole report, with its facts, gaps, recommendations and decisions, with ops_get { what: "reports", id }.' };
+}
+
+async function askAgent(args: Json): Promise<unknown> {
+  const body: Json = { question: asString(args.question) ?? bad("question is required") };
+  if (asString(args.projectId)) body.projectId = args.projectId;
+  const started = await ops("POST", `/agents/${enc(idArg(args, "agentId"))}/ask`, body);
+  const run = isJson(started) && isJson(started.run) ? started.run : null;
+  return {
+    runId: run?.id ?? null,
+    status: run?.status ?? null,
+    hint: "A run of that agent started (it costs like any run). Its answer arrives later as a report: read it with ops_reports { agentId } or follow the run with ops_agent_runs.",
+  };
+}
+
+const operationsOn = (states: PluginState[] | null): boolean => states?.some((plugin) => plugin.id === "operations" && plugin.enabled) ?? false;
+
+function operationsBlock(briefing: unknown): Json | null {
+  if (!isJson(briefing)) return null;
+  const counts = isJson(briefing.counts) ? briefing.counts : {};
+  const latest = rows(briefing.reports)[0];
+  return {
+    critical: rows(briefing.critical)
+      .slice(0, BLOCK_CRITICAL_MAX)
+      .map((item) => ({ title: cut(item.title, 80), agentName: cut(item.agentName, 40), createdAt: item.createdAt })),
+    overdueDecisions: counts.overdueDecisions ?? 0,
+    openDecisions: counts.openDecisions ?? 0,
+    latestSummary: latest ? { agentName: cut(latest.agentName, 40), title: cut(latest.title, 100), createdAt: latest.createdAt, summary: cut(latest.summary, 400) } : null,
+    hint: "call ops_briefing for the full picture",
+  };
+}
+
+async function withOperationsBlock(today: unknown): Promise<unknown> {
+  if (!isJson(today)) return today;
+  try {
+    if (!operationsOn(await pluginStates())) return today;
+    const block = operationsBlock(await ops("GET", "/briefing"));
+    return block === null ? today : { ...today, operations: block };
+  } catch {
+    return today;
   }
 }
 
@@ -756,17 +845,28 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_get",
     title: "Get an Operations item",
     annotations: READ_ONLY,
-    description: "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the full body.",
-    inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" } }, ["what", "id"]),
-    call: (args) => getWhat(whatArg(args), idArg(args)),
+    description:
+      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a very long body comes in parts: pass the nextCursor of the answer as cursor to read the next part.",
+    inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" }, cursor: { type: "string", description: "Reports only: nextCursor of the previous part" } }, ["what", "id"]),
+    call: (args) => getWhat(whatArg(args), idArg(args), args.cursor),
   },
   {
     name: "ops_save_project",
     title: "Save a project",
     annotations: writes(false, false),
-    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it.`,
-    inputSchema: objectSchema({ id: idSchema("project"), name: { type: "string" }, slug: { type: "string", description: "Update only: lowercase letters, digits and hyphens" } }),
-    call: (args) => save("ops_save_project", "projects", args, ["id", "name", "slug"]),
+    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it. Also pin the 3-6 numbers that matter for the project with keyMetrics (up to 6, in the order they should appear on the Home screen): without pins the Hub shows whatever moved most, which is often noise, so ask the person which numbers they care about (revenue, cost, sign-ups, visits, uptime) and pin those. Each pin is { sourceId, metric, dimensions?, label? }: it matches the series of that source with that metric name whose dimensions contain every given pair (when several match with the same unit and periods they are added together, otherwise the first one is used; the answer to ops_project says which). With an id you can send only keyMetrics; the list replaces the previous one. Find metric names and dimensions with ops_source_data.`,
+    inputSchema: objectSchema({
+      id: idSchema("project"),
+      name: { type: "string" },
+      slug: { type: "string", description: "Update only: lowercase letters, digits and hyphens" },
+      keyMetrics: {
+        type: "array",
+        maxItems: 6,
+        description: "Pinned key numbers, in display order",
+        items: objectSchema({ sourceId: { type: "string" }, metric: { type: "string" }, dimensions: { type: "object", description: "Dimension pairs the series must contain" }, label: { type: "string", description: "Optional display name, up to 40 characters" } }, ["sourceId", "metric"]),
+      },
+    }),
+    call: (args) => save("ops_save_project", "projects", args, ["id", "name", "slug", "keyMetrics"]),
   },
   {
     name: "ops_save_source",
@@ -797,6 +897,60 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     description: `Create or update a chain: an ordered group of agents. ${SAVE_RULES} Body: name and config { description, stages: [{ agents: [agentId] }], schedule, onFailure: continue or stop }. Stages run in order; the agents of one stage run in no particular order and all finish before the next stage starts. With an id, send only the keys that change: a partial config is merged into the stored one (for example only { schedule }). Creating always makes the chain paused; activate it with ops_chain_state. Needs a Hub version that has chains.`,
     inputSchema: objectSchema({ id: idSchema("chain"), name: { type: "string" }, config: { type: "object", description: "Chain config, or only the keys to change when updating; see ops_setup_guide" } }),
     call: (args) => save("ops_save_chain", "chains", args, ["id", "name", "config"], "chains"),
+  },
+  {
+    name: "ops_briefing",
+    title: "Operations briefing",
+    annotations: READ_ONLY,
+    description:
+      "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only. It also returns each project's pinned key metrics (value, previous, change, source), the next scheduled runs and the sources that need attention. Optional agentId briefs on that one agent's latest report instead of the management (synthesizer) agents. Start here for a good-morning routine, then use ops_project or ops_metrics for detail.",
+    inputSchema: objectSchema({ agentId: { type: "string", description: "Brief on this agent's latest report only (id from ops_list agents)" } }),
+    call: (args) => ops("GET", `/briefing${query({ agentId: args.agentId })}`),
+  },
+  {
+    name: "ops_project",
+    title: "One project's numbers",
+    annotations: READ_ONLY,
+    description:
+      "Everything about one project in one call: its pinned key metrics resolved (value, previous value, honest change, period, source, or unknown with the reason), the other notable changes (top 10), its open decisions, data gaps and its sources with their state. id is the project id or its slug. A project with no pins says so: ask the person which numbers matter and pin them with ops_save_project.",
+    inputSchema: objectSchema({ id: { type: "string", description: "Project id or slug (from ops_list projects)" } }, ["id"]),
+    call: (args) => ops("GET", `/projects/${enc(idArg(args))}/brief`),
+  },
+  {
+    name: "ops_metrics",
+    title: "Collected metrics",
+    annotations: READ_ONLY,
+    description:
+      "Read the collected numbers: a compact list of series (metric, unit, dimensions, source, the last 3 known points with their period and completeness, and the change when it can be computed). Filter with projectId (id or slug), sourceId and metric (a substring). Answers are paged: when nextCursor is set, call again with it. history: true returns the full points of the series instead (use a narrow filter; older points come with pointsCursor). Unknown values stay unknown; they are never 0.",
+    inputSchema: objectSchema({
+      projectId: { type: "string", description: "Project id or slug" },
+      sourceId: { type: "string" },
+      metric: { type: "string", description: "Case-insensitive substring of the metric name" },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+      cursor: { type: "string", description: "nextCursor of the previous page" },
+      history: { type: "boolean", description: "Full points instead of the last 3" },
+      pointsCursor: { type: "string", description: "nextPointsCursor of the previous history call" },
+    }),
+    call: (args) =>
+      ops("GET", `/metrics${query({ projectId: args.projectId, sourceId: args.sourceId, metric: args.metric, limit: args.limit, cursor: args.cursor, full: args.history === true ? "true" : undefined, pointsCursor: args.pointsCursor })}`),
+  },
+  {
+    name: "ops_reports",
+    title: "Latest reports",
+    annotations: READ_ONLY,
+    description:
+      "The latest reports the analysis agents wrote, newest first (default 5, at most 20): title, agent, date, period and the summary. Filter by agentId or projectId. Read one in full with ops_get { what: \"reports\", id }. Prefer ops_briefing when you want the management summary.",
+    inputSchema: objectSchema({ agentId: { type: "string" }, projectId: { type: "string", description: "Project id or slug" }, limit: { type: "integer", minimum: 1, maximum: 20 } }),
+    call: (args) => latestReports(args),
+  },
+  {
+    name: "ops_agent_ask",
+    title: "Ask an agent",
+    annotations: writes(false, false, true),
+    description:
+      "Ask an analysis agent a question. This starts a run of that agent, so it costs like any run (tokens and minutes) and can wait behind another analysis. It returns the run id; the answer arrives later as a report you read with ops_reports. Prefer ops_briefing and ops_reports first: ask only when they do not already answer the question.",
+    inputSchema: objectSchema({ agentId: { type: "string", description: "Agent id (from ops_list agents)" }, question: { type: "string" }, projectId: { type: "string", description: "Optional project the question is about" } }, ["agentId", "question"]),
+    call: (args) => askAgent(args),
   },
   {
     name: "ops_source_test",

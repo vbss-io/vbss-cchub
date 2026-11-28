@@ -83,15 +83,18 @@ the Claude Code registration (`~/.claude.json`), so keep both installed. The too
 | `hub_report`, `hub_reports` | Leave and read reports (`progress`, `result`, `blocked`, `note`) |
 | `hub_sessions`, `hub_session_live`, `hub_focus` | List Claude Code and Codex sessions; look inside one (transcript tail, subagents); bring a window to the front |
 | `hub_open_workspace`, `hub_create_workspace`, `hub_delete_workspace` | Editor and workspace management |
-| `hub_brain_today` | Today's diary, hub source and session trail from the linked vault |
+| `hub_brain_today` | Today's diary, hub source and session trail from the linked vault; while the Operations plugin is on it adds a small `operations` block (critical alerts, overdue and open decisions, the latest management summary) |
 | `hub_shares`, `hub_share_create`, `hub_share_update`, `hub_share_activity` | Share links: list, create (workspace, trust level, optional session, expiry), pause/resume/revoke/rotate/relabel, recent remote requests |
 | `hub_tunnel` | Share endpoint and ngrok tunnel: `status`, `start` (installs ngrok on first use), `stop` |
 | `ops_setup_guide` | Operations plugin: the complete setup guide (concepts, source contract, order, limits, errors, examples); call it before any other `ops_` tool |
 | `ops_status`, `ops_list`, `ops_get` | Operations plugin: overview (counts, failing sources with their reason, next runs, open decisions, critical alerts); list or read projects, sources, agents, chains, presets, decisions and reports |
-| `ops_save_project`, `ops_save_source`, `ops_save_agent`, `ops_save_chain` | Operations plugin: create (no `id`) or update (with `id`) with the body of the Operations routes; new agents are always `draft`; secrets never go in the body; unknown fields are refused. Source answers show env values as `[set]` and mask credential-looking command and args values |
+| `ops_save_project`, `ops_save_source`, `ops_save_agent`, `ops_save_chain` | Operations plugin: create (no `id`) or update (with `id`) with the body of the Operations routes; new agents are always `draft`; a project body can pin the 3-6 numbers that matter with `keyMetrics`; secrets never go in the body; unknown fields are refused. Source answers show env values as `[set]` and mask credential-looking command and args values |
 | `ops_source_test`, `ops_source_collect`, `ops_source_data` | Operations plugin: test a source, collect a snapshot (waits briefly, `HUB_MCP_COLLECT_WAIT_MS`, default 20000), summarize the newest snapshot |
 | `ops_agent_run`, `ops_agent_state`, `ops_agent_runs` | Operations plugin: run now, set the state (`archived` retires, nothing is deleted), run history |
 | `ops_chain_run`, `ops_chain_state`, `ops_chain_runs`, `ops_chain_cancel` | Operations plugin: run a chain, set its state, read its runs, cancel a run; need a Hub that has chains |
+| `ops_briefing` | Operations plugin, read-only: call it first in a session or a good-morning routine. The latest management summary, decisions that need an answer (overdue first), unread critical alerts, every project's pinned key metrics, next runs and sources needing attention; optional `agentId` briefs on one agent |
+| `ops_project`, `ops_metrics`, `ops_reports` | Operations plugin, read-only: one project's pinned and notable numbers, decisions, gaps and sources; the collected series (filters, paging, `history` for full points); the latest reports with summaries (`ops_get` with `what: reports` returns one in full, structured parts included, paged by `cursor`) |
+| `ops_agent_ask` | Operations plugin: ask an analysis agent a question. It starts a run of that agent (costs like a run) and the answer arrives as a report; prefer `ops_briefing` and `ops_reports` first |
 | `ops_settings`, `ops_save_settings` | Operations plugin: read `presetDirs`; set only `presetDirs` (absolute folders the Hub loads presets from) |
 | `ops_env_template` | Operations plugin: write an empty env file skeleton for a preset to a new absolute path (never overwrites, never writes values) |
 

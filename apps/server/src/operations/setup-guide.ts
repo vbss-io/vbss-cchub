@@ -1,3 +1,4 @@
+import { KEY_METRICS_MAX, KEY_METRIC_LABEL_MAX } from "./key-metrics.js";
 import { INTERVAL_HOURS_MAX, INTERVAL_HOURS_MIN } from "../routine-schedule.js";
 import { MAX_AGENT_NOTIFICATIONS_PER_DAY, MAX_RUN_DECISIONS, MAX_RUN_NOTIFICATIONS, MAX_RUN_PROPOSALS } from "./agent-api.js";
 import { MAX_NOTES_PER_RUN, NOTE_TEXT_MAX } from "./agent-memory.js";
@@ -76,10 +77,17 @@ export const OPERATIONS_MCP_TOOLS = [
   "ops_save_settings",
   "ops_chain_runs",
   "ops_chain_cancel",
+  "ops_briefing",
+  "ops_project",
+  "ops_metrics",
+  "ops_reports",
+  "ops_agent_ask",
 ] as const;
 
 export const GUIDE_LIMITS = {
   nameMax: 120,
+  keyMetricsMax: KEY_METRICS_MAX,
+  keyMetricLabelMax: KEY_METRIC_LABEL_MAX,
   textMax: 20_000,
   listMax: 200,
   maxTurnsMax: 200,
@@ -214,6 +222,7 @@ const concepts = (): GuideSection =>
     "Concepts",
     list(
       `Project: a thing you operate or watch (a product, a site, a team). Fields: name (up to ${GUIDE_LIMITS.nameMax} characters) and a slug generated from the name (lowercase letters, digits and hyphens, up to ${SLUG_MAX} characters). Sources and agents are linked to projects by project id.`,
+      `Pinned key metrics: a project can pin the 3-${GUIDE_LIMITS.keyMetricsMax} numbers that matter for it with \`keyMetrics\` (up to ${GUIDE_LIMITS.keyMetricsMax}, in display order): \`[{ "sourceId": "<source id>", "metric": "<metric name>", "dimensions": { "<key>": "<value>" }, "label": "<up to ${GUIDE_LIMITS.keyMetricLabelMax} characters>" }]\`. \`dimensions\` and \`label\` are optional. A pin matches the series of that source with that metric name whose dimensions contain every given pair; extra dimensions on the series are fine. When several series match and share the same unit and periods their values are added together, otherwise the first match is used and the answer says so. A pin that matches nothing is shown as unknown with the reason, never as 0. The Home screen shows exactly the pinned numbers of a project (and the numbers that moved most only for projects with no pins), so after the first collection ask the person which numbers they care about and pin them with ops_save_project; ops_source_data lists the metric names and dimensions.`,
       `Source: where data comes from. Kinds: ${joined(SOURCE_KINDS)}. \`path\` is a folder or file on this machine; \`workspace\` reuses the folder and MCP servers of a Hub workspace; \`mcp\` starts an MCP server over stdio (command, args, env, envFile).`,
       `Source modes: ${joined(SOURCE_MODES)}. \`investigation\` means agents read the source live when they need it. \`collect\` means the Hub itself pulls a snapshot on a schedule (only for \`mcp\` sources that implement the source contract) so agents can read stored data without calling the source.`,
       `Agent access (mcp sources only): ${joined(AGENT_ACCESS_MODES)}. \`tools\` lets the agent also call the source's own MCP tools; \`snapshots\` limits the agent to the collected snapshots and requires mode \`collect\`.`,
@@ -323,6 +332,7 @@ const order = (): GuideSection =>
       "Env files: for sources that need credentials, create the skeleton (ops_env_template), have the person fill it in, then set `envFile` on the source.",
       "Test: ops_source_test for every source until it is `ready`. Fix what the answer says before moving on.",
       "Collect: for collect-mode sources run ops_source_collect, then ops_source_data and check that the series, period and notes make sense.",
+      "Pin the numbers that matter: ask the person which 3-6 numbers they care about for each project (revenue, cost, sign-ups, visits, uptime) and pin them with `keyMetrics` in ops_save_project, using the metric names and dimensions that ops_source_data shows. Without pins the Home screen shows whatever moved most, which is often noise.",
       "Agents as draft: create agents (ops_save_agent) with a clear objective, the right projects and sources, level `read`, and a schedule if wanted. They start as draft.",
       "Run now: ops_agent_run, then ops_agent_runs to follow it and ops_list reports / ops_get to read the report. Refine the objective and instructions until the report is useful.",
       "Activate: ops_agent_state with `active` once the draft report is good. Active agents follow their schedule.",
@@ -369,6 +379,22 @@ const errors = (): GuideSection =>
     ),
   );
 
+const session = (): GuideSection =>
+  section(
+    "using-operations-from-a-claude-session",
+    "Using Operations from a Claude session",
+    text("Once Operations is set up, a Claude session can read it without opening the app and can plug it into a routine such as a good-morning check. All of these tools are read-only except ops_agent_ask."),
+    list(
+      "ops_briefing first: one call that returns the latest management summary (the latest report of each agent that takes Hub actions or consults other agents), what needs a decision (overdue first), unread critical alerts, each project's pinned key metrics, the next scheduled runs and the sources that need attention. Pass `agentId` to brief on one agent's latest report instead.",
+      "ops_project for one project (id or slug): its pinned metrics resolved with value, previous value, honest change and period, the other notable changes, its open decisions, data gaps and sources.",
+      "ops_metrics for the collected numbers themselves: filter by projectId, sourceId and a metric name substring; answers are paged with `nextCursor`, and `history: true` returns full points for a narrow filter.",
+      "ops_reports for the latest reports with their summaries, and ops_get with `what: reports` for one report in full (structured parts included; a long body comes in parts with `cursor`).",
+      "ops_agent_ask only when those do not answer the question: it starts a run of that agent, which costs like any run, and the answer arrives later as a report.",
+      "hub_brain_today, the tool that a start-of-day routine calls, includes a small `operations` block (critical alerts, overdue and open decisions, the latest summary) while this plugin is on; follow its hint with ops_briefing.",
+      "Unknown numbers stay unknown: a value of null with a reason means the Hub does not know it. Never report it as 0.",
+    ),
+  );
+
 const examples = (): GuideSection =>
   section(
     "examples",
@@ -401,7 +427,7 @@ export function buildSetupGuide(): SetupGuide {
   return {
     version: SETUP_GUIDE_VERSION,
     title: "CC Hub Operations setup guide",
-    sections: [overview(), working(), concepts(), sourceContract(), secrets(), presets(), agents(), features(), order(), limits(), errors(), examples()],
+    sections: [overview(), working(), concepts(), sourceContract(), secrets(), presets(), agents(), features(), order(), limits(), errors(), session(), examples()],
   };
 }
 
