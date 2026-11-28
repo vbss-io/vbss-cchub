@@ -34,6 +34,36 @@ const LOCALE = "en-US";
 
 const formatter = (options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat => new Intl.DateTimeFormat(LOCALE, options);
 
+interface Formatters {
+  parts: Intl.DateTimeFormat;
+  monthDay: Intl.DateTimeFormat;
+  monthYear: Intl.DateTimeFormat;
+  monthOnly: Intl.DateTimeFormat;
+  yearOnly: Intl.DateTimeFormat;
+  dayOnly: Intl.DateTimeFormat;
+  full: Intl.DateTimeFormat;
+}
+
+const formattersByZone = new Map<string, Formatters>();
+
+function formattersFor(timeZone: string | undefined): Formatters {
+  const key = timeZone ?? "";
+  let found = formattersByZone.get(key);
+  if (found === undefined) {
+    found = {
+      parts: formatter({ timeZone, year: "numeric", month: "numeric", day: "numeric" }),
+      monthDay: formatter({ timeZone, month: "short", day: "numeric" }),
+      monthYear: formatter({ timeZone, month: "short", year: "numeric" }),
+      monthOnly: formatter({ timeZone, month: "short" }),
+      yearOnly: formatter({ timeZone, year: "numeric" }),
+      dayOnly: formatter({ timeZone, day: "numeric" }),
+      full: formatter({ timeZone, month: "short", day: "numeric", year: "numeric" }),
+    };
+    formattersByZone.set(key, found);
+  }
+  return found;
+}
+
 interface Day {
   year: number;
   month: number;
@@ -42,15 +72,29 @@ interface Day {
 }
 
 function dayOf(instant: Date, timeZone: string | undefined): Day {
-  const parts = formatter({ timeZone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(instant);
+  const parts = formattersFor(timeZone).parts.formatToParts(instant);
   const read = (type: string): number => Number(parts.find((part) => part.type === type)?.value ?? 0);
   return { year: read("year"), month: read("month"), day: read("day"), at: instant };
 }
 
 const daysInMonth = (year: number, month: number): number => new Date(Date.UTC(year, month, 0)).getUTCDate();
 
+const PERIOD_CACHE_MAX = 4000;
+
+const periodCache = new Map<string, HumanPeriod>();
+
 export function humanPeriod(from: string | null, to: string | null, options: PeriodOptions = {}): HumanPeriod {
   if (from === null || to === null) return { label: UNKNOWN, short: UNKNOWN };
+  const key = `${from}|${to}|${options.timeZone ?? ""}`;
+  const known = periodCache.get(key);
+  if (known !== undefined) return known;
+  const made = describePeriod(from, to, options);
+  if (periodCache.size >= PERIOD_CACHE_MAX) periodCache.clear();
+  periodCache.set(key, made);
+  return made;
+}
+
+function describePeriod(from: string, to: string, options: PeriodOptions): HumanPeriod {
   const fromDate = new Date(DATE_ONLY.test(from) ? `${from}T00:00:00Z` : from);
   const toDate = new Date(DATE_ONLY.test(to) ? `${to}T00:00:00Z` : to);
   if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
@@ -62,12 +106,7 @@ export function humanPeriod(from: string | null, to: string | null, options: Per
   const start = dayOf(fromDate, timeZone);
   const exclusiveEnd = !dateOnly && toDate.getTime() > fromDate.getTime();
   const end = dayOf(exclusiveEnd ? new Date(toDate.getTime() - 1) : toDate, timeZone);
-  const monthDay = formatter({ timeZone, month: "short", day: "numeric" });
-  const monthYear = formatter({ timeZone, month: "short", year: "numeric" });
-  const monthOnly = formatter({ timeZone, month: "short" });
-  const yearOnly = formatter({ timeZone, year: "numeric" });
-  const dayOnly = formatter({ timeZone, day: "numeric" });
-  const full = formatter({ timeZone, month: "short", day: "numeric", year: "numeric" });
+  const { monthDay, monthYear, monthOnly, yearOnly, dayOnly, full } = formattersFor(timeZone);
   const sameMonth = start.year === end.year && start.month === end.month;
   if (start.year === end.year && start.month === 1 && start.day === 1 && end.month === 12 && end.day === 31) {
     const label = yearOnly.format(start.at);
