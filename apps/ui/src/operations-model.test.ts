@@ -192,6 +192,40 @@ describe("agent form", () => {
     });
   });
 
+  test("area and memory are left out of the payload when they are blank and off", () => {
+    const form = { ...emptyAgentForm(), name: "A", objective: "B" };
+    const built = buildAgentPayload(form);
+    expect(typeof built === "string" ? [] : Object.keys(built.config)).not.toEqual(expect.arrayContaining(["area"]));
+    expect(typeof built === "string" ? [] : Object.keys(built.config)).not.toEqual(expect.arrayContaining(["memory"]));
+  });
+
+  test("area is trimmed and sent, memory sends its mode and bounds", () => {
+    const form = { ...emptyAgentForm(), name: "A", objective: "B", area: " Finance ", memoryMode: "notes" as const, memoryMaxNotes: "10", memoryTtlDays: "90" };
+    expect(buildAgentPayload(form)).toMatchObject({ config: { area: "Finance", memory: { mode: "notes", maxNotes: 10, ttlDays: 90 } } });
+  });
+
+  test("clearing the area of an agent that had one sends null, and turning memory off keeps its numbers", () => {
+    const config = { ...agentConfig(), area: "Finance", memory: { mode: "notes" as const, maxNotes: 12, ttlDays: 45 } };
+    const form = { ...formFromAgent(agent({ config })), area: "", memoryMode: "off" as const };
+    expect(buildAgentPayload(form)).toMatchObject({ config: { area: null, memory: { mode: "off", maxNotes: 12, ttlDays: 45 } } });
+  });
+
+  test("an agent from an older hub has no area and memory off, and an agent with memory fills the form", () => {
+    const plain = formFromAgent(agent());
+    expect([plain.area, plain.memoryMode, plain.memoryMaxNotes, plain.memoryTtlDays]).toEqual(["", "off", "20", "30"]);
+    const withMemory = formFromAgent(agent({ config: { ...agentConfig(), area: "Security", memory: { mode: "notes", maxNotes: 5, ttlDays: 7 } } }));
+    expect([withMemory.area, withMemory.memoryMode, withMemory.memoryMaxNotes, withMemory.memoryTtlDays]).toEqual(["Security", "notes", "5", "7"]);
+  });
+
+  test("area and memory limits are checked", () => {
+    const ok = { ...emptyAgentForm(), name: "A", objective: "B" };
+    expect(buildAgentPayload({ ...ok, area: "x".repeat(41) })).toBe("The area can have up to 40 characters.");
+    expect(buildAgentPayload({ ...ok, memoryMode: "notes", memoryMaxNotes: "0" })).toBe("Max notes must be a whole number from 1 to 50.");
+    expect(buildAgentPayload({ ...ok, memoryMode: "notes", memoryMaxNotes: "51" })).toMatch(/from 1 to 50/);
+    expect(buildAgentPayload({ ...ok, memoryMode: "notes", memoryTtlDays: "366" })).toBe("Keep for (days) must be a whole number from 1 to 365.");
+    expect(buildAgentPayload({ ...ok, memoryMode: "off", memoryMaxNotes: "x" })).not.toBeTypeOf("string");
+  });
+
   test("builds each kind of schedule and defaults a blank output format", () => {
     const base = { ...emptyAgentForm(), name: "A", objective: "B", scheduled: true, outputFormat: " " };
     expect(buildAgentPayload({ ...base, time: "08:30" })).toMatchObject({ config: { schedule: { kind: "daily", time: "08:30" }, outputFormat: "markdown" } });

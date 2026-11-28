@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { buildAgentPayload, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
+import { AREA_MAX, buildAgentPayload, MEMORY_EXPLANATION, MEMORY_MODE_LABEL, MEMORY_MODES, MEMORY_NOTES_MAX, MEMORY_TTL_MAX, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
 import type { OpsAgent, OpsProject, OpsSource } from "../../operations-types";
 import { EVERY_HOURS_MAX, EVERY_HOURS_MIN, SCHEDULE_KINDS, toggleDay, WEEKDAY_SHORT, type ScheduleKind } from "../../routine-model";
 import { isCollectSource } from "../../operations-format";
@@ -59,6 +59,11 @@ export function AgentForm({ initial, editing, sources, projects, agents, selfId,
         />
         <ChipPicker label="Projects" options={projects.map((project) => ({ id: project.id, label: project.name }))} selected={form.projects} empty={projectsNote ?? "No projects yet. Add them in Settings."} onChange={(next) => patch({ projects: next })} />
         <ChipPicker label="Sources" options={sources.map((source) => ({ id: source.id, label: source.name }))} selected={form.sources} empty={sourcesNote ?? "No sources yet. Add one in the Sources tab."} onChange={(next) => patch({ sources: next })} />
+        <label className="field">
+          <span>Area (optional)</span>
+          <input className="in" value={form.area} maxLength={AREA_MAX} placeholder="For example Finance or Security" onChange={(event) => patch({ area: event.target.value })} />
+          <small>A label that groups agents that work on the same kind of thing.</small>
+        </label>
         <label className="field">
           <span>Model (optional)</span>
           <input className="in" value={form.model} placeholder="Default model" onChange={(event) => patch({ model: event.target.value })} />
@@ -176,6 +181,35 @@ export function AgentForm({ initial, editing, sources, projects, agents, selfId,
             onChange={(next) => patch({ consults: next })}
           />
           <small className="hint">An agent can only ask the agents listed here. Questions are answered from the other agent's own sources.</small>
+        </fieldset>
+
+        <fieldset className="ops__list">
+          <legend>Memory</legend>
+          <small className="hint">{MEMORY_EXPLANATION}</small>
+          <div role="radiogroup" aria-label="Memory mode" className="ops__radios">
+            {MEMORY_MODES.map((mode) => (
+              <label key={mode} className={`ops__radio ${form.memoryMode === mode ? "ops__radio--on" : ""}`}>
+                <input type="radio" name="memory-mode" value={mode} checked={form.memoryMode === mode} onChange={() => patch({ memoryMode: mode })} />
+                <span>
+                  <strong>{MEMORY_MODE_LABEL[mode]}</strong>
+                </span>
+              </label>
+            ))}
+          </div>
+          {form.memoryMode === "notes" && (
+            <div className="rt__row">
+              <label className="field rt__grow">
+                <span>Max notes</span>
+                <input className="in" inputMode="numeric" value={form.memoryMaxNotes} onChange={(event) => patch({ memoryMaxNotes: event.target.value })} />
+                <small>From 1 to {MEMORY_NOTES_MAX}. The least recently confirmed note is dropped first.</small>
+              </label>
+              <label className="field rt__grow">
+                <span>Keep for (days)</span>
+                <input className="in" inputMode="numeric" value={form.memoryTtlDays} onChange={(event) => patch({ memoryTtlDays: event.target.value })} />
+                <small>From 1 to {MEMORY_TTL_MAX}.</small>
+              </label>
+            </div>
+          )}
         </fieldset>
 
         <label className="field">
