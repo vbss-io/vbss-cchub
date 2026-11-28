@@ -9,6 +9,7 @@ import { collectRouter } from "./collect-routes.js";
 import { ensureCoordinator } from "./coordinator.js";
 import { decisionRouter } from "./decision-routes.js";
 import { exportPack, importPack } from "./pack.js";
+import { presetRouter } from "./preset-routes.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { runRouter } from "./run-routes.js";
 import { listNextAgentRuns, syncAgentRoutine } from "./runner.js";
@@ -311,6 +312,7 @@ export function operationsRouter(): Router {
   router.use(featureGate);
   router.use("/agent-api", agentApiRouter());
   router.use(noRunTokens);
+  router.use(presetRouter());
   router.use(projectsRouter());
   router.use(sourcesRouter());
   router.use(agentsRouter());
