@@ -72,6 +72,8 @@ function raise(input: Raise) {
   return result ?? assert.fail("expected a result");
 }
 
+const normalizeText = (text: string): string => decisions.normalizeQuestion(text);
+
 const open = (question: string, extra: Partial<Raise> = {}): DecisionRecord => raise({ question, ...extra }).decision;
 
 before(async () => {
@@ -301,6 +303,79 @@ describe("dedupe matrix", () => {
     assert.equal(bare.decision.topic, null);
   });
 
+  it("lands a decisionId of a merged duplicate on the final open target, whatever the wording", () => {
+    const a = raise({ question: "Pick the vendor for the warehouse robots" });
+    const b = raise({ question: "Order new shelving for the loading dock" });
+    const c = raise({ question: "Schedule the annual fire safety inspection" });
+    decisions.mergeDecision(a.decision.id, b.decision.id, NOW + HOUR);
+    decisions.mergeDecision(b.decision.id, c.decision.id, NOW + 2 * HOUR);
+    const landed = raise({ question: "Completely unrelated wording about parking", decisionId: a.decision.id, now: NOW + 3 * HOUR });
+    assert.deepEqual([landed.outcome, landed.decision.id, landed.decision.question], ["updated", c.decision.id, "Schedule the annual fire safety inspection"]);
+    assert.equal(decisions.listDecisions({ now: NOW + 3 * HOUR }).length, 3);
+    decisions.updateDecision(c.decision.id, { status: "resolved", resolution: "Done" }, NOW + 4 * HOUR);
+    const settled = raise({ question: "Another wording entirely", decisionId: b.decision.id, now: NOW + 5 * HOUR });
+    assert.deepEqual([settled.outcome, settled.decision.id], ["already-resolved", c.decision.id]);
+  });
+
+  it("never overwrites the question of a merge target, even for the same agent", () => {
+    const target = raise({ question: "Pick the vendor for the warehouse robots", topic: "robots" });
+    const dup = raise({ question: "Which supplier should we use for the new robots?", topic: "supplier", distinct: true });
+    decisions.mergeDecision(dup.decision.id, target.decision.id, NOW + HOUR);
+    const byDupTopic = raise({ question: "Supplier question reworded completely", topic: "supplier", now: NOW + 2 * HOUR });
+    const byDupId = raise({ question: "Another rewording for the dup", decisionId: dup.decision.id, now: NOW + 3 * HOUR });
+    const byOwnTopic = raise({ question: "Vendor for robots, reworded", topic: "robots", now: NOW + 4 * HOUR });
+    const byOwnId = raise({ question: "Reworded once more", decisionId: target.decision.id, now: NOW + 5 * HOUR });
+    for (const result of [byDupTopic, byDupId, byOwnTopic, byOwnId]) assert.deepEqual([result.outcome, result.decision.id, result.decision.question], ["updated", target.decision.id, "Pick the vendor for the warehouse robots"]);
+    decisions.updateDecision(dup.decision.id, { status: "open" }, NOW + 6 * HOUR);
+    const questions = decisions.listDecisions({ now: NOW + 6 * HOUR }).filter((item) => item.status !== "resolved").map((item) => normalizeText(item.question));
+    assert.equal(new Set(questions).size, questions.length);
+    const plain = raise({ question: "Order new shelving for the loading dock" });
+    const rewritten = raise({ question: "Order new shelving for the loading dock", options: ["a"], now: NOW + 7 * HOUR });
+    assert.equal(rewritten.decision.id, plain.decision.id);
+    const byId = raise({ question: "Order new shelving, reworded", decisionId: plain.decision.id, now: NOW + 8 * HOUR });
+    assert.equal(byId.decision.question, "Order new shelving, reworded");
+  });
+
+  it("keeps the sum of raised counts over the rows that are not duplicates equal to the real number of raises", () => {
+    for (const seed of [1, 7, 42, 2026, 99, 12345]) {
+      db.exec(`DELETE FROM ops_decisions`);
+      let state = seed;
+      const next = (limit: number): number => {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return state % limit;
+      };
+      const questions: string[] = [];
+      let raises = 0;
+      for (let step = 0; step < 300; step += 1) {
+        const now = NOW + step * HOUR;
+        const all = decisions.listDecisions({ now, limit: 1000 });
+        const open = all.filter((item) => item.status === "open" && item.duplicateOf === null);
+        const duplicates = all.filter((item) => item.duplicateOf !== null);
+        const roll = next(100);
+        const kind = roll < 20 ? 0 : roll < 55 ? 1 : roll < 80 ? 2 : 3;
+        if (kind === 0 || open.length < 3) {
+          const text = `Distinct matter number ${questions.length} about ${["robots", "shelving", "parking", "billing", "hiring"][questions.length % 5]}`;
+          questions.push(text);
+          raise({ question: text, distinct: true, now });
+          raises += 1;
+        } else if (kind === 1) {
+          const source = open[next(open.length)] as DecisionRecord;
+          const target = open.filter((item) => item.id !== source.id)[next(open.length - 1)] as DecisionRecord;
+          decisions.mergeDecision(source.id, target.id, now);
+        } else if (kind === 2 && duplicates.length > 0) {
+          decisions.updateDecision((duplicates[next(duplicates.length)] as DecisionRecord).id, { status: "open" }, now);
+        } else {
+          const text = questions[next(questions.length)] as string;
+          const result = raise({ question: text, now });
+          assert.equal(result.outcome, "updated");
+          raises += 1;
+        }
+        const sum = decisions.listDecisions({ now, limit: 1000 }).filter((item) => item.duplicateOf === null).reduce((total, item) => total + item.raisedCount, 0);
+        assert.equal(sum, raises, `seed ${seed} step ${step}`);
+      }
+    }
+  });
+
   it("gives a reopened duplicate back from the final target of a chained merge", () => {
     const a = raise({ question: "Pick the vendor for the warehouse robots" });
     const b = raise({ question: "Order new shelving for the loading dock" });
@@ -312,7 +387,7 @@ describe("dedupe matrix", () => {
     const reopened = decisions.updateDecision(a.decision.id, { status: "open" }, NOW + 3 * HOUR);
     assert.equal(reopened.duplicateOf, null);
     assert.equal(decisions.getDecision(c.decision.id, NOW + 3 * HOUR)?.raisedCount, 2);
-    assert.equal(decisions.getDecision(b.decision.id, NOW + 3 * HOUR)?.raisedCount, 3);
+    assert.equal(decisions.getDecision(b.decision.id, NOW + 3 * HOUR)?.raisedCount, 1);
   });
 
   it("a decisionId of a resolved decision falls through and never changes the status of a raised-again one", () => {

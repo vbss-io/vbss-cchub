@@ -126,6 +126,13 @@ describe("tool catalogue", () => {
     assert.equal(hubTools.hubToolName("ops_ask"), "mcp__ops-hub__ops_ask");
   });
 
+  it("tells the agent what to do with each kind of similar answer", () => {
+    const text = hub.TOOLS.find((tool) => tool.name === "ops_create_decision")?.description ?? "";
+    assert.match(text, /same decision and it is open, call again with its decisionId/);
+    assert.match(text, /same decision and already resolved, there is nothing to do/);
+    assert.match(text, /different decision, call again with distinct true/);
+  });
+
   it("builds encoded URLs and maps every tool to its endpoint", () => {
     assert.equal(hub.buildUrl("http://h/api/", "/snapshots", { sourceId: "a b", metric: undefined, limit: 2, empty: "" }), "http://h/api/snapshots?sourceId=a+b&limit=2");
     const byName = new Map(hub.TOOLS.map((tool) => [tool.name, tool]));
