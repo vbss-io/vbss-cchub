@@ -342,15 +342,15 @@ test("key numbers are grouped by source under a small heading with the source na
 
 test("a dimension every row of a group shares shows once as the group subtitle, one that differs is a muted suffix", () => {
   const metrics = [
-    metric({ metric: "checks", dimensions: { target: "imaginaria-api", kind: "emails" } }),
-    metric({ metric: "checks", dimensions: { target: "imaginaria-api", kind: "failed" } }),
+    metric({ metric: "checks", dimensions: { target: "web-api", kind: "emails" } }),
+    metric({ metric: "checks", dimensions: { target: "web-api", kind: "failed" } }),
   ];
   showDetail(projectOverview({ metrics }));
   const group = within(numbers().getByRole("group", { name: "Metrics server" }));
-  expect(group.getAllByText("Target: imaginaria-api")).toHaveLength(1);
+  expect(group.getAllByText("Target: web-api")).toHaveLength(1);
   expect(group.getByText("emails").closest("span.muted")).not.toBeNull();
   expect(group.getByText("failed")).toBeTruthy();
-  expect(group.queryByText("imaginaria-api")).toBeNull();
+  expect(group.queryByText("web-api")).toBeNull();
   expect(screen.getByRole("region", { name: "Key numbers" }).querySelector(".chip")).toBeNull();
 });
 

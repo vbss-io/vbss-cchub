@@ -145,7 +145,7 @@ describe("buildSessionItems", () => {
     focusCodex: () => calls.push("focus-codex"),
     openCodex: (id) => calls.push(`open-codex:${id}`),
   };
-  const workspaces = [workspace("vbss", ["C:/repos/live"])];
+  const workspaces = [workspace("main-ws", ["C:/repos/live"])];
 
   it("drops skipped sessions and hidden or archived threads, newest first", () => {
     const items = buildSessionItems(
@@ -156,7 +156,7 @@ describe("buildSessionItems", () => {
     );
     assert.deepEqual(ids(items), ["session:live", "codex:a", "session:old"]);
     assert.equal(items[0]?.title, "Fix login");
-    assert.equal(items[0]?.subtitle, "vbss · active");
+    assert.equal(items[0]?.subtitle, "main-ws · active");
   });
 
   it("focuses live sessions and opens the drawer for recent ones", () => {
@@ -177,17 +177,17 @@ describe("buildSessionItems", () => {
 describe("buildWorkspaceItems", () => {
   it("creates an open-in-editor and a show item per workspace", () => {
     const calls: string[] = [];
-    const items = buildWorkspaceItems([workspace("vbss", ["C:/a/one", "C:/a/two"])], { open: (name) => calls.push(`open:${name}`), show: (name) => calls.push(`show:${name}`) });
-    assert.deepEqual(ids(items), ["workspace-open:vbss", "workspace-show:vbss"]);
-    assert.equal(items[0]?.title, "Open vbss in editor");
-    assert.equal(items[1]?.title, "Show vbss");
+    const items = buildWorkspaceItems([workspace("main-ws", ["C:/a/one", "C:/a/two"])], { open: (name) => calls.push(`open:${name}`), show: (name) => calls.push(`show:${name}`) });
+    assert.deepEqual(ids(items), ["workspace-open:main-ws", "workspace-show:main-ws"]);
+    assert.equal(items[0]?.title, "Open main-ws in editor");
+    assert.equal(items[1]?.title, "Show main-ws");
     for (const entry of items) entry.run();
-    assert.deepEqual(calls, ["open:vbss", "show:vbss"]);
+    assert.deepEqual(calls, ["open:main-ws", "show:main-ws"]);
   });
 });
 
 describe("buildTaskItems", () => {
-  const projects = [{ id: "proj", title: "Imaginaria" }] as BoardProject[];
+  const projects = [{ id: "proj", title: "Atlas" }] as BoardProject[];
 
   it("flattens subtasks and skips closed ones", () => {
     const tasks = [
@@ -197,7 +197,7 @@ describe("buildTaskItems", () => {
     const opened: string[] = [];
     const items = buildTaskItems(tasks, projects, (id) => opened.push(id));
     assert.deepEqual(ids(items), ["task:proj#1", "task:proj#2"]);
-    assert.equal(items[0]?.subtitle, "Imaginaria · todo");
+    assert.equal(items[0]?.subtitle, "Atlas · todo");
     items[1]?.run();
     assert.deepEqual(opened, ["proj#2"]);
   });
