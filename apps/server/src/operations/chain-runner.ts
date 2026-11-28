@@ -1,3 +1,4 @@
+import { db } from "../db.js";
 import { NotFoundError } from "../delegation-launch.js";
 import { createRoutine, getRoutineByChain, listRoutines, updateRoutine } from "../routine-store.js";
 import { broadcast } from "../sse.js";
@@ -7,7 +8,7 @@ import { activeChainRun, createChainRun, getChain, getChainRun, listChains, list
 import { OpsConflictError } from "./hub-actions.js";
 import { addOpsRunHooks, listNextAgentRuns, OpsRunRefused, pluginGate, runAgent, STATE_MESSAGES, type NextAgentRun, type PromptChain, type RefusalCode } from "./runner.js";
 import { getAgent, getAgentRun, getRevision, isPaused, listActiveAgentRuns } from "./store.js";
-import type { AgentRunRecord, ChainRecord, ChainRunRecord, ChainRunStatus, ChainRunTrigger, ChainStep, RunTrigger } from "./types.js";
+import type { AgentRunRecord, ChainRecord, ChainRunRecord, ChainRunStatus, ChainRunTrigger, ChainState, ChainStep, RunTrigger } from "./types.js";
 
 export const CHAIN_ROUTINE_PROMPT = "Operations chain run (managed by Operations)";
 const MAX_PASSES = 100;
@@ -39,12 +40,53 @@ function fireChainHooks(run: ChainRunRecord): void {
   }
 }
 
-function stuckLimitMin(run: AgentRunRecord, extraRuns: number): number {
-  const limits = (getRevision(run.agentId, run.revision)?.config ?? getAgent(run.agentId)?.config)?.limits;
-  return (limits?.maxDurationMin ?? 0) * (1 + extraRuns) + STUCK_GRACE_MIN;
+function limitMinOf(agentId: string, revision: number | null): number {
+  const agent = getAgent(agentId);
+  const limits = ((revision === null ? null : getRevision(agentId, revision)?.config) ?? agent?.config)?.limits;
+  return (limits?.maxDurationMin ?? 0) + STUCK_GRACE_MIN;
 }
 
 const stuckNote = (minutes: number, what: string): string => `${what} did not finish within ${minutes} minutes (the duration limit of the agent plus ${STUCK_GRACE_MIN} minutes)`;
+
+interface TimedRunRow {
+  agent_id: string;
+  revision: number;
+  status: string;
+  started_at: number;
+  executed_at: number | null;
+  finished_at: number | null;
+}
+
+const analysisStartOf = (row: Pick<TimedRunRow, "status" | "started_at" | "executed_at">): number | null => row.executed_at ?? (row.status === "analyzing" ? row.started_at : null);
+
+function overdueRun(runId: string, now: number): { minutes: number } | null {
+  const row = db.prepare(`SELECT agent_id, revision, status, started_at, executed_at, finished_at FROM ops_agent_runs WHERE id = ?`).get(runId) as TimedRunRow | undefined;
+  if (!row || row.status !== "analyzing") return null;
+  const minutes = limitMinOf(row.agent_id, row.revision);
+  const began = analysisStartOf(row) ?? now;
+  return now - began > minutes * MINUTE_MS ? { minutes } : null;
+}
+
+interface CollaborationState {
+  active: boolean;
+  overdue: { agentId: string; minutes: number } | null;
+  lastActivityAt: number;
+}
+
+function collaborationOf(investigationId: string, now: number, since: number): CollaborationState {
+  const runs = db.prepare(`SELECT agent_id, revision, status, started_at, executed_at, finished_at FROM ops_agent_runs WHERE investigation_id = ?`).all(investigationId) as TimedRunRow[];
+  const queued = db.prepare(`SELECT updated_at FROM ops_queue WHERE investigation_id = ? AND status = 'queued'`).all(investigationId) as { updated_at: number }[];
+  const state: CollaborationState = { active: queued.length > 0, overdue: null, lastActivityAt: Math.max(since, ...queued.map((item) => item.updated_at)) };
+  for (const row of runs) {
+    if (row.status === "waiting") state.active = true;
+    else if (row.status === "analyzing") {
+      const minutes = limitMinOf(row.agent_id, row.revision);
+      if (now - (analysisStartOf(row) ?? now) > minutes * MINUTE_MS) state.overdue ??= { agentId: row.agent_id, minutes };
+      else state.active = true;
+    } else state.lastActivityAt = Math.max(state.lastActivityAt, row.finished_at ?? 0);
+  }
+  return state;
+}
 
 export function finalReportId(run: AgentRunRecord): string | null {
   const continuation = run.investigationId ? continuationOf(run.id) : null;
@@ -57,20 +99,23 @@ function observerAt(now: number, detectStuck: boolean): Observe {
     const run = getAgentRun(runId);
     if (!run) return null;
     if (!FINAL_RUN_STATUSES.includes(run.status)) {
-      const minutes = stuckLimitMin(run, 0);
-      if (detectStuck && now - run.startedAt > minutes * MINUTE_MS) return { status: "failed", error: stuckNote(minutes, "the agent run") };
+      const overdue = detectStuck ? overdueRun(run.id, now) : null;
+      if (overdue) return { status: "failed", error: stuckNote(overdue.minutes, "the agent run") };
       return { status: run.status, error: null };
     }
     const investigation = run.investigationId ? getInvestigation(run.investigationId) : null;
     if (investigation && investigation.status === "open") {
-      const minutes = stuckLimitMin(run, investigation.requests + 1);
-      if (detectStuck && now - (run.finishedAt ?? run.startedAt) > minutes * MINUTE_MS) return { status: "failed", error: stuckNote(minutes, "the collaboration of the run") };
+      if (detectStuck) {
+        const state = collaborationOf(investigation.id, now, run.finishedAt ?? run.startedAt);
+        if (state.overdue) return { status: "failed", error: stuckNote(state.overdue.minutes, `a run of the collaboration (agent ${state.overdue.agentId})`) };
+        if (!state.active && now - state.lastActivityAt > STUCK_GRACE_MIN * MINUTE_MS) return { status: "failed", error: `the collaboration of the run had nothing running or queued for ${STUCK_GRACE_MIN} minutes` };
+      }
       return { status: "analyzing", error: null };
     }
     const continuation = run.investigationId ? continuationOf(run.id) : null;
     const complement = continuation?.runId ? getAgentRun(continuation.runId) : null;
     const effective = complement && FINAL_RUN_STATUSES.includes(complement.status) ? complement : run;
-    const paused = effective.trigger === "chain" && effective.status === "cancelled" && effective.error === STATE_MESSAGES["not-active"] && getAgent(effective.agentId)?.state === "paused";
+    const paused = effective.status === "cancelled" && effective.error === STATE_MESSAGES["not-active"] && getAgent(effective.agentId)?.state === "paused";
     return { status: effective.status, error: effective.error, ...(paused ? { skip: "the agent was paused before its run started" } : {}) };
   };
 }
@@ -254,10 +299,10 @@ export function syncChainRoutine(chainId: string, now: number = Date.now()): str
   return existing.id;
 }
 
-export function reconcileChain(chainId: string, now: number = Date.now()): void {
+export function reconcileChain(chainId: string, previousState: ChainState | null = null, now: number = Date.now()): void {
   const chain = getChain(chainId);
   if (!chain) return;
-  const active = chain.state === "active" ? null : activeChainRun(chain.id);
+  const active = previousState === null || previousState === chain.state || chain.state === "active" ? null : activeChainRun(chain.id);
   if (active) cancelChainRun(active.id, `the chain was ${chain.state}`);
   syncChainRoutine(chain.id, now);
 }

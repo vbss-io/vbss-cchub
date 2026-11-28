@@ -384,8 +384,9 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
 
   if (plan.timezone.changed) steps.push(() => setTimezone(pack.timezone));
   if (!options.dryRun) {
+    const previous = new Map(listChains({ includeArchived: true }).map((chain) => [chain.id, chain.state]));
     db.transaction(() => steps.forEach((step) => step()))();
-    for (const id of [...plan.chains.create, ...plan.chains.update]) reconcileChain(id);
+    for (const id of [...plan.chains.create, ...plan.chains.update]) reconcileChain(id, previous.get(id) ?? null);
   }
   return { dryRun: options.dryRun, plan };
 }
