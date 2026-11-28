@@ -13,7 +13,7 @@ export type SourceState = (typeof SOURCE_STATES)[number];
 export const AGENT_STATES = ["draft", "active", "paused", "archived"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
-export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask", "request", "answers"] as const;
+export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask", "request", "answers", "chain"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export const RUN_STATUSES = ["waiting", "analyzing", "completed", "partial", "failed", "cancelled"] as const;
@@ -197,6 +197,7 @@ export interface AgentRunRecord {
   parentReportId: string | null;
   question: string | null;
   investigationId: string | null;
+  chainRunId: string | null;
   deniedTools: string[];
 }
 
@@ -343,3 +344,62 @@ export interface ProposalRecord {
   decidedAt: number | null;
   taskId: string | null;
 }
+
+export const CHAIN_STATES = ["active", "paused", "archived"] as const;
+export type ChainState = (typeof CHAIN_STATES)[number];
+
+export const CHAIN_FAILURE_MODES = ["continue", "stop"] as const;
+export type ChainFailureMode = (typeof CHAIN_FAILURE_MODES)[number];
+
+export interface ChainStage {
+  agents: string[];
+}
+
+export interface ChainConfig {
+  description: string | null;
+  stages: ChainStage[];
+  schedule: RoutineSchedule | null;
+  onFailure: ChainFailureMode;
+}
+
+export interface ChainRecord {
+  id: string;
+  name: string;
+  config: ChainConfig;
+  state: ChainState;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const CHAIN_STEP_STATUSES = ["pending", "waiting", "running", "completed", "partial", "failed", "cancelled", "skipped"] as const;
+export type ChainStepStatus = (typeof CHAIN_STEP_STATUSES)[number];
+
+export const CHAIN_RUN_TRIGGERS = ["manual", "schedule", "catch-up"] as const;
+export type ChainRunTrigger = (typeof CHAIN_RUN_TRIGGERS)[number];
+
+export const CHAIN_RUN_STATUSES = ["running", "completed", "partial", "failed", "cancelled"] as const;
+export type ChainRunStatus = (typeof CHAIN_RUN_STATUSES)[number];
+
+export interface ChainStep {
+  stage: number;
+  agentId: string;
+  runId: string | null;
+  status: ChainStepStatus;
+  note: string | null;
+}
+
+export interface ChainRunRecord {
+  id: string;
+  chainId: string;
+  trigger: ChainRunTrigger;
+  status: ChainRunStatus;
+  stage: number;
+  steps: ChainStep[];
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+export const CHAIN_MAX_STAGES = 10;
+export const CHAIN_MAX_AGENTS_PER_STAGE = 10;
+export const CHAIN_NAME_MAX = 80;
+export const CHAIN_DESCRIPTION_MAX = 2000;

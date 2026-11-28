@@ -22,8 +22,11 @@ import {
 } from "./routine-store.js";
 import { broadcast } from "./sse.js";
 import { isDirectory, samePath } from "./workspaces.js";
+import { addChainHooks, evaluateRunningChains, startChainRun, syncChainRoutines } from "./operations/chain-runner.js";
+import { getChain, getChainRun, routineRunIdOfChainRun } from "./operations/chain-store.js";
 import { runCollectionTick } from "./operations/collector.js";
 import { parseOpsCreatedBy } from "./operations/profile.js";
+import type { ChainRunRecord } from "./operations/types.js";
 import { ensureOperationsListener, opsRunSummary, OpsRunRefused, recoverOperationsRuns, runAgent, syncAgentRoutines } from "./operations/runner.js";
 
 export const ROUTINE_SOURCE_PREFIX = "routine:";
@@ -105,6 +108,47 @@ function launchRoutineTask(routine: RoutineRecord, trigger: RoutineTrigger, rout
   return task;
 }
 
+const CHAIN_OUTCOMES: Record<string, RoutineRunStatus> = { completed: "completed", partial: "attention", failed: "failed", cancelled: "cancelled" };
+
+function chainSummary(run: ChainRunRecord, name: string): string {
+  const counts = new Map<string, number>();
+  for (const step of run.steps) counts.set(step.status, (counts.get(step.status) ?? 0) + 1);
+  return `Operations chain "${name}" ${run.status}: ${[...counts].map(([status, count]) => `${count} ${status}`).join(", ")}`;
+}
+
+export function settleChainRoutineRun(run: ChainRunRecord): RoutineRunRecord | null {
+  const routineRunId = routineRunIdOfChainRun(run.id);
+  if (!routineRunId || run.status === "running") return null;
+  const status = CHAIN_OUTCOMES[run.status] ?? "failed";
+  const failedStep = run.steps.find((step) => step.status === "failed" || step.status === "cancelled");
+  const finished = finishRoutineRun(routineRunId, { status, summary: chainSummary(run, getChain(run.chainId)?.name ?? run.chainId), error: status === "failed" || status === "cancelled" ? (failedStep?.note ?? `the chain run ${run.status}`) : null });
+  if (finished) broadcastInbox(finished);
+  return finished;
+}
+
+function fireChainRoutine(routine: RoutineRecord, chainId: string, options: FireOptions, now: number): RoutineRunRecord {
+  const routineRunId = randomUUID();
+  let chainRun: ChainRunRecord;
+  try {
+    chainRun = startChainRun(chainId, { trigger: options.trigger, routineRunId, now });
+  } catch (err) {
+    if (err instanceof OpsRunRefused && err.skip) {
+      if (options.trigger === "manual") throw new RoutineGateError(err.message);
+      const skipped = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "skipped", dueAt: options.dueAt, startedAt: now, note: `Operations skipped this run: ${err.message}`, missedSlots: options.missedSlots ?? null });
+      broadcastInbox(skipped, routine.name);
+      return skipped;
+    }
+    const failed = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "failed", dueAt: options.dueAt, startedAt: now, error: err instanceof Error ? err.message : String(err), note: options.note ?? null, missedSlots: options.missedSlots ?? null });
+    broadcastInbox(failed, routine.name);
+    return failed;
+  }
+  const run = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "running", dueAt: options.dueAt, startedAt: now, note: options.note ?? null, missedSlots: options.missedSlots ?? null });
+  advanceRoutine(routine.id, routine.nextFireAt, now);
+  broadcast("routines", { changedAt: now });
+  const current = getChainRun(chainRun.id);
+  return (current && current.status !== "running" ? settleChainRoutineRun(current) : null) ?? run;
+}
+
 export interface FireOptions {
   trigger: RoutineTrigger;
   dueAt: number | null;
@@ -130,6 +174,7 @@ export function fireRoutine(routine: RoutineRecord, options: FireOptions): Routi
     broadcastInbox(skipped);
     return skipped;
   }
+  if (routine.chainId) return fireChainRoutine(routine, routine.chainId, options, now);
   let task: TaskRecord;
   const routineRunId = randomUUID();
   try {
@@ -201,6 +246,8 @@ export interface TickOutcome {
 export function runSchedulerTick(now: number = Date.now(), resumed = false): TickOutcome[] {
   try {
     syncAgentRoutines(now);
+    syncChainRoutines(now);
+    evaluateRunningChains();
   } catch (err) {
     console.error(`operations schedule sync failed: ${String(err)}`);
   }
@@ -255,9 +302,11 @@ let tickTimer: NodeJS.Timeout | null = null;
 let bootTimer: NodeJS.Timeout | null = null;
 let lastTickAt: number | null = null;
 let unsubscribe: (() => void) | null = null;
+let chainUnsubscribe: (() => void) | null = null;
 
 export function ensureRoutineListener(): void {
   ensureOperationsListener();
+  chainUnsubscribe ??= addChainHooks({ finished: (run) => void settleChainRoutineRun(run) });
   if (unsubscribe) return;
   unsubscribe = onRunFinished((info) => {
     handleRunFinished(info);

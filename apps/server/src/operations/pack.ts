@@ -19,7 +19,9 @@ import {
   upsertProject,
 } from "./store.js";
 import { slugify, uniqueSlug } from "./project-slug.js";
-import type { AgentConfig, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
+import { assertChainAgents, parseChainConfig, parseChainName } from "./chain-validation.js";
+import { createChain, getChain, listChains, updateChain } from "./chain-store.js";
+import type { AgentConfig, ChainConfig, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
 import { agentSourceIds, assertConsults, bad, canonicalTimezone, object, parseAgentConfig, parseId, parseName, parseAudience, parseSlug, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
@@ -47,6 +49,12 @@ export interface PackAgent {
   archived?: true;
 }
 
+export interface PackChain {
+  id: string;
+  name: string;
+  config: ChainConfig;
+}
+
 export interface OperationsPack {
   format: typeof PACK_FORMAT;
   version: typeof PACK_VERSION;
@@ -55,6 +63,7 @@ export interface OperationsPack {
   sources: PackSource[];
   agents: PackAgent[];
   audiences: Audience[];
+  chains?: PackChain[];
 }
 
 export interface PlanBucket {
@@ -78,6 +87,7 @@ export interface ImportPlan {
   sources: PlanBucket;
   agents: PlanBucket;
   audiences: PlanBucket;
+  chains: PlanBucket;
   timezone: { current: string; next: string; changed: boolean };
 }
 
@@ -122,6 +132,13 @@ export function exportPack(): ExportResult {
       config: exportableConfig(source.id, source.config, warnings),
       mode: source.mode,
     }));
+  const exportedIds = new Set(agents.map((agent) => agent.id));
+  const chains: PackChain[] = [];
+  for (const chain of listChains()) {
+    const missing = chain.config.stages.flatMap((stage) => stage.agents).find((id) => !exportedIds.has(id) || getAgent(id)?.state === "archived");
+    if (missing !== undefined) warnings.push({ source: chain.id, location: "chain", reason: `not exported because it references the archived or unknown agent "${missing}"` });
+    else chains.push({ id: chain.id, name: chain.name, config: chain.config });
+  }
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
@@ -130,6 +147,7 @@ export function exportPack(): ExportResult {
     sources,
     agents: agents.map((agent): PackAgent => ({ id: agent.id, name: agent.name, config: agent.config, ...(agent.state === "archived" ? { archived: true as const } : {}) })),
     audiences: getAudiences(),
+    chains,
     warnings,
   };
 }
@@ -225,6 +243,14 @@ export function parsePack(raw: unknown): OperationsPack {
     listOf(source.audiences, "pack.audiences").map((item, index) => parseAudience(item, `audiences[${index}]`)),
     "audiences",
   );
+  const chains = uniqueIds(
+    listOf(source.chains, "pack.chains").map((item, index) => {
+      const path = `chains[${index}]`;
+      const entry = object(item, path);
+      return { id: parseId(entry.id, `${path}.id`), name: located(path, () => parseChainName(entry.name, `${path}.name`)), config: located(path, () => parseChainConfig(entry.config)) };
+    }),
+    "chains",
+  );
   const known = new Set([...listSources().map((existing) => existing.id), ...sources.map((entry) => entry.id)]);
   const knownAgents = new Set([...listAgents().map((existing) => existing.id), ...agents.map((entry) => entry.id)]);
   for (const agent of agents) {
@@ -232,6 +258,10 @@ export function parsePack(raw: unknown): OperationsPack {
       if (!known.has(reference)) bad(`agent "${agent.id}" references unknown source "${reference}"`);
     }
     located(`agent "${agent.id}"`, () => assertConsults(agent.config, agent.id, (id) => knownAgents.has(id)));
+  }
+  const archivedInPack = new Set(agents.filter((agent) => agent.archived).map((agent) => agent.id));
+  for (const chain of chains) {
+    located(`chain "${chain.id}"`, () => assertChainAgents(chain.config, (id) => knownAgents.has(id) && !archivedInPack.has(id) && getAgent(id)?.state !== "archived"));
   }
   return {
     format: PACK_FORMAT,
@@ -241,6 +271,7 @@ export function parsePack(raw: unknown): OperationsPack {
     sources,
     agents,
     audiences,
+    chains,
   };
 }
 
@@ -260,6 +291,7 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     sources: bucket(),
     agents: bucket(),
     audiences: bucket(),
+    chains: bucket(),
     timezone: { current: currentTimezone, next: pack.timezone, changed: pack.timezone !== (canonicalTimezone(currentTimezone) ?? currentTimezone) },
   };
   const steps: (() => void)[] = [];
@@ -316,6 +348,22 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     }
     plan.agents.update.push(entry.id);
     steps.push(() => void updateAgent(entry.id, { name: entry.name, config: entry.config, state: configChanged ? "draft" : undefined }));
+  }
+
+  for (const entry of pack.chains ?? []) {
+    const existing = getChain(entry.id);
+    if (!existing) {
+      plan.chains.create.push(entry.id);
+      steps.push(() => void createChain(entry.name, entry.config, entry.id, "paused"));
+      continue;
+    }
+    const configChanged = !same(existing.config, entry.config);
+    if (!configChanged && existing.name === entry.name) {
+      plan.chains.unchanged.push(entry.id);
+      continue;
+    }
+    plan.chains.update.push(entry.id);
+    steps.push(() => void updateChain(entry.id, { name: entry.name, config: entry.config, state: configChanged || existing.state === "archived" ? "paused" : undefined }));
   }
 
   const currentAudiences = getAudiences();

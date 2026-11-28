@@ -4,15 +4,18 @@ import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { agentApiRouter } from "./agent-api.js";
+import { chainRouter } from "./chain-routes.js";
+import { listNextRuns } from "./chain-runner.js";
 import { alertsRouter, collabRouter } from "./collab-routes.js";
 import { collectRouter } from "./collect-routes.js";
 import { ensureCoordinator } from "./coordinator.js";
 import { decisionRouter } from "./decision-routes.js";
+import { flowRouter } from "./flow.js";
 import { memoryRouter } from "./memory-routes.js";
 import { exportPack, importPack } from "./pack.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { runRouter } from "./run-routes.js";
-import { listNextAgentRuns, syncAgentRoutine } from "./runner.js";
+import { syncAgentRoutine } from "./runner.js";
 import { sourceTestRouter } from "./source-routes.js";
 import { uploadRouter } from "./upload-routes.js";
 import {
@@ -251,7 +254,7 @@ function settingsRouter(): Router {
   const router = Router();
   const view = (): { paused: boolean; limits: ReturnType<typeof getGlobalLimits> } => ({ paused: isPaused(), limits: getGlobalLimits() });
 
-  router.get("/overview", handle((_req, res) => void res.json({ ...getOverview(), nextRuns: listNextAgentRuns() })));
+  router.get("/overview", handle((_req, res) => void res.json({ ...getOverview(), nextRuns: listNextRuns() })));
 
   router.get("/settings", handle((_req, res) => void res.json(view())));
 
@@ -317,6 +320,8 @@ export function operationsRouter(): Router {
   router.use(sourcesRouter());
   router.use(agentsRouter());
   router.use(memoryRouter());
+  router.use(chainRouter());
+  router.use(flowRouter());
   router.use(reportsRouter());
   router.use(settingsRouter());
   router.use(packRouter());

@@ -107,6 +107,7 @@ if (!opsRunColumns.has("question")) db.exec(`ALTER TABLE ops_agent_runs ADD COLU
 if (!opsRunColumns.has("investigation_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN investigation_id TEXT`);
 if (!opsRunColumns.has("denied_tools")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN denied_tools TEXT`);
 if (!opsRunColumns.has("token_hash")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN token_hash TEXT`);
+if (!opsRunColumns.has("chain_run_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN chain_run_id TEXT`);
 if (!opsRunColumns.has("executed_at")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN executed_at INTEGER; UPDATE ops_agent_runs SET executed_at = started_at WHERE task_id IS NOT NULL AND status != 'waiting';`);
 
 const opsReportColumns = new Set((db.prepare(`PRAGMA table_info(ops_reports)`).all() as { name: string }[]).map((column) => column.name));
@@ -566,6 +567,7 @@ interface AgentRunRow {
   parent_report_id: string | null;
   question: string | null;
   investigation_id: string | null;
+  chain_run_id: string | null;
   denied_tools: string | null;
 }
 
@@ -596,10 +598,11 @@ const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
   parentReportId: row.parent_report_id,
   question: row.question,
   investigationId: row.investigation_id,
+  chainRunId: row.chain_run_id,
   deniedTools: parseDeniedTools(row.denied_tools),
 });
 
-const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens, parent_report_id, question, investigation_id, denied_tools`;
+const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens, parent_report_id, question, investigation_id, chain_run_id, denied_tools`;
 const RUN_LIMIT_DEFAULT = 50;
 const RUN_LIMIT_MAX = 500;
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["waiting", "analyzing"];
@@ -616,14 +619,15 @@ export interface NewAgentRun {
   parentReportId?: string | null;
   question?: string | null;
   investigationId?: string | null;
+  chainRunId?: string | null;
 }
 
 export function createAgentRun(input: NewAgentRun, id: string = randomUUID()): AgentRunRecord {
   const startedAt = input.startedAt ?? Date.now();
   const final = !(ACTIVE_RUN_STATUSES as readonly string[]).includes(input.status);
   db.prepare(
-    `INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, parent_report_id, question, investigation_id)
-     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+    `INSERT INTO ops_agent_runs (id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, parent_report_id, question, investigation_id, chain_run_id)
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.agentId,
@@ -638,6 +642,7 @@ export function createAgentRun(input: NewAgentRun, id: string = randomUUID()): A
     input.parentReportId ?? null,
     input.question ?? null,
     input.investigationId ?? null,
+    input.chainRunId ?? null,
   );
   return getAgentRun(id) as AgentRunRecord;
 }

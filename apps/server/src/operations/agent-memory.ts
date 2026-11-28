@@ -73,6 +73,11 @@ export function listActiveNotes(agentId: string, settings: MemorySettings, now: 
   return rows.map((row) => toNote(row, settings));
 }
 
+export function countActiveNotes(agentId: string, settings: MemorySettings, now: number = Date.now()): number {
+  const row = db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_notes WHERE agent_id = ? AND confirmed_at + ? > ?`).get(agentId, settings.ttlDays * DAY_MS, now) as { total: number };
+  return Math.min(row.total, settings.maxNotes);
+}
+
 function ownRow(agentId: string, noteId: string): NoteRow {
   const row = db.prepare(`SELECT ${columns} FROM ops_agent_notes WHERE id = ? AND agent_id = ?`).get(noteId, agentId) as NoteRow | undefined;
   if (!row) throw new NotFoundError("note not found");
