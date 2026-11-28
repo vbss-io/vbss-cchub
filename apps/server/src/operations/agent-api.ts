@@ -2,14 +2,17 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
 import { getSettings } from "../delegation-store.js";
 import { findRepo, findWorkspace } from "../workspaces.js";
-import { listSnapshots } from "./collect-store.js";
+import { budgetAfter, clipNotes, compactSeries, FULL_SERIES_MAX, fullSeries, metaOf, pageOf, parseCursor, SERIES_LIMIT_DEFAULT, SERIES_LIMIT_MAX } from "./agent-output.js";
+import { latestSnapshot, type SnapshotRecord } from "./collect-store.js";
 import { CollabRefused, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
 import { listDecisions, parseDecisionStatus } from "./decision-store.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
-import { projectGaps, projectOverview, projectsOverview, type ProjectOverview } from "./overview.js";
+import { projectGaps, projectOverview, projectsOverview, seriesProjects, type OverviewMetric, type ProjectOverview, type SharedGroup } from "./overview.js";
+import { resolveProjectRef } from "./project-slug.js";
 import { RUN_TOKEN_HEADER, runOfToken } from "./run-token.js";
 import { ANSWER_BODY_MAX } from "./runner.js";
-import { getAgent, getRevision, listAgents, listReports } from "./store.js";
+import type { SnapshotSeries } from "./source-contract.js";
+import { getAgent, getRevision, getSource, listAgents, listProjects, listReports } from "./store.js";
 import { NOTIFY_SEVERITIES, type AgentConfig, type AgentRunRecord, type NotifySeverity } from "./types.js";
 import { object, permissionsOf, requiredText, stringList } from "./validation.js";
 
@@ -24,8 +27,14 @@ const QUESTION_MAX = 1000;
 const PROMPT_MAX = 20_000;
 const OPTIONS_MAX = 10;
 const REPORTS_MAX = 5;
-const SNAPSHOTS_DEFAULT = 3;
-const SNAPSHOTS_MAX = 20;
+const OVERVIEW_LIMIT_DEFAULT = 25;
+const OVERVIEW_LIMIT_MAX = 100;
+const PROJECTS_LIMIT_DEFAULT = 100;
+const PROJECTS_LIMIT_MAX = 200;
+const UNMATCHED_LIMIT_DEFAULT = 25;
+const UNMATCHED_LIMIT_MAX = 100;
+const DECISIONS_LIMIT_DEFAULT = 50;
+const DECISIONS_LIMIT_MAX = 200;
 
 interface Caller {
   run: AgentRunRecord;
@@ -124,31 +133,147 @@ function startOfLocalDay(now: number): number {
   return day.getTime();
 }
 
+const isTrue = (value: unknown): boolean => value === "true" || value === "1";
+
+const lower = (value: string | null): string | null => (value === null ? null : value.toLowerCase());
+
+function ownProject(caller: Caller, reference: string): string {
+  const resolved = resolveProjectRef(reference, listProjects());
+  const id = caller.config.projects.includes(resolved) ? resolved : reference;
+  requireProject(caller, id);
+  return id;
+}
+
+function ownSource(caller: Caller, sourceId: string | null): void {
+  if (sourceId !== null && !caller.config.sources.includes(sourceId)) forbid(`source "${sourceId}" is not one of this agent's sources`);
+}
+
+interface SnapshotEntry {
+  sourceId: string;
+  snapshot: SnapshotRecord;
+  projectId: string | null;
+  series: SnapshotSeries;
+}
+
+function snapshotEntries(caller: Caller, filter: { sourceId: string | null; projectId: string | null; metric: string | null }): SnapshotEntry[] {
+  const projects = listProjects();
+  const known = new Set(projects.map((project) => project.id));
+  const entries: SnapshotEntry[] = [];
+  for (const id of filter.sourceId !== null ? [filter.sourceId] : caller.config.sources) {
+    const source = getSource(id);
+    const snapshot = latestSnapshot(id);
+    if (!source || !snapshot) continue;
+    for (const series of snapshot.series) {
+      const owners = seriesProjects(series, source, projects);
+      if (filter.projectId !== null && !owners.includes(filter.projectId)) continue;
+      if (filter.metric !== null && !series.metric.toLowerCase().includes(filter.metric)) continue;
+      entries.push({ sourceId: id, snapshot, projectId: filter.projectId ?? owners.find((owner) => known.has(owner)) ?? null, series });
+    }
+  }
+  return entries;
+}
+
+interface SnapshotHeader {
+  sourceId: string;
+  snapshotId: string;
+  collectedAt: number;
+  periodFrom: string | null;
+  periodTo: string | null;
+  notes: string[];
+}
+
+function snapshotSources(entries: readonly SnapshotEntry[]): SnapshotHeader[] {
+  const seen = new Map<string, SnapshotHeader>();
+  for (const { sourceId, snapshot } of entries) {
+    if (seen.has(sourceId)) continue;
+    seen.set(sourceId, { sourceId, snapshotId: snapshot.id, collectedAt: snapshot.collectedAt, periodFrom: snapshot.periodFrom, periodTo: snapshot.periodTo, notes: clipNotes(snapshot.notes) });
+  }
+  return [...seen.values()];
+}
+
+function snapshotsResponse(req: Request, caller: Caller): unknown {
+  const sourceId = queryText(req.query.sourceId);
+  const projectRef = queryText(req.query.projectId);
+  const full = isTrue(req.query.full);
+  ownSource(caller, sourceId);
+  const projectId = projectRef === null ? null : ownProject(caller, projectRef);
+  const limit = queryLimit(req.query.limit, full ? FULL_SERIES_MAX : SERIES_LIMIT_DEFAULT, full ? FULL_SERIES_MAX : SERIES_LIMIT_MAX);
+  const cursor = parseCursor(req.query.cursor);
+  const entries = snapshotEntries(caller, { sourceId, projectId, metric: lower(queryText(req.query.metric)) });
+  const sources = snapshotSources(entries);
+  const rows = entries.map((entry) => (full ? fullSeries(entry.sourceId, entry.projectId, entry.series) : compactSeries(entry.sourceId, entry.projectId, entry.series)));
+  const page = pageOf(rows, { limit, cursor, budget: budgetAfter(sources) });
+  const shown = new Set(page.items.map((item) => item.sourceId));
+  return { ...metaOf(page), full, sources: sources.filter((source) => shown.has(source.sourceId)), series: page.items };
+}
+
+interface OverviewRow {
+  shared: { sourceId: string; sourceName: string } | null;
+  metric: OverviewMetric;
+}
+
+function overviewResponse(req: Request, caller: Caller, id: string): unknown {
+  const sourceId = queryText(req.query.sourceId);
+  ownSource(caller, sourceId);
+  const metricFilter = lower(queryText(req.query.metric));
+  const detail = scopeOverview(projectOverview(id), caller);
+  const wanted = (metric: OverviewMetric): boolean => (sourceId === null || metric.sourceId === sourceId) && (metricFilter === null || metric.metric.toLowerCase().includes(metricFilter));
+  const rows: OverviewRow[] = [
+    ...detail.metrics.filter(wanted).map((metric) => ({ shared: null, metric })),
+    ...detail.shared.flatMap((group) => group.metrics.filter(wanted).map((metric) => ({ shared: { sourceId: group.sourceId, sourceName: group.sourceName }, metric }))),
+  ];
+  const header = {
+    project: detail.project,
+    sources: detail.sources,
+    latestReports: detail.latestReports,
+    openDecisions: detail.openDecisions,
+    snapshots: detail.snapshots
+      .filter((snapshot) => (sourceId === null ? caller.config.sources.includes(snapshot.sourceId) : snapshot.sourceId === sourceId))
+      .map(({ series, notes, ...rest }) => ({ ...rest, seriesCount: series.length, notes: clipNotes(notes) })),
+  };
+  const page = pageOf(rows, { limit: queryLimit(req.query.limit, OVERVIEW_LIMIT_DEFAULT, OVERVIEW_LIMIT_MAX), cursor: parseCursor(req.query.cursor), budget: budgetAfter(header) });
+  const groups = new Map<string, SharedGroup>();
+  for (const row of page.items) {
+    if (row.shared === null) continue;
+    const group = groups.get(row.shared.sourceId) ?? { ...row.shared, metrics: [] };
+    group.metrics.push(row.metric);
+    groups.set(row.shared.sourceId, group);
+  }
+  return { ...metaOf(page), ...header, metrics: page.items.filter((row) => row.shared === null).map((row) => row.metric), shared: [...groups.values()] };
+}
+
 function readRouter(router: Router): void {
   router.get(
     "/projects",
-    handle((_req, res, caller) => {
+    handle((req, res, caller) => {
       const own = new Set(caller.config.projects);
-      res.json(projectsOverview().filter((overview) => own.has(overview.project.id)).map((overview) => scopeOverview(overview, caller)));
+      const rows = projectsOverview()
+        .filter((overview) => own.has(overview.project.id))
+        .map((overview) => ({ id: overview.project.id, slug: overview.project.slug, name: overview.project.name, sourceIds: scopeOverview(overview, caller).sources.map((source) => source.id) }));
+      const page = pageOf(rows, { limit: queryLimit(req.query.limit, PROJECTS_LIMIT_DEFAULT, PROJECTS_LIMIT_MAX), cursor: parseCursor(req.query.cursor) });
+      res.json({ ...metaOf(page), projects: page.items });
     }),
   );
 
   router.get(
     "/unmatched",
-    handle((_req, res, caller) => {
+    handle((req, res, caller) => {
+      const sourceId = queryText(req.query.sourceId);
+      ownSource(caller, sourceId);
+      const metricFilter = lower(queryText(req.query.metric));
       const sources = new Set(caller.config.sources);
-      res.json(projectGaps().unmatched.filter((entry) => sources.has(entry.sourceId)));
+      const rows = projectGaps().unmatched.filter(
+        (entry) => sources.has(entry.sourceId) && (sourceId === null || entry.sourceId === sourceId) && (metricFilter === null || entry.metric.metric.toLowerCase().includes(metricFilter)),
+      );
+      const page = pageOf(rows, { limit: queryLimit(req.query.limit, UNMATCHED_LIMIT_DEFAULT, UNMATCHED_LIMIT_MAX), cursor: parseCursor(req.query.cursor) });
+      res.json({ ...metaOf(page), unmatched: page.items });
     }),
   );
 
   router.get(
     "/projects/:id/overview",
     handle((req, res, caller) => {
-      const id = String(req.params.id);
-      requireProject(caller, id);
-      const detail = scopeOverview(projectOverview(id), caller);
-      const sources = new Set(caller.config.sources);
-      res.json({ ...detail, snapshots: detail.snapshots.filter((snapshot) => sources.has(snapshot.sourceId)) });
+      res.json(overviewResponse(req, caller, ownProject(caller, String(req.params.id))));
     }),
   );
 
@@ -181,31 +306,15 @@ function readRouter(router: Router): void {
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(0, limit)
         .map((report) => ({ id: report.id, agentId: report.agentId, title: report.title, createdAt: report.createdAt, periodFrom: report.periodFrom, periodTo: report.periodTo, body: clip(report.body, ANSWER_BODY_MAX), structured: report.structured }));
-      res.json(reports);
+      const page = pageOf(reports, { limit, cursor: parseCursor(req.query.cursor) });
+      res.json({ ...metaOf(page), reports: page.items });
     }),
   );
 
   router.get(
     "/snapshots",
     handle((req, res, caller) => {
-      const sourceId = queryText(req.query.sourceId);
-      const metric = queryText(req.query.metric);
-      if (sourceId !== null && !caller.config.sources.includes(sourceId)) forbid(`source "${sourceId}" is not one of this agent's sources`);
-      const limit = queryLimit(req.query.limit, SNAPSHOTS_DEFAULT, SNAPSHOTS_MAX);
-      const ids = sourceId !== null ? [sourceId] : caller.config.sources;
-      res.json(
-        ids.flatMap((id) =>
-          listSnapshots({ sourceId: id, limit }).map((snapshot) => ({
-            sourceId: snapshot.sourceId,
-            snapshotId: snapshot.id,
-            collectedAt: snapshot.collectedAt,
-            periodFrom: snapshot.periodFrom,
-            periodTo: snapshot.periodTo,
-            series: metric === null ? snapshot.series : snapshot.series.filter((series) => series.metric === metric),
-            notes: snapshot.notes,
-          })),
-        ),
-      );
+      res.json(snapshotsResponse(req, caller));
     }),
   );
 
@@ -214,11 +323,11 @@ function readRouter(router: Router): void {
     handle((req, res, caller) => {
       const status = queryText(req.query.status);
       const projects = new Set(caller.config.projects);
-      res.json(
-        listDecisions({ status: status === null ? null : parseDecisionStatus(status) }).filter(
-          (decision) => caller.visible.has(decision.agentId) || decision.projects.some((project) => projects.has(project)),
-        ),
+      const rows = listDecisions({ status: status === null ? null : parseDecisionStatus(status) }).filter(
+        (decision) => caller.visible.has(decision.agentId) || decision.projects.some((project) => projects.has(project)),
       );
+      const page = pageOf(rows, { limit: queryLimit(req.query.limit, DECISIONS_LIMIT_DEFAULT, DECISIONS_LIMIT_MAX), cursor: parseCursor(req.query.cursor) });
+      res.json({ ...metaOf(page), decisions: page.items });
     }),
   );
 }

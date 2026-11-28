@@ -4,12 +4,14 @@ import { fileURLToPath } from "node:url";
 
 const PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const DEFAULT_PROTOCOL = "2025-11-25";
-const MAX_TEXT_CHARS = 80_000;
+export const MAX_TEXT_CHARS = 48_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const TOKEN_HEADER = "X-Ops-Run-Token";
 export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const text = (description) => ({ type: "string", description });
+const count = (description, maximum) => ({ type: "integer", minimum: 1, maximum, description });
+const cursorField = text("nextCursor of the previous call (same filters)");
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const segment = (value) => encodeURIComponent(String(value));
 
@@ -20,17 +22,20 @@ export const TOOLS = [
   {
     name: "ops_list_projects",
     description:
-      "List the projects of this agent with sources state, key metrics, latest reports and open decisions. Per metric, read latestComplete, previousComplete and completeDelta for the honest change; for kind daily, completeDelta compares the two 7-day averages (average.current against average.previous), not previousComplete against latestComplete. current is the open period, which has no change. latest and previous are the raw newest points: never pair a partial latest with a delta. Shared source-level numbers are under shared, not in metrics; metric.missing, pointMissing and current.missing say why a value is unknown.",
-    inputSchema: schema({}),
-    request: () => ({ method: "GET", path: "/projects" }),
+      "Projects of this agent: id, slug, name and source ids; no metrics. Then read one project with ops_snapshots or ops_project_overview (projectId).",
+    inputSchema: schema({ limit: count("Rows per page (default 100)", 200), cursor: cursorField }),
+    request: (args) => ({ method: "GET", path: "/projects", query: { limit: args.limit, cursor: args.cursor } }),
   },
   {
     name: "ops_project_overview",
     description:
-      "Overview of one project of this agent, including the series of the latest snapshots of its sources. Per metric, use latestComplete, previousComplete and completeDelta (kind change, from_zero, no_change or unknown with a reason); for kind daily, completeDelta compares the two 7-day averages (average.current against average.previous), not previousComplete against latestComplete; current is the open period; never compare a partial latest with a complete previous and never read deltaPct as the change of a partial period. Source-level numbers without a project are under shared, not the project's own; metric.missing, pointMissing and current.missing say why a value is unknown.",
-    inputSchema: schema({ projectId: text("Project id") }, ["projectId"]),
-    ids: ["projectId"],
-    request: (args) => ({ method: "GET", path: `/projects/${segment(args.projectId)}/overview` }),
+      "Overview of one project of this agent (id or slug): its sources and per-metric honest change, one project at a time. Per metric, use latestComplete, previousComplete and completeDelta (kind change, from_zero, no_change or unknown with a reason); for kind daily, completeDelta compares the two 7-day averages (average.current against average.previous), not previousComplete against latestComplete; current is the open period; never compare a partial latest with a complete previous and never read deltaPct as the change of a partial period. Source-level numbers without a project are under shared, not the project's own; metric.missing, pointMissing and current.missing say why a value is unknown. Filter with sourceId or metric (substring); page with limit and cursor (the answer says when it was cut). snapshots only has headers and seriesCount: read series with ops_snapshots.",
+    inputSchema: schema(
+      { projectId: text("Project id or slug"), sourceId: text("Only this source"), metric: text("Only metrics whose name contains this text"), limit: count("Metrics per page (default 25)", 100), cursor: cursorField },
+      ["projectId"],
+    ),
+    ids: ["projectId", "sourceId"],
+    request: (args) => ({ method: "GET", path: `/projects/${segment(args.projectId)}/overview`, query: { sourceId: args.sourceId, metric: args.metric, limit: args.limit, cursor: args.cursor } }),
   },
   {
     name: "ops_list_agents",
@@ -41,22 +46,30 @@ export const TOOLS = [
   {
     name: "ops_latest_report",
     description: "Latest reports of this agent or of an agent it may consult, optionally for one project.",
-    inputSchema: schema({ agentId: text("Agent id"), projectId: text("Project id"), limit: { type: "integer", minimum: 1, maximum: 5 } }),
+    inputSchema: schema({ agentId: text("Agent id"), projectId: text("Project id"), limit: count("Reports to read", 5), cursor: cursorField }),
     ids: ["agentId", "projectId"],
-    request: (args) => ({ method: "GET", path: "/reports/latest", query: { agentId: args.agentId, projectId: args.projectId, limit: args.limit } }),
+    request: (args) => ({ method: "GET", path: "/reports/latest", query: { agentId: args.agentId, projectId: args.projectId, limit: args.limit, cursor: args.cursor } }),
   },
   {
     name: "ops_snapshots",
-    description: "Latest collected snapshots of this agent's sources, optionally filtered by source and metric.",
-    inputSchema: schema({ sourceId: text("Source id"), metric: text("Metric name"), limit: { type: "integer", minimum: 1, maximum: 20 } }),
-    ids: ["sourceId"],
-    request: (args) => ({ method: "GET", path: "/snapshots", query: { sourceId: args.sourceId, metric: args.metric, limit: args.limit } }),
+    description:
+      "Series of the latest snapshot of this agent's sources, compact by default: per series the metric, unit, dimensions, the last 3 known points (period and completeness), pointCount and the comparison delta. Filter first: projectId (id or slug), sourceId, metric (name substring). Paged: limit up to 200 series (default 50); the answer gives nextCursor and says when it was cut. full true returns the 120 newest points per series, at most 20 series per page.",
+    inputSchema: schema({
+      projectId: text("Only the series of this project (id or slug)"),
+      sourceId: text("Only this source"),
+      metric: text("Only metrics whose name contains this text"),
+      limit: count("Series per page (default 50, at most 20 with full)", 200),
+      cursor: cursorField,
+      full: { type: "boolean", description: "Return the points of each series instead of the last 3" },
+    }),
+    ids: ["projectId", "sourceId"],
+    request: (args) => ({ method: "GET", path: "/snapshots", query: { projectId: args.projectId, sourceId: args.sourceId, metric: args.metric, limit: args.limit, cursor: args.cursor, full: args.full === true ? "true" : undefined } }),
   },
   {
     name: "ops_decisions",
     description: "Decisions visible to this agent, optionally filtered by status (open, acknowledged, snoozed, resolved).",
-    inputSchema: schema({ status: { type: "string", enum: ["open", "acknowledged", "snoozed", "resolved"] } }),
-    request: (args) => ({ method: "GET", path: "/decisions", query: { status: args.status } }),
+    inputSchema: schema({ status: { type: "string", enum: ["open", "acknowledged", "snoozed", "resolved"] }, limit: count("Decisions per page (default 50)", 200), cursor: cursorField }),
+    request: (args) => ({ method: "GET", path: "/decisions", query: { status: args.status, limit: args.limit, cursor: args.cursor } }),
   },
   {
     name: "ops_ask",
@@ -68,9 +81,10 @@ export const TOOLS = [
   {
     name: "ops_unmatched_series",
     description:
-      "Series of this agent's sources that belong to no project: their project dimension names no Hub project id or slug, or a series without a project dimension comes from a source whose marked projects do not exist. Each entry has the source, its state, the project it names (null when none) and the metric with its own latest values and reasons. These are not part of any project's numbers.",
-    inputSchema: schema({}),
-    request: () => ({ method: "GET", path: "/unmatched" }),
+      "Series of this agent's sources that belong to no project: their project dimension names no Hub project id or slug, or a series without a project dimension comes from a source whose marked projects do not exist. Each entry has the source, its state, the project it names (null when none) and the metric with its own latest values and reasons. These are not part of any project's numbers. Filter with sourceId or metric (substring) and page with limit and cursor.",
+    inputSchema: schema({ sourceId: text("Only this source"), metric: text("Only metrics whose name contains this text"), limit: count("Entries per page (default 25)", 100), cursor: cursorField }),
+    ids: ["sourceId"],
+    request: (args) => ({ method: "GET", path: "/unmatched", query: { sourceId: args.sourceId, metric: args.metric, limit: args.limit, cursor: args.cursor } }),
   },
   {
     name: "ops_create_decision",
@@ -140,9 +154,11 @@ export function buildUrl(base, path, query = {}) {
   return url.toString();
 }
 
+const TRUNCATED = `\n(truncated at ${MAX_TEXT_CHARS} characters: narrow the call with projectId, sourceId or metric, or page with cursor)`;
+
 const asText = (value) => {
-  const out = typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  return out.length > MAX_TEXT_CHARS ? `${out.slice(0, MAX_TEXT_CHARS)}\n(truncated)` : out;
+  const out = typeof value === "string" ? value : JSON.stringify(value);
+  return out.length > MAX_TEXT_CHARS ? `${out.slice(0, MAX_TEXT_CHARS)}${TRUNCATED}` : out;
 };
 
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
