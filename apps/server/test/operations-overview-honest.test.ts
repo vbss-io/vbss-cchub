@@ -153,7 +153,7 @@ describe("unmatched series and gaps", () => {
     const gaps = overview.projectGaps();
     const entry = Object.fromEntries(gaps.missingSources.map((item) => [item.id, item]));
     assert.deepEqual(Object.keys(entry).sort(), ["broken", "expired", "fresh", "nokey"]);
-    assert.deepEqual(entry.nokey, { id: "nokey", name: "Source nokey", state: "not-configured", reason: "Source not configured: API key missing", projectIds: ["alpha", "beta"] });
+    assert.deepEqual(entry.nokey, { id: "nokey", sourceId: "nokey", name: "Source nokey", state: "not-configured", reason: "Source not configured: API key missing", projectIds: ["alpha", "beta"] });
     assert.equal(entry.expired?.reason, "Source credential expired: API key missing");
     assert.equal(entry.fresh?.reason, "Never collected");
     assert.equal(entry.broken?.reason, "Last collection failed: timeout after 90s");

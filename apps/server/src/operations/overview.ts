@@ -18,6 +18,7 @@ export type { OverviewPoint } from "./metric-compare.js";
 
 export interface OverviewSource {
   id: string;
+  sourceId: string;
   name: string;
   state: SourceState;
   lastCollectedAt: number | null;
@@ -67,6 +68,7 @@ export interface UnmatchedSeries {
 
 export interface MissingSource {
   id: string;
+  sourceId: string;
   name: string;
   state: SourceState;
   reason: string;
@@ -271,7 +273,7 @@ function overviewOf(project: ProjectRecord, data: SourceData[], now: number): Pr
   const own = data.filter((entry) => belongs(entry, project.id));
   return {
     project: { id: project.id, name: project.name, slug: project.slug, keyMetrics: project.keyMetrics },
-    sources: own.map(({ source, stale, problem }) => ({ id: source.id, name: source.name, state: source.state, lastCollectedAt: source.lastCollectedAt, stale, reason: problem?.detail ?? null })),
+    sources: own.map(({ source, stale, problem }) => ({ id: source.id, sourceId: source.id, name: source.name, state: source.state, lastCollectedAt: source.lastCollectedAt, stale, reason: problem?.detail ?? null })),
     metrics: own.flatMap((entry) => metricsOf(entry, ownSeriesOf(entry, project.id))),
     shared: own
       .map((entry) => ({ sourceId: entry.source.id, sourceName: entry.source.name, metrics: metricsOf(entry, sharedSeriesOf(entry, project.id)) }))
@@ -308,7 +310,7 @@ export function projectGaps(now: number = Date.now()): ProjectGaps {
         ),
     ),
     missingSources: data.flatMap((entry) =>
-      entry.problem === null ? [] : [{ id: entry.source.id, name: entry.source.name, state: entry.source.state, reason: entry.problem.detail, projectIds: entry.owners.filter((id) => known.has(id)) }],
+      entry.problem === null ? [] : [{ id: entry.source.id, sourceId: entry.source.id, name: entry.source.name, state: entry.source.state, reason: entry.problem.detail, projectIds: entry.owners.filter((id) => known.has(id)) }],
     ),
   };
 }

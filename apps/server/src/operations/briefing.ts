@@ -84,7 +84,7 @@ export interface Briefing {
   reports: BriefingReport[];
   projects: BriefingProject[];
   nextRuns: { kind: string; name: string; nextFireAt: number }[];
-  sourcesNeedingAttention: { id: string; name: string; reason: string }[];
+  sourcesNeedingAttention: { id: string; sourceId: string; name: string; reason: string }[];
   note: string | null;
 }
 
@@ -156,7 +156,7 @@ export function buildBriefing(options: { agentId?: string | null; now?: number }
     decisions: decisions.slice(0, BRIEFING_DECISIONS_MAX),
     projects: overviews.map((overview) => ({ id: overview.project.id, name: overview.project.name, slug: overview.project.slug, pins: overview.project.keyMetrics.length, keyMetrics: pinReadings(overview.pinned, names) })),
     nextRuns: listNextRuns(BRIEFING_NEXT_RUNS).map((run) => ({ kind: run.kind, name: run.kind === "agent" ? run.agentName : run.chainName, nextFireAt: run.nextFireAt })),
-    sourcesNeedingAttention: projectGaps(now).missingSources.map((entry) => ({ id: entry.id, name: entry.name, reason: entry.reason })),
+    sourcesNeedingAttention: projectGaps(now).missingSources.map((entry) => ({ id: entry.id, sourceId: entry.id, name: entry.name, reason: entry.reason })),
   };
   const full = reportsFor(agentId, BRIEFING_REPORT_BODY_MAX);
   const free = OUTPUT_CAP_CHARS - sizeOf({ ...base, reports: full.map((report) => ({ ...report, body: "" })), note: null }) - SLACK_CHARS;

@@ -127,7 +127,7 @@ function scopeSecrets(node: Record<string, unknown>): string[] {
   ];
 }
 
-const DIAGNOSTIC_FIELDS: ReadonlySet<string> = new Set(["problems", "detail", "details", "error", "reason", "notes", "summary", "title"]);
+const DIAGNOSTIC_FIELDS: ReadonlySet<string> = new Set(["problems", "detail", "details", "error", "reason", "notes", "summary", "title", "unknown"]);
 
 function redactExact(text: string, scope: readonly string[]): string {
   let out = text;
