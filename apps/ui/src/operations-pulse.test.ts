@@ -75,7 +75,8 @@ test("the next run is the earliest one, named after the chain for a chain entry"
     { agentId: "a1", agentName: "Cost watcher", routineId: "r1", nextFireAt: NOW + 3_600_000 },
     { agentId: "c1", agentName: "Weekly review", routineId: "r2", nextFireAt: NOW + 1_800_000, kind: "chain" as const, chainId: "c1", chainName: "Weekly review chain" },
   ];
-  expect(nextRunOf(runs)).toEqual({ name: "Weekly review chain", chain: true, at: NOW + 1_800_000 });
-  expect(nextRunOf([runs[0] as (typeof runs)[0]])).toEqual({ name: "Cost watcher", chain: false, at: NOW + 3_600_000 });
+  expect(nextRunOf(runs)).toEqual({ name: "Weekly review chain", chain: true, chainId: "c1", at: NOW + 1_800_000 });
+  expect(nextRunOf([runs[0] as (typeof runs)[0]])).toEqual({ name: "Cost watcher", chain: false, chainId: null, at: NOW + 3_600_000 });
   expect(nextRunOf([{ ...(runs[1] as (typeof runs)[1]), chainName: undefined }])?.name).toBe("Weekly review");
+  expect(nextRunOf([{ ...(runs[1] as (typeof runs)[1]), chainId: undefined }])?.chainId).toBeNull();
 });
