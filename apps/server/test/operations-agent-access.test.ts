@@ -260,7 +260,7 @@ describe("agent api for a snapshots-only source", () => {
   it("exposes no Hub MCP tool that collects or takes a window", () => {
     assert.ok(hub.TOOLS.every((tool) => !/collect|window|refresh/i.test(tool.name)));
     const snapshots = hub.TOOLS.find((tool) => tool.name === "ops_snapshots") ?? assert.fail("ops_snapshots missing");
-    assert.deepEqual(Object.keys(snapshots.inputSchema.properties).sort(), ["cursor", "full", "limit", "metric", "projectId", "sourceId"]);
+    assert.deepEqual(Object.keys(snapshots.inputSchema.properties).sort(), ["cursor", "full", "history", "limit", "metric", "pointsCursor", "projectId", "snapshotId", "sourceId"]);
     assert.equal(snapshots.inputSchema.additionalProperties, false);
     assert.equal(snapshots.request({ sourceId: "payments" }).method, "GET");
     assert.ok(hub.TOOLS.every((tool) => !tool.request({ projectId: "alpha", agentId: "a", sourceId: "s" }).path.includes("collect")));

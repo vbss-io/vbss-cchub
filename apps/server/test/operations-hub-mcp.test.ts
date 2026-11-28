@@ -137,8 +137,9 @@ describe("tool catalogue", () => {
     assert.equal(req("ops_latest_report", { agentId: "x" })?.path, "/reports/latest");
     assert.equal(req("ops_snapshots", { sourceId: "s" })?.path, "/snapshots");
     assert.deepEqual(req("ops_decisions", { status: "open" })?.query, { status: "open", limit: undefined, cursor: undefined });
-    assert.deepEqual(req("ops_snapshots", { projectId: "alpha", metric: "visits", limit: 20, cursor: "20", full: true })?.query, { projectId: "alpha", sourceId: undefined, metric: "visits", limit: 20, cursor: "20", full: "true" });
+    assert.deepEqual(req("ops_snapshots", { projectId: "alpha", metric: "visits", limit: 20, cursor: "20", full: true })?.query, { projectId: "alpha", sourceId: undefined, snapshotId: undefined, metric: "visits", limit: 20, cursor: "20", full: "true", pointsCursor: undefined, history: undefined });
     assert.equal(req("ops_snapshots", { full: false })?.query?.full, undefined);
+    assert.deepEqual(req("ops_snapshots", { sourceId: "s", history: true, snapshotId: "snap-1", pointsCursor: "120" })?.query, { projectId: undefined, sourceId: "s", snapshotId: "snap-1", metric: undefined, limit: undefined, cursor: undefined, full: undefined, pointsCursor: "120", history: "true" });
     assert.deepEqual(req("ops_ask", { agentId: "b", question: "q" })?.body, { agentId: "b", question: "q", projectId: undefined });
     assert.equal(req("ops_create_decision", { question: "q", options: [], projects: [] })?.path, "/decisions");
     assert.equal(req("ops_notify", { title: "t", body: "b" })?.path, "/notify");
@@ -235,6 +236,7 @@ describe("JSON-RPC handling", () => {
       ["ops_latest_report", { agentId: "../x" }],
       ["ops_latest_report", { projectId: "a b" }],
       ["ops_snapshots", { sourceId: "x?y=1" }],
+      ["ops_snapshots", { snapshotId: "../x" }],
       ["ops_ask", { agentId: "..", question: "q" }],
       ["ops_ask", { agentId: "helper", question: "q", projectId: "%2e%2e" }],
       ["ops_create_decision", { question: "q", options: [], projects: ["alpha", "../x"] }],
@@ -299,7 +301,7 @@ describe("JSON-RPC handling", () => {
     const { config: cfg, out } = fakeConfig(() => new Response("x".repeat(90_000), { status: 200 }));
     await hub.createOpsHubServer(cfg).handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ops_list_agents" } });
     const text = (out[0]?.result as { content: { text: string }[] }).content[0]?.text ?? "";
-    assert.match(text, /\(truncated at 48000 characters: narrow the call with projectId, sourceId or metric, or page with cursor\)$/);
+    assert.match(text, /\(truncated at 45000 characters: narrow the call with projectId, sourceId or metric, or page with cursor\)$/);
     assert.ok(text.length < hub.MAX_TEXT_CHARS + 200);
   });
 
