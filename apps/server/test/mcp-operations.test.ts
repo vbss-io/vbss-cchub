@@ -775,7 +775,8 @@ describe("ops_reports and ops_get reports", () => {
     let cursor: string | null = first.nextCursor;
     let total = first.body.length;
     for (let guard = 0; guard < 10 && cursor !== null; guard += 1) {
-      const next = jsonOf<{ body: string; nextCursor: string | null; structured?: unknown }>(await call("ops_get", { what: "reports", id: "r1", cursor }));
+      const part: ToolResult = await call("ops_get", { what: "reports", id: "r1", cursor });
+      const next = jsonOf<{ body: string; nextCursor: string | null; structured?: unknown }>(part);
       assert.equal(next.structured, undefined);
       total += next.body.length;
       cursor = next.nextCursor;
