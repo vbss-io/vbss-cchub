@@ -61,18 +61,21 @@ export interface Rect {
 }
 
 export const MARGIN = 40;
-export const HEADER_H = 52;
-export const HEADER_GAP = 8;
-export const SOURCE_SIZE = { w: 220, h: 28 } as const;
+export const HEADER_Y = MARGIN + 14;
+export const SUBTITLE_BOTTOM = HEADER_Y + 36;
+export const HEADER_CLEARANCE = 24;
+export const LABEL_OVERHANG = 8;
+export const SOURCE_SIZE = { w: 200, h: 28 } as const;
 export const AGENT_SIZE = { w: 280, h: 70 } as const;
 export const AGENT_TALL_H = 86;
 export const TITLE_ROOM = AGENT_SIZE.w - 32;
 export const TITLE_CHAR_PX = 7.6;
-export const YOU_SIZE = { w: 208, h: 124 } as const;
+export const YOU_SIZE = { w: 180, h: 124 } as const;
 export const CHAIN_SIZE = { w: 236, h: 92 } as const;
 export const CHIP_SIZE = { w: 168, h: 44 } as const;
 
-const COLUMN_GAP = 96;
+const COLUMN_GAP = 72;
+const DETOUR_LANES = 8;
 const SOURCE_GAP = 8;
 const AGENT_GAP = 12;
 const GROUP_PAD = 8;
@@ -229,7 +232,7 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
   columns.push({ key: "you", w: YOU_SIZE.w, h: YOU_SIZE.h });
 
   const mainHeight = Math.max(...columns.map((column) => (column.key === "alone" ? column.h : GROUP_LABEL_H + column.h)));
-  const top = MARGIN + HEADER_H + HEADER_GAP;
+  const top = SUBTITLE_BOTTOM + HEADER_CLEARANCE + LABEL_OVERHANG;
   const boxes: FlowBox[] = [];
   const frames: FlowFrame[] = [];
   const headers: FlowHeader[] = [];
@@ -250,7 +253,7 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
   columns.forEach((column, index) => {
     const x = cursor;
     const y = top + GROUP_LABEL_H;
-    headers.push({ id: `header:${column.key}`, x, y: MARGIN + 14, label: textFor[column.key].label, hint: textFor[column.key].hint });
+    headers.push({ id: `header:${column.key}`, x, y: HEADER_Y, label: textFor[column.key].label, hint: textFor[column.key].hint });
     if (column.key === "sources") {
       sources.forEach((source, at) => place(box(sourceBoxId(source.id), "source", source.id, x, y + at * (SOURCE_SIZE.h + SOURCE_GAP), SOURCE_SIZE, index)));
     } else if (column.key === "alone") {
@@ -276,11 +279,34 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
     cursor += column.w + COLUMN_GAP;
   });
 
+  const boxOf = new Map(boxes.map((item) => [item.id, item]));
+  const aloneIndex = columns.findIndex((column) => column.key === "alone");
+  const columnBottom = (index: number): number => {
+    const own = boxes.filter((item) => item.column === index).map((item) => item.y + item.h);
+    const framed = index === aloneIndex ? frames.filter((item) => item.kind === "area").map((item) => item.y + item.h) : [];
+    return Math.max(top, ...own, ...framed);
+  };
+  let lane = 0;
+  let detourBottom = 0;
   const addLink = (kind: FlowLinkKind, from: string, to: string): void => {
-    const a = rectOf.get(from);
-    const b = rectOf.get(to);
+    const a = boxOf.get(from);
+    const b = boxOf.get(to);
     if (a === undefined || b === undefined) return;
-    links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: curveBetween(a, b).d });
+    const skipped = a.column !== null && b.column !== null && b.column - a.column >= 2 && (kind === "reads" || kind === "raises");
+    if (!skipped) {
+      links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: curveBetween(a, b).d });
+      return;
+    }
+    const slot = lane % DETOUR_LANES;
+    lane += 1;
+    const under = Math.max(...Array.from({ length: b.column! - a.column! - 1 }, (_, at) => columnBottom(a.column! + 1 + at)));
+    const sink = under + 14 + slot * 5;
+    detourBottom = Math.max(detourBottom, sink);
+    const x1 = a.x + a.w;
+    const x2 = b.x;
+    const near = x1 + 12 + slot * 4;
+    const far = x2 - 12 - slot * 4;
+    links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: `M ${x1} ${a.y + a.h / 2} H ${near} V ${sink} H ${far} V ${b.y + b.h / 2} H ${x2}` });
   };
   for (const agent of flow.agents) {
     for (const id of new Set(agent.sources)) addLink("reads", sourceBoxId(id), agentBoxId(agent.id));
@@ -288,7 +314,7 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
     if (agent.level === "hub-actions") addLink("raises", agentBoxId(agent.id), YOU_BOX_ID);
   }
 
-  let bottom = top + mainHeight;
+  let bottom = Math.max(top + mainHeight, detourBottom + 12);
   let right = cursor - COLUMN_GAP;
 
   if (flow.chains.length > 0) {
