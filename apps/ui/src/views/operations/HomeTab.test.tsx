@@ -181,10 +181,23 @@ test("small, unknown and unchanged numbers are not changes and the empty text ex
   expect(changed().queryByRole("list", { name: "Changes" })).toBeNull();
 });
 
-test("at most six changes show", () => {
-  const many = Array.from({ length: 9 }, (_, index) => metric({ metric: `m${index}`, completeDelta: { kind: "change", pct: 20 + index, abs: 1, reason: null } }));
+test("the first twelve changes show, and Show all reveals the rest", async () => {
+  const user = userEvent.setup();
+  const many = Array.from({ length: 15 }, (_, index) => metric({ metric: `m${index}`, completeDelta: { kind: "change", pct: 20 + index, abs: 1, reason: null } }));
   setup(operationsState({ projectOverviews: [projectOverview({ metrics: many })] }));
-  expect(within(changed().getByRole("list", { name: "Changes" })).getAllByRole("listitem", { name: "Platform" })).toHaveLength(6);
+  const rows = () => within(changed().getByRole("list", { name: "Changes" })).getAllByRole("listitem", { name: "Platform" });
+  expect(rows()).toHaveLength(12);
+  await user.click(changed().getByRole("button", { name: "Show all (15)" }));
+  expect(rows()).toHaveLength(15);
+  await user.click(changed().getByRole("button", { name: "Show fewer" }));
+  expect(rows()).toHaveLength(12);
+});
+
+test("twelve changes or fewer have no Show all", () => {
+  const some = Array.from({ length: 9 }, (_, index) => metric({ metric: `m${index}`, completeDelta: { kind: "change", pct: 20 + index, abs: 1, reason: null } }));
+  setup(operationsState({ projectOverviews: [projectOverview({ metrics: some })] }));
+  expect(within(changed().getByRole("list", { name: "Changes" })).getAllByRole("listitem", { name: "Platform" })).toHaveLength(9);
+  expect(changed().queryByRole("button", { name: /Show all/ })).toBeNull();
 });
 
 test("What changed loading, failed and stale states", () => {
