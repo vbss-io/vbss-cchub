@@ -782,6 +782,19 @@ test("Flow is its own area, and the agent buttons in it lead to the right places
   expect(screen.getByRole("tab", { name: "Chains" }).getAttribute("aria-selected")).toBe("true");
 });
 
+test("the Show choice of the Flow area is kept while switching to another area and back", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(flowWithOneAgent());
+  setup();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Flow" }));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Show" }), "Chain: Weekly review");
+  await user.click(screen.getByRole("tab", { name: /^Home/ }));
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Flow" }));
+  expect(((await screen.findByRole("combobox", { name: "Show" })) as HTMLSelectElement).value).toBe("chain:c1");
+});
+
 test("the Flow area with no agents sends you to Setup", async () => {
   const user = userEvent.setup();
   api.fetchOpsFlow.mockResolvedValue(flowFixture());

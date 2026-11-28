@@ -90,6 +90,33 @@ export function agentView(agent: OpsFlowAgent, now: number, waiting = false, via
 
 export const LEVEL_SHORT: Readonly<Record<OpsPermissionLevel, string>> = { read: "reads only", "hub-actions": "can act" };
 
+const RUN_GLYPH: Readonly<Record<string, string>> = { completed: "\u2713", partial: "~", failed: "\u2717", cancelled: "\u2717" };
+
+export interface ShortStatus {
+  dot: Tone | null;
+  text: string;
+}
+
+const nextCompact = (agent: OpsFlowAgent, now: number): string => {
+  if (agent.state === "paused") return "Paused";
+  if (agent.nextRunAt !== null) return `Next ${formatLocalTime(agent.nextRunAt, now)}`;
+  return agent.state === "draft" ? "Draft" : "Not scheduled";
+};
+
+const lastCompact = (agent: OpsFlowAgent): string => {
+  const last = agent.lastRun;
+  if (last === null) return "Never ran";
+  const glyph = RUN_GLYPH[last.status] ?? statusLabel(last.status).toLowerCase();
+  return ["Last", last.finishedAt === null ? null : relativeTime(last.finishedAt), glyph].filter((part) => part !== null).join(" ");
+};
+
+export function shortStatus(agent: OpsFlowAgent, now: number, waiting = false, viaChain: number | null = null): ShortStatus {
+  const view = agentView(agent, now, waiting, viaChain);
+  if (view.live !== null || waiting) return { dot: null, text: view.status };
+  const nextViaChain = agent.nextRunAt === null && viaChain !== null && agent.state !== "paused" ? `Next ${formatLocalTime(viaChain, now)}` : null;
+  return { dot: view.tone, text: `${lastCompact(agent)} \u00b7 ${nextViaChain ?? nextCompact(agent, now)}` };
+}
+
 export function agentLines(agent: OpsFlowAgent, now: number, waiting = false, viaChain: number | null = null): { second: string; third: string } {
   const area = (agent.area ?? "").trim();
   const second = [...(area.length > 0 ? [area] : []), agentStateLabel(agent.state), LEVEL_SHORT[agent.level]].join(" · ");
@@ -124,9 +151,19 @@ export function memberships(chains: readonly OpsFlowChain[]): ReadonlyMap<string
   return found;
 }
 
-export function talkLabel(live: "asking" | "answering" | null, deferred: number): string {
-  const parts = [live === "asking" ? "asking" : live === "answering" ? "answering" : null, deferred > 0 ? `${deferred} waiting` : null].filter((part): part is string => part !== null);
-  return parts.join(" · ");
+export function talkLines(live: "asking" | "answering" | null, deferred: number): string[] {
+  return [live === "asking" ? "asking now" : live === "answering" ? "answering now" : null, deferred > 0 ? `${deferred} ${deferred === 1 ? "question" : "questions"} for next run` : null].filter((part): part is string => part !== null);
+}
+
+export const talkLabel = (live: "asking" | "answering" | null, deferred: number): string => talkLines(live, deferred).join(" · ");
+
+export function talkTitle(from: string, to: string, live: "asking" | "answering" | null, deferred: number): string {
+  return [
+    live === "asking" ? `${from} is asking ${to} now.` : live === "answering" ? `${to} is answering ${from} now.` : null,
+    deferred > 0 ? `${from} left ${deferred} ${deferred === 1 ? "question" : "questions"} for ${to}. ${to} answers in its next run.` : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" ");
 }
 
 export const STEP_LABEL: Readonly<Record<OpsChainStepStatus, string>> = {
@@ -162,4 +199,57 @@ export function attentionLines(attention: OpsFlow["attention"]): { label: string
     { label: attention.criticalAlerts === 1 ? "critical alert" : "critical alerts", count: attention.criticalAlerts },
     { label: attention.pendingProposals === 1 ? "proposal to review" : "proposals to review", count: attention.pendingProposals },
   ];
+}
+
+export const EVERYTHING = "all";
+
+export interface FlowViewOption {
+  key: string;
+  label: string;
+}
+
+export function flowViews(flow: OpsFlow): FlowViewOption[] {
+  const areas = [...new Set(flow.agents.map((agent) => (agent.area ?? "").trim()).filter((area) => area.length > 0))].sort((a, b) => a.localeCompare(b));
+  return [
+    { key: EVERYTHING, label: "Everything" },
+    ...flow.chains.filter((chain) => chain.state !== "archived").map((chain) => ({ key: `chain:${chain.id}`, label: `Chain: ${chain.name}` })),
+    ...areas.map((area) => ({ key: `area:${area}`, label: `Area: ${area}` })),
+  ];
+}
+
+export const resolveView = (flow: OpsFlow, key: string): string => (flowViews(flow).some((option) => option.key === key) ? key : EVERYTHING);
+
+export interface ShownFlow {
+  flow: OpsFlow;
+  chain: OpsFlowChain | null;
+}
+
+const only = <T extends { id: string }>(items: readonly T[], ids: ReadonlySet<string>): T[] => items.filter((item) => ids.has(item.id));
+
+const talkingAmong = (flow: OpsFlow, ids: ReadonlySet<string>): OpsFlow["conversations"] => flow.conversations.filter((item) => ids.has(item.from) && ids.has(item.to));
+
+export function shownFlow(flow: OpsFlow, key: string): ShownFlow {
+  const view = resolveView(flow, key);
+  if (view === EVERYTHING) return { flow, chain: null };
+  const known = new Set(flow.agents.map((agent) => agent.id));
+  if (view.startsWith("chain:")) {
+    const chain = flow.chains.find((item) => item.id === view.slice("chain:".length)) as OpsFlowChain;
+    const members = new Set(chain.stages.flatMap((stage) => stage.agents).filter((id) => known.has(id)));
+    const included = new Set(members);
+    for (const agent of flow.agents) if (members.has(agent.id)) for (const id of agent.consults) if (known.has(id)) included.add(id);
+    const sources = new Set(flow.agents.filter((agent) => members.has(agent.id)).flatMap((agent) => agent.sources));
+    return { flow: { ...flow, agents: only(flow.agents, included), sources: only(flow.sources, sources), chains: [chain], conversations: talkingAmong(flow, included) }, chain };
+  }
+  const area = view.slice("area:".length);
+  const inArea = new Set(flow.agents.filter((agent) => (agent.area ?? "").trim() === area).map((agent) => agent.id));
+  const included = new Set(inArea);
+  for (const agent of flow.agents) {
+    for (const id of agent.consults) {
+      if (!known.has(id)) continue;
+      if (inArea.has(agent.id)) included.add(id);
+      if (inArea.has(id)) included.add(agent.id);
+    }
+  }
+  const sources = new Set(flow.agents.filter((agent) => inArea.has(agent.id)).flatMap((agent) => agent.sources));
+  return { flow: { ...flow, agents: only(flow.agents, included), sources: only(flow.sources, sources), chains: [], conversations: talkingAmong(flow, included) }, chain: null };
 }

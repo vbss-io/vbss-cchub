@@ -2,6 +2,8 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import {
   agentBoxId,
   neighbours,
+  TAG_LINE_H,
+  TAG_PX,
   talkLinks,
   type FlowBox,
   type FlowFrame,
@@ -10,7 +12,7 @@ import {
   type TalkLink,
   wrapTitle,
 } from "../../operations-flow-layout";
-import { agentLines, agentView, attentionLines, chainNext, chainNextAts, memberships, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, waitingForAnswers, type Membership } from "../../operations-flow-model";
+import { agentLines, agentView, attentionLines, chainNext, chainNextAts, memberships, shortStatus, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, talkTitle, waitingForAnswers, type Membership } from "../../operations-flow-model";
 import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowSource } from "../../operations-types";
 
 interface Props {
@@ -33,7 +35,9 @@ interface View {
   k: number;
 }
 
-export const FLOW_TEXT_PX = { title: 7.6, sub: 6, chip: 7.6, frame: 8.4, tag: 7.2 } as const;
+export const FLOW_TEXT_PX = { title: 7.6, sub: 6, chip: 7.6, frame: 8.4, tag: TAG_PX } as const;
+
+export const STATUS_DOT_ROOM = 14;
 const TITLE_PX = FLOW_TEXT_PX.title;
 const SUB_PX = FLOW_TEXT_PX.sub;
 const MIN_ZOOM = 0.2;
@@ -105,6 +109,7 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, onEnter, o
 function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean; viaChain: number | null } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey" | "onEnter" | "onLeave">) {
   const view = agentView(agent, now, waiting, viaChain);
   const lines = agentLines(agent, now, waiting, viaChain);
+  const short = shortStatus(agent, now, waiting, viaChain);
   const title = wrapTitle(agent.name);
   const room = box.w - 24;
   const secondY = title.length > 1 ? 54 : 38;
@@ -124,8 +129,9 @@ function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { bo
       <text className="ops-flow__sub" x={16} y={secondY}>
         {clip(lines.second, room - badges.length * 22 - (chains.length > 3 ? 20 : 0), SUB_PX)}
       </text>
-      <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={16} y={secondY + 18}>
-        {clip(lines.third, room, SUB_PX)}
+      {short.dot !== null && <circle className={`ops-flow__dot ops-flow__dot--${short.dot}`} cx={20} cy={secondY + 14} r={3.5} />}
+      <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={short.dot === null ? 16 : 16 + STATUS_DOT_ROOM} y={secondY + 18}>
+        {clip(short.text, short.dot === null ? room : room - STATUS_DOT_ROOM, SUB_PX)}
       </text>
       {badges.map((item, index) => (
         <g key={item.chainId} className={`ops-flow__badge ops-flow__chain--c${item.color}`} transform={`translate(${box.w - 20 - index * 22} ${secondY - 4})`}>
@@ -218,17 +224,19 @@ function ChipNode({ box, agent, chain, waiting, ...rest }: { box: FlowBox; agent
   );
 }
 
-function Talk({ link, dim }: { link: TalkLink; dim: boolean }) {
-  const text = talkLabel(link.live, link.deferred);
-  const width = text.length * FLOW_TEXT_PX.tag + 16;
+function Talk({ link, dim, from, to }: { link: TalkLink; dim: boolean; from: string; to: string }) {
+  const title = talkTitle(from, to, link.live, link.deferred);
   return (
     <g className={`ops-flow__talk ${link.live === null ? "ops-flow__talk--deferred" : `ops-flow__talk--${link.live}`} ${dim ? "ops-flow__link--dim" : ""}`}>
       <path className="ops-flow__talkline" d={link.path} markerEnd="url(#ops-flow-arrow-live)" />
-      <g transform={`translate(${link.mx} ${link.my})`}>
-        <rect className="ops-flow__tag" x={-width / 2} y={-11} width={width} height={22} rx={11} />
-        <text className="ops-flow__tagtext" textAnchor="middle" y={4}>
-          {text}
-        </text>
+      <g transform={`translate(${link.mx} ${link.my})`} role="img" aria-label={`${talkLabel(link.live, link.deferred)}. ${title}`}>
+        <title>{title}</title>
+        <rect className="ops-flow__tag" x={-link.w / 2} y={-link.h / 2} width={link.w} height={link.h} rx={Math.min(11, link.h / 2)} />
+        {link.lines.map((line, index) => (
+          <text key={line} className="ops-flow__tagtext" textAnchor="middle" y={4 + (index - (link.lines.length - 1) / 2) * TAG_LINE_H}>
+            {line}
+          </text>
+        ))}
       </g>
     </g>
   );
@@ -460,7 +468,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
             <path key={link.id} className={`ops-flow__link ops-flow__link--${link.kind} ${linkState(link)}`} d={link.path} markerEnd={LINK_MARKER[link.kind]} />
           ))}
           {talks.map((link) => (
-            <Talk key={link.id} link={link} dim={lit !== null && !(lit.has(agentBoxId(link.from)) && lit.has(agentBoxId(link.to)))} />
+            <Talk key={link.id} link={link} from={agents.get(link.from)?.name ?? "An agent"} to={agents.get(link.to)?.name ?? "an agent"} dim={lit !== null && !(lit.has(agentBoxId(link.from)) && lit.has(agentBoxId(link.to)))} />
           ))}
           {layout.boxes.map(node)}
         </g>

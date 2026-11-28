@@ -409,22 +409,25 @@ describe("talkLinks", () => {
     ]);
   });
 
-  test("two conversations between the same pair get their labels apart, one above and one below the line", () => {
+  test("two conversations between the same pair get their labels apart", () => {
     const links = talkLinks(layout, [
       { from: "a2", to: "a1", kind: "asking", since: 1 },
       { from: "a1", to: "a2", kind: "answering", since: 2 },
     ]);
     const asking = links.find((item) => item.id === "talk:a2>a1")!;
     const answering = links.find((item) => item.id === "talk:a1>a2")!;
-    expect(asking.mx).toBe(answering.mx);
-    expect(Math.abs(asking.my - answering.my)).toBe(30);
-    expect(asking.my).toBeGreaterThan(answering.my);
+    const a = { x: asking.mx - asking.w / 2, y: asking.my - asking.h / 2, w: asking.w, h: asking.h };
+    const b = { x: answering.mx - answering.w / 2, y: answering.my - answering.h / 2, w: answering.w, h: answering.h };
+    expect(overlap({ x: a.x - 12, y: a.y - 12, w: a.w + 24, h: a.h + 24 }, b)).toBe(false);
   });
 
-  test("a single direction keeps its label on the line", () => {
-    const [only] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "asking", since: 1 }]);
-    const [pair] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "asking", since: 1 }, { from: "a1", to: "a2", kind: "asking", since: 1 }]);
-    expect(Math.abs(only!.my - pair!.my)).toBe(15);
+  test("a label is as wide as its text and two lines tall when it says two things", () => {
+    const [both] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "answering", since: 1 }, { from: "a2", to: "a1", kind: "deferred", since: 2 }]);
+    expect(both!.lines).toEqual(["answering now", "1 question for next run"]);
+    expect(both!.w).toBe(Math.ceil("1 question for next run".length * 7.2 + 16));
+    expect(both!.h).toBe(36);
+    const [one] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "asking", since: 1 }]);
+    expect(one!.h).toBe(22);
   });
 
   test("no conversations, no links", () => {

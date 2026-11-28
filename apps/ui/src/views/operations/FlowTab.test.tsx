@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HubRequestError } from "../../hub-request";
 import type { OperationsState } from "../../operations-hooks";
@@ -14,6 +15,7 @@ const api = vi.hoisted(() => ({
   fetchOpsFlow: vi.fn<() => Promise<unknown>>(),
   runOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
   runOpsChain: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsChainRuns: vi.fn<(id: string, limit?: number) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -24,6 +26,7 @@ beforeEach(() => {
   api.fetchOpsFlow.mockResolvedValue(flowFixture());
   api.runOpsAgent.mockResolvedValue({ queued: false, run: { status: "analyzing" } });
   api.runOpsChain.mockResolvedValue({});
+  api.fetchOpsChainRuns.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -41,10 +44,17 @@ const small = (): OpsFlow =>
     attention: { openDecisions: 3, criticalAlerts: 0, pendingProposals: 1 },
   });
 
+const noActions = { onOpenAgent: vi.fn(), onOpenSources: vi.fn(), onOpenNeeds: vi.fn(), onOpenChain: vi.fn() };
+
+function Host({ state, actions = noActions, onOpenSetup = vi.fn() }: { state: OperationsState; actions?: typeof noActions; onOpenSetup?: () => void }) {
+  const [view, setView] = useState("all");
+  return <FlowTab state={state} actions={actions} onOpenSetup={onOpenSetup} view={view} onViewChange={setView} />;
+}
+
 const setup = (state: OperationsState = operationsState({ version: 1 })) => {
   const actions = { onOpenAgent: vi.fn(), onOpenSources: vi.fn(), onOpenNeeds: vi.fn(), onOpenChain: vi.fn() };
   const onOpenSetup = vi.fn();
-  const rendered = render(<FlowTab state={state} actions={actions} onOpenSetup={onOpenSetup} />);
+  const rendered = render(<Host state={state} actions={actions} onOpenSetup={onOpenSetup} />);
   return { ...actions, onOpenSetup, ...rendered };
 };
 
@@ -82,8 +92,8 @@ test("the map shows the columns, the agents with their facts and the chain lane"
   for (const label of ["Sources", "Agents", "Agents that ask others", "You", "Run order", "Stage 1", "Stage 2"]) expect(text.getAllByText(label).length).toBeGreaterThan(0);
   expect(text.getByText("Finance · Active · reads only")).toBeTruthy();
   expect(text.getByText("Engineering · Active · can act")).toBeTruthy();
-  expect(text.getByText("Last: completed 1h ago · Next: Today 13:00")).toBeTruthy();
-  expect(text.getByText("Never ran · Next: Today 14:00 (chain)")).toBeTruthy();
+  expect(text.getByText("Last 1h ago \u2713 \u00b7 Next Today 13:00")).toBeTruthy();
+  expect(text.getByText("Never ran \u00b7 Next Today 14:00")).toBeTruthy();
   expect(node(/^Cost watcher\..*2 notes remembered\.$/)).toBeTruthy();
   expect(node("Repo folder. Folder · Investigation · Needs attention")).toBeTruthy();
   expect(text.getByText("3 decisions to make")).toBeTruthy();
@@ -107,7 +117,8 @@ test("a running agent shows its status and elapsed time, a queued one says queue
   await map();
   expect(screen.getByText("Analyzing · 2m 10s")).toBeTruthy();
   expect(screen.getByText("Queued, waiting its turn")).toBeTruthy();
-  expect(screen.getByText("answering · 2 waiting")).toBeTruthy();
+  expect(screen.getByText("answering now")).toBeTruthy();
+  expect(screen.getByText("2 questions for next run")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toContain("1 agent is analyzing, 1 queued");
   expect(screen.getByText("Updating live")).toBeTruthy();
 });
@@ -115,11 +126,11 @@ test("a running agent shows its status and elapsed time, a queued one says queue
 test("asking and a lone waiting question get their own labels", async () => {
   api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), conversations: [{ from: "a2", to: "a1", kind: "asking", since: NOW }] }));
   const first = setup();
-  expect(await screen.findByText("asking")).toBeTruthy();
+  expect(await screen.findByText("asking now")).toBeTruthy();
   first.unmount();
   api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), conversations: [{ from: "a2", to: "a1", kind: "deferred", since: NOW }] }));
   setup();
-  expect(await screen.findByText("1 waiting")).toBeTruthy();
+  expect(await screen.findByText("1 question for next run")).toBeTruthy();
 });
 
 test("a running chain shows the current stage and the status of each step", async () => {
@@ -189,7 +200,7 @@ test("two agents that ask each other are both drawn and linked", async () => {
   setup();
   const svg = await map();
   expect(svg.querySelectorAll(".ops-flow__link--consults")).toHaveLength(2);
-  expect(screen.getByText("asking")).toBeTruthy();
+  expect(screen.getByText("asking now")).toBeTruthy();
 });
 
 test("clicking an agent opens its details with the buttons, and Run now starts a run", async () => {
@@ -386,7 +397,7 @@ test("a selected item that is gone after a refresh closes its panel", async () =
   await user.click(node(/^Release helper\./));
   expect(screen.getByRole("complementary")).toBeTruthy();
   api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), agents: small().agents.filter((agent) => agent.id !== "a2"), chains: [] }));
-  view.rerender(<FlowTab state={operationsState({ version: 2 })} actions={{ onOpenAgent: vi.fn(), onOpenSources: vi.fn(), onOpenNeeds: vi.fn(), onOpenChain: vi.fn() }} onOpenSetup={vi.fn()} />);
+  view.rerender(<Host state={operationsState({ version: 2 })} />);
   await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
 });
 
@@ -395,7 +406,7 @@ test("a refresh that fails keeps the last map and warns that it is old", async (
   const view = setup(operationsState({ version: 1 }));
   await map();
   api.fetchOpsFlow.mockRejectedValue(new HubRequestError("down", 500, null));
-  view.rerender(<FlowTab state={operationsState({ version: 2 })} actions={{ onOpenAgent: vi.fn(), onOpenSources: vi.fn(), onOpenNeeds: vi.fn(), onOpenChain: vi.fn() }} onOpenSetup={vi.fn()} />);
+  view.rerender(<Host state={operationsState({ version: 2 })} />);
   expect(await screen.findByText(/refresh failed/)).toBeTruthy();
   expect(screen.getByRole("group", { name: "Map of your agents, sources and chains" })).toBeTruthy();
 });
@@ -551,8 +562,8 @@ test("an agent with no schedule of its own shows the earliest next run of its ch
   setup();
   const svg = await map();
   const text = within(svg as unknown as HTMLElement);
-  expect(text.getByText("Never ran · Next: Today 13:00 (chain)")).toBeTruthy();
-  expect(text.getByText("Never ran · Next: Today 15:00")).toBeTruthy();
+  expect(text.getByText("Never ran \u00b7 Next Today 13:00")).toBeTruthy();
+  expect(text.getByText("Never ran \u00b7 Next Today 15:00")).toBeTruthy();
   expect(text.getByText("Never ran · Not scheduled")).toBeTruthy();
   await user.click(node(/^Chained\./));
   expect(within(screen.getByRole("complementary", { name: "Agent details" })).getByText("Next: Today 13:00 (chain)")).toBeTruthy();
