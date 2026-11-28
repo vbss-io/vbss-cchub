@@ -48,6 +48,8 @@ interface Raise {
   projects?: string[];
   topic?: string | null;
   decisionId?: string | null;
+  distinct?: boolean;
+  source?: "tool" | "report";
   report?: string;
   now?: number;
 }
@@ -63,6 +65,8 @@ function raise(input: Raise) {
     due: input.due ?? null,
     topic: input.topic,
     decisionId: input.decisionId,
+    distinct: input.distinct,
+    source: input.source,
     now: input.now ?? NOW,
   });
   return result ?? assert.fail("expected a result");
@@ -107,14 +111,24 @@ describe("similarity helpers", () => {
   });
 });
 
+describe("digit tokens", () => {
+  it("never calls two questions similar when their digit tokens differ", () => {
+    assert.deepEqual([...decisions.digitTokens("Approve the refund for customer 1042?")], ["1042"]);
+    raise({ question: "Approve the refund request of customer 1042?" });
+    const other = raise({ question: "Approve the refund request of customer 2077?" });
+    assert.equal(other.outcome, "created");
+    const same = raise({ question: "Please approve the refund request of customer 1042 today?", report: "r2" });
+    assert.equal(same.outcome, "similar");
+  });
+});
+
 describe("dedupe matrix", () => {
-  it("updates the decision named by decisionId, across agents, and counts the re-raise", () => {
+  it("updates the decision named by decisionId from the same agent, replacing its text, options and projects", () => {
     const first = raise({ question: "Renew the plan?", owner: "ana", due: "2026-12-01", projects: ["alpha"] });
     assert.equal(first.outcome, "created");
-    const again = raise({ agent: agentB, question: "Renew the plan on the yearly tier?", options: ["yearly", "monthly"], owner: "bo", projects: ["beta"], decisionId: first.decision.id, report: "report-2", now: NOW + HOUR });
+    const again = raise({ question: "Renew the plan on the yearly tier?", options: ["yearly", "monthly"], owner: "bo", projects: ["beta"], decisionId: first.decision.id, report: "report-2", now: NOW + HOUR });
     assert.equal(again.outcome, "updated");
     assert.equal(again.decision.id, first.decision.id);
-    assert.equal(again.decision.agentId, agentA);
     assert.equal(again.decision.raisedCount, 2);
     assert.equal(again.decision.question, "Renew the plan on the yearly tier?");
     assert.deepEqual(again.decision.options, ["yearly", "monthly"]);
@@ -123,6 +137,21 @@ describe("dedupe matrix", () => {
     assert.deepEqual(again.decision.projects, ["beta"]);
     assert.equal(again.decision.reportId, "report-2");
     assert.equal(decisions.listDecisions({ now: NOW }).length, 1);
+  });
+
+  it("unions projects and merges options, keeping the question, owner and due, when another agent raises it again", () => {
+    const first = raise({ question: "Renew the plan?", owner: null, due: "2026-12-01", options: ["yes", "no"], projects: ["alpha"] });
+    const byId = raise({ agent: agentB, question: "Rewritten by the other agent", options: ["later", "yes"], owner: "bo", due: "2026-11-20", projects: ["beta"], decisionId: first.decision.id, now: NOW + HOUR });
+    assert.equal(byId.outcome, "updated");
+    assert.deepEqual([byId.decision.question, byId.decision.options, byId.decision.projects, byId.decision.owner, byId.decision.due, byId.decision.agentId], ["Renew the plan?", ["yes", "no", "later"], ["alpha", "beta"], "bo", "2026-12-01", agentA]);
+    const byTopicDecision = raise({ question: "Should we move the backups to cold storage?", topic: "backup-tier", options: Array.from({ length: 8 }, (_, index) => `o${index}`) });
+    const byTopic = raise({ agent: agentB, question: "Cold storage for backups: yes or no?", topic: "backup-tier", options: Array.from({ length: 8 }, (_, index) => `p${index}`), now: NOW + 2 * HOUR });
+    assert.equal(byTopic.decision.id, byTopicDecision.decision.id);
+    assert.equal(byTopic.decision.question, "Should we move the backups to cold storage?");
+    assert.equal(byTopic.decision.options.length, 10);
+    const byQuestion = raise({ agent: agentB, question: "  renew THE plan ", projects: [], options: [], now: NOW + 3 * HOUR });
+    assert.equal(byQuestion.decision.id, first.decision.id);
+    assert.equal(byQuestion.decision.raisedCount, 3);
   });
 
   it("keeps stored fields when the re-raise gives none and ignores an unknown decisionId", () => {
@@ -135,102 +164,95 @@ describe("dedupe matrix", () => {
     assert.notEqual(stray.decision.id, first.decision.id);
   });
 
-  it("updates by topic even when the question changed and across agents", () => {
-    const first = raise({ question: "Should we move the backups to cold storage?", topic: "backup-tier" });
-    const again = raise({ agent: agentB, question: "Cold storage for backups: yes or no?", topic: "backup-tier", now: NOW + HOUR });
-    assert.equal(again.outcome, "updated");
-    assert.equal(again.decision.id, first.decision.id);
-    assert.equal(again.decision.question, "Cold storage for backups: yes or no?");
-    assert.equal(again.decision.raisedCount, 2);
+  it("answers similar without creating anything and lists up to three candidates, open or recently resolved", () => {
+    const open1 = raise({ question: "Should we renew the hosting contract with provider Acme in December?", projects: ["alpha"] });
+    const closed = raise({ question: "Renew the hosting contract with Acme for next year please", projects: ["alpha"], distinct: true });
+    decisions.updateDecision(closed.decision.id, { status: "resolved", resolution: "Renewed" }, NOW + HOUR);
+    raise({ question: "Hosting contract renewal with provider Acme in December", distinct: true });
+    raise({ question: "Renew hosting contract provider Acme December", distinct: true });
+    const answer = raise({ agent: agentB, question: "Renew hosting contract Acme December", now: NOW + 2 * HOUR });
+    assert.equal(answer.outcome, "similar");
+    assert.equal(answer.candidates.length, 3);
+    assert.ok(answer.candidates.some((item) => item.id === open1.decision.id));
+    assert.equal(decisions.listDecisions({ now: NOW + 2 * HOUR }).length, 4);
+    const resolvedOnly = raise({ question: "Renew the hosting contract with Acme for next year", now: NOW + 2 * HOUR, projects: ["alpha"] });
+    assert.equal(resolvedOnly.outcome, "similar");
+    assert.ok(resolvedOnly.candidates.some((item) => item.resolution === "Renewed"));
   });
 
-  it("updates by normalized question across agents", () => {
-    const first = raise({ question: "Renew the plan?" });
-    const again = raise({ agent: agentB, question: "  renew THE plan " });
-    assert.equal(again.outcome, "updated");
-    assert.equal(again.decision.id, first.decision.id);
+  it("creates the decision anyway with decisionId or distinct, and a report links it to the best match with similarTo", () => {
+    const first = raise({ question: "Should we renew the hosting contract with provider Acme in December?" });
+    const viaId = raise({ question: "Renew hosting contract Acme December", decisionId: "unknown-id", now: NOW + HOUR });
+    assert.equal(viaId.outcome, "created");
+    assert.equal(viaId.decision.similarTo, null);
+    const distinct = raise({ question: "Renew hosting contract provider Acme December again", distinct: true, now: NOW + 2 * HOUR });
+    assert.equal(distinct.outcome, "created");
+    assert.equal(distinct.decision.similarTo, null);
+    const fromReport = raise({ agent: agentB, question: "Hosting contract Acme: renew in December?", source: "report", now: NOW + 3 * HOUR });
+    assert.equal(fromReport.outcome, "created");
+    assert.ok([first.decision.id, viaId.decision.id, distinct.decision.id].includes(fromReport.decision.similarTo as string));
+    assert.equal(decisions.listDecisions({ now: NOW + 3 * HOUR }).length, 4);
+    const plainReport = raise({ question: "Something else entirely about taxes", source: "report" });
+    assert.equal(plainReport.decision.similarTo, null);
   });
 
-  it("merges a similar question without overwriting it, keeping the earlier due and adding new options", () => {
-    const first = raise({ question: "Should we renew the hosting contract with provider Acme in December?", options: ["renew", "cancel"], due: "2026-12-05", projects: ["alpha"], report: "report-1" });
-    const merged = raise({ agent: agentB, question: "Renew hosting contract Acme December", options: ["cancel", "negotiate"], due: "2026-12-01", projects: ["alpha", "beta"], report: "report-2", now: NOW + HOUR });
-    assert.equal(merged.outcome, "merged");
-    assert.equal(merged.decision.id, first.decision.id);
-    assert.equal(merged.decision.question, first.decision.question);
-    assert.equal(merged.decision.raisedCount, 2);
-    assert.equal(merged.decision.reportId, "report-2");
-    assert.equal(merged.decision.due, "2026-12-01");
-    assert.deepEqual(merged.decision.options, ["renew", "cancel", "negotiate"]);
-    assert.deepEqual(merged.decision.projects, ["alpha"]);
-    const later = raise({ question: "Renew hosting contract Acme December please", due: "2026-12-20", options: [], now: NOW + 2 * HOUR });
-    assert.equal(later.outcome, "merged");
-    assert.equal(later.decision.due, "2026-12-01");
-    assert.equal(later.decision.raisedCount, 3);
+  it("clears similarTo when the decision is merged or its target is gone", () => {
+    const first = raise({ question: "Should we renew the hosting contract with provider Acme in December?" });
+    const linked = raise({ agent: agentB, question: "Hosting contract Acme: renew in December?", source: "report", now: NOW + HOUR });
+    assert.equal(linked.decision.similarTo, first.decision.id);
+    db.prepare(`DELETE FROM ops_decisions WHERE id = ?`).run(first.decision.id);
+    assert.equal(decisions.getDecision(linked.decision.id, NOW + HOUR)?.similarTo, null);
+    const target = raise({ question: "Pick the vendor for the warehouse robots" });
+    const other = raise({ question: "Warehouse robots: pick a vendor", source: "report", options: [] });
+    assert.equal(other.decision.similarTo, target.decision.id);
+    decisions.mergeDecision(other.decision.id, target.decision.id, NOW + 2 * HOUR);
+    assert.equal(decisions.getDecision(other.decision.id, NOW + 2 * HOUR)?.similarTo, null);
   });
 
-  it("keeps an existing due when the other is not a date, takes the only one present and caps merged options at ten", () => {
-    const first = raise({ question: "Should we renew the hosting contract with provider Acme in December?", due: "next quarter", options: [] });
-    const withText = raise({ question: "Renew hosting contract Acme December", due: "2026-12-01", options: Array.from({ length: 12 }, (_, index) => `option ${index}`) });
-    assert.equal(withText.outcome, "merged");
-    assert.equal(withText.decision.due, "next quarter");
-    assert.equal(withText.decision.options.length, 10);
-    const noDue = raise({ question: "Should we pause the analytics subscription for Zeta next month?", due: null });
-    const gotDue = raise({ question: "Pause analytics subscription Zeta next month", due: "2026-12-09" });
-    assert.equal(noDue.decision.id, gotDue.decision.id);
-    assert.equal(gotDue.decision.due, "2026-12-09");
-    assert.notEqual(first.decision.id, noDue.decision.id);
-  });
-
-  it("does not merge below the threshold, with disjoint projects, or when nothing is significant", () => {
+  it("does not call similar below the threshold, with disjoint projects, or when nothing is significant", () => {
     raise({ question: "Should we renew the hosting contract with provider Acme in December?", projects: ["alpha"] });
     assert.equal(raise({ question: "Renew the domain registration for Acme", projects: ["alpha"] }).outcome, "created");
     assert.equal(raise({ question: "Renew hosting contract Acme December", projects: ["beta"] }).outcome, "created");
     assert.equal(raise({ question: "Go? Now? Why?" }).outcome, "created");
     assert.equal(raise({ question: "Go? Now? Why?", agent: agentB }).outcome, "updated");
+    assert.equal(raise({ question: "Renew hosting contract Acme this December", projects: [] }).outcome, "similar");
     assert.equal(decisions.listDecisions({ now: NOW }).length, 4);
   });
 
-  it("merges when either project list is empty", () => {
-    const first = raise({ question: "Should we renew the hosting contract with provider Acme in December?", projects: [] });
-    const merged = raise({ question: "Renew hosting contract Acme December", projects: ["alpha"] });
-    assert.equal(merged.outcome, "merged");
-    assert.equal(merged.decision.id, first.decision.id);
-  });
-
-  it("creates nothing when a matching decision was resolved in the last 30 days and says how it was settled", () => {
+  it("creates nothing only for the same topic or exact question settled in the last 30 days", () => {
     const first = raise({ question: "Renew the plan?", topic: "renewal" });
     decisions.updateDecision(first.decision.id, { status: "resolved", resolution: "Renewed for a year" }, NOW + HOUR);
-    for (const input of [{ question: "Renew the plan?" }, { question: "Something else entirely about taxes", topic: "renewal" }, { question: "Renew the plan now?" }]) {
+    for (const input of [{ question: "Renew the plan?" }, { question: "Something else entirely about taxes", topic: "renewal" }]) {
       const result = raise({ ...input, now: NOW + 2 * DAY });
       assert.equal(result.outcome, "already-resolved");
       assert.equal(result.decision.id, first.decision.id);
       assert.equal(result.decision.resolution, "Renewed for a year");
     }
     assert.equal(decisions.listDecisions({ now: NOW + 2 * DAY }).length, 1);
+    assert.equal(raise({ question: "Renew the plan now?", now: NOW + 2 * DAY }).outcome, "similar");
     assert.equal(raise({ question: "Renew the plan?", now: NOW + HOUR + 31 * DAY }).outcome, "created");
   });
 
-  it("prefers an open similar decision over a resolved match and a decisionId of a resolved decision falls through", () => {
-    const old = raise({ question: "Renew the plan?" });
-    decisions.updateDecision(old.decision.id, { status: "resolved", resolution: "done" }, NOW);
-    const open = raise({ question: "Should we renew the hosting contract with provider Acme in December?", now: NOW + HOUR });
-    const merged = raise({ question: "Renew hosting contract Acme December", now: NOW + 2 * HOUR });
-    assert.equal(merged.outcome, "merged");
-    assert.equal(merged.decision.id, open.decision.id);
-    const viaId = raise({ question: "Brand new topic about office chairs", decisionId: old.decision.id, now: NOW + 3 * HOUR });
-    assert.equal(viaId.outcome, "created");
-    assert.notEqual(viaId.decision.id, old.decision.id);
+  it("does not count a decision merged as a duplicate as settled", () => {
+    const keep = raise({ question: "Pick the vendor for the warehouse robots" });
+    const dup = raise({ question: "Which supplier should we use for the new robots?" });
+    decisions.mergeDecision(dup.decision.id, keep.decision.id, NOW + HOUR);
+    assert.equal(raise({ question: "Which supplier should we use for the new robots?", now: NOW + 2 * HOUR }).outcome, "created");
   });
 
-  it("never changes the status of the decision that is raised again, snoozed or acknowledged", () => {
-    const snoozed = raise({ question: "Renew the plan?" });
+  it("a decisionId of a resolved decision falls through and never changes the status of a raised-again one", () => {
+    const old = raise({ question: "Renew the plan?" });
+    decisions.updateDecision(old.decision.id, { status: "resolved", resolution: "done" }, NOW);
+    const viaId = raise({ question: "Brand new topic about office chairs", decisionId: old.decision.id, now: NOW + HOUR });
+    assert.equal(viaId.outcome, "created");
+    const snoozed = raise({ question: "Pick the vendor for the warehouse robots" });
     decisions.updateDecision(snoozed.decision.id, { status: "snoozed", snoozedUntil: NOW + 5 * HOUR }, NOW);
-    const again = raise({ agent: agentB, question: "Renew the plan?", now: NOW + HOUR });
+    const again = raise({ agent: agentB, question: "Pick the vendor for the warehouse robots", now: NOW + HOUR });
     assert.deepEqual([again.outcome, again.decision.status, again.decision.snoozedUntil], ["updated", "snoozed", NOW + 5 * HOUR]);
     const acknowledged = raise({ question: "Should we renew the hosting contract with provider Acme in December?" });
     decisions.updateDecision(acknowledged.decision.id, { status: "acknowledged" }, NOW);
-    const merged = raise({ question: "Renew hosting contract Acme December", now: NOW + HOUR });
-    assert.deepEqual([merged.outcome, merged.decision.status], ["merged", "acknowledged"]);
+    const same = raise({ question: "Should we renew the hosting contract with provider Acme in December?", now: NOW + HOUR });
+    assert.deepEqual([same.outcome, same.decision.status], ["updated", "acknowledged"]);
   });
 
   it("returns null for a question without letters or digits", () => {
@@ -271,7 +293,7 @@ describe("agent tool answers", () => {
     return (body: unknown) => s1Request(web.base, "POST", "/ops/agent-api/decisions", body, { "X-Ops-Run-Token": runToken });
   };
 
-  it("reports created, updated, merged and already-resolved and links nothing new for a settled one", async () => {
+  it("reports created, updated, already-resolved and similar, and takes decisionId or distinct to go ahead", async () => {
     const callA = session(agentA);
     const callB = session(agentB);
     const created = await callA({ question: "Renew the plan?", options: ["yes", "no"], projects: ["alpha"], topic: "renewal" });
@@ -283,13 +305,17 @@ describe("agent tool answers", () => {
     const viaId = await callB({ question: "Plan renewal with new evidence", options: [], projects: [], decisionId: id });
     assert.deepEqual(viaId.json, { id, outcome: "updated" });
     const second = (await callA({ question: "Should we renew the hosting contract with provider Acme in December?", options: ["renew"], projects: ["alpha"] })).json as { id: string };
-    const merged = await callB({ question: "Renew hosting contract Acme December", options: [], projects: ["alpha"] });
-    assert.deepEqual([merged.status, merged.json], [200, { id: second.id, outcome: "merged" }]);
+    const similar = await callB({ question: "Renew hosting contract Acme December", options: [], projects: ["alpha"] });
+    assert.equal(similar.status, 200);
+    assert.deepEqual(similar.json, { outcome: "similar", candidates: [{ id: second.id, status: "open", question: "Should we renew the hosting contract with provider Acme in December?", resolution: null }] });
+    assert.equal(decisions.listDecisions({ now: Date.now() }).length, 2);
+    const distinct = await callB({ question: "Renew hosting contract Acme December", options: [], projects: ["alpha"], distinct: true });
+    assert.deepEqual([distinct.status, (distinct.json as { outcome: string }).outcome], [201, "created"]);
+    assert.equal((await callB({ question: "Renew hosting contract Acme December", options: [], projects: ["alpha"], distinct: "yes" })).status, 400);
     decisions.updateDecision(id, { status: "resolved", resolution: "Renewed" });
     const settled = await callB({ question: "Renew the plan?", options: [], projects: [], topic: "renewal" });
     assert.deepEqual([settled.status, settled.json], [200, { id, outcome: "already-resolved", resolution: "Renewed" }]);
     assert.equal((await callA({ question: "x", options: [], projects: [], topic: "Bad Topic" })).status, 400);
-    assert.equal(decisions.listDecisions({ now: Date.now() }).length, 2);
   });
 });
 
@@ -332,8 +358,10 @@ describe("human routes", () => {
     assert.equal((await merge(third.id, { into: dup.id })).status, 409);
     const reopened = (await s1Request(web.base, "PATCH", `/ops/decisions/${dup.id}`, { status: "open" })).json as DecisionRecord;
     assert.equal(reopened.duplicateOf, null);
+    assert.equal((decisions.getDecision(keep.id) as DecisionRecord).raisedCount, 1);
+    assert.equal((await s1Request(web.base, "PATCH", `/ops/decisions/${dup.id}`, { status: "open" })).status, 409);
     const listed = (await s1Request(web.base, "GET", "/ops/decisions")).json as DecisionRecord[];
-    assert.ok(listed.every((item) => "topic" in item && "raisedCount" in item && "chosenOption" in item && "duplicateOf" in item));
+    assert.ok(listed.every((item) => "topic" in item && "raisedCount" in item && "chosenOption" in item && "duplicateOf" in item && "similarTo" in item));
   });
 });
 

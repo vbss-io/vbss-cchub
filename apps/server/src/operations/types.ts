@@ -247,6 +247,7 @@ export interface DecisionRecord {
   duplicateOf: string | null;
   chosenOption: string | null;
   raisedCount: number;
+  similarTo: string | null;
   createdAt: number;
   updatedAt: number;
 }

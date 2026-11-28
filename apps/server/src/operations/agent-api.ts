@@ -578,6 +578,7 @@ function actionRouter(router: Router): void {
       for (const project of projects) requireProject(caller, project);
       const topic = parseTopic(body.topic);
       const decisionId = nullableField(body.decisionId, "decisionId", 200);
+      if (body.distinct !== undefined && body.distinct !== null && typeof body.distinct !== "boolean") throw new BadRequestError("distinct must be a boolean");
       cap(countRunDecisions(caller.run.id), MAX_RUN_DECISIONS, "decisions");
       const result = createAgentDecision({
         agentId: caller.run.agentId,
@@ -589,8 +590,14 @@ function actionRouter(router: Router): void {
         due: nullableField(body.due, "due", TITLE_MAX),
         topic,
         decisionId,
+        distinct: body.distinct === true,
       });
       if (!result) throw new BadRequestError("question must contain letters or digits");
+      if (result.outcome === "similar") {
+        const candidates = result.candidates.map((item) => ({ id: item.id, status: item.status, question: item.question, resolution: item.resolution }));
+        res.json({ outcome: "similar", candidates });
+        return;
+      }
       const settled = result.outcome === "already-resolved";
       if (!settled) recordRunMessage(caller.run, "decision-request", question, { decisionId: result.decision.id });
       res.status(result.outcome === "created" ? 201 : 200).json({ id: result.decision.id, outcome: result.outcome, ...(settled ? { resolution: result.decision.resolution } : {}) });

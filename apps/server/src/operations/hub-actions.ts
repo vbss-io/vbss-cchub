@@ -184,6 +184,7 @@ export interface NewAgentDecision {
   due: string | null;
   topic?: string | null;
   decisionId?: string | null;
+  distinct?: boolean;
   now?: number;
 }
 
@@ -198,9 +199,10 @@ export function createAgentDecision(input: NewAgentDecision): RaiseResult | null
     due: input.due,
     topic: input.topic,
     decisionId: input.decisionId,
+    distinct: input.distinct,
     now: input.now,
   });
-  if (result) notifyChanged();
+  if (result && result.outcome !== "similar") notifyChanged();
   return result;
 }
 

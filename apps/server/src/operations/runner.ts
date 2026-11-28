@@ -366,7 +366,7 @@ function decisionLines(decisions: PromptDecisions | undefined): string[] {
   const shown = rows.length > PROMPT_DECISION_LINES_MAX ? [...rows.slice(0, PROMPT_DECISION_LINES_MAX - 1), `- ${rows.length - (PROMPT_DECISION_LINES_MAX - 1)} more decisions not shown`] : rows;
   return [
     "## Decisions already in the Hub",
-    "Never open a decision that is already listed. To add evidence to an open one, call ops_create_decision with its decisionId; pass a stable topic slug for a recurring decision. A resolved decision is settled unless new data contradicts its resolution.",
+    "Never open a decision that is already listed. To add evidence to an open one, call ops_create_decision with its decisionId; pass a stable topic slug for a recurring decision. If ops_create_decision answers outcome similar it created nothing: when it is the same decision call again with its decisionId, when it is a different decision call again with distinct true. A resolved decision is settled unless new data contradicts its resolution.",
     ...(shown.length > 0 ? shown : ["- none"]),
     "",
   ];
