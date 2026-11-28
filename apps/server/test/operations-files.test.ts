@@ -314,6 +314,41 @@ describe("matcher parity with the run guard", () => {
     }
   });
 
+  it("hides the names the guard cannot parse and folds case exactly like the guard", async () => {
+    const base = join(root, "folding");
+    const exclude = ["kelvin", "stra\u00DFe"];
+    const folders = ["\u212Aelvin", "STRA\u1E9EE", "Plain", "$dollar", "pct%", "100%done", "a$b"];
+    write("folding/top.txt", "foldneedle" + String.fromCharCode(10));
+    for (const folder of folders) write(`folding/${folder}/f.txt`, "foldneedle" + String.fromCharCode(10));
+    const source = { root: base, roots: [{ path: base, file: false, exclude }], hubDataDir: dataDir };
+    const policy = JSON.stringify({ mcp: [], roots: [{ path: base, file: false, exclude }], deny: [dataDir] });
+    const allowed = (path: string): boolean => {
+      const result = spawnSync(process.execPath, [guardPath], {
+        input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: path }, cwd: base }),
+        encoding: "utf8",
+        env: { ...process.env, HUB_GUARD_SHELL: "0", HUB_GUARD_POLICY: policy },
+        timeout: 10_000,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim() === "";
+    };
+    const listed = (await files.listFolder(source, null, 3)).entries.filter((entry) => entry.type === "file").map((entry) => join(base, entry.path));
+    const found = (await files.searchFolder(source, null, "foldneedle", null)).matches.map((match) => join(base, match.file));
+    const everything = ["top.txt", ...folders.map((folder) => `${folder}/f.txt`)].map((file) => join(base, file));
+    for (const file of everything) {
+      assert.equal(allowed(file), listed.includes(file), `list ${file}`);
+      assert.equal(allowed(file), found.includes(file), `search ${file}`);
+    }
+    assert.ok(listed.includes(join(base, "top.txt")) && listed.includes(join(base, "Plain", "f.txt")));
+    for (const folder of ["$dollar", "pct%", "100%done", "a$b"]) {
+      await assert.rejects(() => files.listFolder(source, folder, 1), /path not found in this source/, folder);
+      await assert.rejects(() => files.searchFolder(source, `${folder}/f.txt`, "foldneedle", null), /path not found in this source/, folder);
+    }
+    if (process.platform === "win32" || process.platform === "darwin") {
+      for (const folder of ["\u212Aelvin", "STRA\u1E9EE"]) await assert.rejects(() => files.listFolder(source, folder, 1), /path not found in this source/, folder);
+    }
+  });
+
   it("never shows a file the guard would deny, and hides what the guard denies", async () => {
     const shown = paths((await files.listFolder(source(), null, 4))).filter((path) => !/(^|\/)(a|big|bin|certs|config|docs|long|logs|src|util|deep|very)$/.test(path));
     assert.ok(shown.length >= 7, shown.join(","));
