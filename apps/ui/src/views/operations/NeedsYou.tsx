@@ -96,6 +96,16 @@ function NotificationCard({ notification, agents, busy, onMarkRead }: { notifica
   );
 }
 
+const criticalNotifications = (items: readonly OpsNotification[]): OpsNotification[] =>
+  unreadNotifications(items)
+    .filter((notification) => notification.severity === "critical")
+    .sort((a, b) => b.createdAt - a.createdAt);
+
+const otherNotifications = (items: readonly OpsNotification[]): OpsNotification[] =>
+  unreadNotifications(items)
+    .filter((notification) => notification.severity !== "critical")
+    .sort((a, b) => b.createdAt - a.createdAt);
+
 const failuresOf = (state: OperationsState): string[] => [state.decisions, state.proposals, state.notifications].flatMap((value) => (value.status === "failed" && value.last === null ? [value.error] : []));
 
 export const needsHidden = (state: OperationsState): boolean => needsYouItems(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications)).length === 0 && failuresOf(state).length === 0;
@@ -173,11 +183,22 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
   const agentList = dataOf(agents) ?? [];
   const projectList = dataOf(projects) ?? [];
   const actions = useNeedsActions(reload);
+  const critical = criticalNotifications(dataOf(notifications) ?? []);
 
   return (
     <div className="ops__stack">
       <h2 className="ops__title">Needs you</h2>
       <ErrorLine text={actions.error} />
+
+      {critical.length > 0 && (
+        <Section title="Critical alerts">
+          <ul className="ops__cards" aria-label="Critical alerts">
+            {critical.map((notification) => (
+              <NotificationCard key={notification.id} notification={notification} agents={agentList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} />
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title="Decisions">
         <DecisionsInbox agents={agentList} projects={projectList} now={now} version={version} onChanged={reload} onOpenReport={onOpenReport} />
@@ -186,7 +207,7 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
       <Section title="Proposals">
         <LoadableBlock value={proposals} since={since.proposals} loading="Loading the proposals...">
           {(items) => {
-            const pending = pendingProposals(items);
+            const pending = [...pendingProposals(items)].sort((a, b) => b.createdAt - a.createdAt);
             const past = pastProposals(items);
             return (
               <>
@@ -218,9 +239,9 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
       <Section title="Notifications">
         <LoadableBlock value={notifications} since={since.notifications} loading="Loading the notifications...">
           {(items) => {
-            const unread = unreadNotifications(items);
+            const unread = otherNotifications(items);
             return unread.length === 0 ? (
-              <p className="hint">No unread notifications.</p>
+              <p className="hint">{criticalNotifications(items).length > 0 ? "No other unread notifications." : "No unread notifications."}</p>
             ) : (
               <ul className="ops__cards" aria-label="Unread notifications">
                 {unread.map((notification) => (
