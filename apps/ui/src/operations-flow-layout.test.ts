@@ -189,6 +189,17 @@ describe("agent heights, area frames and column tops", () => {
   });
 });
 
+describe("column headers", () => {
+  test("the first area frame starts 8px below the header block, and so does everything else in the map", () => {
+    const layout = layoutOpsFlow(bigFlow());
+    const frame = layout.frames.find((item) => item.kind === "area")!;
+    expect(frame.y).toBe(40 + 52 + 8);
+    const lowestHeader = Math.max(...layout.headers.filter((item) => item.id !== "header:chains").map((item) => item.y + 32));
+    expect(frame.y - 8).toBeGreaterThan(lowestHeader);
+    for (const item of layout.boxes.filter((box) => box.kind !== "chain" && box.kind !== "chip")) expect(item.y).toBeGreaterThanOrEqual(frame.y);
+  });
+});
+
 describe("layoutOpsFlow edge cases", () => {
   test("no agents means an empty layout, even with sources and chains", () => {
     expect(layoutOpsFlow(flowFixture({ sources: [flowSource()], chains: [flowChain()] }))).toBe(EMPTY_LAYOUT);

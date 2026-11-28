@@ -62,6 +62,7 @@ export interface Rect {
 
 export const MARGIN = 40;
 export const HEADER_H = 52;
+export const HEADER_GAP = 8;
 export const SOURCE_SIZE = { w: 220, h: 28 } as const;
 export const AGENT_SIZE = { w: 280, h: 70 } as const;
 export const AGENT_TALL_H = 86;
@@ -228,7 +229,7 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
   columns.push({ key: "you", w: YOU_SIZE.w, h: YOU_SIZE.h });
 
   const mainHeight = Math.max(...columns.map((column) => (column.key === "alone" ? column.h : GROUP_LABEL_H + column.h)));
-  const top = MARGIN + HEADER_H;
+  const top = MARGIN + HEADER_H + HEADER_GAP;
   const boxes: FlowBox[] = [];
   const frames: FlowFrame[] = [];
   const headers: FlowHeader[] = [];

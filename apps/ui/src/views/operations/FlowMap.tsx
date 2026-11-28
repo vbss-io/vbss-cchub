@@ -10,7 +10,7 @@ import {
   type TalkLink,
   wrapTitle,
 } from "../../operations-flow-layout";
-import { agentLines, agentView, attentionLines, chainNext, memberships, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, waitingForAnswers, type Membership } from "../../operations-flow-model";
+import { agentLines, agentView, attentionLines, chainNext, chainNextAts, memberships, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, waitingForAnswers, type Membership } from "../../operations-flow-model";
 import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowSource } from "../../operations-types";
 
 interface Props {
@@ -98,9 +98,9 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, children }
   );
 }
 
-function AgentNode({ box, agent, now, chains, waiting, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
-  const view = agentView(agent, now, waiting);
-  const lines = agentLines(agent, now, waiting);
+function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean; viaChain: number | null } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+  const view = agentView(agent, now, waiting, viaChain);
+  const lines = agentLines(agent, now, waiting, viaChain);
   const title = wrapTitle(agent.name);
   const room = box.w - 24;
   const secondY = title.length > 1 ? 54 : 38;
@@ -249,6 +249,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
   const chains = useMemo(() => new Map(flow.chains.map((chain, index) => [chain.id, { chain, color: index % 6 }])), [flow.chains]);
   const member = useMemo(() => memberships(flow.chains), [flow.chains]);
   const waiting = useMemo(() => waitingForAnswers(flow), [flow]);
+  const viaChain = useMemo(() => chainNextAts(flow), [flow]);
   const talks = useMemo(() => talkLinks(layout, flow.conversations), [layout, flow.conversations]);
   const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
 
@@ -364,7 +365,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
   const node = (box: FlowBox): ReactNode => {
     if (box.kind === "agent") {
       const agent = agents.get(box.refId);
-      return agent === undefined ? null : <AgentNode key={box.id} box={box} agent={agent} now={now} chains={member.get(agent.id) ?? []} waiting={waiting.has(agent.id)} {...shared(box, box.id)} />;
+      return agent === undefined ? null : <AgentNode key={box.id} box={box} agent={agent} now={now} chains={member.get(agent.id) ?? []} waiting={waiting.has(agent.id)} viaChain={viaChain.get(agent.id) ?? null} {...shared(box, box.id)} />;
     }
     if (box.kind === "source") {
       const source = sources.get(box.refId);

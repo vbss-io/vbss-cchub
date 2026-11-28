@@ -5,6 +5,7 @@ import {
   agentView,
   attentionLines,
   chainNext,
+  chainNextAts,
   chainRunLabel,
   formatElapsed,
   isRunningNow,
@@ -107,6 +108,30 @@ describe("agentLines", () => {
   test("a running or waiting agent shows that instead", () => {
     expect(agentLines(flowAgent({ running: { runId: "r", status: "analyzing", trigger: "manual", startedAt: NOW - 65_000 } }), NOW).third).toBe("Analyzing · 1m 05s");
     expect(agentLines(flowAgent(), NOW, true).third).toBe("Waiting for answers");
+  });
+});
+
+describe("chain next runs for an agent", () => {
+  test("takes the earliest next run among the chains of each agent and skips archived chains and chains with none", () => {
+    const found = chainNextAts({
+      chains: [
+        flowChain({ id: "c1", stages: [{ agents: ["a1", "a2"] }], nextRunAt: 500 }),
+        flowChain({ id: "c2", stages: [{ agents: ["a1"] }, { agents: ["a3"] }], nextRunAt: 300 }),
+        flowChain({ id: "c3", state: "archived", stages: [{ agents: ["a4"] }], nextRunAt: 100 }),
+        flowChain({ id: "c4", stages: [{ agents: ["a5"] }], nextRunAt: null }),
+      ],
+    });
+    expect([...found.entries()].sort()).toEqual([["a1", 300], ["a2", 500], ["a3", 300]]);
+  });
+
+  test("a next run through a chain is marked, an own one wins, and paused stays paused", () => {
+    expect(agentLines(flowAgent(), NOW, false, NOW + 3_600_000).third).toBe("Never ran · Next: Today 13:00 (chain)");
+    expect(agentLines(flowAgent({ nextRunAt: NOW + 7_200_000 }), NOW, false, NOW + 3_600_000).third).toBe("Never ran · Next: Today 14:00");
+    expect(agentLines(flowAgent({ state: "paused" }), NOW, false, NOW + 3_600_000).third).toBe("Never ran · Paused");
+    expect(agentLines(flowAgent({ state: "draft" }), NOW, false, NOW + 3_600_000).third).toBe("Never ran · Next: Today 13:00 (chain)");
+    expect(agentView(flowAgent(), NOW, false, NOW + 3_600_000).next).toBe("Next: Today 13:00 (chain)");
+    expect(agentView(flowAgent(), NOW).next).toBe("Not scheduled");
+    expect(agentView(flowAgent({ state: "draft" }), NOW).next).toBe("Draft: runs only when you start it");
   });
 });
 
