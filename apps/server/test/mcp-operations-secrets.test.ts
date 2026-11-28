@@ -104,7 +104,7 @@ describe("masking source configs", () => {
     assert.equal(out.command, clean.command);
     assert.deepEqual(out.env, { MODE: "[set]" });
     const odd = mask.maskSecrets({ kind: "mcp", env: { A: 3 }, args: [1, 2] }) as { env: unknown; args: unknown };
-    assert.deepEqual(odd, { kind: "mcp", env: { A: 3 }, args: [1, 2] });
+    assert.deepEqual(odd, { kind: "mcp", env: { A: "[redacted]" }, args: ["[redacted]", "[redacted]"] });
   });
 });
 
