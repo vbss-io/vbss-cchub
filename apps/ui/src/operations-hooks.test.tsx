@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { OPS_ALERTS_EVENT } from "./operations-nav";
 import { useCriticalAlerts, useOperations, usePauseControls, useRemote } from "./operations-hooks";
 import { dataOf, isLoaded } from "./operations-model";
 import { agent, decision, notification, overview, project, projectOverview, proposal, report, source } from "./test-support/operations-fixtures";
@@ -312,6 +313,21 @@ test("critical alerts load once, name their agents and refresh on the operations
   });
   expect(api.fetchOpsAlerts).toHaveBeenCalledTimes(2);
   expect(result.current.alerts).toEqual([]);
+});
+
+test("critical alerts reload at once when something in Operations marks an alert read or changes a decision", async () => {
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [notification({ id: "n1", severity: "critical" })] });
+  const { result, unmount } = renderHook(() => useCriticalAlerts(stable.subscribe, true));
+  await waitFor(() => expect(result.current.alerts).toHaveLength(1));
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [] });
+  await act(async () => {
+    window.dispatchEvent(new Event(OPS_ALERTS_EVENT));
+  });
+  await waitFor(() => expect(result.current.alerts).toEqual([]));
+  const calls = api.fetchOpsAlerts.mock.calls.length;
+  unmount();
+  window.dispatchEvent(new Event(OPS_ALERTS_EVENT));
+  expect(api.fetchOpsAlerts.mock.calls.length).toBe(calls);
 });
 
 test("critical alerts ask for nothing while disabled and clear when switched off", async () => {

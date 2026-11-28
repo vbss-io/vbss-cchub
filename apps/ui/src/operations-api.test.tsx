@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { hubBase } from "./api";
+import { OPS_ALERTS_EVENT } from "./operations-nav";
 import * as ops from "./operations-api";
 import type { OpsAgentConfig, OpsSourceInput } from "./operations-types";
 import { json, stubFetch, type FetchStub } from "./test-support/u5-fetch";
@@ -189,4 +190,23 @@ test("chains and their runs accept a plain list or a wrapped one", async () => {
   stub.restore();
   stub = stubFetch(() => json({}));
   await expect(ops.fetchOpsChains()).resolves.toEqual([]);
+});
+
+test("marking a notification read or changing a decision tells the app that the alerts may have changed, and a failure does not", async () => {
+  stub = stubFetch(() => json({ ok: true }));
+  const heard = vi.fn();
+  window.addEventListener(OPS_ALERTS_EVENT, heard);
+  try {
+    await ops.markOpsNotificationRead("n1");
+    await ops.updateOpsDecision("d1", { status: "acknowledged" });
+    await ops.mergeOpsDecision("d1", "d2");
+    expect(heard).toHaveBeenCalledTimes(3);
+    stub.restore();
+    stub = stubFetch(() => json({ error: "no" }, 500));
+    await expect(ops.markOpsNotificationRead("n1")).rejects.toThrow();
+    await expect(ops.updateOpsDecision("d1", { status: "open" })).rejects.toThrow();
+    expect(heard).toHaveBeenCalledTimes(3);
+  } finally {
+    window.removeEventListener(OPS_ALERTS_EVENT, heard);
+  }
 });
