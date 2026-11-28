@@ -105,6 +105,7 @@ if (!opsRunColumns.has("counted_tokens")) db.exec(`ALTER TABLE ops_agent_runs AD
 if (!opsRunColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN parent_report_id TEXT`);
 if (!opsRunColumns.has("question")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN question TEXT`);
 if (!opsRunColumns.has("investigation_id")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN investigation_id TEXT`);
+if (!opsRunColumns.has("denied_tools")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN denied_tools TEXT`);
 if (!opsRunColumns.has("token_hash")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN token_hash TEXT`);
 if (!opsRunColumns.has("executed_at")) db.exec(`ALTER TABLE ops_agent_runs ADD COLUMN executed_at INTEGER; UPDATE ops_agent_runs SET executed_at = started_at WHERE task_id IS NOT NULL AND status != 'waiting';`);
 
@@ -565,6 +566,17 @@ interface AgentRunRow {
   parent_report_id: string | null;
   question: string | null;
   investigation_id: string | null;
+  denied_tools: string | null;
+}
+
+function parseDeniedTools(value: string | null): string[] {
+  if (value === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
@@ -584,9 +596,10 @@ const toAgentRun = (row: AgentRunRow): AgentRunRecord => ({
   parentReportId: row.parent_report_id,
   question: row.question,
   investigationId: row.investigation_id,
+  deniedTools: parseDeniedTools(row.denied_tools),
 });
 
-const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens, parent_report_id, question, investigation_id`;
+const runColumns = `id, agent_id, revision, task_id, routine_run_id, trigger, status, stop_reason, started_at, finished_at, report_id, error, counted_tokens, parent_report_id, question, investigation_id, denied_tools`;
 const RUN_LIMIT_DEFAULT = 50;
 const RUN_LIMIT_MAX = 500;
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["waiting", "analyzing"];
@@ -642,6 +655,7 @@ export interface AgentRunPatch {
   reportId?: string | null;
   error?: string | null;
   countedTokens?: number | null;
+  deniedTools?: string[];
 }
 
 export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord {
@@ -649,7 +663,7 @@ export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord
   if (!current) throw new NotFoundError("run not found");
   const next = { ...current, ...patch };
   db.prepare(
-    `UPDATE ops_agent_runs SET task_id = ?, status = ?, stop_reason = ?, finished_at = ?, report_id = ?, error = ?, counted_tokens = ?, executed_at = CASE WHEN ? = 'analyzing' THEN COALESCE(executed_at, ?) ELSE executed_at END WHERE id = ?`,
+    `UPDATE ops_agent_runs SET task_id = ?, status = ?, stop_reason = ?, finished_at = ?, report_id = ?, error = ?, counted_tokens = ?, denied_tools = ?, executed_at = CASE WHEN ? = 'analyzing' THEN COALESCE(executed_at, ?) ELSE executed_at END WHERE id = ?`,
   ).run(
     next.taskId,
     next.status,
@@ -658,6 +672,7 @@ export function updateAgentRun(id: string, patch: AgentRunPatch): AgentRunRecord
     next.reportId,
     next.error,
     next.countedTokens,
+    next.deniedTools.length > 0 ? JSON.stringify(next.deniedTools) : null,
     next.status,
     Date.now(),
     id,

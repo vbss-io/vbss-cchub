@@ -31,6 +31,7 @@ export interface RunFinishedInfo {
   costUsd: number | null;
   countedTokens?: number | null;
   stopReason?: RunStopReason | null;
+  deniedTools?: string[];
 }
 
 type RunFinishedListener = (info: RunFinishedInfo) => void;
@@ -408,7 +409,8 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
     .then((raw) => {
       release();
       log.flush(true);
-      const outcome = { ...raw, result: clean(raw.result), error: clean(raw.error) };
+      const guardDenialsAreExpected = ops !== null && raw.status === "attention";
+      const outcome = { ...raw, status: guardDenialsAreExpected ? ("completed" as const) : raw.status, result: clean(raw.result), error: guardDenialsAreExpected ? null : clean(raw.error) };
       const stopReason: RunStopReason | null = outcome.stopReason ?? (outcome.status === "cancelled" && timedOut ? "time-limit" : null);
       finishRun({
         runId: run.id,
@@ -444,6 +446,7 @@ export function startRun(task: TaskRecord, kind: RunKind, prompt: string, model:
         costUsd: outcome.costUsd,
         countedTokens: outcome.countedTokens ?? null,
         stopReason,
+        deniedTools: ops ? (raw.deniedTools ?? []) : undefined,
       });
     })
     .catch((err: unknown) => {

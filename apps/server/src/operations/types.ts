@@ -173,6 +173,7 @@ export interface AgentRunRecord {
   parentReportId: string | null;
   question: string | null;
   investigationId: string | null;
+  deniedTools: string[];
 }
 
 export interface OpsReportPayload {
