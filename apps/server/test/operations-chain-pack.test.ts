@@ -47,7 +47,7 @@ after(async () => {
 });
 
 beforeEach(() => {
-  db.exec(`DELETE FROM ops_projects; DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_reports; DELETE FROM ops_settings; DELETE FROM ops_chains;`);
+  db.exec(`DELETE FROM ops_projects; DELETE FROM ops_sources; DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_reports; DELETE FROM ops_settings; DELETE FROM ops_chains; DELETE FROM ops_chain_runs; DELETE FROM ops_agent_runs;`);
 });
 
 const seed = (): { a: string; b: string; chain: ChainRecord } => {
@@ -146,5 +146,48 @@ describe("pack chains", () => {
     const real = await s1Request(web.base, "POST", "/ops/pack/import", { pack: exported.json, dryRun: false });
     assert.equal(real.status, 200, real.text);
     assert.equal(chains.getChain("pipeline")?.state, "paused");
+  });
+});
+
+describe("pack import and the mirrored routine", () => {
+  const routineStore = async () => await import("../src/routine-store.js");
+  const runner = async () => await import("../src/operations/chain-runner.js");
+
+  it("disables the routine of a chain the import pauses and enables nothing for a new chain", async () => {
+    const { chain } = seed();
+    const chainRunner = await runner();
+    const routines = await routineStore();
+    for (const routine of routines.listRoutines()) routines.deleteRoutine(routine.id);
+    chainRunner.syncChainRoutine(chain.id);
+    assert.equal(routines.getRoutineByChain(chain.id)?.enabled, true);
+
+    const exported = JSON.parse(JSON.stringify(pack.exportPack())) as { chains: { id: string; name: string; config: ChainConfig }[] };
+    exported.chains[0] = { id: chain.id, name: "Pipeline", config: { ...chain.config, schedule: { kind: "daily", time: "10:15" } } };
+    pack.importPack(exported, { dryRun: false });
+    assert.equal(chains.getChain(chain.id)?.state, "paused");
+    const routine = routines.getRoutineByChain(chain.id);
+    assert.equal(routine?.enabled, false);
+    assert.equal(routine?.nextFireAt, null);
+    assert.deepEqual(routine?.schedule, { kind: "daily", time: "10:15" });
+
+    db.exec(`DELETE FROM ops_chains;`);
+    for (const stale of routines.listRoutines()) routines.deleteRoutine(stale.id);
+    pack.importPack(exported, { dryRun: false });
+    assert.equal(routines.listRoutines().length, 0);
+  });
+
+  it("cancels the running chain run of a chain the import pauses", async () => {
+    const { a, chain } = seed();
+    const chainRunner = await runner();
+    const attached = store.createAgentRun({ agentId: a, revision: 1, trigger: "manual", status: "analyzing" });
+    const run = chainRunner.startChainRun(chain.id, { trigger: "manual" });
+    assert.equal(run.status, "running");
+    const exported = JSON.parse(JSON.stringify(pack.exportPack())) as { chains: { id: string; name: string; config: ChainConfig }[] };
+    exported.chains[0] = { id: chain.id, name: "Pipeline", config: { ...chain.config, onFailure: "continue" } };
+    pack.importPack(exported, { dryRun: false });
+    const closed = chains.getChainRun(run.id);
+    assert.equal(closed?.status, "cancelled");
+    assert.equal(closed?.steps[1]?.note, "the chain was paused");
+    assert.equal(store.getAgentRun(attached.id)?.status, "analyzing");
   });
 });

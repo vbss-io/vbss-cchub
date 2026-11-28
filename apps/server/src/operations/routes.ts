@@ -5,6 +5,8 @@ import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { agentApiRouter } from "./agent-api.js";
 import { chainRouter } from "./chain-routes.js";
+import { chainAgentIds } from "./chain-validation.js";
+import { listChains } from "./chain-store.js";
 import { listNextRuns } from "./chain-runner.js";
 import { alertsRouter, collabRouter } from "./collab-routes.js";
 import { collectRouter } from "./collect-routes.js";
@@ -209,7 +211,13 @@ function agentsRouter(): Router {
     handle((req, res) => {
       const id = idOf(req);
       if (!getAgent(id)) throw new NotFoundError("agent not found");
-      updateAgent(id, { state: parseAgentState(bodyOf(req).state) });
+      const state = parseAgentState(bodyOf(req).state);
+      const holders = state === "archived" ? listChains().filter((chain) => chainAgentIds(chain.config).includes(id)) : [];
+      if (holders.length > 0) {
+        res.status(409).json({ error: `this agent is part of chain ${holders.map((chain) => chain.name).join(", ")}; remove it from the chain first`, code: "in-chain" });
+        return;
+      }
+      updateAgent(id, { state });
       syncAgentRoutine(id);
       notifyChanged();
       res.json(agentView(id));

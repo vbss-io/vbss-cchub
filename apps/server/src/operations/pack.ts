@@ -20,6 +20,7 @@ import {
 } from "./store.js";
 import { slugify, uniqueSlug } from "./project-slug.js";
 import { assertChainAgents, parseChainConfig, parseChainName } from "./chain-validation.js";
+import { reconcileChain } from "./chain-runner.js";
 import { createChain, getChain, listChains, updateChain } from "./chain-store.js";
 import type { AgentConfig, ChainConfig, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
 import { agentSourceIds, assertConsults, bad, canonicalTimezone, object, parseAgentConfig, parseId, parseName, parseAudience, parseSlug, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
@@ -382,6 +383,9 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
   }
 
   if (plan.timezone.changed) steps.push(() => setTimezone(pack.timezone));
-  if (!options.dryRun) db.transaction(() => steps.forEach((step) => step()))();
+  if (!options.dryRun) {
+    db.transaction(() => steps.forEach((step) => step()))();
+    for (const id of [...plan.chains.create, ...plan.chains.update]) reconcileChain(id);
+  }
   return { dryRun: options.dryRun, plan };
 }
