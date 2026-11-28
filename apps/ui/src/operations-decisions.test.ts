@@ -14,7 +14,8 @@ import {
   duplicateCandidates,
   raisedLabel,
   reopenPatch,
-  noteLimit,
+  noteFitsOption,
+  optionNoteLimit,
   resolutionNote,
   resolvePatch,
   snoozePatch,
@@ -81,12 +82,28 @@ test("a long question is cut with an ellipsis", () => {
   expect(cutQuestion("x".repeat(100)).endsWith("…")).toBe(true);
 });
 
-test("the note limit leaves room for the Chosen prefix of the longest option", () => {
-  expect(noteLimit([])).toBe(2000);
-  expect(noteLimit(["Keep", "Remove"])).toBe(1984);
-  expect(resolutionProblem("x".repeat(1984), ["Keep", "Remove"])).toBeNull();
-  expect(resolutionProblem("x".repeat(1985), ["Keep", "Remove"])).toBe("The resolution note can have up to 1984 characters. It has 1985.");
+test("the note limit is worked out per option, never below zero, and a long option is cut with an ellipsis", () => {
+  expect(optionNoteLimit("Keep")).toBe(1986);
+  expect(optionNoteLimit("Remove")).toBe(1984);
+  expect(optionNoteLimit("y".repeat(1991))).toBe(0);
+  expect(optionNoteLimit("y".repeat(5000))).toBe(0);
+  expect(noteFitsOption("x".repeat(1984), "Remove")).toBe(true);
+  expect(noteFitsOption("x".repeat(1985), "Remove")).toBe(false);
+  expect(noteFitsOption("", "y".repeat(5000))).toBe(true);
+  expect(noteFitsOption("a", "y".repeat(5000))).toBe(false);
+  const cut = choiceNote("y".repeat(2500), undefined);
+  expect(cut.length).toBe(2000);
+  expect(cut.endsWith("…")).toBe(true);
+  expect(choiceNote("y".repeat(1992), undefined).length).toBe(2000);
+  expect(choiceNote("y".repeat(1993), undefined).length).toBeLessThanOrEqual(2000);
   expect(resolutionProblem("x".repeat(2000))).toBeNull();
+  expect(resolutionProblem("x".repeat(2001))).toBe("The resolution note can have up to 2000 characters. It has 2001.");
+});
+
+test("the note of a cut option is still shown without the prefix", () => {
+  const option = "y".repeat(2500);
+  const resolution = choiceNote(option, undefined);
+  expect(resolutionNote({ resolution, chosenOption: option })).toBeNull();
 });
 
 test("the note is shown without the choice prefix once the hub keeps the choice", () => {

@@ -16,7 +16,8 @@ import {
   raisedLabel,
   reopenPatch,
   resolutionProblem,
-  noteLimit,
+  noteFitsOption,
+  RESOLUTION_MAX,
   resolutionNote,
   resolvePatch,
   similarQuestion as similarQuestionOf,
@@ -112,8 +113,8 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const [snoozeKey, setSnoozeKey] = useState(DEFAULT_SNOOZE_KEY);
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
-  const noteProblem = resolutionProblem(note, decision.options);
-  const limit = noteLimit(decision.options);
+  const noteProblem = resolutionProblem(note);
+  const tooLongFor = decision.options.filter((option) => !noteFitsOption(note, option));
   const projectsLabel = projectsSummary(decision.projects.map((id) => projectName(projects, id)));
   const raised = raisedLabel(decision.raisedCount);
   const settled = status === "resolved";
@@ -158,7 +159,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
         ) : (
           <div className="ops__optionbtns" role="group" aria-label="Resolve with an option">
             {decision.options.map((option) => (
-              <button key={option} type="button" className="act" disabled={busy || noteProblem !== null} onClick={() => onPatch(resolvePatch(note, option))}>
+              <button key={option} type="button" className="act" disabled={busy || noteProblem !== null || !noteFitsOption(note, option)} onClick={() => onPatch(resolvePatch(note, option))}>
                 {option}
               </button>
             ))}
@@ -192,8 +193,9 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
             <textarea className="in area" value={note} onChange={(event) => setNote(event.target.value)} />
           </label>
           <small className="hint">
-            {note.trim().length} of {limit} characters{decision.options.length > 0 ? ", counting the option you pick" : ""}
+            {note.trim().length} of {RESOLUTION_MAX} characters
           </small>
+          {tooLongFor.length > 0 && noteProblem === null && <small className="hint">The note is too long to go with: {tooLongFor.map((option) => cutQuestion(option, 40)).join(", ")}. Shorten it to pick {tooLongFor.length === 1 ? "that option" : "those options"}.</small>}
           {decision.options.length > 0 && <small className="hint">Pick an option above to resolve with it, or confirm to resolve without one.</small>}
           <ErrorLine text={noteProblem} />
           <div className="actions">
