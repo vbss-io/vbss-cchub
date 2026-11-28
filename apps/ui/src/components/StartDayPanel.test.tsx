@@ -1,8 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { closeYesterday, composeDaily, DailyExistsError, prepareDaily, type BoardTask, type DailyPrepare, type DailyYesterdayTask, type TodayData } from "../delegation";
 import { boardTask, DAY, prepareOf, todayData, todayEntry } from "../test-support/u1-fixtures";
 import { StartDayPanel } from "./StartDayPanel";
+
+const operationsApi = vi.hoisted(() => ({ fetchOpsBriefing: vi.fn<() => Promise<unknown>>() }));
+
+vi.mock("../operations-api", () => operationsApi);
 
 vi.mock("../delegation", async (importOriginal) => ({ ...(await importOriginal<typeof import("../delegation")>()), prepareDaily: vi.fn(), closeYesterday: vi.fn(), composeDaily: vi.fn() }));
 
@@ -33,6 +37,7 @@ interface Options {
   data?: TodayData;
   tasks?: readonly BoardTask[];
   busyIds?: ReadonlySet<string>;
+  onOpenOperations?: () => void;
 }
 
 const mount = (options: Options = {}) => {
@@ -56,6 +61,7 @@ const mount = (options: Options = {}) => {
       data={next.data ?? todayData({ dailyExists: false, carriedOver: [todayEntry(carriedTask, "Alpha")] })}
       tasks={next.tasks ?? []}
       busyIds={next.busyIds ?? new Set()}
+      onOpenOperations={next.onOpenOperations}
       {...handlers}
     />
   );
@@ -69,6 +75,7 @@ const ready = async () => {
 
 describe("StartDayPanel", () => {
   beforeEach(() => {
+    operationsApi.fetchOpsBriefing.mockReset();
     prepare.mockReset();
     close.mockReset();
     compose.mockReset();
@@ -93,6 +100,36 @@ describe("StartDayPanel", () => {
     expect(screen.getByText("From yesterday").closest("h4")?.textContent).toContain("3");
     expect(screen.getAllByRole("img", { name: "In progress" })).toHaveLength(2);
     expect(screen.getByText("14/11")).toBeTruthy();
+  });
+
+  it("shows a compact Operations line with a button that opens Operations Home, only when the shortcut is given", async () => {
+    operationsApi.fetchOpsBriefing.mockResolvedValue({ counts: { criticalAlerts: 2, openDecisions: 3, overdueDecisions: 1 }, reports: [{ agentName: "Digest", title: "Weekly summary", createdAt: 1 }] });
+    const onOpenOperations = vi.fn();
+    mount({ onOpenOperations });
+    const line = await screen.findByRole("group", { name: "Operations" });
+    expect(within(line).getByText("2 critical · 3 decisions (1 overdue) · latest: Weekly summary")).toBeTruthy();
+    fireEvent.click(within(line).getByRole("button", { name: "Open Operations" }));
+    expect(onOpenOperations).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders no Operations line without the shortcut, without anything to show or when Operations fails", async () => {
+    operationsApi.fetchOpsBriefing.mockResolvedValue({ counts: { criticalAlerts: 1, openDecisions: 0, overdueDecisions: 0 }, reports: [] });
+    const first = mount();
+    await ready();
+    expect(screen.queryByRole("group", { name: "Operations" })).toBeNull();
+    expect(operationsApi.fetchOpsBriefing).not.toHaveBeenCalled();
+    cleanup();
+    operationsApi.fetchOpsBriefing.mockResolvedValue({ counts: { criticalAlerts: 0, openDecisions: 0, overdueDecisions: 0 }, reports: [] });
+    mount({ onOpenOperations: vi.fn() });
+    await ready();
+    await waitFor(() => expect(operationsApi.fetchOpsBriefing).toHaveBeenCalled());
+    expect(screen.queryByRole("group", { name: "Operations" })).toBeNull();
+    cleanup();
+    operationsApi.fetchOpsBriefing.mockRejectedValue(new Error("operations is off"));
+    mount({ onOpenOperations: vi.fn() });
+    await ready();
+    expect(screen.queryByRole("group", { name: "Operations" })).toBeNull();
+    expect(first).toBeDefined();
   });
 
   it("shows the load error and retries", async () => {

@@ -156,12 +156,13 @@ interface MountOptions {
   daily?: boolean;
   projectOrder?: string[];
   nullSettings?: boolean;
+  openOperations?: boolean;
 }
 
 const mount = (options: MountOptions = {}) => {
-  const props = { onOpenSession: vi.fn(), onOpenTask: vi.fn(), onDelegated: vi.fn(), onNotice: vi.fn(), onError: vi.fn() };
+  const props = { onOpenSession: vi.fn(), onOpenTask: vi.fn(), onDelegated: vi.fn(), onNotice: vi.fn(), onError: vi.fn(), onOpenOperations: vi.fn() };
   const settings = options.nullSettings ? null : settingsOf({ daily: options.daily ?? true, tasks: options.tasks ?? true, projectOrder: options.projectOrder });
-  const view = render(<TodayView settings={settings} workspaces={[]} subscribeDaily={daily.subscribe} subscribeBoard={boardBus.subscribe} {...props} />);
+  const view = render(<TodayView settings={settings} workspaces={[]} subscribeDaily={daily.subscribe} subscribeBoard={boardBus.subscribe} {...props} onOpenOperations={options.openOperations === true ? props.onOpenOperations : undefined} />);
   return { ...view, ...props };
 };
 
@@ -435,6 +436,17 @@ describe("TodayView", () => {
       click("start-bring-all");
       await waitFor(() => expect(view.onError).toHaveBeenCalledWith("no write"));
       expect(mocked.schedule).toHaveBeenCalledTimes(1);
+    });
+
+    it("hands the Operations shortcut to the start panel only when it was given", async () => {
+      const view = mount({ openOperations: true });
+      await screen.findByLabelText("Start stub");
+      click("start-operations");
+      expect(view.onOpenOperations).toHaveBeenCalledTimes(1);
+      view.unmount();
+      mount();
+      await screen.findByLabelText("Start stub");
+      expect(screen.queryByRole("button", { name: "start-operations" })).toBeNull();
     });
 
     it("opens a carried task in the drawer", async () => {

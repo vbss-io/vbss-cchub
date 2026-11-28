@@ -1273,6 +1273,15 @@ test("the today view wires its notifications and navigation", async () => {
   expect(window.location.hash).toBe("#/tasks/t2");
 });
 
+test("the today view can open Operations only while the plugin is on", async () => {
+  await boot({ hash: "#/daily", features: { operations: true } });
+  await run(() => captured<Props<typeof TodayView>>("TodayView").onOpenOperations?.());
+  expect(window.location.hash).toBe("#/operations");
+  cleanup();
+  await boot({ hash: "#/daily", features: { operations: false } });
+  expect(captured<Props<typeof TodayView>>("TodayView").onOpenOperations).toBeUndefined();
+});
+
 test("the board view clears its open task param and navigates to its settings", async () => {
   await boot({ hash: "#/board/bt-1" });
   const view = captured<Props<typeof BoardView>>("BoardView");

@@ -152,6 +152,7 @@ interface Props {
   onDelegated: (taskId: string, title: string) => void;
   onNotice: (text: string) => void;
   onError: (text: string) => void;
+  onOpenOperations?: () => void;
 }
 
 type Tab = "today" | "backlog" | "note";
@@ -1086,7 +1087,7 @@ function TaskDrawerHost({ board, task, settings, workspaces, date, focusIds, hol
   );
 }
 
-export function TodayView({ settings, workspaces, onOpenSession, onOpenTask, subscribeDaily, subscribeBoard, onDelegated, onNotice, onError }: Props) {
+export function TodayView({ settings, workspaces, onOpenSession, onOpenTask, subscribeDaily, subscribeBoard, onDelegated, onNotice, onError, onOpenOperations }: Props) {
   const [date, setDate] = useState(localDay);
   const [tab, setTabState] = useState<Tab>(readTab);
   const [data, setData] = useState<TodayData | null>(null);
@@ -1799,6 +1800,7 @@ export function TodayView({ settings, workspaces, onOpenSession, onOpenTask, sub
                   onClassic={openClassicPlanner}
                   onClose={() => setForcedDate(null)}
                   onError={onError}
+                  onOpenOperations={onOpenOperations}
                 />
               ) : (
                 <CarriedStrip
