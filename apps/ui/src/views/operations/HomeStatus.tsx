@@ -15,6 +15,7 @@ interface Props {
   onOpenChains: (id: string | null) => void;
   onOpenFlow: () => void;
   onOpenAttention: () => void;
+  onOpenSources: () => void;
   onOpenNeeds: () => void;
 }
 
@@ -22,7 +23,7 @@ interface TileProps {
   label: string;
   value: ReactNode;
   detail?: ReactNode;
-  onOpen: (() => void) | null;
+  onOpen: () => void;
 }
 
 function Tile({ label, value, detail, onOpen }: TileProps) {
@@ -35,20 +36,16 @@ function Tile({ label, value, detail, onOpen }: TileProps) {
   );
   return (
     <li className="ops__tile">
-      {onOpen === null ? (
-        <div className="ops__tilebody">{body}</div>
-      ) : (
-        <button type="button" className="ops__tilebody ops__tilebody--link" onClick={onOpen}>
-          {body}
-        </button>
-      )}
+      <button type="button" className="ops__tilebody ops__tilebody--link" onClick={onOpen}>
+        {body}
+      </button>
     </li>
   );
 }
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow, onOpenAttention, onOpenNeeds }: Props) {
+export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow, onOpenAttention, onOpenSources, onOpenNeeds }: Props) {
   const pulse = useRemote(loadPulse, "home-pulse", state.version, "Could not load the status.");
   const pulseData = dataOf(pulse.value);
   const overview = dataOf(state.overview);
@@ -80,10 +77,10 @@ export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow,
         />
         <Tile
           label="Sources"
-          value={attention === null ? "unknown" : attention === 0 ? "All good" : plural(attention, "needs attention", "need attention")}
-          onOpen={attention !== null && attention > 0 ? onOpenAttention : null}
+          value={attention === null ? "unknown" : sources !== null && sources.length === 0 ? "None yet" : attention === 0 ? "All good" : plural(attention, "needs attention", "need attention")}
+          onOpen={attention !== null && attention > 0 ? onOpenAttention : onOpenSources}
         />
-        <Tile label="Decisions" value={open === null ? "unknown" : open === 0 ? "None open" : plural(open, "open decision", "open decisions")} onOpen={open !== null && open > 0 ? onOpenNeeds : null} />
+        <Tile label="Decisions" value={open === null ? "unknown" : open === 0 ? "None open" : plural(open, "open decision", "open decisions")} onOpen={onOpenNeeds} />
         {last !== null && (
           <Tile
             label="Last chain run"

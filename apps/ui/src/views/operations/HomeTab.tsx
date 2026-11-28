@@ -48,7 +48,7 @@ function HomeMain({ state, now, onView, onOpenReport, onOpenAgent, onOpenAgents,
   const gaps = useRemote(fetchOpsProjectGaps, "gaps", state.version, "Could not load the data gaps.");
   return (
     <div className="ops__stack ops__home">
-      <HomeStatus state={state} now={now} onOpenAgents={onOpenAgents} onOpenChains={onOpenChains} onOpenFlow={onOpenFlow} onOpenAttention={onOpenAttention} onOpenNeeds={() => onView("needs")} />
+      <HomeStatus state={state} now={now} onOpenAgents={onOpenAgents} onOpenChains={onOpenChains} onOpenFlow={onOpenFlow} onOpenAttention={onOpenAttention} onOpenSources={onOpenSources} onOpenNeeds={() => onView("needs")} />
       <NeedsYou state={state} now={now} onSeeAll={() => onView("needs")} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />
       <ProjectsGlance state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenGaps={onOpenGaps} />
       <WhatChanged state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenSources={onOpenSources} onOpenGaps={onOpenGaps} />
