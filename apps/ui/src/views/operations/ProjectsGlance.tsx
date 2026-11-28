@@ -1,8 +1,11 @@
 import { hasData, projectsModel } from "../../operations-derived";
 import { gapsByProject } from "../../operations-glance";
 import type { OperationsState, Remote } from "../../operations-hooks";
+import type { KeyNumber } from "../../operations-changes";
+import { IconPin } from "../../icons";
 import { dataOf } from "../../operations-model";
-import type { OpsOverviewMetric, OpsProjectGaps, OpsProjectOverview } from "../../operations-types";
+import { dimensionTitle, humanMetricLabel, readMetric } from "../../operations-readable";
+import type { OpsProjectGaps, OpsProjectOverview } from "../../operations-types";
 import { MetricFigures, MetricName } from "./metrics";
 import { LoadableBlock, Section, StateChip } from "./parts";
 
@@ -16,10 +19,41 @@ interface Props {
 
 interface RowProps {
   overview: OpsProjectOverview;
-  numbers: readonly OpsOverviewMetric[];
+  numbers: readonly KeyNumber[];
   gapCount: number | null;
   onOpen: () => void;
   onOpenGaps: () => void;
+}
+
+function GlanceName({ number }: { number: KeyNumber }) {
+  const tail = dimensionTitle(number.metric.dimensions);
+  const full = `${number.label ?? humanMetricLabel(number.metric.metric)}${number.label === null && tail !== "" ? ` · ${tail}` : ""}`;
+  return (
+    <span className="ops__glancename" title={full}>
+      {number.pinned && (
+        <span className="ops__pinmark" role="img" aria-label="Pinned">
+          <IconPin />
+        </span>
+      )}
+      {number.label !== null ? (
+        <strong className="ops__glancelabel">{number.label}</strong>
+      ) : (
+        <span className="ops__glancelabel">
+          <MetricName metric={number.metric} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+function GlanceWhy({ number }: { number: KeyNumber }) {
+  const reason = number.metric.missing;
+  if (!number.pinned || reason === null || readMetric(number.metric).value !== null) return null;
+  return (
+    <span className="muted small ops__glancewhy" title={reason.detail}>
+      {reason.detail}
+    </span>
+  );
 }
 
 function EmptyProjectRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) {
@@ -57,11 +91,12 @@ function ProjectGlanceRow({ overview, numbers, gapCount, onOpen, onOpenGaps }: R
       </div>
       {numbers.length > 0 ? (
         <ul className="ops__glancenumbers" aria-label={`Key numbers for ${overview.project.name}`}>
-          {numbers.map((metric, index) => (
-            <li key={`${metric.sourceId}-${metric.metric}-${index}`} className="ops__glancenumber">
-              <MetricName metric={metric} />
+          {numbers.map((number, index) => (
+            <li key={`${number.metric.sourceId}-${number.metric.metric}-${index}`} className="ops__glancenumber">
+              <GlanceName number={number} />
               <span className="ops__glancefigures">
-                <MetricFigures metric={metric} />
+                <MetricFigures metric={number.metric} />
+                <GlanceWhy number={number} />
               </span>
             </li>
           ))}

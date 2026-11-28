@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { errorText } from "../../hub-request";
-import { collectOpsSource, fetchOpsDecisions, fetchOpsProjectDetail } from "../../operations-api";
+import { collectOpsSource, fetchOpsDecisions, fetchOpsProjectDetail, updateOpsProject } from "../../operations-api";
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { agentName, dataOf, sourceName, sourceViewOf } from "../../operations-model";
-import type { OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
+import { isPinned, PIN_LIMIT, togglePin } from "../../operations-pins";
+import type { OpsKeyMetricRef, OpsOverviewMetric, OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { overviewFailureReason } from "../../operations-problems";
 import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
-import { CompletenessBadge, KeyNumbers, sourceNeedsStaleTag, StaleBadge } from "./metrics";
+import { CompletenessBadge, KeyNumbers, sourceNeedsStaleTag, StaleBadge, type PinControl } from "./metrics";
+import { PinnedNumbers } from "./PinnedNumbers";
 import { BackBar, ErrorLine, LoadableBlock, ProjectSlug, ReportRow, Section, StaleBanner, StateChip } from "./parts";
 
 interface Props {
@@ -97,6 +99,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
 
   const detail = useRemote(() => fetchOpsProjectDetail(id), `project-detail|${id}`, `${version}|${refresh}`, "Could not load the project.");
 
@@ -117,8 +120,28 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
     }
   };
 
+  const savePins = async (next: OpsKeyMetricRef[]) => {
+    setPinBusy(true);
+    setError(null);
+    try {
+      await updateOpsProject(id, { keyMetrics: next });
+      await reload();
+    } catch (err) {
+      setError(errorText(err, "Could not save the pinned numbers."));
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
   const detailData = dataOf(detail.value);
   const current = detailData ?? overview;
+  const refs = current.project.keyMetrics ?? [];
+  const pin: PinControl = {
+    isPinned: (metric: OpsOverviewMetric) => isPinned(refs, metric),
+    canPin: refs.length < PIN_LIMIT,
+    busy: pinBusy,
+    toggle: (metric: OpsOverviewMetric) => void savePins(togglePin(refs, metric)),
+  };
   const staleIds = new Set(current.sources.filter((source) => sourceNeedsStaleTag(source.id, source.state, source.stale, sources)).map((source) => source.id));
 
   return (
@@ -140,7 +163,9 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         </p>
       )}
 
-      <KeyNumbers overview={current} sources={sources} />
+      <PinnedNumbers pinned={current.pinned ?? []} refs={refs} busy={pinBusy} onChange={(next) => void savePins(next)} />
+
+      <KeyNumbers overview={current} sources={sources} pin={pin} />
 
       {(current.openDecisions > 0 || (dataOf(everyDecision.value)?.length ?? 0) > 0) && (
         <Section title="Decisions">

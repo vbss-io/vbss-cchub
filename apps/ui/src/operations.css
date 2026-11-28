@@ -1367,3 +1367,95 @@
     animation: none;
   }
 }
+
+.ops__glancename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ops__glancelabel {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops__glancelabel .ops__metricname {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops__glancewhy {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops__pinmark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--brand-2);
+}
+
+.ops__changename {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ops__metric--pinnable {
+  gap: 8px 10px;
+}
+
+.ops__pintoggle {
+  padding: 2px 8px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.ops__pintoggle:hover:not(:disabled),
+.ops__pintoggle[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.ops__pin {
+  gap: 8px 12px;
+}
+
+.ops__pinlabel {
+  flex: 0 1 200px;
+  min-width: 120px;
+  padding: 4px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.ops__pinfigures {
+  display: flex;
+  flex: 1 1 200px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.ops__pinactions {
+  display: inline-flex;
+  flex: none;
+  gap: 8px;
+}

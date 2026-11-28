@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ChangeItem } from "../../operations-changes";
+import { IconPin } from "../../icons";
 import { projectsModel } from "../../operations-derived";
 import type { OperationsState, Remote } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
@@ -22,7 +23,12 @@ function ChangeRow({ item, sources, onOpenProject, onOpenSources }: { item: Chan
   return (
     <li className="ops__row ops__row--wrap ops__metric ops__change" aria-label={who} onClick={open}>
       <span className="muted small ops__changewho">{who}</span>
-      <span title={`Source: ${item.sourceName}`}>
+      <span className="ops__changename" title={`Source: ${item.sourceName}`}>
+        {item.pinned && (
+          <span className="ops__pinmark" role="img" aria-label="Pinned" title="Pinned to Home">
+            <IconPin />
+          </span>
+        )}
         <MetricName metric={item.metric} />
       </span>
       <span className="spacer" />
