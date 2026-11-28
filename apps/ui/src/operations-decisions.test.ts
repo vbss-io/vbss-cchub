@@ -16,8 +16,7 @@ import {
   reopenPatch,
   resolvePatch,
   snoozePatch,
-  snoozeUntil,
-} from "./operations-decisions";
+  snoozeUntil, choiceNote, decisionsByDue, MERGE_UNSUPPORTED } from "./operations-decisions";
 import { decision, NOW } from "./test-support/operations-fixtures";
 
 const sample = [
@@ -78,4 +77,21 @@ test("a long question is cut with an ellipsis", () => {
   expect(cutQuestion("short")).toBe("short");
   expect(cutQuestion("x".repeat(100))).toHaveLength(80);
   expect(cutQuestion("x".repeat(100)).endsWith("…")).toBe(true);
+});
+
+test("the choice is written into the note for a hub that does not keep it", () => {
+  expect(choiceNote("Keep", undefined)).toBe("Chosen: Keep");
+  expect(choiceNote("Keep", "  ")).toBe("Chosen: Keep");
+  expect(choiceNote("Keep", " Because it pays ")).toBe("Chosen: Keep. Because it pays");
+  expect(MERGE_UNSUPPORTED).toBe("This Hub version cannot merge decisions.");
+});
+
+test("decisions by due go dated first, earliest first, then the rest newest first", () => {
+  const sorted = decisionsByDue([
+    decision({ id: "text", due: "soon", createdAt: 5 }),
+    decision({ id: "late", due: "2026-12-30" }),
+    decision({ id: "early", due: "2026-11-01" }),
+    decision({ id: "none", due: null, createdAt: 9 }),
+  ]);
+  expect(sorted.map((item) => item.id)).toEqual(["early", "late", "none", "text"]);
 });

@@ -1,4 +1,5 @@
 import { HubRequestError, hubRequest } from "./hub-request";
+import { choiceNote, MERGE_UNSUPPORTED } from "./operations-decisions";
 import { OPS_ALERTS_EVENT } from "./operations-nav";
 import type {
   OpsActivityFilter,
@@ -144,9 +145,20 @@ async function alertsMayHaveChanged<T>(change: Promise<T>): Promise<T> {
   return done;
 }
 
-export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch));
+async function resolveKeepingTheChoice(id: string, patch: OpsDecisionPatch): Promise<OpsDecision> {
+  const saved = await hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch);
+  const option = patch.chosenOption;
+  if (patch.status !== "resolved" || option === undefined || (saved?.chosenOption ?? null) !== null) return saved;
+  return hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, { status: "resolved", resolution: choiceNote(option, patch.resolution) });
+}
 
-export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/merge`, { into }));
+export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(resolveKeepingTheChoice(id, patch));
+
+export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> =>
+  alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/merge`, { into })).catch((err: unknown) => {
+    if (err instanceof HubRequestError && err.status === 404) throw new HubRequestError(MERGE_UNSUPPORTED, 404, err.body);
+    throw err;
+  });
 
 export const fetchOpsAlerts = (): Promise<OpsAlerts> => orMissing(() => hubRequest<OpsAlerts>("GET", `${root}/alerts`), { critical: [] });
 
