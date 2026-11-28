@@ -4,7 +4,7 @@ export const OPS_HUB_SERVER = "ops-hub";
 export const OPS_HUB_SCRIPT = "ops-hub-mcp.mjs";
 export const AGENT_API_MOUNT = "/delegation/operations/agent-api";
 
-export const READ_HUB_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series"] as const;
+export const READ_HUB_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"] as const;
 export const ACTION_HUB_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"] as const;
 
 export const hubToolName = (tool: string): string => `mcp__${OPS_HUB_SERVER}__${tool}`;

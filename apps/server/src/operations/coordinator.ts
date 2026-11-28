@@ -23,6 +23,7 @@ import {
   updateQueueItem,
   type QueueItem,
 } from "./collab-store.js";
+import { countPendingPair, DEFERRED_PER_PAIR, dropStaleDeferred, insertDeferred } from "./deferred-store.js";
 import { relinkRunDecisions } from "./hub-actions.js";
 import { addOpsRunHooks, ANSWER_BODY_MAX, OpsRunRefused, pluginGate, runAgent, type RequestAnswer } from "./runner.js";
 import { getAgent, getAgentRun, getProject, getReport, getRevision, isPaused, listActiveAgentRuns, setRunInvestigation, tokensOfInvestigation } from "./store.js";
@@ -108,6 +109,28 @@ export function requestHelp(run: AgentRunRecord, config: AgentConfig, input: Ask
   })();
   notifyChanged();
   return record;
+}
+
+export interface DeferResult {
+  questionId: string;
+  status: "deferred";
+  agentId: string;
+  note: string;
+}
+
+export function deferHelp(run: AgentRunRecord, config: AgentConfig, input: AskInput, now: number = Date.now()): DeferResult {
+  if (run.trigger === "answers") refuse(409, "a run that receives answers cannot ask other agents");
+  const projectId = projectOf(input.projectId);
+  if (!permissionsOf(config).consults.includes(input.agentId)) refuse(403, `agent "${input.agentId}" is not one of the agents this agent may consult`);
+  const target = getAgent(input.agentId);
+  if (!target || target.state === "archived") refuse(409, `agent "${input.agentId}" is archived or does not exist`);
+  dropStaleDeferred(now);
+  if (countPendingPair(run.agentId, input.agentId) >= DEFERRED_PER_PAIR) {
+    refuse(409, `${DEFERRED_PER_PAIR} questions of this agent are already waiting for agent "${input.agentId}"; wait until it answers them or ask with when "now"`);
+  }
+  const question = insertDeferred({ askerAgentId: run.agentId, targetAgentId: input.agentId, projectId, question: input.question, askerRunId: run.id, now });
+  notifyChanged();
+  return { questionId: question.id, status: "deferred", agentId: input.agentId, note: "The question was left for that agent; it answers in its next run and nothing starts now." };
 }
 
 export interface OpenInput {

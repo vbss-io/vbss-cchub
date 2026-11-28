@@ -3,9 +3,9 @@ import { db } from "../db.js";
 import { delegateTask, NotFoundError } from "../delegation-launch.js";
 import { desktopNotifier, type DesktopNotifyResult, type DesktopNotifyStatus } from "../desktop-notify.js";
 import { broadcast } from "../sse.js";
-import { recordDecisions } from "./decision-store.js";
+import { raiseDecision, type RaiseResult } from "./decision-store.js";
 import { opsProposalCreatedBy } from "./profile.js";
-import type { DecisionRecord, NotificationRecord, NotifySeverity, ProposalRecord, ProposalStatus } from "./types.js";
+import type { NotificationRecord, NotifySeverity, ProposalRecord, ProposalStatus } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS ops_notifications (
@@ -95,9 +95,16 @@ export function getNotification(id: string): NotificationRecord | null {
   return row ? toNotification(row) : null;
 }
 
-export function listNotifications(filter: { unread?: boolean; limit?: number } = {}): NotificationRecord[] {
-  const where = filter.unread ? "WHERE read_at IS NULL" : "";
-  const rows = db.prepare(`SELECT ${notificationColumns} FROM ops_notifications ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(clamp(filter.limit)) as NotificationRow[];
+export function listNotifications(filter: { unread?: boolean; severity?: NotifySeverity; limit?: number } = {}): NotificationRecord[] {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (filter.unread) where.push("read_at IS NULL");
+  if (filter.severity) {
+    where.push("severity = ?");
+    params.push(filter.severity);
+  }
+  const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  const rows = db.prepare(`SELECT ${notificationColumns} FROM ops_notifications ${clause} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(...params, clamp(filter.limit)) as NotificationRow[];
   return rows.map(toNotification);
 }
 
@@ -175,29 +182,26 @@ export interface NewAgentDecision {
   projects: string[];
   owner: string | null;
   due: string | null;
+  topic?: string | null;
+  decisionId?: string | null;
   now?: number;
 }
 
-export function createAgentDecision(input: NewAgentDecision): DecisionRecord | null {
-  const [decision] = recordDecisions({
+export function createAgentDecision(input: NewAgentDecision): RaiseResult | null {
+  const result = raiseDecision({
     reportId: input.runId,
     agentId: input.agentId,
     projects: input.projects,
+    question: input.question,
+    options: input.options,
+    owner: input.owner,
+    due: input.due,
+    topic: input.topic,
+    decisionId: input.decisionId,
     now: input.now,
-    payload: {
-      title: input.question,
-      period: { from: null, to: null },
-      summary: "",
-      facts: [],
-      gaps: [],
-      hypotheses: [],
-      recommendations: [],
-      decisions: [{ question: input.question, options: input.options, owner: input.owner, due: input.due }],
-      sourcesUsed: [],
-    },
   });
-  notifyChanged();
-  return decision ?? null;
+  if (result) notifyChanged();
+  return result;
 }
 
 export function relinkRunDecisions(runId: string, reportId: string): number {
