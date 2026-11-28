@@ -5,6 +5,7 @@ import {
   agentsInChain,
   buildChainPayload,
   chainAgentCount,
+  chainNextAt,
   chainProblem,
   chainRunStatusLabel,
   chainRunTone,
@@ -111,6 +112,21 @@ describe("ownScheduleConflicts", () => {
 
   test("nothing to warn about when the chain has no schedule", () => {
     expect(ownScheduleConflicts(["a1"], false, scheduled)).toEqual([]);
+  });
+});
+
+describe("chainNextAt", () => {
+  const nextRuns = [{ kind: "chain" as const, chainId: "c1", chainName: "Weekly review", routineId: "r", nextFireAt: 5000 }];
+
+  test("the field on the chain wins, including null for nothing scheduled", () => {
+    expect(chainNextAt({ id: "c1", nextRunAt: 9000 }, nextRuns)).toBe(9000);
+    expect(chainNextAt({ id: "c1", nextRunAt: null }, nextRuns)).toBeNull();
+  });
+
+  test("without the field it falls back to the overview next runs", () => {
+    expect(chainNextAt({ id: "c1" }, nextRuns)).toBe(5000);
+    expect(chainNextAt({ id: "c2" }, nextRuns)).toBeNull();
+    expect(chainNextAt({ id: "c1" }, undefined)).toBeNull();
   });
 });
 

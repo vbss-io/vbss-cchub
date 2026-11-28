@@ -17,7 +17,7 @@ import {
 import { FLOW_POLL_MS, STEP_LABEL, stepTone } from "../../operations-flow-model";
 import { useRemote } from "../../operations-hooks";
 import { dataOf, TRIGGER_LABEL } from "../../operations-model";
-import type { OpsAgent, OpsChain, OpsChainRun, OpsChainState, OpsNextRun } from "../../operations-types";
+import type { OpsAgent, OpsChain, OpsChainRun, OpsChainState } from "../../operations-types";
 import { describeSchedule, formatLocalTime } from "../../routine-model";
 import { BackBar, ErrorLine, LoadableBlock, Section, StateChip } from "./parts";
 
@@ -25,7 +25,7 @@ interface Props {
   chain: OpsChain;
   agents: readonly OpsAgent[];
   now: number;
-  nextRun: OpsNextRun | null;
+  nextAt: number | null;
   version: number;
   onBack: (() => void) | null;
   onEdit: () => void;
@@ -58,7 +58,7 @@ function RunRow({ run, names, now, busy, onCancel }: { run: OpsChainRun; names: 
   );
 }
 
-export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEdit, onOpenFlow, onChanged }: Props) {
+export function ChainDetail({ chain, agents, now, nextAt, version, onBack, onEdit, onOpenFlow, onChanged }: Props) {
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,7 +145,7 @@ export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEd
       {config.description !== null && <p className="ops__meta">{config.description}</p>}
       <p className="ops__meta">
         {config.schedule === null ? "No schedule. It runs only when you start it." : describeSchedule(config.schedule)}
-        {nextRun !== null && chain.state === "active" && ` · Next run ${formatLocalTime(nextRun.nextFireAt, now)}`}
+        {nextAt !== null && chain.state === "active" && ` · Next run ${formatLocalTime(nextAt, now)}`}
       </p>
       {conflicts.length > 0 && (
         <p className="callout callout--warn" role="status">

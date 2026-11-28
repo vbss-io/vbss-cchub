@@ -1,7 +1,7 @@
 import { statusLabel, statusTone } from "./operations-collab";
 import { formatElapsed } from "./operations-flow-model";
 import type { Tone } from "./operations-model";
-import type { OpsAgent, OpsChain, OpsChainInput, OpsChainRun, OpsChainState } from "./operations-types";
+import type { OpsAgent, OpsChain, OpsChainInput, OpsChainRun, OpsChainState, OpsNextRun } from "./operations-types";
 import { DEFAULT_TIME, emptyRoutineForm, scheduleFromForm, type ScheduleKind } from "./routine-model";
 
 export const CHAIN_NAME_MAX = 80;
@@ -131,6 +131,11 @@ export function ownScheduleConflicts(chainAgents: readonly string[], scheduled: 
   if (!scheduled) return [];
   const members = new Set(chainAgents);
   return agents.filter((agent) => members.has(agent.id) && agent.state !== "archived" && agent.config.schedule !== null).map((agent) => agent.name);
+}
+
+export function chainNextAt(chain: Pick<OpsChain, "id" | "nextRunAt">, nextRuns: readonly OpsNextRun[] | undefined): number | null {
+  if (chain.nextRunAt !== undefined) return chain.nextRunAt;
+  return nextRuns?.find((item) => item.kind === "chain" && item.chainId === chain.id)?.nextFireAt ?? null;
 }
 
 export const chainAgentCount = (chain: OpsChain): number => agentsInChain(chain.config.stages.map((stage) => stage.agents)).length;

@@ -95,6 +95,20 @@ test("the list shows each chain with its state, stages, agents, schedule and nex
   expect(view.onSelect).toHaveBeenCalledWith("c1");
 });
 
+test("the next run comes from the chain record, ahead of the overview, and null means none", async () => {
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([twoStage({ nextRunAt: NOW + 7_200_000 }), chainFixture({ id: "c3", name: "Quiet one", nextRunAt: null })]);
+  const state = operationsState({ agents, version: 1, overview: overview({ nextRuns: [{ kind: "chain", chainId: "c1", chainName: "Weekly review", routineId: "rt", nextFireAt: NOW + 3_600_000 }, { kind: "chain", chainId: "c3", chainName: "Quiet one", routineId: "rt3", nextFireAt: NOW + 3_600_000 }] }) });
+  setup({ state });
+  expect(await screen.findByText(/Next Today 14:00/)).toBeTruthy();
+  expect(screen.queryByText(/Today 13:00/)).toBeNull();
+});
+
+test("the detail uses the chain's own next run", async () => {
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([twoStage({ nextRunAt: NOW + 7_200_000 })]);
+  setup({ selectedId: "c1" });
+  expect(await screen.findByText(/Next run Today 14:00/)).toBeTruthy();
+});
+
 test("when every chain is archived the list says how to see them", async () => {
   api.fetchOpsChainsIfAvailable.mockResolvedValue([chainFixture({ state: "archived" })]);
   setup();
