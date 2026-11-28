@@ -4,7 +4,8 @@ import { getSetting, setSetting } from "../delegation-store.js";
 import { sendError } from "../route-helpers.js";
 import { loadPresets, parsePresetDirs, writeEnvTemplate } from "./presets.js";
 import { SETUP_GUIDE_VERSION, setupGuideMarkdown } from "./setup-guide.js";
-import { MASK_HEADER, MASK_HEADER_VALUE, maskSecrets } from "./source-mask.js";
+import { MASK_HEADER, MASK_HEADER_VALUE, maskSecrets, unmaskConfig } from "./source-mask.js";
+import { getSource } from "./store.js";
 import { isObject, object } from "./validation.js";
 
 const PRESET_DIRS_KEY = "operations.presetDirs";
@@ -51,8 +52,26 @@ function withPresetDirs(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
+function unmaskSourceSave(req: Request, res: Response, next: NextFunction): void {
+  if (req.header(MASK_HEADER) !== MASK_HEADER_VALUE || !isObject(req.body) || req.body.config === undefined) {
+    next();
+    return;
+  }
+  try {
+    const stored = req.method === "PUT" ? getSource(String(req.params.id)) : null;
+    req.body = { ...req.body, config: unmaskConfig(req.body.config, stored?.config ?? null) };
+    next();
+  } catch (err) {
+    sendError(res, err);
+  }
+}
+
 function maskWhenAsked(req: Request, res: Response, next: NextFunction): void {
   if (req.header(MASK_HEADER) !== MASK_HEADER_VALUE) {
+    next();
+    return;
+  }
+  if (req.path === "/setup-guide" || req.path === "/presets") {
     next();
     return;
   }
@@ -65,6 +84,8 @@ export function presetRouter(): Router {
   const router = Router();
 
   router.use(maskWhenAsked);
+  router.post("/sources", unmaskSourceSave);
+  router.put("/sources/:id", unmaskSourceSave);
 
   router.route("/settings").get(withPresetDirs).put(withPresetDirs);
 
