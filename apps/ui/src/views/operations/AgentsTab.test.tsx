@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { failedOf, LOADING } from "../../operations-model";
-import { agent, agentConfig, agentDetail, NOW, operationsState, pauseControls, project, run, source, stats, withoutNextRuns } from "../../test-support/operations-fixtures";
+import { agent, agentConfig, agentDetail, NOW, operationsState, overview, pauseControls, project, run, source, stats, withoutNextRuns } from "../../test-support/operations-fixtures";
 import type { OperationsState } from "../../operations-hooks";
 import { AgentsTab } from "./AgentsTab";
 
@@ -40,7 +40,7 @@ afterEach(() => {
 
 const setup = (state: OperationsState = operationsState(), selectedId: string | null = null) => {
   const onSelect = vi.fn();
-  const view = render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} />);
+  const view = render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} onOpenChain={vi.fn()} />);
   return { state, onSelect, ...view };
 };
 
@@ -356,7 +356,7 @@ test("agent detail that fails after a good load keeps runs, stats and revisions 
   api.fetchOpsRuns.mockRejectedValue(new Error("runs blip"));
   api.fetchOpsStats.mockRejectedValue(new Error("stats blip"));
   api.fetchOpsAgent.mockRejectedValue(new Error("agent blip"));
-  view.rerender(<AgentsTab state={withoutNextRuns({ ...state, version: 2 })} now={NOW} pause={pauseControls()} selectedId="a1" onSelect={view.onSelect} />);
+  view.rerender(<AgentsTab state={withoutNextRuns({ ...state, version: 2 })} now={NOW} pause={pauseControls()} selectedId="a1" onSelect={view.onSelect} onOpenChain={vi.fn()} />);
   await waitFor(() => expect(screen.getAllByRole("status")).toHaveLength(3));
   const banners = screen.getAllByRole("status").map((node) => node.textContent ?? "");
   expect(banners.every((text) => text.startsWith("Showing data from Today "))).toBe(true);
@@ -583,25 +583,47 @@ test("a project selected on an agent keeps working after the project was removed
 test("Next runs lists the scheduled agents at the top and opens the agent", async () => {
   const user = userEvent.setup();
   const onSelect = vi.fn();
-  render(<AgentsTab state={operationsState({ agents: [agent({ name: "Weekly one" })] })} now={NOW} pause={pauseControls()} selectedId={null} onSelect={onSelect} />);
+  render(<AgentsTab state={operationsState({ agents: [agent({ name: "Weekly one" })] })} now={NOW} pause={pauseControls()} selectedId={null} onSelect={onSelect} onOpenChain={vi.fn()} />);
   const runs = within(screen.getByRole("region", { name: "Next runs" }));
   expect(runs.getByText("Today 13:00")).toBeTruthy();
   await user.click(runs.getByRole("button", { name: "Cost watcher" }));
   expect(onSelect).toHaveBeenCalledWith("a1");
 });
 
+test("a chain in Next runs is labelled Chain and opens the chain, whatever agent fields it lacks", async () => {
+  const user = userEvent.setup();
+  const onOpenChain = vi.fn();
+  const state = operationsState({
+    overview: overview({
+      nextRuns: [
+        { kind: "chain", chainId: "c1", chainName: "Weekly review", routineId: "rt9", nextFireAt: NOW + 1_800_000 },
+        { kind: "agent", agentId: "a1", agentName: "Cost watcher", routineId: "rt1", nextFireAt: NOW + 3_600_000 },
+        { kind: "chain", routineId: "rt8", nextFireAt: NOW + 7_200_000 },
+        { routineId: "rt7", nextFireAt: NOW + 9_000_000 },
+      ],
+    }),
+  });
+  render(<AgentsTab state={state} now={NOW} pause={pauseControls()} selectedId={null} onSelect={vi.fn()} onOpenChain={onOpenChain} />);
+  const runs = within(screen.getByRole("region", { name: "Next runs" }));
+  await user.click(runs.getByRole("button", { name: "Chain · Weekly review" }));
+  expect(onOpenChain).toHaveBeenCalledWith("c1");
+  expect((runs.getByRole("button", { name: "Chain · Unnamed chain" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((runs.getByRole("button", { name: "Agent" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(runs.getByRole("button", { name: "Cost watcher" })).toBeTruthy();
+});
+
 test("Next runs says when nothing is scheduled and when the overview is unavailable", () => {
-  const view = render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls()} selectedId={null} onSelect={vi.fn()} />);
+  const view = render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls()} selectedId={null} onSelect={vi.fn()} onOpenChain={vi.fn()} />);
   expect(screen.getByText(/Nothing is scheduled/)).toBeTruthy();
   view.unmount();
-  render(<AgentsTab state={operationsState({ overview: failedOf("hub down") })} now={NOW} pause={pauseControls()} selectedId={null} onSelect={vi.fn()} />);
+  render(<AgentsTab state={operationsState({ overview: failedOf("hub down") })} now={NOW} pause={pauseControls()} selectedId={null} onSelect={vi.fn()} onOpenChain={vi.fn()} />);
   expect(screen.getByText("Unavailable until Operations loads.")).toBeTruthy();
 });
 
 test("the header has Pause all, which asks first through the pause controls", async () => {
   const user = userEvent.setup();
   const pause = pauseControls({ paused: false });
-  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pause} selectedId={null} onSelect={vi.fn()} />);
+  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pause} selectedId={null} onSelect={vi.fn()} onOpenChain={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Pause all" }));
   expect(pause.ask).toHaveBeenCalledTimes(1);
@@ -610,18 +632,18 @@ test("the header has Pause all, which asks first through the pause controls", as
 test("when operations are paused the header shows Resume instead of Pause all", async () => {
   const user = userEvent.setup();
   const pause = pauseControls({ paused: true });
-  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pause} selectedId={null} onSelect={vi.fn()} />);
+  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pause} selectedId={null} onSelect={vi.fn()} onOpenChain={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Resume" }));
   expect(pause.resume).toHaveBeenCalledTimes(1);
 });
 
 test("the header shows neither pause button while the state is unknown and disables them while busy", () => {
-  const view = render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls({ paused: null })} selectedId={null} onSelect={vi.fn()} />);
+  const view = render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls({ paused: null })} selectedId={null} onSelect={vi.fn()} onOpenChain={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "Pause all" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   view.unmount();
-  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls({ paused: false, busy: true })} selectedId={null} onSelect={vi.fn()} />);
+  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls({ paused: false, busy: true })} selectedId={null} onSelect={vi.fn()} onOpenChain={vi.fn()} />);
   expect((screen.getByRole("button", { name: "Pause all" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
@@ -633,7 +655,7 @@ test("the pause buttons and Next runs belong to the list, not to an open agent",
 });
 
 test("the inner Back to agents is hidden when the Back moved to the Operations bar", async () => {
-  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls()} inlineBack={false} selectedId="a1" onSelect={vi.fn()} />);
+  render(<AgentsTab state={withoutNextRuns(operationsState())} now={NOW} pause={pauseControls()} inlineBack={false} selectedId="a1" onSelect={vi.fn()} onOpenChain={vi.fn()} />);
   await screen.findByRole("button", { name: "Edit" });
   expect(screen.queryByRole("button", { name: "Back to agents" })).toBeNull();
 });

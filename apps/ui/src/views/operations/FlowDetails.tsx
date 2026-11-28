@@ -210,7 +210,7 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
         <button type="button" className="act act--focus" onClick={() => onOpenChain(chain.id)}>
           Open chain
         </button>
-        <button type="button" className="act" disabled={busy || run !== null || chain.state !== "active"} onClick={() => void start(() => runChain(chain.id), "Could not start the chain.")}>
+        <button type="button" className="act" disabled={busy || run !== null || chain.state === "archived"} onClick={() => void start(() => runChain(chain.id), "Could not start the chain.")}>
           Run now
         </button>
       </>,

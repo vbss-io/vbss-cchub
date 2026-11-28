@@ -79,7 +79,7 @@ test("the list shows each chain with its state, stages, agents, schedule and nex
   const state = operationsState({
     agents,
     version: 1,
-    overview: overview({ nextRuns: [{ agentId: "a1", agentName: "Weekly review", routineId: "rt", nextFireAt: NOW + 7_200_000, kind: "chain", chainId: "c1", chainName: "Weekly review" }] }),
+    overview: overview({ nextRuns: [{ kind: "chain", chainId: "c1", chainName: "Weekly review", routineId: "rt", nextFireAt: NOW + 7_200_000 }] }),
   });
   const user = userEvent.setup();
   const view = setup({ state });
@@ -190,7 +190,7 @@ test("the detail shows the order, the schedule, the next run and the history wit
       ],
     }),
   ]);
-  const state = operationsState({ agents, version: 1, overview: overview({ nextRuns: [{ agentId: "a1", agentName: "x", routineId: "rt", nextFireAt: NOW + 7_200_000, kind: "chain", chainId: "c1", chainName: "Weekly review" }] }) });
+  const state = operationsState({ agents, version: 1, overview: overview({ nextRuns: [{ kind: "chain", chainId: "c1", chainName: "Weekly review", routineId: "rt", nextFireAt: NOW + 7_200_000 }] }) });
   const view = setup({ selectedId: "c1", state });
   expect(await screen.findByRole("heading", { name: "Weekly review" })).toBeTruthy();
   expect(screen.getByText("Look at the week")).toBeTruthy();
@@ -293,11 +293,54 @@ test("a state change that fails shows the error", async () => {
   expect(await screen.findByRole("alert")).toBeTruthy();
 });
 
-test("an archived chain can only be read", async () => {
+test("an archived chain can only be restored, which makes it paused", async () => {
+  const user = userEvent.setup();
   api.fetchOpsChainsIfAvailable.mockResolvedValue([twoStage({ state: "archived" })]);
   setup({ selectedId: "c1" });
   expect(await screen.findByRole("heading", { name: "Weekly review" })).toBeTruthy();
   for (const name of ["Run now", "Edit", "Archive", "Pause", "Activate"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Restore" }));
+  expect(api.setOpsChainState).toHaveBeenCalledWith("c1", "paused");
+});
+
+test("a paused chain can still be run by hand", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([twoStage({ state: "paused" })]);
+  setup({ selectedId: "c1" });
+  await user.click(await screen.findByRole("button", { name: "Run now" }));
+  expect(api.runOpsChain).toHaveBeenCalledWith("c1");
+});
+
+test("cancelling a run says Cancelled", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsChainRuns.mockResolvedValue([chainRunFixture()]);
+  setup({ selectedId: "c1" });
+  await user.click(await screen.findByRole("button", { name: "Cancel run" }));
+  expect(await screen.findByText(/^Cancelled\./)).toBeTruthy();
+});
+
+test("a description over 2000 characters is refused before sending", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(await screen.findByRole("button", { name: "New chain" }));
+  await user.type(screen.getByLabelText("Name"), "Round");
+  await user.selectOptions(screen.getByLabelText("Add agent to stage 1"), "Cost watcher");
+  const box = screen.getByLabelText(/Description/);
+  await user.click(box);
+  await user.paste("x".repeat(2001));
+  expect(screen.getByText("The description can have up to 2000 characters.")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Create chain" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("the list asks for archived chains too, so Show archived has something to show", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([twoStage(), chainFixture({ id: "c2", name: "Old round", state: "archived" })]);
+  setup();
+  await screen.findByText("Weekly review");
+  expect(api.fetchOpsChainsIfAvailable).toHaveBeenCalled();
+  expect(screen.getByLabelText(/Show archived \(1\)/)).toBeTruthy();
+  await user.click(screen.getByLabelText(/Show archived/));
+  expect(screen.getByText("Old round")).toBeTruthy();
 });
 
 test("a chain that is not scheduled says it runs only when started, and has no warning", async () => {

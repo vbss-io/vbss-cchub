@@ -280,6 +280,18 @@ test("a chain shows its order, opens its screen and runs now unless it is alread
   expect(await panel.findByText("Started.")).toBeTruthy();
 });
 
+test("a paused chain can be run from the map", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), chains: [flowChain({ id: "c1", name: "Weekly review", state: "paused", stages: [{ agents: ["a1"] }] })] }));
+  setup();
+  await map();
+  await user.click(node(/^Chain Weekly review/));
+  const button = screen.getByRole("button", { name: "Run now" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+  await user.click(button);
+  expect(api.runOpsChain).toHaveBeenCalledWith("c1");
+});
+
 test("a running chain lists its steps and cannot be started again", async () => {
   const user = userEvent.setup();
   const run = chainRunFixture({ stage: 0, steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "running", note: null }] });

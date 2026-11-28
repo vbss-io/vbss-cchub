@@ -77,8 +77,8 @@ test("while the overview, sources or decisions are not loaded the tiles say unkn
 
 test("the next run picks the earliest and tells a chain from an agent", () => {
   const nextRuns = [
-    { agentId: "a1", agentName: "Cost watcher", routineId: "r1", nextFireAt: NOW + 7_200_000 },
-    { agentId: "c1", agentName: "Weekly review", routineId: "r2", nextFireAt: NOW + 3_600_000, kind: "chain" as const, chainId: "c1", chainName: "Weekly review" },
+    { kind: "agent" as const, agentId: "a1", agentName: "Cost watcher", routineId: "r1", nextFireAt: NOW + 7_200_000 },
+    { kind: "chain" as const, chainId: "c1", chainName: "Weekly review", routineId: "r2", nextFireAt: NOW + 3_600_000 },
   ];
   setup(operationsState({ projectOverviews: [], overview: overview({ nextRuns }) }));
   expect(tile("Next run").getByText("Weekly review")).toBeTruthy();
@@ -139,7 +139,7 @@ test("Running now and Last chain run show only when the hub can tell, and never 
 
 test("the Next run tile opens the chains screen for a chain and the agents for an agent", async () => {
   const user = userEvent.setup();
-  const asChain = setup(operationsState({ projectOverviews: [], overview: overview({ nextRuns: [{ agentId: "a1", agentName: "Cost watcher", routineId: "rt1", nextFireAt: NOW + 3_600_000, kind: "chain", chainId: "c1", chainName: "Weekly review" }] }) }));
+  const asChain = setup(operationsState({ projectOverviews: [], overview: overview({ nextRuns: [{ kind: "chain", chainId: "c1", chainName: "Weekly review", routineId: "rt1", nextFireAt: NOW + 3_600_000 }] }) }));
   await user.click(tile("Next run").getByRole("button"));
   expect(asChain.onOpenChains).toHaveBeenCalledWith("c1");
   expect(asChain.onOpenAgents).not.toHaveBeenCalled();

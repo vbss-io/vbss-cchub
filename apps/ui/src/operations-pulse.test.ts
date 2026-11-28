@@ -72,11 +72,12 @@ test("at most ten chains are asked for their last run", async () => {
 test("the next run is the earliest one, named after the chain for a chain entry", () => {
   expect(nextRunOf([])).toBeNull();
   const runs = [
-    { agentId: "a1", agentName: "Cost watcher", routineId: "r1", nextFireAt: NOW + 3_600_000 },
-    { agentId: "c1", agentName: "Weekly review", routineId: "r2", nextFireAt: NOW + 1_800_000, kind: "chain" as const, chainId: "c1", chainName: "Weekly review chain" },
+    { kind: "agent" as const, agentId: "a1", agentName: "Cost watcher", routineId: "r1", nextFireAt: NOW + 3_600_000 },
+    { kind: "chain" as const, chainId: "c1", chainName: "Weekly review chain", routineId: "r2", nextFireAt: NOW + 1_800_000 },
   ];
   expect(nextRunOf(runs)).toEqual({ name: "Weekly review chain", chain: true, chainId: "c1", at: NOW + 1_800_000 });
   expect(nextRunOf([runs[0] as (typeof runs)[0]])).toEqual({ name: "Cost watcher", chain: false, chainId: null, at: NOW + 3_600_000 });
-  expect(nextRunOf([{ ...(runs[1] as (typeof runs)[1]), chainName: undefined }])?.name).toBe("Weekly review");
+  expect(nextRunOf([{ ...(runs[1] as (typeof runs)[1]), chainName: undefined }])?.name).toBe("Chain");
+  expect(nextRunOf([{ kind: "agent", routineId: "r3", nextFireAt: NOW }])?.name).toBe("Agent");
   expect(nextRunOf([{ ...(runs[1] as (typeof runs)[1]), chainId: undefined }])?.chainId).toBeNull();
 });

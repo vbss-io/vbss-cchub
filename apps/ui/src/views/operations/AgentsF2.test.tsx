@@ -43,7 +43,7 @@ const withTriggers = agent({ config: agentConfig({ sources: ["s2"], triggers: { 
 
 const setup = (state: OperationsState, selectedId: string | null = null) => {
   const onSelect = vi.fn();
-  render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} />);
+  render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} onOpenChain={vi.fn()} />);
   return { state, onSelect };
 };
 

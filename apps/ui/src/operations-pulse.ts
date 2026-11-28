@@ -37,5 +37,5 @@ export function nextRunOf(runs: readonly OpsNextRun[]): NextRunView | null {
   const first = [...runs].sort((a, b) => a.nextFireAt - b.nextFireAt)[0];
   if (first === undefined) return null;
   const chain = first.kind === "chain";
-  return { name: chain ? (first.chainName ?? first.agentName) : first.agentName, chain, chainId: chain ? (first.chainId ?? null) : null, at: first.nextFireAt };
+  return { name: chain ? (first.chainName ?? "Chain") : (first.agentName ?? "Agent"), chain, chainId: chain ? (first.chainId ?? null) : null, at: first.nextFireAt };
 }
