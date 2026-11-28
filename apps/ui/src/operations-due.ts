@@ -10,7 +10,19 @@ const YEAR_FIRST = /^(\d{4})[/.](\d{1,2})[/.](\d{1,2})$/;
 
 const YEAR_LAST = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/;
 
-export function parseDue(due: string | null | undefined): number | null {
+export function localeDayFirst(locale?: string): boolean {
+  const parts = new Intl.DateTimeFormat(locale).formatToParts(new Date(2000, 10, 22));
+  return parts.findIndex((part) => part.type === "day") < parts.findIndex((part) => part.type === "month");
+}
+
+let viewerDayFirst: boolean | null = null;
+
+const viewerOrder = (): boolean => {
+  viewerDayFirst ??= localeDayFirst();
+  return viewerDayFirst;
+};
+
+export function parseDue(due: string | null | undefined, dayFirst: boolean = viewerOrder()): number | null {
   const text = (due ?? "").trim();
   if (text.length === 0) return null;
   const iso = ISO.exec(text) ?? YEAR_FIRST.exec(text);
@@ -22,7 +34,8 @@ export function parseDue(due: string | null | undefined): number | null {
   const year = Number(last[3]);
   if (first > 12 && second <= 12) return dayStart(year, second, first);
   if (second > 12 && first <= 12) return dayStart(year, first, second);
-  return null;
+  if (first > 12 || second > 12) return null;
+  return first === second || !dayFirst ? dayStart(year, first, second) : dayStart(year, second, first);
 }
 
 export const startOfToday = (now: number): number => {
@@ -30,7 +43,7 @@ export const startOfToday = (now: number): number => {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 };
 
-export function isOverdue(due: string | null | undefined, now: number): boolean {
-  const parsed = parseDue(due);
+export function isOverdue(due: string | null | undefined, now: number, dayFirst?: boolean): boolean {
+  const parsed = parseDue(due, dayFirst);
   return parsed !== null && parsed < startOfToday(now);
 }
