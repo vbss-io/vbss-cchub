@@ -75,8 +75,10 @@ interface CollaborationState {
 
 function collaborationOf(investigationId: string, now: number, since: number): CollaborationState {
   const runs = db.prepare(`SELECT agent_id, revision, status, started_at, executed_at, finished_at FROM ops_agent_runs WHERE investigation_id = ?`).all(investigationId) as TimedRunRow[];
-  const queued = db.prepare(`SELECT updated_at FROM ops_queue WHERE investigation_id = ? AND status = 'queued'`).all(investigationId) as { updated_at: number }[];
-  const state: CollaborationState = { active: queued.length > 0, overdue: null, lastActivityAt: Math.max(since, ...queued.map((item) => item.updated_at)) };
+  const items = db.prepare(`SELECT status, updated_at FROM ops_queue WHERE investigation_id = ?`).all(investigationId) as { status: string; updated_at: number }[];
+  const messages = db.prepare(`SELECT created_at, updated_at FROM ops_messages WHERE investigation_id = ?`).all(investigationId) as { created_at: number | null; updated_at: number | null }[];
+  const touched = [...items.map((item) => item.updated_at), ...messages.flatMap((message) => [message.created_at ?? 0, message.updated_at ?? 0])];
+  const state: CollaborationState = { active: items.some((item) => item.status === "queued"), overdue: null, lastActivityAt: Math.max(since, ...touched) };
   for (const row of runs) {
     if (row.status === "waiting") state.active = true;
     else if (row.status === "analyzing") {
@@ -155,27 +157,30 @@ function promptFor(chain: ChainRecord, steps: readonly ChainStep[], step: ChainS
   };
 }
 
-function claim(agentId: string): StartOutcome | null {
+function claim(agentId: string, now: number): StartOutcome | null {
   const active = listActiveAgentRuns(agentId);
   const regular = active.find((run) => REGULAR_TRIGGERS.includes(run.trigger));
   if (regular) return { kind: "started", runId: regular.id, runStatus: regular.status === "waiting" ? "waiting" : "analyzing", attachedTo: regular.trigger };
   const other = active[0];
-  return other ? { kind: "wait", note: `waiting for the ${other.trigger} run of the agent to end` } : null;
+  if (!other) return null;
+  const overdue = overdueRun(other.id, now);
+  if (overdue) return { kind: "failed", note: stuckNote(overdue.minutes, `the ${other.trigger} run of the agent that blocked this step`), runId: null };
+  return { kind: "wait", note: `waiting for the ${other.trigger} run of the agent to end` };
 }
 
-function startStep(run: ChainRunRecord, chain: ChainRecord, steps: readonly ChainStep[], step: ChainStep): StartOutcome {
+function startStep(run: ChainRunRecord, chain: ChainRecord, steps: readonly ChainStep[], step: ChainStep, now: number): StartOutcome {
   const agent = getAgent(step.agentId);
   if (!agent) return { kind: "failed", note: "the agent no longer exists", runId: null };
   if (agent.state === "archived") return { kind: "failed", note: "the agent is archived", runId: null };
   if (agent.state === "paused") return { kind: "skipped", note: "the agent is paused" };
-  const busy = claim(agent.id);
+  const busy = claim(agent.id, now);
   if (busy) return busy;
   try {
     const started = runAgent(agent.id, { trigger: "chain", chainRunId: run.id, chain: promptFor(chain, steps, step) });
     return { kind: "started", runId: started.run.id, runStatus: started.run.status === "waiting" ? "waiting" : "analyzing", attachedTo: null };
   } catch (err) {
     if (err instanceof OpsRunRefused) {
-      const racing = err.code === "busy" ? claim(agent.id) : null;
+      const racing = err.code === "busy" ? claim(agent.id, now) : null;
       if (racing) return racing;
       return { kind: "failed", note: err.message, runId: err.run?.id ?? null };
     }
@@ -204,7 +209,7 @@ function pass(id: string, now: number): boolean {
   if (next.changed) updateChainRun(run.id, { steps, stage: next.stage });
   let progressed = false;
   for (const index of next.toStart) {
-    const outcome = startStep(run, chain, steps, steps[index] as ChainStep);
+    const outcome = startStep(run, chain, steps, steps[index] as ChainStep, now);
     steps = applyStart(steps, index, outcome);
     if (outcome.kind !== "wait") progressed = true;
     updateChainRun(run.id, { steps, stage: next.stage });
