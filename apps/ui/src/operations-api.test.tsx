@@ -178,7 +178,7 @@ test("any other failure of those reads still surfaces", async () => {
 test("chains and their runs accept a plain list or a wrapped one", async () => {
   stub = stubFetch(() => json([{ id: "c1" }]));
   await expect(ops.fetchOpsChains()).resolves.toEqual([{ id: "c1" }]);
-  expect(stub.last().url).toBe(`${root}/chains`);
+  expect(stub.last().url).toBe(`${root}/chains?archived=1`);
   await expect(ops.fetchOpsChainRuns("c/1", 1)).resolves.toEqual([{ id: "c1" }]);
   expect(stub.last().url).toBe(`${root}/chains/c%2F1/runs?limit=1`);
   stub.restore();
@@ -210,30 +210,22 @@ test("marking a notification read or changing a decision tells the app that the 
   }
 });
 
-test("a hub that ignores chosenOption gets the choice written into the resolution note, and one that keeps it gets a single request", async () => {
-  stub = stubFetch(() => json({ id: "d1", status: "resolved", resolution: "Because" }));
-  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep", resolution: "Because" });
-  expect(stub.calls).toHaveLength(2);
-  expect(stub.calls[0]).toMatchObject({ method: "PATCH", url: `${root}/decisions/d1`, body: { status: "resolved", chosenOption: "Keep", resolution: "Because" } });
-  expect(stub.last().body).toEqual({ status: "resolved", resolution: "Chosen: Keep. Because" });
-  stub.restore();
-  stub = stubFetch(() => json({ id: "d1", status: "resolved", chosenOption: "Keep" }));
-  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep" });
+test("resolving with an option is one request that carries the choice in chosenOption and in the note", async () => {
+  stub = stubFetch(() => json({ id: "d1", status: "resolved", resolution: "Chosen: Keep. Because" }));
+  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Because" });
   expect(stub.calls).toHaveLength(1);
-  stub.restore();
-  stub = stubFetch(() => json({ id: "d1", status: "resolved" }));
-  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Remove" });
-  expect(stub.last().body).toEqual({ status: "resolved", resolution: "Chosen: Remove" });
-  stub.restore();
-  stub = stubFetch(() => json({ id: "d1", status: "resolved" }));
-  await ops.updateOpsDecision("d1", { status: "resolved", resolution: "Just a note" });
-  await ops.updateOpsDecision("d1", { status: "acknowledged" });
-  expect(stub.calls).toHaveLength(2);
+  expect(stub.last()).toMatchObject({ method: "PATCH", url: `${root}/decisions/d1`, body: { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Because" } });
 });
 
-test("merging on a hub without the route says the version cannot merge, and other failures keep their message", async () => {
-  stub = stubFetch(() => json({ error: "Not found" }, 404));
+test("merging on a hub without the route says the version cannot merge, while a missing decision and other failures keep the server message", async () => {
+  stub = stubFetch(() => json({ error: "not found" }, 404));
   await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("This Hub version cannot merge decisions.");
+  stub.restore();
+  stub = stubFetch(() => json({ error: "Cannot POST /delegation/operations/decisions/d1/merge" }, 404));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("This Hub version cannot merge decisions.");
+  stub.restore();
+  stub = stubFetch(() => json({ error: "decision not found" }, 404));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("decision not found");
   stub.restore();
   stub = stubFetch(() => json({ error: "Cannot merge into a resolved decision" }, 409));
   await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("Cannot merge into a resolved decision");

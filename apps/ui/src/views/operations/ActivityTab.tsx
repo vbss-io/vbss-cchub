@@ -14,6 +14,7 @@ interface Props {
   onSelect: (id: string | null) => void;
   onOpenReport: (id: string) => void;
   onOpenProposals: () => void;
+  onOpenChain: (id: string) => void;
   inlineBack?: boolean;
 }
 
@@ -21,12 +22,13 @@ type View = "timeline" | "investigations";
 
 const ACTIVITY_LIMIT = 100;
 
-function ActivityRow({ item, agents, onOpenInvestigation, onOpenReport, onOpenProposals }: { item: OpsActivityItem; agents: OpsAgent[]; onOpenInvestigation: (id: string) => void; onOpenReport: (id: string) => void; onOpenProposals: () => void }) {
+function ActivityRow({ item, agents, onOpenInvestigation, onOpenReport, onOpenProposals, onOpenChain }: { item: OpsActivityItem; agents: OpsAgent[]; onOpenInvestigation: (id: string) => void; onOpenReport: (id: string) => void; onOpenProposals: () => void; onOpenChain: (id: string) => void }) {
   const reportId = item.refs.reportId ?? null;
   const toAgent = item.refs.toAgent ?? null;
   const investigationId = item.investigationId;
+  const chainId = item.kind === "chain" ? (item.refs.chainId ?? null) : null;
   return (
-    <li className="ops__row ops__row--wrap ops__activity" aria-label={`${ACTIVITY_KIND_LABEL[item.kind]}: ${item.title}`}>
+    <li className="ops__row ops__row--wrap ops__activity" aria-label={item.kind === "chain" ? item.title : `${ACTIVITY_KIND_LABEL[item.kind]}: ${item.title}`}>
       <span className="tag tag--muted">{ACTIVITY_KIND_LABEL[item.kind]}</span>
       <span className="ops__text">{item.title}</span>
       {item.status !== null && <StateChip label={statusLabel(item.status)} tone={statusTone(item.status)} />}
@@ -47,6 +49,11 @@ function ActivityRow({ item, agents, onOpenInvestigation, onOpenReport, onOpenPr
           Open report
         </button>
       )}
+      {chainId !== null && (
+        <button type="button" className="act act--ghost" onClick={() => onOpenChain(chainId)}>
+          Open chain
+        </button>
+      )}
       {item.kind === "proposal" && (
         <button type="button" className="act act--ghost" onClick={onOpenProposals}>
           Open proposals
@@ -57,7 +64,7 @@ function ActivityRow({ item, agents, onOpenInvestigation, onOpenReport, onOpenPr
   );
 }
 
-export function ActivityTab({ state, selectedId, onSelect, onOpenReport, onOpenProposals, inlineBack = true }: Props) {
+export function ActivityTab({ state, selectedId, onSelect, onOpenReport, onOpenProposals, onOpenChain, inlineBack = true }: Props) {
   const { agents, projects, since, version } = state;
   const agentList = dataOf(agents) ?? [];
   const projectList = dataOf(projects) ?? [];
@@ -129,12 +136,12 @@ export function ActivityTab({ state, selectedId, onSelect, onOpenReport, onOpenP
         <LoadableBlock value={activity.value} since={activity.since} loading="Loading the activity...">
           {(items) =>
             items.length === 0 ? (
-              <p className="empty">{filtered ? "Nothing matches these filters." : "No activity yet. Runs, collections, messages, decisions, notifications and proposals appear here."}</p>
+              <p className="empty">{filtered ? "Nothing matches these filters." : "No activity yet. Runs, collections, messages, decisions, notifications, proposals and chain runs appear here."}</p>
             ) : (
               <>
                 <ul className="ops__rows" aria-label="Timeline">
                   {items.map((item) => (
-                    <ActivityRow key={`${item.kind}-${item.id}`} item={item} agents={agentList} onOpenInvestigation={onSelect} onOpenReport={onOpenReport} onOpenProposals={onOpenProposals} />
+                    <ActivityRow key={`${item.kind}-${item.id}`} item={item} agents={agentList} onOpenInvestigation={onSelect} onOpenReport={onOpenReport} onOpenProposals={onOpenProposals} onOpenChain={onOpenChain} />
                   ))}
                 </ul>
                 {items.length >= ACTIVITY_LIMIT && <p className="hint">Showing the latest {ACTIVITY_LIMIT} events. Filter by agent or project to see further back.</p>}

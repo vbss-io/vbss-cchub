@@ -1,5 +1,5 @@
 import { HubRequestError, hubRequest } from "./hub-request";
-import { choiceNote, MERGE_UNSUPPORTED } from "./operations-decisions";
+import { isMissingRoute, MERGE_UNSUPPORTED } from "./operations-decisions";
 import { OPS_ALERTS_EVENT } from "./operations-nav";
 import type {
   OpsActivityFilter,
@@ -145,18 +145,11 @@ async function alertsMayHaveChanged<T>(change: Promise<T>): Promise<T> {
   return done;
 }
 
-async function resolveKeepingTheChoice(id: string, patch: OpsDecisionPatch): Promise<OpsDecision> {
-  const saved = await hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch);
-  const option = patch.chosenOption;
-  if (patch.status !== "resolved" || option === undefined || (saved?.chosenOption ?? null) !== null) return saved;
-  return hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, { status: "resolved", resolution: choiceNote(option, patch.resolution) });
-}
-
-export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(resolveKeepingTheChoice(id, patch));
+export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch));
 
 export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> =>
   alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/merge`, { into })).catch((err: unknown) => {
-    if (err instanceof HubRequestError && err.status === 404) throw new HubRequestError(MERGE_UNSUPPORTED, 404, err.body);
+    if (err instanceof HubRequestError && err.status === 404 && isMissingRoute(err.message)) throw new HubRequestError(MERGE_UNSUPPORTED, 404, err.body);
     throw err;
   });
 
@@ -179,7 +172,7 @@ const listOf = <T>(value: T[] | Record<string, T[] | undefined> | null, key: str
 export const fetchOpsFlow = (): Promise<OpsFlow | null> => orMissing(() => hubRequest<OpsFlow | null>("GET", `${root}/flow`), null);
 
 export const fetchOpsChainsIfAvailable = async (): Promise<OpsChain[] | null> => {
-  const found = await orMissing(() => hubRequest<OpsChain[] | { chains: OpsChain[] } | null>("GET", `${root}/chains`), null);
+  const found = await orMissing(() => hubRequest<OpsChain[] | { chains: OpsChain[] } | null>("GET", `${root}/chains?archived=1`), null);
   return found === null ? null : listOf(found, "chains");
 };
 

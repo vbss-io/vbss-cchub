@@ -49,9 +49,9 @@ export function SetupArea({ state, workspaces, now, pause, tab, inlineBack, sour
       <SetupWithClaude />
       <div id="ops-setup-panel" role="tabpanel" aria-labelledby={`ops-setup-tab-${tab}`} className="ops__panel">
         {tab === "sources" && <SourcesTab state={state} workspaces={workspaces} filter={sourceFilter} onShowAll={onShowAllSources} />}
-        {tab === "agents" && <AgentsTab state={state} now={now} pause={pause} inlineBack={inlineBack} selectedId={agentId} onSelect={onSelectAgent} />}
+        {tab === "agents" && <AgentsTab state={state} now={now} pause={pause} inlineBack={inlineBack} selectedId={agentId} onSelect={onSelectAgent} onOpenChain={onSelectChain} />}
         {tab === "chains" && <ChainsTab state={state} now={now} selectedId={chainId} inlineBack={inlineBack} onSelect={onSelectChain} onOpenFlow={onOpenFlow} />}
-        {tab === "activity" && <ActivityTab state={state} selectedId={investigationId} onSelect={onSelectInvestigation} onOpenReport={onOpenReport} onOpenProposals={onOpenProposals} inlineBack={inlineBack} />}
+        {tab === "activity" && <ActivityTab state={state} selectedId={investigationId} onSelect={onSelectInvestigation} onOpenReport={onOpenReport} onOpenProposals={onOpenProposals} onOpenChain={onSelectChain} inlineBack={inlineBack} />}
         {tab === "gaps" && <GapsTab state={state} />}
         {tab === "settings" && <SettingsTab state={state} />}
       </div>

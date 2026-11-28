@@ -279,6 +279,7 @@ export interface OpsDecision {
   duplicateOf?: string | null;
   chosenOption?: string | null;
   raisedCount?: number;
+  similarTo?: string | null;
 }
 
 export interface OpsDecisionPatch {
@@ -515,7 +516,7 @@ export interface OpsAskResult {
   queued?: boolean;
 }
 
-export type OpsActivityKind = "run" | "collection" | "message" | "decision" | "notification" | "proposal";
+export type OpsActivityKind = "run" | "collection" | "message" | "decision" | "notification" | "proposal" | "chain";
 
 export interface OpsActivityItem {
   kind: OpsActivityKind;
@@ -617,11 +618,11 @@ export interface OpsSettings {
 }
 
 export interface OpsNextRun {
-  agentId: string;
-  agentName: string;
+  kind?: "agent" | "chain";
   routineId: string;
   nextFireAt: number;
-  kind?: "agent" | "chain";
+  agentId?: string;
+  agentName?: string;
   chainId?: string;
   chainName?: string;
 }

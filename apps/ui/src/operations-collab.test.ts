@@ -30,7 +30,7 @@ import { agent, notification, NOW, proposal } from "./test-support/operations-fi
 
 describe("activity labels", () => {
   test("every kind has a label", () => {
-    expect(ACTIVITY_KINDS.map((kind) => ACTIVITY_KIND_LABEL[kind])).toEqual(["Run", "Collection", "Message", "Decision", "Notification", "Proposal"]);
+    expect(ACTIVITY_KINDS.map((kind) => ACTIVITY_KIND_LABEL[kind])).toEqual(["Run", "Collection", "Message", "Decision", "Notification", "Proposal", "Chain"]);
   });
 
   test("a waiting status reads as queued and the others are capitalised with spaces", () => {

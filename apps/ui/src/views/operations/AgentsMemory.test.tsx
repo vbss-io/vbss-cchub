@@ -55,7 +55,7 @@ afterEach(() => {
 
 const setup = (state: OperationsState, selectedId: string | null = null) => {
   const onSelect = vi.fn();
-  const view = render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} />);
+  const view = render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} onOpenChain={vi.fn()} />);
   return { state, onSelect, ...view };
 };
 

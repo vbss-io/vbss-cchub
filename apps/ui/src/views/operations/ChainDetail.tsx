@@ -114,6 +114,11 @@ export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEd
             Pause
           </button>
         )}
+        {archived && (
+          <button type="button" className="act act--focus" disabled={busy} onClick={() => changeState("paused")}>
+            Restore
+          </button>
+        )}
         {!archived && (
           <>
             <button type="button" className="act" disabled={busy || live} onClick={() => void act(() => runOpsChain(chain.id), "Could not start the chain.", "Chain started.")}>
@@ -178,7 +183,7 @@ export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEd
             ) : (
               <ul className="ops__rows" aria-label="Chain runs">
                 {data.map((run) => (
-                  <RunRow key={run.id} run={run} names={names} now={now} busy={busy} onCancel={(id) => void act(() => cancelOpsChainRun(id), "Could not cancel the run.", "The run is being cancelled. The agent that is running now finishes first.")} />
+                  <RunRow key={run.id} run={run} names={names} now={now} busy={busy} onCancel={(id) => void act(() => cancelOpsChainRun(id), "Could not cancel the run.", "Cancelled. The agent that is running now finishes first.")} />
                 ))}
               </ul>
             )

@@ -10,6 +10,8 @@ export const CHAIN_STAGES_MAX = 10;
 
 export const CHAIN_AGENTS_PER_STAGE_MAX = 10;
 
+export const CHAIN_DESCRIPTION_MAX = 2000;
+
 export const CHAIN_STATE_LABEL: Readonly<Record<OpsChainState, string>> = { active: "Active", paused: "Paused", archived: "Archived" };
 
 export const CHAIN_STATE_TONE: Readonly<Record<OpsChainState, Tone>> = { active: "go", paused: "pend", archived: "muted" };
@@ -99,6 +101,7 @@ export function chainProblem(form: ChainForm, agents: readonly OpsAgent[]): stri
   const name = form.name.trim();
   if (name.length === 0) return "Give the chain a name.";
   if (name.length > CHAIN_NAME_MAX) return `The name can have up to ${CHAIN_NAME_MAX} characters.`;
+  if (form.description.trim().length > CHAIN_DESCRIPTION_MAX) return `The description can have up to ${CHAIN_DESCRIPTION_MAX} characters.`;
   if (form.stages.length > CHAIN_STAGES_MAX) return `A chain can have up to ${CHAIN_STAGES_MAX} stages.`;
   const empty = form.stages.findIndex((stage) => stage.length === 0);
   if (empty >= 0) return `Stage ${empty + 1} has no agents. Add one or remove the stage.`;

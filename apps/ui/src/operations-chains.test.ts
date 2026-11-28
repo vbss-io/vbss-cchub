@@ -78,6 +78,8 @@ describe("chainProblem and buildChainPayload", () => {
     expect(chainProblem(form({ name: "  " }), agents)).toBe("Give the chain a name.");
     expect(chainProblem(form({ name: "x".repeat(81) }), agents)).toBe("The name can have up to 80 characters.");
     expect(chainProblem(form({ stages: Array.from({ length: 11 }, () => ["a1"]) }), agents)).toBe("A chain can have up to 10 stages.");
+    expect(chainProblem(form({ description: "x".repeat(2001) }), agents)).toBe("The description can have up to 2000 characters.");
+    expect(chainProblem(form({ description: "x".repeat(2000) }), agents)).toBeNull();
     expect(chainProblem(form({ stages: [["a1"], []] }), agents)).toBe("Stage 2 has no agents. Add one or remove the stage.");
     expect(chainProblem(form({ stages: [Array.from({ length: 11 }, (_, index) => `x${index}`)] }), agents)).toBe("Stage 1 can have up to 10 agents.");
     expect(chainProblem(form({ stages: [["a1"], ["a1"]] }), agents)).toBe("An agent can appear only once in a chain.");
