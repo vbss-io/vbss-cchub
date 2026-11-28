@@ -41,12 +41,26 @@ const finishedText = (agent: OpsFlowAgent): string => {
   return `Last run: ${statusLabel(last.status).toLowerCase()}${last.finishedAt === null ? "" : ` ${relativeTime(last.finishedAt)}`}`;
 };
 
-const nextText = (agent: OpsFlowAgent, now: number): string => {
+export function chainNextAts(flow: Pick<OpsFlow, "chains">): ReadonlyMap<string, number> {
+  const earliest = new Map<string, number>();
+  for (const chain of flow.chains) {
+    if (chain.state === "archived" || chain.nextRunAt === null) continue;
+    for (const agentId of chain.stages.flatMap((stage) => stage.agents)) {
+      const known = earliest.get(agentId);
+      if (known === undefined || chain.nextRunAt < known) earliest.set(agentId, chain.nextRunAt);
+    }
+  }
+  return earliest;
+}
+
+const nextShort = (agent: OpsFlowAgent, now: number, viaChain: number | null): string => {
   if (agent.state === "paused") return "Paused";
-  if (agent.state === "draft") return "Draft: runs only when you start it";
-  if (agent.nextRunAt === null) return "Not scheduled";
-  return `Next: ${formatLocalTime(agent.nextRunAt, now)}`;
+  if (agent.nextRunAt !== null) return `Next: ${formatLocalTime(agent.nextRunAt, now)}`;
+  if (viaChain !== null) return `Next: ${formatLocalTime(viaChain, now)} (chain)`;
+  return agent.state === "draft" ? "Draft" : "Not scheduled";
 };
+
+const nextText = (agent: OpsFlowAgent, now: number, viaChain: number | null): string => (agent.state === "draft" && agent.nextRunAt === null && viaChain === null ? "Draft: runs only when you start it" : nextShort(agent, now, viaChain));
 
 export const WAITING_FOR_ANSWERS = "Waiting for answers";
 
@@ -58,11 +72,11 @@ export function waitingForAnswers(flow: OpsFlow): ReadonlySet<string> {
 
 export const stepLabel = (status: OpsChainStepStatus, waiting: boolean): string => (waiting && status === "running" ? WAITING_FOR_ANSWERS : STEP_LABEL[status]);
 
-export function agentView(agent: OpsFlowAgent, now: number, waiting = false): AgentView {
+export function agentView(agent: OpsFlowAgent, now: number, waiting = false, viaChain: number | null = null): AgentView {
   const running = agent.running;
   const notes = agent.memoryNotes > 0 ? `${agent.memoryNotes} ${agent.memoryNotes === 1 ? "note" : "notes"} remembered` : null;
   const headline = `${agent.area !== null && agent.area.trim().length > 0 ? `${agent.area.trim()} · ` : ""}${agentStateLabel(agent.state)}`;
-  const next = nextText(agent, now);
+  const next = nextText(agent, now, viaChain);
   if (running !== null) {
     const live = running.status === "waiting" ? "waiting" : "analyzing";
     const status = live === "waiting" ? "Queued, waiting its turn" : `Analyzing · ${formatElapsed(now - running.startedAt)}`;
@@ -72,6 +86,17 @@ export function agentView(agent: OpsFlowAgent, now: number, waiting = false): Ag
   const last = agent.lastRun;
   const tone: Tone = agent.state === "paused" || agent.state === "draft" ? "muted" : last !== null && (last.status === "failed" || last.status === "cancelled") ? "hold" : last === null ? "muted" : "go";
   return { tone, live: null, headline, status: finishedText(agent), next, notes };
+}
+
+export const LEVEL_SHORT: Readonly<Record<OpsPermissionLevel, string>> = { read: "reads only", "hub-actions": "can act" };
+
+export function agentLines(agent: OpsFlowAgent, now: number, waiting = false, viaChain: number | null = null): { second: string; third: string } {
+  const area = (agent.area ?? "").trim();
+  const second = [...(area.length > 0 ? [area] : []), agentStateLabel(agent.state), LEVEL_SHORT[agent.level]].join(" · ");
+  const view = agentView(agent, now, waiting, viaChain);
+  if (view.live !== null || waiting) return { second, third: view.status };
+  const last = agent.lastRun === null ? "Never ran" : `Last: ${statusLabel(agent.lastRun.status).toLowerCase()}${agent.lastRun.finishedAt === null ? "" : ` ${relativeTime(agent.lastRun.finishedAt)}`}`;
+  return { second, third: `${last} · ${nextShort(agent, now, viaChain)}` };
 }
 
 export function sourceView(source: OpsFlowSource): { tone: Tone; subtitle: string; state: string; kind: string; mode: string } {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  AGENT_SIZE,
+  AGENT_TALL_H,
   agentBoxId,
   chainBoxId,
   CHAIN_SIZE,
@@ -11,6 +13,7 @@ import {
   NO_AREA,
   sourceBoxId,
   talkLinks,
+  wrapTitle,
   YOU_BOX_ID,
   type FlowBox,
   type FlowFrame,
@@ -120,6 +123,181 @@ describe("layoutOpsFlow with 20 sources, 12 agents in 4 areas and 2 chains", () 
 
   test("it is deterministic", () => {
     expect(layoutOpsFlow(bigFlow())).toEqual(layout);
+  });
+});
+
+describe("wrapTitle", () => {
+  test("a title that fits stays on one line, up to about 32 characters", () => {
+    expect(wrapTitle("Acessos e aquisição (observador)")).toEqual(["Acessos e aquisição (observador)"]);
+    expect(wrapTitle("  Cost watcher ")).toEqual(["Cost watcher"]);
+  });
+
+  test("a longer title wraps at a space onto a second line instead of being cut", () => {
+    expect(wrapTitle("Acessos e aquisição (observador) do portal")).toEqual(["Acessos e aquisição (observador)", "do portal"]);
+  });
+
+  test("a very long title is cut with an ellipsis on the second line only", () => {
+    const lines = wrapTitle(`${"word ".repeat(30)}end`);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!.endsWith("…")).toBe(true);
+    expect(lines.every((line) => line.length <= 32)).toBe(true);
+  });
+
+  test("a single long word is cut hard at the line width", () => {
+    expect(wrapTitle("x".repeat(40))).toEqual(["x".repeat(32), "x".repeat(8)]);
+  });
+});
+
+describe("agent heights, area frames and column tops", () => {
+  const flow = flowFixture({
+    agents: [
+      flowAgent({ id: "a1", name: "Short one", area: "Finance", sources: ["s3", "s1"] }),
+      flowAgent({ id: "a2", name: "A much longer agent name that has to wrap around", area: "Finance", sources: ["s2", "s3"] }),
+      flowAgent({ id: "a3", name: "Asker", area: "Growth", consults: ["a1"] }),
+    ],
+    sources: [flowSource({ id: "s1", name: "B one" }), flowSource({ id: "s2", name: "C two" }), flowSource({ id: "s3", name: "A three" }), flowSource({ id: "s4", name: "D unused" })],
+  });
+  const layout = layoutOpsFlow(flow);
+  const at = (id: string) => layout.boxes.find((item) => item.id === id)!;
+
+  test("an agent is about 70px tall and a wrapped title makes it 86px", () => {
+    expect(AGENT_SIZE.h).toBe(70);
+    expect(at("agent:a1").h).toBe(70);
+    expect(at("agent:a2").h).toBe(AGENT_TALL_H);
+    expect(at("agent:a3").h).toBe(70);
+  });
+
+  test("agents in a column are 12px apart and the area frame has 8px padding", () => {
+    const first = at("agent:a2");
+    const second = at("agent:a1");
+    expect(second.y - (first.y + first.h)).toBe(12);
+    const frame = layout.frames.find((item) => item.label === "Finance")!;
+    expect(first.x - frame.x).toBe(8);
+    expect(frame.x + frame.w - (first.x + first.w)).toBe(8);
+    expect(frame.y + frame.h - (second.y + second.h)).toBe(8);
+  });
+
+  test("the sources, the asking column and You start level with the first agent", () => {
+    const top = at("agent:a2").y;
+    expect(Math.min(...layout.boxes.filter((item) => item.kind === "source").map((item) => item.y))).toBe(top);
+    expect(at("agent:a3").y).toBe(top);
+    expect(at("you").y).toBe(top);
+  });
+
+  test("sources that feed the same agent sit together, those nobody reads come last", () => {
+    expect(layout.boxes.filter((item) => item.kind === "source").map((item) => item.refId)).toEqual(["s2", "s3", "s1", "s4"]);
+  });
+});
+
+describe("column headers", () => {
+  const layout = layoutOpsFlow(bigFlow());
+  const columns = layout.headers.filter((item) => item.id !== "header:chains");
+
+  test("there are 24px or more between the bottom of every column subtitle and the top of what starts the column, the frame label for areas", () => {
+    expect(columns).toHaveLength(4);
+    columns.forEach((header, index) => {
+      const own = layout.boxes.filter((item) => item.column === index);
+      const frames = layout.frames.filter((item) => item.kind === "area" && item.x - 8 <= header.x && header.x <= item.x + 8 + 8);
+      const start = Math.min(...own.map((item) => item.y), ...frames.map((item) => item.y - 8));
+      expect(start - (header.y + 36), header.id).toBeGreaterThanOrEqual(24);
+    });
+  });
+
+  test("the first area frame starts below the header block with room for its label", () => {
+    const frame = layout.frames.find((item) => item.kind === "area")!;
+    expect(frame.y - 8 - (columns[0]!.y + 36)).toBe(24);
+    for (const item of layout.boxes.filter((box) => box.kind !== "chain" && box.kind !== "chip")) expect(item.y).toBeGreaterThanOrEqual(frame.y);
+  });
+});
+
+const segmentsOf = (path: string): [number, number, number, number][] => {
+  const tokens = path.match(/[MHVC]|-?\d+(?:\.\d+)?/g) ?? [];
+  const segments: [number, number, number, number][] = [];
+  let x = 0;
+  let y = 0;
+  let at = 0;
+  const num = () => Number(tokens[at++]);
+  while (at < tokens.length) {
+    const command = tokens[at++];
+    if (command === "M") {
+      x = num();
+      y = num();
+    } else if (command === "H") {
+      const nx = num();
+      segments.push([x, y, nx, y]);
+      x = nx;
+    } else if (command === "V") {
+      const ny = num();
+      segments.push([x, y, x, ny]);
+      y = ny;
+    } else {
+      const [x1, y1, x2, y2, x3, y3] = [num(), num(), num(), num(), num(), num()];
+      let px = x;
+      let py = y;
+      for (let step = 1; step <= 40; step += 1) {
+        const t = step / 40;
+        const u = 1 - t;
+        const nx = u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+        const ny = u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+        segments.push([px, py, nx, ny]);
+        px = nx;
+        py = ny;
+      }
+      x = x3;
+      y = y3;
+    }
+  }
+  return segments;
+};
+
+const crosses = (segment: [number, number, number, number], rect: { x: number; y: number; w: number; h: number }, shrink = 1): boolean => {
+  const left = rect.x + shrink;
+  const right = rect.x + rect.w - shrink;
+  const top = rect.y + shrink;
+  const bottom = rect.y + rect.h - shrink;
+  const [x1, y1, x2, y2] = segment;
+  for (let step = 0; step <= 20; step += 1) {
+    const t = step / 20;
+    const x = x1 + (x2 - x1) * t;
+    const y = y1 + (y2 - y1) * t;
+    if (x > left && x < right && y > top && y < bottom) return true;
+  }
+  return false;
+};
+
+describe("edges stay out of the cards they do not connect", () => {
+  const layout = layoutOpsFlow(bigFlow());
+
+  test("no reads or raises edge passes through an agent card it does not connect", () => {
+    const agents = layout.boxes.filter((item) => item.kind === "agent");
+    const checked = layout.links.filter((item) => item.kind === "reads" || item.kind === "raises");
+    expect(checked.length).toBeGreaterThan(30);
+    for (const link of checked) {
+      const others = agents.filter((item) => item.id !== link.from && item.id !== link.to);
+      for (const segment of segmentsOf(link.path)) for (const card of others) expect(crosses(segment, card), `${link.id} through ${card.id}`).toBe(false);
+    }
+  });
+
+  test("an edge that skips a column goes around under it and never behind an area frame or a card of the skipped column", () => {
+    const frames = layout.frames.filter((item) => item.kind === "area");
+    const detours = layout.links.filter((item) => item.path.includes(" H ") && item.path.includes(" V "));
+    expect(detours.length).toBeGreaterThan(0);
+    for (const link of detours) {
+      expect(["reads", "raises"]).toContain(link.kind);
+      const ends = layout.boxes.filter((item) => item.id === link.from || item.id === link.to);
+      const foreign = frames.filter((frame) => !ends.some((end) => end.x >= frame.x && end.x + end.w <= frame.x + frame.w && end.y >= frame.y && end.y + end.h <= frame.y + frame.h));
+      for (const segment of segmentsOf(link.path)) for (const frame of foreign) expect(crosses(segment, frame), `${link.id} through frame ${frame.label}`).toBe(false);
+    }
+  });
+
+  test("the detours fit inside the reported height", () => {
+    const lowest = Math.max(...segmentsOf(layout.links.filter((item) => item.path.includes(" V "))[0]!.path).map((segment) => Math.max(segment[1], segment[3])));
+    expect(lowest).toBeLessThan(layout.height);
+  });
+
+  test("with no skipped column the edges stay curves", () => {
+    const flat = layoutOpsFlow(flowFixture({ agents: [flowAgent({ id: "a1", sources: ["s1"] })], sources: [flowSource()] }));
+    expect(flat.links.find((item) => item.kind === "reads")!.path).toMatch(/^M [\d.]+ [\d.]+ C /);
   });
 });
 

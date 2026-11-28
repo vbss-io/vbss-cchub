@@ -6,8 +6,9 @@ import type { OperationsState } from "../../operations-hooks";
 import type { OpsFlow } from "../../operations-types";
 import { NOW, operationsState } from "../../test-support/operations-fixtures";
 import { bigFlow, chainRunFixture, flowAgent, flowChain, flowFixture, flowSource } from "../../test-support/operations-flow-fixtures";
-import { FLOW_TEXT_PX } from "./FlowMap";
-import { FlowTab } from "./FlowTab";
+import { layoutOpsFlow } from "../../operations-flow-layout";
+import { FLOW_TEXT_PX, startViewFor } from "./FlowMap";
+import { canvasHeight, FlowTab } from "./FlowTab";
 
 const api = vi.hoisted(() => ({
   fetchOpsFlow: vi.fn<() => Promise<unknown>>(),
@@ -79,13 +80,11 @@ test("the map shows the columns, the agents with their facts and the chain lane"
   const svg = await map();
   const text = within(svg as unknown as HTMLElement);
   for (const label of ["Sources", "Agents", "Agents that ask others", "You", "Run order", "Stage 1", "Stage 2"]) expect(text.getAllByText(label).length).toBeGreaterThan(0);
-  expect(text.getByText("Finance · Active")).toBeTruthy();
-  expect(text.getByText("Engineering · Active")).toBeTruthy();
-  expect(text.getByText("Reads only")).toBeTruthy();
-  expect(text.getByText("Can act in the Hub")).toBeTruthy();
-  expect(text.getByText("Last run: completed 1h ago")).toBeTruthy();
-  expect(text.getByText("Next: Today 13:00")).toBeTruthy();
-  expect(text.getByText("2 notes remembered")).toBeTruthy();
+  expect(text.getByText("Finance · Active · reads only")).toBeTruthy();
+  expect(text.getByText("Engineering · Active · can act")).toBeTruthy();
+  expect(text.getByText("Last: completed 1h ago · Next: Today 13:00")).toBeTruthy();
+  expect(text.getByText("Never ran · Next: Today 14:00 (chain)")).toBeTruthy();
+  expect(node(/^Cost watcher\..*2 notes remembered\.$/)).toBeTruthy();
   expect(node("Repo folder. Folder · Investigation · Needs attention")).toBeTruthy();
   expect(text.getByText("3 decisions to make")).toBeTruthy();
   expect(text.getByText("Next: Today 14:00")).toBeTruthy();
@@ -207,7 +206,7 @@ test("clicking an agent opens its details with the buttons, and Run now starts a
   expect(panel.getByText("Repo folder")).toBeTruthy();
   expect(panel.getByText("Cost watcher")).toBeTruthy();
   expect(panel.getByText("Weekly review, stage 2")).toBeTruthy();
-  expect(panel.getByText("Not scheduled")).toBeTruthy();
+  expect(panel.getByText("Next: Today 14:00 (chain)")).toBeTruthy();
   expect(panel.getByText("Has not run yet")).toBeTruthy();
   await user.click(panel.getByRole("button", { name: "Open agent" }));
   expect(view.onOpenAgent).toHaveBeenCalledWith("a2");
@@ -406,8 +405,14 @@ test("the legend explains how to read the map", async () => {
   api.fetchOpsFlow.mockResolvedValue(small());
   setup();
   await map();
-  await user.click(screen.getByText("How to read this map"));
+  expect(screen.queryByText(/A line from a source to an agent means the agent reads it/)).toBeNull();
+  const help = screen.getByRole("button", { name: "How to read this map" });
+  expect(help.getAttribute("aria-expanded")).toBe("false");
+  await user.click(help);
+  expect(help.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText(/A line from a source to an agent means the agent reads it/)).toBeTruthy();
+  await user.click(help);
+  expect(screen.queryByText(/A line from a source to an agent means the agent reads it/)).toBeNull();
 });
 
 test("while something runs the map refreshes every 5 seconds and the elapsed time ticks, and when idle it does not", async () => {
@@ -515,19 +520,66 @@ test("long names are cut so that no text runs past its box", async () => {
   );
   setup();
   const svg = await map();
-  const room: Record<string, number> = { agent: 248, source: 196, chip: 168, chain: 236, you: 208 };
+  const room: Record<string, number> = { agent: 280, source: 200, chip: 168, chain: 236, you: 180 };
   for (const node of Array.from(svg.querySelectorAll<SVGGElement>(".ops-flow__node"))) {
     const kind = Object.keys(room).find((key) => node.classList.contains(`ops-flow__node--${key}`)) as string;
     for (const text of Array.from(node.querySelectorAll("text:not(.ops-flow__badge text)"))) {
       const px = text.classList.contains("ops-flow__title") ? (kind === "chip" ? FLOW_TEXT_PX.chip : FLOW_TEXT_PX.title) : FLOW_TEXT_PX.sub;
-      expect((text.textContent ?? "").length * px, `${kind}: ${text.textContent}`).toBeLessThanOrEqual(room[kind]! - 16);
+      const parts = Array.from(text.querySelectorAll("tspan")).map((part) => part.textContent ?? "");
+      for (const line of parts.length > 0 ? parts : [text.textContent ?? ""]) expect(line.length * px, `${kind}: ${line}`).toBeLessThanOrEqual(room[kind]! - 16);
     }
   }
   for (const label of Array.from(svg.querySelectorAll(".ops-flow__framelabel"))) {
     const text = label.textContent ?? "";
-    const wide = text.startsWith("Stage ") ? 188 : 248 + 24;
+    const wide = text.startsWith("Stage ") ? 188 : 280 + 16;
     expect(text.length * FLOW_TEXT_PX.frame).toBeLessThanOrEqual(wide - 24);
   }
+});
+
+test("an agent with no schedule of its own shows the earliest next run of its chains, marked as chain, and Not scheduled only when there is none", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(
+    flowFixture({
+      agents: [flowAgent({ id: "a1", name: "Chained" }), flowAgent({ id: "a2", name: "Own schedule", nextRunAt: NOW + 10_800_000, schedule: { kind: "daily", time: "15:00" } }), flowAgent({ id: "a3", name: "Alone" })],
+      chains: [
+        flowChain({ id: "c1", name: "Late", stages: [{ agents: ["a1", "a2"] }], nextRunAt: NOW + 7_200_000 }),
+        flowChain({ id: "c2", name: "Early", stages: [{ agents: ["a1"] }], nextRunAt: NOW + 3_600_000 }),
+        flowChain({ id: "c3", name: "Gone", state: "archived", stages: [{ agents: ["a3"] }], nextRunAt: NOW + 1_800_000 }),
+      ],
+    }),
+  );
+  setup();
+  const svg = await map();
+  const text = within(svg as unknown as HTMLElement);
+  expect(text.getByText("Never ran · Next: Today 13:00 (chain)")).toBeTruthy();
+  expect(text.getByText("Never ran · Next: Today 15:00")).toBeTruthy();
+  expect(text.getByText("Never ran · Not scheduled")).toBeTruthy();
+  await user.click(node(/^Chained\./));
+  expect(within(screen.getByRole("complementary", { name: "Agent details" })).getByText("Next: Today 13:00 (chain)")).toBeTruthy();
+});
+
+test("a paused agent stays Paused even when its chain has a next run", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent({ id: "a1", state: "paused" })], chains: [flowChain({ id: "c1", stages: [{ agents: ["a1"] }], nextRunAt: NOW + 3_600_000 })] }));
+  setup();
+  const svg = await map();
+  expect(within(svg as unknown as HTMLElement).getByText("Never ran · Paused")).toBeTruthy();
+});
+
+test("edges are faint by default, and only the edges of the node under the mouse or selected are at full strength", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  const svg = await map();
+  const lit = () => Array.from(svg.querySelectorAll(".ops-flow__link--lit")).length;
+  const reads = () => Array.from(svg.querySelectorAll(".ops-flow__link--reads"));
+  expect(reads().length).toBe(3);
+  expect(lit()).toBe(0);
+  fireEvent.mouseEnter(node(/^Billing server\./));
+  expect(lit()).toBe(2);
+  fireEvent.mouseLeave(node(/^Billing server\./));
+  expect(lit()).toBe(0);
+  fireEvent.click(node(/^Repo folder\./));
+  expect(svg.querySelectorAll(".ops-flow__link--dim").length).toBeGreaterThan(0);
+  expect(lit()).toBeGreaterThan(0);
 });
 
 test("a conversation each way between two agents keeps its two labels apart", async () => {
@@ -564,6 +616,71 @@ test("the map starts at full size anchored top-left whatever its size, and Fit s
     await user.click(screen.getByRole("button", { name: "Fit" }));
     expect(viewOf(svg).k).toBeLessThan(0.6);
   });
+});
+
+test("a map that fits whole at 0.8 or more opens fitted, anchored top-left", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const wide = layoutOpsFlow(small());
+  await withRect(Math.round(wide.width * 0.9 + 32), Math.round(wide.height * 0.9 + 16) + 400, async () => {
+    setup();
+    const svg = await map();
+    await waitFor(() => expect(viewOf(svg).k).toBeCloseTo(0.9, 1));
+    expect(viewOf(svg)).toMatchObject({ x: 16, y: 8 });
+  });
+});
+
+test("startViewFor fits the width: full size when it fits at 1 or more, the fit when it needs 0.8 to 1, full size again below 0.8, whatever the height", () => {
+  const layout = { width: 1000, height: 600 };
+  expect(startViewFor({ w: 1400, h: 900 }, layout)).toEqual({ x: 16, y: 8, k: 1 });
+  expect(startViewFor({ w: 932, h: 900 }, layout).k).toBeCloseTo(0.9);
+  expect(startViewFor({ w: 932, h: 100 }, layout).k).toBeCloseTo(0.9);
+  expect(startViewFor({ w: 832, h: 900 }, layout).k).toBeCloseTo(0.8);
+  expect(startViewFor({ w: 820, h: 900 }, layout).k).toBe(1);
+  expect(startViewFor({ w: 700, h: 900 }, layout).k).toBe(1);
+  expect(startViewFor(null, layout)).toEqual({ x: 16, y: 8, k: 1 });
+  expect(startViewFor({ w: 0, h: 0 }, layout).k).toBe(1);
+  expect(startViewFor({ w: 900, h: 900 }, { width: 0, height: 0 }).k).toBe(1);
+});
+
+test("the title, the one-line summary, the controls and the help toggle share one toolbar above the canvas", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  const svg = await map();
+  const toolbar = document.querySelector(".ops-flow__toolbar") as HTMLElement;
+  expect(within(toolbar).getByRole("heading", { name: "Flow" })).toBeTruthy();
+  expect(within(toolbar).getByRole("status").textContent).toContain("2 agents, 2 sources, 1 chain");
+  for (const name of ["Fit", "Zoom out", "Zoom in", "How to read this map"]) expect(within(toolbar).getByRole("button", { name })).toBeTruthy();
+  expect(toolbar.compareDocumentPosition(svg as unknown as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(svg.querySelector(".ops-flow__controls")).toBeNull();
+});
+
+test("the canvas takes the viewport below its top, minus 48px, and never less than 520px", async () => {
+  expect(canvasHeight(300, 900)).toBe(552);
+  expect(canvasHeight(120, 900)).toBe(732);
+  expect(canvasHeight(500, 900)).toBe(520);
+  expect(canvasHeight(0, 400)).toBe(520);
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  await map();
+  const layoutDiv = document.querySelector(".ops-flow__layout") as HTMLElement;
+  await waitFor(() => expect(layoutDiv.style.getPropertyValue("--flow-height")).toBe(`${canvasHeight(0, window.innerHeight)}px`));
+});
+
+test("area frame labels sit on the top border with a mask behind them", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  const svg = await map();
+  expect(svg.querySelectorAll(".ops-flow__frame--area .ops-flow__framemask").length).toBeGreaterThan(0);
+  expect(svg.querySelector(".ops-flow__frame--area .ops-flow__framelabel")?.textContent).toBe("Finance");
+});
+
+test("a long agent title wraps onto a second line, and the full name stays in the label", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent({ id: "a1", name: "Acessos e aquisição (observador) do portal principal" })] }));
+  setup();
+  const svg = await map();
+  const lines = Array.from(svg.querySelectorAll(".ops-flow__node--agent .ops-flow__title tspan")).map((part) => part.textContent);
+  expect(lines).toEqual(["Acessos e aquisição (observador)", "do portal principal"]);
+  expect(node(/^Acessos e aquisição \(observador\) do portal principal\./)).toBeTruthy();
 });
 
 test("a small map also starts at full size, top-left", async () => {
