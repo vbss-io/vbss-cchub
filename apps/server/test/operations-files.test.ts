@@ -234,6 +234,36 @@ describe("search", () => {
     assert.equal((await files.listFolder(source(), null, 1)).timedOut, false);
   });
 
+  it("yields and honours the time budget inside a single huge folder, even when every entry is hidden", async () => {
+    for (let index = 0; index < 450; index += 1) write(`hidden-many/h-${String(index).padStart(3, "0")}.log`, "x");
+    const order: string[] = [];
+    setImmediate(() => order.push("loop"));
+    const listed = await files.listFolder(source(), "hidden-many", 1);
+    order.push("listed");
+    assert.deepEqual(order, ["loop", "listed"]);
+    assert.equal(listed.entries.length, 0);
+    assert.equal(listed.timedOut, false);
+    const spent = await files.listFolder(source(), "hidden-many", 1, { timeBudgetMs: -1 });
+    assert.equal(spent.timedOut, true);
+    const searched = await files.searchFolder(source(), "hidden-many", "x", null, { timeBudgetMs: -1 });
+    assert.equal(searched.timedOut, true);
+    const small = await files.listFolder(source(), "hidden-many", 1, { yieldEvery: 10 });
+    assert.equal(small.timedOut, false);
+  });
+
+  it("reads files asynchronously so a batch of large files does not stall the loop", async () => {
+    const big = "bigscan needle" + "z".repeat(900_000) + String.fromCharCode(10);
+    for (let index = 0; index < 6; index += 1) write(`bigscan/f${index}.txt`, big);
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks += 1;
+    }, 1);
+    const found = await files.searchFolder(source(), "bigscan", "bigscan needle", null);
+    clearInterval(timer);
+    assert.equal(found.matches.length, 6);
+    assert.ok(ticks > 0, "the loop never ran during the search");
+  });
+
   it("gives the event loop a turn while it walks", async () => {
     for (let index = 0; index < 450; index += 1) write(`yield/f-${String(index).padStart(3, "0")}.txt`, "yieldneedle" + String.fromCharCode(10));
     const order: string[] = [];
@@ -248,11 +278,6 @@ describe("search", () => {
     other.push("searched");
     assert.deepEqual(other, ["loop", "searched"]);
     assert.equal(found.matches.length, 450);
-    const small: string[] = [];
-    setImmediate(() => small.push("loop"));
-    await files.listFolder(source(), "a", 1);
-    small.push("listed");
-    assert.deepEqual(small, ["listed"]);
   });
 });
 

@@ -1,4 +1,5 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { opendir, readFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
 
@@ -194,15 +195,21 @@ interface Child {
   size: number;
 }
 
-function childrenOf(context: Context, dir: string, rel: string): Child[] {
-  let entries;
+interface Children {
+  children: Child[];
+  timedOut: boolean;
+}
+
+async function childrenOf(context: Context, dir: string, rel: string, pace: Pace): Promise<Children> {
+  let handle;
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    handle = await opendir(dir);
   } catch {
-    return [];
+    return { children: [], timedOut: false };
   }
   const children: Child[] = [];
-  for (const entry of entries) {
+  for await (const entry of handle) {
+    if (await pace.spent()) return { children, timedOut: true };
     const abs = join(dir, entry.name);
     let info;
     try {
@@ -216,7 +223,7 @@ function childrenOf(context: Context, dir: string, rel: string): Child[] {
     if (info.isDirectory() && fold(realOf(abs) ?? "") !== fold(abs)) continue;
     children.push({ name: entry.name, abs, rel: childRel, folder: info.isDirectory(), size: info.size });
   }
-  return children.sort((a, b) => Number(b.folder) - Number(a.folder) || fold(a.name).localeCompare(fold(b.name)));
+  return { children: children.sort((a, b) => Number(b.folder) - Number(a.folder) || fold(a.name).localeCompare(fold(b.name))), timedOut: false };
 }
 
 export interface ListEntry {
@@ -266,7 +273,9 @@ export async function listFolder(source: FolderSource, path: string | null, dept
   const walkMax = limits.walkMax ?? LIST_WALK_MAX;
   const result: ListResult = { entries, capped: false, timedOut: false };
   const visit = async (dir: string, rel: string, level: number): Promise<void> => {
-    for (const child of childrenOf(context, dir, rel)) {
+    const { children, timedOut } = await childrenOf(context, dir, rel, pace);
+    if (timedOut) result.timedOut = true;
+    for (const child of children) {
       if (result.capped || result.timedOut) return;
       if (entries.length >= walkMax) {
         result.capped = true;
@@ -351,7 +360,7 @@ export async function searchFolder(source: FolderSource, path: string | null, qu
   const matchesMax = limits.matchesMax ?? SEARCH_WALK_MAX;
   const scanMax = limits.scanFilesMax ?? SCAN_FILES_MAX;
   let visitedFiles = 0;
-  const scan = (abs: string, rel: string, size: number): void => {
+  const scan = async (abs: string, rel: string, size: number): Promise<void> => {
     if (!accepts(rel.slice(rel.lastIndexOf("/") + 1))) return;
     if (size > FILE_SIZE_MAX) {
       result.skippedLarge += 1;
@@ -360,7 +369,7 @@ export async function searchFolder(source: FolderSource, path: string | null, qu
     result.scannedFiles += 1;
     let data: Buffer;
     try {
-      data = readFileSync(abs);
+      data = await readFile(abs);
     } catch {
       return;
     }
@@ -378,7 +387,9 @@ export async function searchFolder(source: FolderSource, path: string | null, qu
   };
   const stopped = (): boolean => result.capped || result.scanLimitReached || result.timedOut;
   const visit = async (dir: string, rel: string): Promise<void> => {
-    for (const child of childrenOf(context, dir, rel)) {
+    const { children, timedOut } = await childrenOf(context, dir, rel, pace);
+    if (timedOut) result.timedOut = true;
+    for (const child of children) {
       if (stopped()) return;
       if (await pace.spent()) {
         result.timedOut = true;
@@ -393,10 +404,10 @@ export async function searchFolder(source: FolderSource, path: string | null, qu
         result.scanLimitReached = true;
         return;
       }
-      scan(child.abs, child.rel, child.size);
+      await scan(child.abs, child.rel, child.size);
     }
   };
   if (target.folder) await visit(target.abs, target.rel);
-  else scan(target.abs, target.rel === "" ? basename(target.abs) : target.rel, lstatSync(target.abs).size);
+  else await scan(target.abs, target.rel === "" ? basename(target.abs) : target.rel, lstatSync(target.abs).size);
   return result;
 }
