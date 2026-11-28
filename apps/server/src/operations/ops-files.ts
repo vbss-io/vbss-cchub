@@ -12,6 +12,8 @@ export const SCAN_FILES_MAX = 20_000;
 export const DEPTH_DEFAULT = 2;
 export const DEPTH_MAX = 4;
 export const QUERY_MAX = 200;
+export const GLOB_MAX = 100;
+export const GLOB_WILDCARDS_MAX = 8;
 const BINARY_PROBE = 8000;
 const WINDOWS = process.platform === "win32";
 const FOLDING = WINDOWS || process.platform === "darwin";
@@ -220,13 +222,39 @@ export interface SearchResult {
   scanLimitReached: boolean;
 }
 
+export function wildcardMatch(pattern: string, name: string): boolean {
+  const wanted = pattern.toLowerCase();
+  const text = name.toLowerCase();
+  let at = 0;
+  let from = 0;
+  let star = -1;
+  let mark = 0;
+  while (from < text.length) {
+    if (at < wanted.length && (wanted[at] === "?" || wanted[at] === text[from])) {
+      at += 1;
+      from += 1;
+    } else if (at < wanted.length && wanted[at] === "*") {
+      star = at;
+      at += 1;
+      mark = from;
+    } else if (star >= 0) {
+      at = star + 1;
+      mark += 1;
+      from = mark;
+    } else return false;
+  }
+  while (at < wanted.length && wanted[at] === "*") at += 1;
+  return at === wanted.length;
+}
+
 function nameFilter(fileGlob: string | null): (name: string) => boolean {
   if (fileGlob === null || fileGlob.trim() === "") return () => true;
   const text = fileGlob.trim().toLowerCase();
-  if (!/[*?]/.test(text)) return (name) => name.toLowerCase().includes(text);
-  const body = [...text].map((char) => (char === "*" ? ".*" : char === "?" ? "." : char.replace(/[.+^${}()|[\]\\]/g, "\\$&"))).join("");
-  const matcher = new RegExp(`^${body}$`, "i");
-  return (name) => matcher.test(name);
+  if (text.length > GLOB_MAX) throw new BadRequestError(`fileGlob must be at most ${GLOB_MAX} characters`);
+  const wildcards = [...text].filter((char) => char === "*" || char === "?").length;
+  if (wildcards > GLOB_WILDCARDS_MAX) throw new BadRequestError(`fileGlob may contain at most ${GLOB_WILDCARDS_MAX} wildcards (* or ?)`);
+  if (wildcards === 0) return (name) => name.toLowerCase().includes(text);
+  return (name) => wildcardMatch(text, name);
 }
 
 export interface SearchLimits {
