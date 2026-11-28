@@ -15,6 +15,8 @@ interface Props {
 
 const hasData = (overview: OpsProjectOverview): boolean => overview.metrics.length > 0 || overview.shared.length > 0;
 
+export const withDataFirst = (list: readonly OpsProjectOverview[]): OpsProjectOverview[] => [...list.filter(hasData), ...list.filter((item) => !hasData(item))];
+
 interface RowProps {
   overview: OpsProjectOverview;
   gapCount: number | null;
@@ -22,7 +24,27 @@ interface RowProps {
   onOpenGaps: () => void;
 }
 
+function EmptyProjectRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) {
+  const decisions = overview.openDecisions;
+  return (
+    <li className="ops__glancerow ops__glancerow--empty" aria-label={overview.project.name}>
+      <h3 className="ops__name">{overview.project.name}</h3>
+      {decisions > 0 && <StateChip label={`${decisions} open ${decisions === 1 ? "decision" : "decisions"}`} tone="hold" />}
+      {gapCount !== null && gapCount > 0 && <StateChip label={`${gapCount} data ${gapCount === 1 ? "gap" : "gaps"}`} tone="pend" />}
+      <span className="muted small">No data yet.</span>
+      <button type="button" className="act act--ghost ops__link" onClick={onOpenGaps}>
+        See data gaps
+      </button>
+      <span className="spacer" />
+      <button type="button" className="act" aria-label={`Open ${overview.project.name}`} onClick={onOpen}>
+        Open
+      </button>
+    </li>
+  );
+}
+
 function ProjectGlanceRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) {
+  if (!hasData(overview)) return <EmptyProjectRow overview={overview} gapCount={gapCount} onOpen={onOpen} onOpenGaps={onOpenGaps} />;
   const numbers = keyNumbersOf(overview);
   const decisions = overview.openDecisions;
   return (
@@ -47,15 +69,8 @@ function ProjectGlanceRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) 
             </li>
           ))}
         </ul>
-      ) : hasData(overview) ? (
-        <p className="hint ops__glancenone">Only shared numbers so far. Open the project to see them.</p>
       ) : (
-        <p className="hint ops__glancenone">
-          No data yet.{" "}
-          <button type="button" className="act act--ghost ops__link" onClick={onOpenGaps}>
-            See data gaps
-          </button>
-        </p>
+        <p className="hint ops__glancenone">Only shared numbers so far. Open the project to see them.</p>
       )}
     </li>
   );
@@ -72,7 +87,7 @@ export function ProjectsGlance({ state, gaps, onOpenProject, onOpenGaps }: Props
             <p className="hint">No projects yet. Add projects in Setup, then link sources and agents to them.</p>
           ) : (
             <ul className="ops__glance" aria-label="Projects">
-              {list.map((overview) => (
+              {withDataFirst(list).map((overview) => (
                 <ProjectGlanceRow key={overview.project.id} overview={overview} gapCount={counts === null ? null : (counts.get(overview.project.id) ?? 0)} onOpen={() => onOpenProject(overview.project.id)} onOpenGaps={onOpenGaps} />
               ))}
             </ul>

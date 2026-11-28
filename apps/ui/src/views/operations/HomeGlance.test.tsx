@@ -226,6 +226,25 @@ test("a project with no data says No data yet and links to the data gaps", async
   expect(onOpenGaps).toHaveBeenCalledTimes(1);
 });
 
+test("a project with no data is one compact line with its chips, and projects with data come first", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [{ id: "s1", name: "Billing server", state: "not-configured", reason: "Not set up", projectIds: ["p1"] }] });
+  const empty = projectOverview({ project: { id: "p1", name: "Empty one", slug: "empty" }, metrics: [], shared: [], openDecisions: 1 });
+  const full = projectOverview({ project: { id: "p2", name: "Full one", slug: "full" }, openDecisions: 0 });
+  const { onOpenProject } = setup(operationsState({ projectOverviews: [empty, full] }));
+  const rows = within(glance().getByRole("list", { name: "Projects" })).getAllByRole("listitem", { name: /one$/ });
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Full one", "Empty one"]);
+  const compact = within(rows[1] as HTMLElement);
+  expect(rows[1]!.className).toContain("ops__glancerow--empty");
+  expect(rows[0]!.className).not.toContain("ops__glancerow--empty");
+  expect(compact.getByText("No data yet.")).toBeTruthy();
+  expect(compact.getByText("1 open decision")).toBeTruthy();
+  expect(await compact.findByText("1 data gap")).toBeTruthy();
+  expect(compact.queryByRole("list")).toBeNull();
+  await user.click(compact.getByRole("button", { name: "Open Empty one" }));
+  expect(onOpenProject).toHaveBeenCalledWith("p1");
+});
+
 test("a project with only shared numbers points at the project instead of claiming no data", () => {
   const shared = [{ sourceId: "s9", sourceName: "Billing server", metrics: [metric({ sourceId: "s9", metric: "refunds", dimensions: {} })] }];
   setup(operationsState({ projectOverviews: [projectOverview({ metrics: [], shared })] }));

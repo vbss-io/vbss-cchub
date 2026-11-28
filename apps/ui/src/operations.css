@@ -787,6 +787,19 @@
   margin: 0;
 }
 
+.ops__glancerow--empty {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 16px;
+}
+
+.ops__glancerow--empty .ops__name {
+  margin: 0;
+  font-size: 14px;
+}
+
 @media (max-width: 900px) {
   .ops__tiles {
     grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
