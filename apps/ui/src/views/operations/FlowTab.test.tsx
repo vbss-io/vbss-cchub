@@ -134,6 +134,39 @@ test("a running chain shows the current stage and the status of each step", asyn
   expect(node("Release helper, stage 2 of Weekly review, running")).toBeTruthy();
 });
 
+test("a chain step that is still running while its agent waits for answers is labelled so, not idle", async () => {
+  const user = userEvent.setup();
+  const run = chainRunFixture({ stage: 0, steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "running", note: null }, { stage: 1, agentId: "a2", runId: null, status: "pending", note: null }] });
+  api.fetchOpsFlow.mockResolvedValue(
+    flowFixture({
+      ...small(),
+      agents: small().agents.map((agent) => (agent.id === "a1" ? { ...agent, lastRun: { status: "completed", finishedAt: NOW - 60_000, trigger: "chain" } } : agent)),
+      chains: [flowChain({ id: "c1", name: "Weekly review", stages: [{ agents: ["a1"] }, { agents: ["a2"] }], activeRun: run })],
+      conversations: [{ from: "a1", to: "a2", kind: "asking", since: NOW }],
+    }),
+  );
+  setup();
+  const svg = await map();
+  expect(within(svg as unknown as HTMLElement).getAllByText("Waiting for answers")).toHaveLength(2);
+  expect(node("Cost watcher, stage 1 of Weekly review, waiting for answers")).toBeTruthy();
+  expect(svg.querySelector(".ops-flow__node--chip.ops-flow__node--analyzing")).toBeNull();
+  await user.click(node(/^Cost watcher\./));
+  const panel = within(screen.getByRole("complementary", { name: "Agent details" }));
+  expect(panel.getByText("Waiting for answers")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Clear selection" }));
+  await user.click(node(/^Chain Weekly review/));
+  expect(within(screen.getByRole("complementary", { name: "Chain details" })).getByText("Waiting for answers")).toBeTruthy();
+});
+
+test("a step that keeps running with no question outstanding still says Running", async () => {
+  const run = chainRunFixture({ stage: 0, steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "running", note: null }] });
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), chains: [flowChain({ id: "c1", name: "Weekly review", stages: [{ agents: ["a1"] }], activeRun: run })] }));
+  setup();
+  await map();
+  expect(node("Cost watcher, stage 1 of Weekly review, running")).toBeTruthy();
+  expect(screen.queryByText("Waiting for answers")).toBeNull();
+});
+
 test("a step with a note shows it, and a chip of an unknown agent does nothing", async () => {
   const run = chainRunFixture({ steps: [{ stage: 0, agentId: "a1", runId: null, status: "skipped", note: "paused" }] });
   api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), chains: [flowChain({ id: "c1", stages: [{ agents: ["a1", "gone"] }], activeRun: run })] }));

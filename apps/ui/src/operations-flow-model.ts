@@ -48,7 +48,17 @@ const nextText = (agent: OpsFlowAgent, now: number): string => {
   return `Next: ${formatLocalTime(agent.nextRunAt, now)}`;
 };
 
-export function agentView(agent: OpsFlowAgent, now: number): AgentView {
+export const WAITING_FOR_ANSWERS = "Waiting for answers";
+
+export function waitingForAnswers(flow: OpsFlow): ReadonlySet<string> {
+  const stillRunning = new Set(flow.chains.flatMap((chain) => (chain.activeRun?.status === "running" ? chain.activeRun.steps.filter((step) => step.status === "running").map((step) => step.agentId) : [])));
+  const asking = new Set(flow.conversations.filter((item) => item.kind === "asking" || item.kind === "answering").map((item) => item.from));
+  return new Set(flow.agents.filter((agent) => agent.running === null && stillRunning.has(agent.id) && asking.has(agent.id)).map((agent) => agent.id));
+}
+
+export const stepLabel = (status: OpsChainStepStatus, waiting: boolean): string => (waiting && status === "running" ? WAITING_FOR_ANSWERS : STEP_LABEL[status]);
+
+export function agentView(agent: OpsFlowAgent, now: number, waiting = false): AgentView {
   const running = agent.running;
   const notes = agent.memoryNotes > 0 ? `${agent.memoryNotes} ${agent.memoryNotes === 1 ? "note" : "notes"} remembered` : null;
   const headline = `${agent.area !== null && agent.area.trim().length > 0 ? `${agent.area.trim()} · ` : ""}${agentStateLabel(agent.state)}`;
@@ -58,6 +68,7 @@ export function agentView(agent: OpsFlowAgent, now: number): AgentView {
     const status = live === "waiting" ? "Queued, waiting its turn" : `Analyzing · ${formatElapsed(now - running.startedAt)}`;
     return { tone: "pend", live, headline, status, next, notes };
   }
+  if (waiting) return { tone: "pend", live: null, headline, status: WAITING_FOR_ANSWERS, next, notes };
   const last = agent.lastRun;
   const tone: Tone = agent.state === "paused" || agent.state === "draft" ? "muted" : last !== null && (last.status === "failed" || last.status === "cancelled") ? "hold" : last === null ? "muted" : "go";
   return { tone, live: null, headline, status: finishedText(agent), next, notes };
