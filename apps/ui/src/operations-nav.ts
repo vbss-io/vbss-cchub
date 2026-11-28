@@ -1,6 +1,8 @@
 import type { SourceFilter } from "./operations-model";
 import { truncateLabel } from "./operations-readable";
 
+export const OPS_NEEDS_EVENT = "cchub:operations-needs";
+
 export type Area = "home" | "projects" | "setup";
 
 export type SetupTab = "sources" | "agents" | "activity" | "gaps" | "settings";

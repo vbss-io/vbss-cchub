@@ -16,6 +16,8 @@ import { SessionsModeSwitch } from "./components/SessionsModeSwitch";
 import { isTransientMode, mapScope, navClickMode, navCurrentKey, parseSessionsMode, resolveSessionsMode, SESSIONS_MODE_KEY, sessionsModeRouteOf, sessionsSubtitle, type SessionsMode } from "./sessions-mode";
 import { RoutinesView } from "./views/RoutinesView";
 import { routineFailureNotice, sessionsBadgeWithRoutines, shouldNotifyTask } from "./routine-model";
+import { useCriticalAlerts } from "./operations-hooks";
+import { OPS_NEEDS_EVENT } from "./operations-nav";
 import { useRoutineUnread } from "./use-routines";
 import type { RoutineStreamEvent } from "./routines-api";
 import { StatusBar } from "./components/StatusBar";
@@ -33,6 +35,7 @@ import { UiPrefsProvider, type UiPrefsContextValue } from "./ui-prefs-context";
 import { parseSidebarHint, railItemTitle, resolveSidebarCollapsed, SIDEBAR_HINT_KEY, SIDEBAR_RAIL_QUERY, SIDEBAR_TOGGLE_COMBO, sidebarHintValue, sidebarToggleLabel, withSidebarCollapsed } from "./shell-sidebar";
 import { localDayKey } from "./timeline-model";
 import { useHotkeys } from "./use-hotkeys";
+import { CriticalAlertBanner } from "./components/CriticalAlertBanner";
 import { HubOfflineBanner } from "./components/HubOfflineBanner";
 import { useHubConnection } from "./use-hub-connection";
 import { DEFAULT_NOTIF_EVENTS, firedEvents, notifyEvent, resetFired, setNotifConfig } from "./notifications";
@@ -971,6 +974,7 @@ export function App() {
   const operationsEnabled = isPluginEnabled("operations", features);
   const runsMode = resolveSessionsMode(sessionsMode, flowEnabled, delegatedEnabled);
   const routineUnread = useRoutineUnread(subscribeRoutines, delegatedEnabled && hubEnabled && !isMock);
+  const criticalAlerts = useCriticalAlerts(subscribeOperations, operationsEnabled && hubEnabled && !isMock);
   const announceDelegated = (taskId: string, title: string) =>
     pushToast("ok", `Delegated "${title}".`, delegatedEnabled ? { label: "Open task", run: () => navigate("tasks", taskId) } : undefined);
   const routedView: View = (route.view === "tasks" && delegatedEnabled) || (route.view === "flow" && flowEnabled) ? "sessions" : route.view;
@@ -1321,6 +1325,16 @@ export function App() {
         </nav>
 
         <div className="main">
+          {criticalAlerts.alerts.length > 0 && (
+            <CriticalAlertBanner
+              alerts={criticalAlerts.alerts}
+              agentNames={criticalAlerts.agentNames}
+              busy={criticalAlerts.busy}
+              error={criticalAlerts.error}
+              onOpen={() => goThenDispatch("operations", OPS_NEEDS_EVENT)}
+              onMarkRead={(id) => void criticalAlerts.markRead(id)}
+            />
+          )}
           <header className="head" ref={headRef}>
             <div className="head__title">
               <h1>{current.label}</h1>
