@@ -67,6 +67,13 @@ export function resolvePatch(resolution: string, chosenOption?: string): OpsDeci
   return { status: "resolved", ...(text.length > 0 ? { resolution: text } : {}), ...(chosenOption === undefined ? {} : { chosenOption }) };
 }
 
+export const MERGE_UNSUPPORTED = "This Hub version cannot merge decisions.";
+
+export const choiceNote = (option: string, note: string | undefined): string => {
+  const text = (note ?? "").trim();
+  return text.length === 0 ? `Chosen: ${option}` : `Chosen: ${option}. ${text}`;
+};
+
 export const raisedLabel = (count: number | undefined): string | null => (count !== undefined && count > 1 ? `raised ${count} times` : null);
 
 export const QUESTION_CUT = 80;

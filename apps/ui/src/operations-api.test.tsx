@@ -132,7 +132,6 @@ test("the OPS2 calls use the contract methods, URLs and bodies", async () => {
   const limits = { maxRunsPerDay: 3, maxTokensPerDay: null };
   const cases: [() => Promise<unknown>, string, string, unknown][] = [
     [() => ops.saveOpsPresetDirs(limits, ["/presets"]), "PUT", "/settings", { limits, presetDirs: ["/presets"] }],
-    [() => ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep", resolution: "Because" }), "PATCH", "/decisions/d1", { status: "resolved", chosenOption: "Keep", resolution: "Because" }],
     [() => ops.mergeOpsDecision("d/1", "d2"), "POST", "/decisions/d%2F1/merge", { into: "d2" }],
     [() => ops.createOpsEnvTemplate("web/analytics", "/home/me/a.env"), "POST", "/presets/web%2Fanalytics/env-template", { path: "/home/me/a.env" }],
     [() => ops.deleteOpsAgentNote("a1", "n/1"), "DELETE", "/agents/a1/memory/n%2F1", undefined],
@@ -209,4 +208,33 @@ test("marking a notification read or changing a decision tells the app that the 
   } finally {
     window.removeEventListener(OPS_ALERTS_EVENT, heard);
   }
+});
+
+test("a hub that ignores chosenOption gets the choice written into the resolution note, and one that keeps it gets a single request", async () => {
+  stub = stubFetch(() => json({ id: "d1", status: "resolved", resolution: "Because" }));
+  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep", resolution: "Because" });
+  expect(stub.calls).toHaveLength(2);
+  expect(stub.calls[0]).toMatchObject({ method: "PATCH", url: `${root}/decisions/d1`, body: { status: "resolved", chosenOption: "Keep", resolution: "Because" } });
+  expect(stub.last().body).toEqual({ status: "resolved", resolution: "Chosen: Keep. Because" });
+  stub.restore();
+  stub = stubFetch(() => json({ id: "d1", status: "resolved", chosenOption: "Keep" }));
+  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep" });
+  expect(stub.calls).toHaveLength(1);
+  stub.restore();
+  stub = stubFetch(() => json({ id: "d1", status: "resolved" }));
+  await ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Remove" });
+  expect(stub.last().body).toEqual({ status: "resolved", resolution: "Chosen: Remove" });
+  stub.restore();
+  stub = stubFetch(() => json({ id: "d1", status: "resolved" }));
+  await ops.updateOpsDecision("d1", { status: "resolved", resolution: "Just a note" });
+  await ops.updateOpsDecision("d1", { status: "acknowledged" });
+  expect(stub.calls).toHaveLength(2);
+});
+
+test("merging on a hub without the route says the version cannot merge, and other failures keep their message", async () => {
+  stub = stubFetch(() => json({ error: "Not found" }, 404));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("This Hub version cannot merge decisions.");
+  stub.restore();
+  stub = stubFetch(() => json({ error: "Cannot merge into a resolved decision" }, 409));
+  await expect(ops.mergeOpsDecision("d1", "d2")).rejects.toThrow("Cannot merge into a resolved decision");
 });
