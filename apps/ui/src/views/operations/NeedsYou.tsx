@@ -4,6 +4,7 @@ import { errorText } from "../../hub-request";
 import { approveOpsProposal, markOpsNotificationRead, mergeOpsDecision, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
 import { pastProposals, pendingProposals, promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE, unreadNotifications } from "../../operations-collab";
 import type { OperationsState } from "../../operations-hooks";
+import { similarQuestion } from "../../operations-decisions";
 import { NEEDS_PREVIEW, needsYouItems, type NeedsItem } from "../../operations-needs";
 import { agentName, dataOf, staleInfo } from "../../operations-model";
 import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsNotification, OpsProposal } from "../../operations-types";
@@ -123,7 +124,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
-      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
+      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "proposal") {
       const proposal = item.proposal;

@@ -339,7 +339,7 @@ test("each option is a button that resolves the decision with that option", asyn
   const options = within(card("Keep the item?").getByRole("group", { name: "Resolve with an option" }));
   expect(options.getAllByRole("button").map((button) => button.textContent)).toEqual(["Keep", "Remove"]);
   await user.click(options.getByRole("button", { name: "Remove" }));
-  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Remove" });
+  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Remove", resolution: "Chosen: Remove" });
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 });
 
@@ -350,7 +350,7 @@ test("the optional note goes along with the chosen option, trimmed", async () =>
   await user.click(item.getByRole("button", { name: "Resolve" }));
   await user.type(item.getByLabelText("Resolution note (optional)"), "  Cheaper this way  ");
   await user.click(item.getByRole("button", { name: "Keep" }));
-  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Cheaper this way", chosenOption: "Keep" });
+  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Cheaper this way" });
 });
 
 test("a note over the limit also blocks the option buttons", async () => {
@@ -379,6 +379,28 @@ test("a resolved decision lists its options as text and shows the chosen one", a
   all.pop();
 });
 
+test("a hub that keeps the choice does not show Chosen twice, and one that does not still shows it in the note", async () => {
+  const user = userEvent.setup();
+  all.push(
+    decision({ id: "d11", question: "Newer hub?", status: "resolved", options: ["Basic", "Pro"], chosenOption: "Pro", resolution: "Chosen: Pro. Needs the API" }),
+    decision({ id: "d12", question: "Only the choice?", status: "resolved", options: ["Basic", "Pro"], chosenOption: "Pro", resolution: "Chosen: Pro" }),
+    decision({ id: "d13", question: "Older hub?", status: "resolved", options: ["Basic", "Pro"], resolution: "Chosen: Pro. Needs the API" }),
+    decision({ id: "d14", question: "Plain note?", status: "resolved", options: ["Basic", "Pro"], chosenOption: "Pro", resolution: "Because it is cheaper" }),
+  );
+  await setup();
+  await openTab(user, /^Resolved/, "Resolved decisions");
+  const newer = card("Newer hub?");
+  expect(newer.getAllByText(/Chosen/)).toHaveLength(1);
+  expect(newer.getByText("Needs the API")).toBeTruthy();
+  const only = card("Only the choice?");
+  expect(only.getAllByText(/Chosen/)).toHaveLength(1);
+  expect(only.queryByText("No resolution note.")).toBeNull();
+  const older = card("Older hub?");
+  expect(older.getByText("Chosen: Pro. Needs the API")).toBeTruthy();
+  expect(card("Plain note?").getByText("Because it is cheaper")).toBeTruthy();
+  all.splice(-4);
+});
+
 test("the topic and how many times it was raised show on the card, once above one", async () => {
   all.push(decision({ id: "d9", question: "Renew the plan?", topic: "renewal", raisedCount: 3 }), decision({ id: "d10", question: "Rotate the keys?", topic: null, raisedCount: 1 }));
   await setup();
@@ -405,6 +427,34 @@ test("Duplicate of... lists the other unresolved decisions and merges into the o
   expect(api.mergeOpsDecision).toHaveBeenCalledWith("d1", "d3");
   expect(api.updateOpsDecision).not.toHaveBeenCalled();
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+});
+
+test("a decision that looks like another shows the other question, merges into it on Same decision and hides on Different", async () => {
+  const user = userEvent.setup();
+  all.push(decision({ id: "d20", question: "Keep this item around?", status: "open", similarTo: "d1" }), decision({ id: "d21", question: "Raise the cap?", status: "open", similarTo: "d2" }));
+  const { onChanged } = await setup();
+  const item = card("Keep this item around?");
+  const hint = within(await item.findByRole("group", { name: "Looks similar" }));
+  expect(hint.getByText("Looks similar to: Keep the item?")).toBeTruthy();
+  await user.click(hint.getByRole("button", { name: "Same decision" }));
+  expect(api.mergeOpsDecision).toHaveBeenCalledWith("d20", "d1");
+  expect(api.updateOpsDecision).not.toHaveBeenCalled();
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  const other = card("Raise the cap?");
+  await user.click(await other.findByRole("button", { name: "Different" }));
+  expect(other.queryByRole("group", { name: "Looks similar" })).toBeNull();
+  expect(api.mergeOpsDecision).toHaveBeenCalledTimes(1);
+  expect(card("Keep this item around?").getByRole("group", { name: "Looks similar" })).toBeTruthy();
+  all.splice(-2);
+});
+
+test("nothing shows when the similar decision is not in the loaded list or is already resolved", async () => {
+  all.push(decision({ id: "d22", question: "Lost link?", status: "open", similarTo: "nope" }), decision({ id: "d23", question: "Done link?", status: "open", similarTo: "d5" }));
+  await setup();
+  await screen.findByRole("listitem", { name: "Lost link?" });
+  expect(card("Lost link?").queryByRole("group", { name: "Looks similar" })).toBeNull();
+  expect(card("Done link?").queryByRole("group", { name: "Looks similar" })).toBeNull();
+  all.splice(-2);
 });
 
 test("the duplicate picker says so when there is nothing to merge into and can be cancelled", async () => {

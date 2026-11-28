@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   approveOpsProposal: vi.fn<(id: string) => Promise<unknown>>(),
   rejectOpsProposal: vi.fn<(id: string) => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  mergeOpsDecision: vi.fn<(id: string, into: string) => Promise<unknown>>(),
   markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsDecisions: vi.fn<(filter?: { status?: OpsDecisionStatus; projectId?: string }) => Promise<OpsDecision[]>>(),
 }));
@@ -22,6 +23,7 @@ beforeEach(() => {
   api.approveOpsProposal.mockReset().mockResolvedValue(proposal({ status: "approved", taskId: "t9" }));
   api.rejectOpsProposal.mockReset().mockResolvedValue(proposal({ status: "rejected" }));
   api.updateOpsDecision.mockReset().mockResolvedValue({});
+  api.mergeOpsDecision.mockReset().mockResolvedValue({});
   api.markOpsNotificationRead.mockReset().mockResolvedValue({});
   api.fetchOpsDecisions.mockReset().mockResolvedValue([]);
 });
@@ -323,6 +325,17 @@ test("the full view puts critical alerts first, then decisions by due date with 
   expect(within(screen.getByRole("listitem", { name: "Overdue one?" })).getByText("Overdue")).toBeTruthy();
   expect(within(screen.getByRole("listitem", { name: "Late one?" })).queryByText("Overdue")).toBeNull();
   expect(within(screen.getByRole("listitem", { name: "Odd one?" })).queryByText("Overdue")).toBeNull();
+});
+
+test("on Home a decision that looks like another one offers Same decision against the loaded list", async () => {
+  const user = userEvent.setup();
+  const view = setup(operationsState({ decisions: [decision({ id: "d1", question: "Keep the item?" }), decision({ id: "d2", question: "Keep this item around?", similarTo: "d1" }), decision({ id: "d3", question: "Orphan?", similarTo: "gone" })] }));
+  const similar = within(screen.getByRole("listitem", { name: "Keep this item around?" }));
+  expect(similar.getByText("Looks similar to: Keep the item?")).toBeTruthy();
+  expect(within(screen.getByRole("listitem", { name: "Orphan?" })).queryByRole("group", { name: "Looks similar" })).toBeNull();
+  await user.click(similar.getByRole("button", { name: "Same decision" }));
+  await waitFor(() => expect(api.mergeOpsDecision).toHaveBeenCalledWith("d2", "d1"));
+  expect(view.state.reload).toHaveBeenCalled();
 });
 
 test("with only critical alerts the Notifications part says there are no others", async () => {
