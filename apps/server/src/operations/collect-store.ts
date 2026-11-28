@@ -148,6 +148,29 @@ export function listSnapshots(options: { sourceId?: string | null; limit?: numbe
   return (rows as SnapshotRow[]).map(toSnapshot);
 }
 
+export interface SnapshotHeaderRow {
+  id: string;
+  collectedAt: number;
+  periodFrom: string | null;
+  periodTo: string | null;
+  revision: string;
+  seriesCount: number;
+  notes: string[];
+}
+
+export function countSnapshots(sourceId: string): number {
+  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_snapshots WHERE source_id = ?`).get(sourceId) as { total: number }).total;
+}
+
+export function listSnapshotHeaders(sourceId: string, limit: number, offset: number): SnapshotHeaderRow[] {
+  const rows = db
+    .prepare(
+      `SELECT id, collected_at, period_from, period_to, revision, notes, json_array_length(series) AS series_count FROM ops_snapshots WHERE source_id = ? ORDER BY collected_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+    )
+    .all(sourceId, Math.max(Math.trunc(limit), 1), Math.max(Math.trunc(offset), 0)) as { id: string; collected_at: number; period_from: string | null; period_to: string | null; revision: string; notes: string; series_count: number }[];
+  return rows.map((row) => ({ id: row.id, collectedAt: row.collected_at, periodFrom: row.period_from, periodTo: row.period_to, revision: row.revision, seriesCount: row.series_count, notes: JSON.parse(row.notes) as string[] }));
+}
+
 export interface NewCollectionRun {
   sourceId: string;
   startedAt: number;

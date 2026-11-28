@@ -53,7 +53,7 @@ export const TOOLS = [
   {
     name: "ops_snapshots",
     description:
-      "Series of the latest snapshot of this agent's sources, compact by default: per series the metric, unit, dimensions, the last 3 known points (period and completeness), pointCount and the comparison delta. Filter first: projectId (id or slug), sourceId, metric (name substring). Paged: limit up to 200 series (default 50); the answer gives nextCursor and says when it was cut. full true returns points instead, 120 per series and at most 20 series per page; when pointsOlder is above 0 repeat the call with the same cursor and pointsCursor (the nextPointsCursor of the answer) to read older points. history true with sourceId lists the earlier snapshots of that source (snapshotId, period, collectedAt, seriesCount), newest first, paged; snapshotId reads one of them with the same filters and paging.",
+      "Series of the latest snapshot of this agent's sources, compact by default: per series the metric, unit, dimensions, the last 3 known points (period and completeness), pointCount and the comparison delta. Filter first: projectId (id or slug), sourceId, metric (name substring). Paged: limit up to 200 series (default 50); the answer gives nextCursor and says when it was cut. full true returns points instead, 120 per series and at most 20 series per page; when the answer has a nextPointsCursor, repeat the call with the same filters and that pointsCursor to read the next older points of only those series. history true with sourceId lists the earlier snapshots of that source (snapshotId, period, collectedAt, seriesCount), newest first, paged; snapshotId reads one of them with the same filters and paging.",
     inputSchema: schema({
       projectId: text("Only the series of this project (id or slug)"),
       sourceId: text("Only this source (required with history)"),
@@ -61,7 +61,7 @@ export const TOOLS = [
       limit: count("Series per page (default 50, at most 20 with full); snapshots per page with history (default 20)", 200),
       cursor: cursorField,
       full: { type: "boolean", description: "Return the points of each series instead of the last 3" },
-      pointsCursor: text("With full: the nextPointsCursor of the previous call, to read older points"),
+      pointsCursor: text("With full: the nextPointsCursor of the previous call (same filters)"),
       history: { type: "boolean", description: "List the earlier snapshots of sourceId instead of series" },
       snapshotId: text("Read this earlier snapshot instead of the latest one"),
     }),

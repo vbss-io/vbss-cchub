@@ -269,15 +269,15 @@ describe("ops_snapshots", () => {
     assert.equal(longPage.series[0]?.points?.length, output.FULL_POINTS_MAX);
     assert.equal(longPage.series[0]?.pointsOlder, 400 - output.FULL_POINTS_MAX);
     assert.equal(longPage.series[0]?.pointCount, 400);
-    assert.equal(longPage.nextPointsCursor, "120");
-    assert.match(longPage.pointsNote ?? "", /pointsCursor "120"/);
-    const seen: string[] = [];
-    let pointsCursor: string | null = "0";
-    let windows = 0;
+    assert.equal(longPage.nextPointsCursor, "0.1.120");
+    assert.match(longPage.pointsNote ?? "", /pointsCursor "0\.1\.120"/);
+    const seen: string[] = (longPage.series[0]?.points as { from: string }[]).map((point) => point.from);
+    let pointsCursor: string | null = longPage.nextPointsCursor ?? null;
+    let windows = 1;
     while (pointsCursor !== null && windows < 10) {
       const window = (await call(`/snapshots?full=1&pointsCursor=${pointsCursor}`, analyzing(reader.id))).json as SnapshotPage;
       const row = window.series[0] as SeriesRow;
-      assert.equal(row.pointsNewer, Number(pointsCursor));
+      assert.equal(window.series.length, 1);
       seen.unshift(...((row.points ?? []) as { from: string }[]).map((point) => point.from));
       pointsCursor = window.nextPointsCursor ?? null;
       windows += 1;
@@ -286,6 +286,8 @@ describe("ops_snapshots", () => {
     assert.equal(seen.length, 400);
     assert.equal(new Set(seen).size, 400);
     assert.deepEqual(seen, [...seen].sort());
+    assert.equal((await call("/snapshots?pointsCursor=0.1.120", analyzing(reader.id))).status, 400);
+    for (const bad of ["120", "a.b.c", "1.2", "1.2.3.4"]) assert.equal((await call(`/snapshots?full=1&pointsCursor=${bad}`, analyzing(reader.id))).status, 400, bad);
     assert.equal((await call("/snapshots?pointsCursor=120", analyzing(reader.id))).status, 400);
   });
 
@@ -445,7 +447,87 @@ describe("through the MCP server", () => {
   });
 });
 
+describe("points cursors across series pages", () => {
+  it("returns every point of every series exactly once and never leaves its own series page", async () => {
+    const many = mcpSource("Many");
+    const total = 30;
+    const long = (index: number, count: number): SnapshotSeries => ({ metric: `Long ${String(index).padStart(2, "0")}`, unit: "count", dimensions: { project: "proj-4" }, points: points(count, index) });
+    insert(many, Array.from({ length: total }, (_, index) => long(index, index % 3 === 0 ? 130 : 400)));
+    const agent = store.createAgent("Walker", config({ sources: [many] }));
+    const runToken = analyzing(agent.id);
+    const seen = new Map<string, number>();
+    const pageSeries: string[][] = [];
+    let cursor: string | null = null;
+    let outer = 0;
+    while (outer < 40) {
+      const first = await call(cursor === null ? "/snapshots?full=true" : `/snapshots?full=true&cursor=${cursor}`, runToken);
+      assert.ok(first.text.length <= BUDGET, `${first.text.length} chars`);
+      const page = first.json as SnapshotPage;
+      const own = new Set(page.series.map((row) => row.metric));
+      pageSeries.push([...own]);
+      const record = (rows: SeriesRow[]): void => {
+        for (const row of rows) {
+          assert.ok(own.has(row.metric), `${row.metric} is not on this page`);
+          for (const point of row.points as { from: string }[]) seen.set(`${row.metric}|${point.from}`, (seen.get(`${row.metric}|${point.from}`) ?? 0) + 1);
+        }
+      };
+      record(page.series);
+      let chain = page.nextPointsCursor ?? null;
+      let inner = 0;
+      while (chain !== null && inner < 10) {
+        const older = await call(`/snapshots?full=true&pointsCursor=${chain}`, runToken);
+        assert.ok(older.text.length <= BUDGET, `${older.text.length} chars`);
+        const window = older.json as SnapshotPage;
+        assert.equal(window.nextCursor, null);
+        assert.ok(window.series.every((row) => (row.pointsNewer ?? 0) > 0));
+        record(window.series);
+        chain = window.nextPointsCursor ?? null;
+        inner += 1;
+      }
+      assert.equal(chain, null);
+      outer += 1;
+      cursor = page.nextCursor;
+      if (cursor === null) break;
+    }
+    assert.ok(pageSeries.length > 2);
+    assert.equal(new Set(pageSeries.flat()).size, total);
+    assert.equal(pageSeries.flat().length, total);
+    const expected = Array.from({ length: total }, (_, index) => (index % 3 === 0 ? 130 : 400)).reduce((sum, count) => sum + count, 0);
+    assert.equal(seen.size, expected);
+    assert.ok([...seen.values()].every((count) => count === 1));
+  });
+});
+
 describe("snapshot history", () => {
+  it("pages through every stored snapshot of a source with real cursors", async () => {
+    const stored = 251;
+    for (let index = 1; index < stored; index += 1) {
+      collect.insertSnapshot(sourceA, { contractVersion: 1, generatedAt: "2026-09-01T00:00:00Z", rawRef: null, revision: `bulk-${index}`, period: { from: "2026-08-01", to: "2026-08-31" }, series: [series("Old", "proj-0", 2, index)], notes: [] }, Date.now() - index * 1_000);
+    }
+    const agent = store.createAgent("Reader", config({ sources: [sourceA] }));
+    const runToken = analyzing(agent.id);
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const res = await call(cursor === null ? `/snapshots?history=true&sourceId=${sourceA}&limit=100` : `/snapshots?history=true&sourceId=${sourceA}&limit=100&cursor=${cursor}`, runToken);
+      assert.ok(res.text.length <= BUDGET, `${res.text.length} chars`);
+      const page = res.json as SnapshotPage;
+      assert.equal(page.total, stored);
+      ids.push(...(page.snapshots ?? []).map((item) => item.snapshotId));
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor !== null && pages < 10);
+    assert.equal(pages, 3);
+    assert.equal(ids.length, stored);
+    assert.equal(new Set(ids).size, stored);
+    const last = (await call(`/snapshots?history=true&sourceId=${sourceA}&limit=100&cursor=200`, runToken)).json as SnapshotPage;
+    assert.equal(last.returned, 51);
+    assert.equal(last.nextCursor, null);
+    assert.equal(last.snapshots?.[last.snapshots.length - 1]?.seriesCount, 1);
+  });
+
+
   const older = (sourceId: string, factor: number): void => {
     collect.insertSnapshot(sourceId, { contractVersion: 1, generatedAt: "2026-10-01T00:00:00Z", rawRef: null, revision: `old-${factor}`, period: { from: "2026-09-01", to: "2026-09-30" }, series: [series("Visits 0", "proj-0", 5, factor), series("Only old", "proj-0", 5, factor)], notes: ["old collection"] }, Date.now() - factor * 86_400_000);
   };
@@ -487,6 +569,52 @@ describe("snapshot history", () => {
     assert.equal((await call("/snapshots?snapshotId=does-not-exist", runToken)).status, 404);
     const stranger = collect.latestSnapshot(foreign)?.id ?? "";
     assert.equal((await call(`/snapshots?snapshotId=${stranger}`, runToken)).status, 403);
+  });
+});
+
+describe("hard output cap", () => {
+  it("keeps the note inside the cap when a page is cut", () => {
+    const rows = Array.from({ length: 8 }, (_, index) => ({ index, pad: "q".repeat(8_000) }));
+    const page = output.pageOf(rows, { limit: 8, cursor: 0 });
+    const body = output.composePage(page, 0, (items, meta) => ({ ...meta, items }));
+    assert.ok(JSON.stringify(body).length <= output.OUTPUT_CAP_CHARS);
+    assert.match(body.note ?? "", /Call again with cursor/);
+    const edge = Array.from({ length: 6 }, (_, index) => ({ index, pad: "e".repeat(7_400) }));
+    for (const budget of [44_000, 45_000, 60_000]) {
+      const cut = output.composePage(output.pageOf(edge, { limit: 6, cursor: 0, budget }), 0, (items, meta) => ({ ...meta, items }));
+      assert.ok(JSON.stringify(cut).length <= output.OUTPUT_CAP_CHARS, `${budget}`);
+    }
+  });
+
+  it("shortens the long fields of a single oversized item and still returns valid JSON", () => {
+    const huge = { id: "r1", title: "T".repeat(100_000), tags: Array.from({ length: 5_000 }, (_, index) => `tag-${index}`), nested: { list: Array.from({ length: 400 }, () => ({ text: "n".repeat(3_000) })) }, count: 7 };
+    const page = output.pageOf([huge], { limit: 1, cursor: 0 });
+    const body = output.composePage(page, 0, (items, meta) => ({ ...meta, items }));
+    const text = JSON.stringify(body);
+    assert.ok(text.length <= output.OUTPUT_CAP_CHARS, `${text.length}`);
+    const parsed = JSON.parse(text) as { returned: number; note: string; items: { id: string; title: string; tags: unknown[]; count: number }[] };
+    assert.equal(parsed.returned, 1);
+    assert.equal(parsed.items[0]?.id, "r1");
+    assert.equal(parsed.items[0]?.count, 7);
+    assert.match(parsed.items[0]?.title ?? "", /\.\.\.\[truncated \d+ characters\]$/);
+    assert.ok(parsed.items[0]?.tags.some((tag) => typeof tag === "string" && /more items truncated/.test(tag)));
+    assert.match(parsed.note, /Long fields were shortened/);
+  });
+
+  it("skips items that cannot be shortened enough and says so", () => {
+    const body = output.composePage({ items: [1], total: 3, nextCursor: "1", note: null }, 0, () => ({ total: 3, returned: 1, nextCursor: "1", note: "n", wide: Object.fromEntries(Array.from({ length: 4_000 }, (_, index) => [`key-${index}`, index])) }));
+    const text = JSON.stringify(body);
+    assert.ok(text.length <= output.OUTPUT_CAP_CHARS);
+    assert.deepEqual([body.returned, body.nextCursor], [0, "1"]);
+    assert.match(body.note ?? "", /too large to return/);
+  });
+
+  it("windows rows that were read at an offset", () => {
+    const rows = Array.from({ length: 5 }, (_, index) => ({ index }));
+    const page = output.windowPage(rows, { offset: 10, total: 30, limit: 5 });
+    assert.deepEqual([page.items.length, page.total, page.nextCursor], [5, 30, "15"]);
+    assert.match(page.note ?? "", /cursor "15"/);
+    assert.equal(output.windowPage(rows, { offset: 25, total: 30, limit: 5 }).nextCursor, null);
   });
 });
 
