@@ -105,6 +105,14 @@ export function IconStar({ size = 16, filled = false }: IconProps & { filled?: b
   );
 }
 
+export function IconPin({ size = 12 }: IconProps) {
+  return (
+    <svg {...svgProps(size)}>
+      <path d="M9 4h6l-1 6 3 3H7l3-3-1-6ZM12 13v7" />
+    </svg>
+  );
+}
+
 export function IconFocus({ size = 16 }: IconProps) {
   return (
     <svg {...svgProps(size)}>

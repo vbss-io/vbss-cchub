@@ -181,18 +181,44 @@ export function MetricFigures({ metric }: { metric: OpsOverviewMetric }) {
   );
 }
 
+export interface PinControl {
+  isPinned: (metric: OpsOverviewMetric) => boolean;
+  canPin: boolean;
+  busy: boolean;
+  toggle: (metric: OpsOverviewMetric) => void;
+}
+
 interface MetricRowProps {
   metric: OpsOverviewMetric;
   suffix?: string;
   details?: boolean;
+  pin?: PinControl;
 }
 
-export function MetricRow({ metric, suffix, details = false }: MetricRowProps) {
+function PinToggle({ metric, pin }: { metric: OpsOverviewMetric; pin: PinControl }) {
+  const pinned = pin.isPinned(metric);
+  const blocked = !pinned && !pin.canPin;
   return (
-    <li className="ops__row ops__row--wrap ops__metric">
+    <button
+      type="button"
+      className="act act--ghost act--small ops__pintoggle"
+      aria-pressed={pinned}
+      disabled={pin.busy || blocked}
+      title={blocked ? "A project can pin at most 6 numbers. Unpin one first." : pinned ? "Stop showing this number first on Home" : "Show this number first on Home"}
+      onClick={() => pin.toggle(metric)}
+    >
+      {pinned ? "Unpin" : "Pin to Home"}
+    </button>
+  );
+}
+
+export function MetricRow({ metric, suffix, details = false, pin }: MetricRowProps) {
+  return (
+    <li className={`ops__row ops__row--wrap ops__metric${pin === undefined ? "" : " ops__metric--pinnable"}`}>
       <MetricName metric={metric} suffix={suffix} />
       <span className="spacer" />
       <MetricFigures metric={metric} />
+      {pin !== undefined && <PinToggle metric={metric} pin={pin} />}
       {details && (
         <div className="ops__rowdetails">
           <MetricDetails metric={metric} />
@@ -211,9 +237,10 @@ interface MetricGroupProps {
   stale: boolean;
   sources: readonly OpsSource[];
   details: boolean;
+  pin?: PinControl;
 }
 
-function MetricGroup({ title, tag, metrics, sourceId, state, stale, sources, details }: MetricGroupProps) {
+function MetricGroup({ title, tag, metrics, sourceId, state, stale, sources, details, pin }: MetricGroupProps) {
   const [all, setAll] = useState(false);
   const split = splitDimensions(metrics);
   const shown = all ? metrics : metrics.slice(0, GROUP_VISIBLE);
@@ -227,7 +254,7 @@ function MetricGroup({ title, tag, metrics, sourceId, state, stale, sources, det
       {split.common.length > 0 && <p className="ops__meta ops__groupsub">{split.common.join(" · ")}</p>}
       <ul className="ops__rows">
         {shown.map((metric, index) => (
-          <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} suffix={split.suffixes[index] ?? ""} details={details} />
+          <MetricRow key={`${metric.sourceId}-${metric.metric}-${index}`} metric={metric} suffix={split.suffixes[index] ?? ""} details={details} pin={pin} />
         ))}
       </ul>
       {metrics.length > GROUP_VISIBLE && (
@@ -249,7 +276,7 @@ export function groupBySource(metrics: readonly OpsOverviewMetric[]): { sourceId
   return [...groups].map(([sourceId, list]) => ({ sourceId, metrics: list }));
 }
 
-function SharedGroups({ groups, sources, all, details }: { groups: OpsSharedGroup[]; sources: ReadonlyMap<string, OpsOverviewSource>; all: readonly OpsSource[]; details: boolean }) {
+function SharedGroups({ groups, sources, all, details, pin }: { groups: OpsSharedGroup[]; sources: ReadonlyMap<string, OpsOverviewSource>; all: readonly OpsSource[]; details: boolean; pin?: PinControl }) {
   if (groups.length === 0) return null;
   return (
     <div className="ops__stack" aria-label="Shared (source-level)">
@@ -257,13 +284,13 @@ function SharedGroups({ groups, sources, all, details }: { groups: OpsSharedGrou
       <p className="hint">These numbers come from sources marked for this project but do not say which project they belong to. They are the source total, not this project's own numbers.</p>
       {groups.map((group) => {
         const source = sources.get(group.sourceId);
-        return <MetricGroup key={group.sourceId} title={group.sourceName} tag="Shared" metrics={group.metrics} sourceId={group.sourceId} state={source?.state} stale={source?.stale ?? false} sources={all} details={details} />;
+        return <MetricGroup key={group.sourceId} title={group.sourceName} tag="Shared" metrics={group.metrics} sourceId={group.sourceId} state={source?.state} stale={source?.stale ?? false} sources={all} details={details} pin={pin} />;
       })}
     </div>
   );
 }
 
-export function KeyNumbers({ overview, sources: known = [] }: { overview: Pick<OpsProjectOverview, "metrics" | "shared" | "sources">; sources?: readonly OpsSource[] }) {
+export function KeyNumbers({ overview, sources: known = [], pin }: { overview: Pick<OpsProjectOverview, "metrics" | "shared" | "sources">; sources?: readonly OpsSource[]; pin?: PinControl }) {
   const [details, setDetails] = useState(false);
   const sources = sourceIndex(overview.sources);
   const empty = overview.metrics.length === 0 && overview.shared.length === 0;
@@ -284,11 +311,11 @@ export function KeyNumbers({ overview, sources: known = [] }: { overview: Pick<O
         <div className="ops__stack">
           {groupBySource(overview.metrics).map((group) => {
             const source = sources.get(group.sourceId);
-            return <MetricGroup key={group.sourceId} title={source?.name ?? group.sourceId} metrics={group.metrics} sourceId={group.sourceId} state={source?.state} stale={source?.stale ?? false} sources={known} details={details} />;
+            return <MetricGroup key={group.sourceId} title={source?.name ?? group.sourceId} metrics={group.metrics} sourceId={group.sourceId} state={source?.state} stale={source?.stale ?? false} sources={known} details={details} pin={pin} />;
           })}
         </div>
       )}
-      <SharedGroups groups={overview.shared} sources={sources} all={known} details={details} />
+      <SharedGroups groups={overview.shared} sources={sources} all={known} details={details} pin={pin} />
     </Section>
   );
 }

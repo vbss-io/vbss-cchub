@@ -1,3 +1,4 @@
+import { PIN_LIMIT } from "./operations-pins";
 import { averagePeriodLabel, humanPeriod, readMetric } from "./operations-readable";
 import type { OpsMetricDelta, OpsOverviewMetric, OpsOverviewSource, OpsProjectOverview, OpsSourceState } from "./operations-types";
 
@@ -18,6 +19,7 @@ export interface ChangeItem {
   period: string;
   delta: OpsMetricDelta;
   magnitude: number;
+  pinned: boolean;
 }
 
 export interface ChangeReading {
@@ -46,7 +48,7 @@ function magnitudeOf(delta: OpsMetricDelta, value: number): number | null {
 
 const ownerOf = (scope: ChangeScope): string => (scope.kind === "project" ? `project:${scope.projectId}` : `shared:${scope.sourceId}`);
 
-export function groupByScope(items: readonly ChangeItem[]): ChangeItem[] {
+function groupOnce(items: readonly ChangeItem[]): ChangeItem[] {
   const order: string[] = [];
   const groups = new Map<string, ChangeItem[]>();
   for (const item of items) {
@@ -62,18 +64,21 @@ export function groupByScope(items: readonly ChangeItem[]): ChangeItem[] {
   return order.flatMap((owner) => groups.get(owner) ?? []);
 }
 
+export const groupByScope = (items: readonly ChangeItem[]): ChangeItem[] => [...groupOnce(items.filter((item) => item.pinned)), ...groupOnce(items.filter((item) => !item.pinned))];
+
 const dimensionKey = (metric: OpsOverviewMetric): string => JSON.stringify(Object.entries(metric.dimensions).sort(([a], [b]) => a.localeCompare(b)));
 
-function candidate(metric: OpsOverviewMetric, scope: ChangeScope, source: OpsOverviewSource | undefined, sourceName: string): ChangeItem | null {
+function candidate(metric: OpsOverviewMetric, scope: ChangeScope, source: OpsOverviewSource | undefined, sourceName: string, pinned = false): ChangeItem | null {
   const reading = changeReading(metric);
   if (reading === null) return null;
   const magnitude = magnitudeOf(metric.completeDelta, reading.value);
   if (magnitude === null) return null;
-  return { key: `${ownerOf(scope)}|${metric.sourceId}|${metric.metric}|${dimensionKey(metric)}`, scope, metric, sourceName, sourceState: source?.state ?? "ready", sourceStale: source?.stale ?? false, value: reading.value, period: reading.period, delta: metric.completeDelta, magnitude };
+  return { key: `${ownerOf(scope)}|${metric.sourceId}|${metric.metric}|${dimensionKey(metric)}`, scope, metric, sourceName, sourceState: source?.state ?? "ready", sourceStale: source?.stale ?? false, value: reading.value, period: reading.period, delta: metric.completeDelta, magnitude, pinned };
 }
 
 const rank = (items: readonly ChangeItem[]): ChangeItem[] =>
   [...items].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     const aGroup = a.delta.kind === "change" ? 0 : 1;
     const bGroup = b.delta.kind === "change" ? 0 : 1;
     return aGroup !== bGroup ? aGroup - bGroup : b.magnitude - a.magnitude;
@@ -84,10 +89,15 @@ const sourcesById = (overview: OpsProjectOverview): ReadonlyMap<string, OpsOverv
 function ownChanges(overview: OpsProjectOverview): ChangeItem[] {
   const scope: ChangeScope = { kind: "project", projectId: overview.project.id, projectName: overview.project.name };
   const sources = sourcesById(overview);
-  return overview.metrics.flatMap((metric) => {
+  const pinned = (overview.pinned ?? []).flatMap((pin) => {
+    const source = sources.get(pin.metric.sourceId);
+    return candidate(pin.metric, scope, source, source?.name ?? pin.metric.sourceId, true) ?? [];
+  });
+  const own = overview.metrics.flatMap((metric) => {
     const source = sources.get(metric.sourceId);
     return candidate(metric, scope, source, source?.name ?? metric.sourceId) ?? [];
   });
+  return [...pinned, ...own];
 }
 
 export const projectChangesOf = (overview: OpsProjectOverview): ChangeItem[] => rank(ownChanges(overview));
@@ -114,6 +124,13 @@ export function changesOf(overviews: readonly OpsProjectOverview[], limit: numbe
 
 export const KEY_NUMBER_LIMIT = 4;
 
+export interface KeyNumber {
+  metric: OpsOverviewMetric;
+  label: string | null;
+  pinned: boolean;
+  note: string | null;
+}
+
 export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): OpsOverviewMetric[] {
   const changed = projectChangesOf(overview).map((item) => item.metric);
   if (changed.length >= limit) return changed.slice(0, limit);
@@ -127,4 +144,10 @@ export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_N
     if (changed.length + known.length >= limit) break;
   }
   return [...changed, ...known, ...unknown].slice(0, limit);
+}
+
+export function glanceNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): KeyNumber[] {
+  const pins = overview.pinned ?? [];
+  if (pins.length > 0) return pins.slice(0, PIN_LIMIT).map((pin) => ({ metric: pin.metric, label: pin.label, pinned: true, note: pin.note }));
+  return keyNumbersOf(overview, limit).map((metric) => ({ metric, label: null, pinned: false, note: null }));
 }

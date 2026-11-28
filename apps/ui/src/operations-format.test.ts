@@ -152,7 +152,7 @@ describe("delta views", () => {
   });
 
   test("every missing-value code has a label", () => {
-    expect(Object.keys(MISSING_LABEL).sort()).toEqual(["collection_failed", "never_collected", "no_points", "period_withheld", "source_not_ready", "unknown_by_source"]);
+    expect(Object.keys(MISSING_LABEL).sort()).toEqual(["collection_failed", "never_collected", "no_pin_match", "no_points", "period_withheld", "source_not_ready", "unknown_by_source"]);
   });
 });
 

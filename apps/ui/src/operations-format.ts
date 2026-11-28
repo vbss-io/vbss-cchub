@@ -157,6 +157,7 @@ export const MISSING_LABEL: Readonly<Record<OpsMissingCode, string>> = {
   unknown_by_source: "Unknown at the source",
   period_withheld: "Period withheld or partial",
   no_points: "No data points",
+  no_pin_match: "No matching data",
 };
 
 export function metricLabel(metric: string): string {

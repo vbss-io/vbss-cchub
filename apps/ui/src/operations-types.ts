@@ -102,10 +102,18 @@ export interface OpsSourceInput {
   mode: OpsSourceMode;
 }
 
+export interface OpsKeyMetricRef {
+  sourceId: string;
+  metric: string;
+  dimensions?: Record<string, string>;
+  label?: string;
+}
+
 export interface OpsProject {
   id: string;
   name: string;
   slug: string;
+  keyMetrics?: OpsKeyMetricRef[];
   createdAt: number;
   updatedAt: number;
 }
@@ -444,7 +452,7 @@ export interface OpsAverageComparison {
   previous: OpsAverageWindow;
 }
 
-export type OpsMissingCode = "source_not_ready" | "never_collected" | "collection_failed" | "unknown_by_source" | "period_withheld" | "no_points";
+export type OpsMissingCode = "source_not_ready" | "never_collected" | "collection_failed" | "unknown_by_source" | "period_withheld" | "no_points" | "no_pin_match";
 
 export interface OpsMissingReason {
   code: OpsMissingCode;
@@ -487,11 +495,21 @@ export interface OpsOverviewReport {
   read: boolean;
 }
 
+export interface OpsPinnedMetric {
+  ref: OpsKeyMetricRef;
+  label: string | null;
+  matched: number;
+  combined: "single" | "sum" | "first" | "none";
+  note: string | null;
+  metric: OpsOverviewMetric;
+}
+
 export interface OpsProjectOverview {
-  project: { id: string; name: string; slug: string };
+  project: { id: string; name: string; slug: string; keyMetrics?: OpsKeyMetricRef[] };
   sources: OpsOverviewSource[];
   metrics: OpsOverviewMetric[];
   shared: OpsSharedGroup[];
+  pinned?: OpsPinnedMetric[];
   latestReports: OpsOverviewReport[];
   openDecisions: number;
 }

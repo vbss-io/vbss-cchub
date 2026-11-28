@@ -27,6 +27,7 @@ test("the module exports the full icon set", () => {
       "IconSettings",
       "IconClose",
       "IconStar",
+      "IconPin",
       "IconFocus",
       "IconSearch",
       "IconTerminal",
@@ -49,7 +50,7 @@ test("the module exports the full icon set", () => {
       "IconSidebar",
     ]),
   );
-  expect(entries.length).toBe(30);
+  expect(entries.length).toBe(31);
 });
 
 test.each(entries)("%s renders a decorative 24x24 stroke svg with drawn shapes", (_name, Icon) => {
