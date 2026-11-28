@@ -202,16 +202,45 @@ function mayContain(dir, glob) {
   return prefix === "" || folder === "" || prefix === folder || prefix.startsWith(`${folder}/`) || folder.startsWith(`${prefix}/`);
 }
 
-function matchRoot(policy, candidate) {
+function matchRoots(policy, candidate) {
+  const found = [];
   for (const root of policy.roots) {
     for (const base of variants(resolve(declared(root.path)))) {
-      if (root.file ? fold(candidate) === fold(base) : within(candidate, base)) return { root, base };
+      if (root.file ? fold(candidate) === fold(base) : within(candidate, base)) {
+        found.push({ root, base });
+        break;
+      }
     }
+  }
+  return found;
+}
+
+const MAX_HAND_OVER = 3;
+
+function excludedFolder(glob) {
+  const segments = excludePattern(glob).split("/").filter(Boolean);
+  if (segments[segments.length - 1] === "**") segments.pop();
+  return segments.length === 0 || segments.some((segment) => GLOB_CHARS.test(segment)) ? null : segments;
+}
+
+function handedOver(policy, match, glob, depth) {
+  const segments = excludedFolder(glob);
+  if (segments === null || depth >= MAX_HAND_OVER) return false;
+  const folder = join(match.base, ...segments);
+  return checkTarget(policy, folder, folder, true, depth + 1, match.root) === null;
+}
+
+function targetVerdict(policy, match, candidate, target, contentSearch, depth) {
+  if (match.root.file) return null;
+  const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
+  if (rel !== "" && match.root.exclude.some((glob) => excludeMatcher(glob).test(rel))) return `excluded by the source (${target})`;
+  if (contentSearch && isDir(candidate) && match.root.exclude.some((glob) => mayContain(rel, glob) && !handedOver(policy, match, glob, depth))) {
+    return `the search covers a folder excluded by the source; search a narrower folder or read files directly (${target})`;
   }
   return null;
 }
 
-function checkTarget(policy, target, cwd, contentSearch) {
+function checkTarget(policy, target, cwd, contentSearch, depth = 0, except = null) {
   for (const candidate of variants(resolve(cwd, target))) {
     const secret = secretKind(candidate);
     if (secret) return `${secret} (${target})`;
@@ -219,14 +248,19 @@ function checkTarget(policy, target, cwd, contentSearch) {
       if (within(candidate, blocked)) return `the hub data folder and the run configuration are off limits (${target})`;
       if (contentSearch && within(blocked, candidate)) return `the search would cover the hub data folder (${target})`;
     }
-    const match = matchRoot(policy, candidate);
-    if (!match) return `outside the sources of this run (${target})`;
-    if (match.root.file) continue;
-    const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
-    if (rel !== "" && match.root.exclude.some((glob) => excludeMatcher(glob).test(rel))) return `excluded by the source (${target})`;
-    if (contentSearch && isDir(candidate) && match.root.exclude.some((glob) => mayContain(rel, glob))) {
-      return `the search covers a folder excluded by the source; search a narrower folder or read files directly (${target})`;
+    const matches = matchRoots(policy, candidate).filter((match) => match.root !== except);
+    if (matches.length === 0) return `outside the sources of this run (${target})`;
+    let refusal = null;
+    let granted = false;
+    for (const match of matches) {
+      const verdict = targetVerdict(policy, match, candidate, target, contentSearch, depth);
+      if (verdict === null) {
+        granted = true;
+        break;
+      }
+      refusal ??= verdict;
     }
+    if (!granted) return refusal;
   }
   return null;
 }
@@ -400,26 +434,42 @@ function holdsFolderNamed(root, name) {
   return false;
 }
 
-function checkListing(policy, dir, rest, label) {
+function listingVerdict(policy, match, candidate, rest, label) {
   const pattern = segmentTokens(rest);
   const globstar = pattern.includes(GLOBSTAR);
+  const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
+  const inside = rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`;
+  if (match.root.exclude.some((glob) => excludeMatcher(glob).test(inside))) return `excluded by the source (${label})`;
+  const listed = [...(rel === "" ? [] : rel.split("/")).map((part) => ({ literal: part })), ...pattern];
+  for (const glob of match.root.exclude) {
+    const { name, reach } = excludedContent(glob);
+    if (!intersects(listed, reach)) continue;
+    if (globstar && name !== null && !holdsFolderNamed(candidate, name)) continue;
+    if (handedOver(policy, match, glob, 0)) continue;
+    return globstar ? `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})` : `excluded by the source (${label})`;
+  }
+  return null;
+}
+
+function checkListing(policy, dir, rest, label) {
   for (const candidate of variants(dir)) {
     for (const blocked of denied(policy)) {
       if (fold(candidate) === fold(blocked) || !within(blocked, candidate)) continue;
       if (reaches(rest, relative(candidate, blocked).split(sep))) return `the pattern would list the hub data folder (${label})`;
     }
-    const match = matchRoot(policy, candidate);
-    if (!match || match.root.file) continue;
-    const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
-    const inside = rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`;
-    if (match.root.exclude.some((glob) => excludeMatcher(glob).test(inside))) return `excluded by the source (${label})`;
-    const listed = [...(rel === "" ? [] : rel.split("/")).map((part) => ({ literal: part })), ...pattern];
-    for (const glob of match.root.exclude) {
-      const { name, reach } = excludedContent(glob);
-      if (!intersects(listed, reach)) continue;
-      if (globstar && name !== null && !holdsFolderNamed(candidate, name)) continue;
-      return globstar ? `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})` : `excluded by the source (${label})`;
+    const matches = matchRoots(policy, candidate);
+    if (matches.length === 0 || matches.some((match) => match.root.file)) continue;
+    let refusal = null;
+    let granted = false;
+    for (const match of matches) {
+      const verdict = listingVerdict(policy, match, candidate, rest, label);
+      if (verdict === null) {
+        granted = true;
+        break;
+      }
+      refusal ??= verdict;
     }
+    if (!granted) return refusal;
   }
   return null;
 }
