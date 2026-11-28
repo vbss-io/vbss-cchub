@@ -53,6 +53,10 @@ export const OPERATIONS_MCP_TOOLS = [
   "ops_chain_run",
   "ops_chain_state",
   "ops_env_template",
+  "ops_settings",
+  "ops_save_settings",
+  "ops_chain_runs",
+  "ops_chain_cancel",
 ] as const;
 
 export const GUIDE_LIMITS = {
@@ -168,7 +172,9 @@ const working = (): GuideSection =>
       "ops_save_project, ops_save_source, ops_save_agent and ops_save_chain create when you pass no id and update when you pass an id. The body is exactly what this guide describes. Validation errors come back unchanged and say what to fix; correct the input and call again.",
       "New agents are always created as draft. Run a draft agent with ops_agent_run, read its report, and only then switch it to active with ops_agent_state.",
       "Never put a secret in any tool input. Secrets (tokens, passwords, API keys) live in an env file that only the person edits. Use ops_env_template to create the empty skeleton, then ask the person to fill it in and tell you the file path.",
-      "No tool deletes anything. To retire a project's agent, source or chain, set its state to archived.",
+      "No tool deletes anything. Retire an agent with ops_agent_state (archived) and a chain with ops_chain_state (archived). There is no tool to retire a source or remove a project: ask the person to archive the source or remove the project in the Hub screen.",
+      "Tool answers never show secrets: a source's env values appear as [set] (key names only), credential-looking command and args values appear as [redacted], and envFile is only a path.",
+      "The ops_save_* tools refuse a field they do not take (for example state); change an agent or chain state with ops_agent_state or ops_chain_state.",
       "A Hub that is older than this guide answers \"this Hub version does not have <feature> yet\" for chains, memory, alerts and flow. Skip that feature and tell the person.",
       "Ask the person what they want to learn from their data before creating agents; a few focused agents beat many generic ones.",
     ),
@@ -238,7 +244,7 @@ const presets = (): GuideSection =>
     "presets",
     "Presets",
     text(
-      `A preset is a ready-to-fill source: kind, mode, MCP command, the env keys it needs, and setup steps. The Hub ships two generic presets: \`folder\` (a folder of files) and \`custom-mcp\` (any MCP server that implements the source contract). More presets load from preset folders: absolute folders listed in the Operations setting \`presetDirs\`; every \`*${PRESET_FILE_SUFFIX}\` file inside is one preset (at most ${MAX_PRESET_BYTES / 1024} KB each, ${MAX_PRESETS} in total). Invalid files are listed as problems and never stop the Hub. Loading a preset never runs anything.`,
+      `A preset is a ready-to-fill source: kind, mode, MCP command, the env keys it needs, and setup steps. The Hub ships two generic presets: \`folder\` (a folder of files) and \`custom-mcp\` (any MCP server that implements the source contract). More presets load from preset folders: absolute folders listed in the Operations setting \`presetDirs\`, which you read with ops_settings and set with ops_save_settings (or in the Operations settings of the app; the list replaces the previous one, and Windows network, device and alternate-stream paths are refused); every \`*${PRESET_FILE_SUFFIX}\` file inside is one preset (at most ${MAX_PRESET_BYTES / 1024} KB each, ${MAX_PRESETS} in total). Invalid files are listed as problems and never stop the Hub. Loading a preset never runs anything.`,
     ),
     text("List them with ops_list (what: presets) and read one with ops_get. A preset's `mcp` block maps onto the source config (`serverName`, `command`, `args`, `collect`, `agentAccess`), its `env` lists the keys for the env file, and its `steps` say what to do next."),
   );
@@ -268,9 +274,9 @@ const features = (): GuideSection =>
     "Chains, memory, decisions and alerts",
     text("These features exist on Hubs that include them; an older Hub answers that it does not have the feature yet."),
     list(
-      `Chains run a group of agents in order. A chain is \`{ name, config: { description, stages: [{ agents: [agentId, ...] }], schedule, onFailure } }\`. The name is 1-${GUIDE_LIMITS.chainNameMax} characters; 1-${GUIDE_LIMITS.chainStagesMax} stages; 1-${GUIDE_LIMITS.chainAgentsPerStageMax} agents per stage; an agent appears at most once and must exist and not be archived. Stages run in order and every agent of a stage must settle before the next stage starts; agents inside one stage have no order among them. \`onFailure\` is \`continue\` (the chain goes on and ends partial) or \`stop\` (the chain ends failed and later steps are skipped). \`schedule\` has the same shape as an agent schedule and only applies while the chain is active. Chain states: active, paused, archived. Only one run per chain at a time.`,
+      `Chains run a group of agents in order. A chain is \`{ name, config: { description, stages: [{ agents: [agentId, ...] }], schedule, onFailure } }\`. The name is 1-${GUIDE_LIMITS.chainNameMax} characters; 1-${GUIDE_LIMITS.chainStagesMax} stages; 1-${GUIDE_LIMITS.chainAgentsPerStageMax} agents per stage; an agent appears at most once and must exist and not be archived. Stages run in order and every agent of a stage must settle before the next stage starts; agents inside one stage have no order among them. \`onFailure\` is \`continue\` (the chain goes on and ends partial) or \`stop\` (the chain ends failed and later steps are skipped). \`schedule\` has the same shape as an agent schedule and only applies while the chain is active. \`description\` and \`schedule\` may be null. Chain states: active, paused, archived. Creating a chain (no id) always creates it paused: activate it with ops_chain_state. A manual run (ops_chain_run) is allowed while the chain is paused. Only one run per chain at a time. Follow runs with ops_chain_runs and stop one with ops_chain_cancel (pending steps are skipped, the agent run already in progress is not killed). A refused chain run or state change comes back as an error with a code: \`busy\` (already running), \`paused\` (Operations are paused globally), \`archived\` or \`not-active\`.`,
       "Agents in later stages are told which earlier steps finished and where their reports are, so put the agent that summarizes in the last stage. An agent can belong to several chains and keep its own schedule; a step on an agent that is already running waits for that run instead of failing.",
-      `Memory notes are short facts an agent saved in earlier runs (kind \`learning\`, \`baseline\` or \`caveat\`, up to ${GUIDE_LIMITS.noteTextMax} characters, at most ${GUIDE_LIMITS.notesPerRun} per run). They expire after \`ttlDays\` unless the agent confirms them, and the oldest unconfirmed note is evicted when \`maxNotes\` is exceeded. The prompt tells the agent to check notes against current data before relying on them. People can read and delete notes in the agent detail.`,
+      `Memory notes are short facts an agent saved in earlier runs (kind \`learning\`, \`baseline\` or \`caveat\`, up to ${GUIDE_LIMITS.noteTextMax} characters, at most ${GUIDE_LIMITS.notesPerRun} per run). They expire after \`ttlDays\` unless the agent confirms them, and the least recently confirmed note is evicted when \`maxNotes\` is exceeded. The prompt tells the agent to check notes against current data before relying on them. People can read and delete notes in the agent detail.`,
       `Decisions are questions agents raise for a person (statuses ${joined(DECISION_STATUSES)}). Duplicates are merged: the same decision id, topic (\`${GUIDE_LIMITS.topicRule}\`) or a very similar question raises the count of the existing decision instead of creating another, and a decision resolved in the last ${GUIDE_LIMITS.resolvedWindowDays} days is not raised again. People resolve a decision by choosing an option or writing a resolution.`,
       `Deferred questions: an agent can leave a question for another agent to answer in its next run instead of starting a run now. At most ${GUIDE_LIMITS.deferredPerPair} pending per asker and target; questions older than ${GUIDE_LIMITS.deferredMaxAgeDays} days are dropped.`,
       `Alerts: agents notify with a severity (${joined(NOTIFY_SEVERITIES)}). Unread critical notifications (at most ${GUIDE_LIMITS.alertsMax}, newest first) show as a banner across the app until a person marks them read.`,

@@ -89,6 +89,10 @@ const GUIDE_TOOLS = [
   "ops_chain_run",
   "ops_chain_state",
   "ops_env_template",
+  "ops_settings",
+  "ops_save_settings",
+  "ops_chain_runs",
+  "ops_chain_cancel",
 ];
 
 let fake: Server;
@@ -190,7 +194,7 @@ after(async () => {
 });
 
 describe("operations tools in the listing", () => {
-  it("lists the 17 tools owned by the Operations plugin, each with a title and annotations", async () => {
+  it("lists the 21 tools owned by the Operations plugin, each with a title and annotations", async () => {
     const { tools, instructions } = await listAll();
     const ops = tools.filter((tool) => tool.name.startsWith("ops_"));
     assert.deepEqual(ops.map((tool) => tool.name).sort(), [...GUIDE_TOOLS].sort());
@@ -432,17 +436,38 @@ describe("save tools", () => {
     ]);
   });
 
-  it("creates agents as drafts: it never forwards a state and hides the revision list", async () => {
+  it("creates agents as drafts and hides the revision list", async () => {
     route("POST", "/agents", { status: 201, json: { id: "a1", state: "draft", revisions: [{ revision: 1 }] } });
-    route("PUT", "/agents/a1", { json: { id: "a1", state: "active", revisions: [] } });
-    const created = jsonOf<Record<string, unknown>>(await call("ops_save_agent", { name: "Weekly", state: "active", config: { objective: "Summarize" } }));
+    route("PUT", "/agents/a1", { json: { id: "a1", state: "draft", revisions: [] } });
+    const created = jsonOf<Record<string, unknown>>(await call("ops_save_agent", { name: "Weekly", config: { objective: "Summarize" } }));
     assert.equal(created.state, "draft");
     assert.equal(created.revisions, undefined);
-    await call("ops_save_agent", { id: "a1", state: "active", config: { objective: "Summarize more" } });
+    await call("ops_save_agent", { id: "a1", config: { objective: "Summarize more" } });
     assert.deepEqual(opsRequests().map((entry) => [entry.method, entry.path, entry.body]), [
       ["POST", `${OPS}/agents`, { name: "Weekly", config: { objective: "Summarize" } }],
       ["PUT", `${OPS}/agents/a1`, { config: { objective: "Summarize more" } }],
     ]);
+  });
+
+  it("refuses a field a save tool does not take, before calling the Hub", async () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+      ["ops_save_agent", { name: "x", state: "active", config: {} }, /ops_save_agent does not accept the field "state"; it accepts: id, name, config\. Change a state with ops_agent_state/],
+      ["ops_save_source", { name: "x", state: "ready", config: {} }, /ops_save_source does not accept the field "state"; it accepts: id, name, mode, projects, config/],
+      ["ops_save_source", { name: "x", archivedAt: 1 }, /does not accept the field "archivedAt"/],
+      ["ops_save_chain", { name: "x", state: "active" }, /ops_save_chain does not accept the field "state".*ops_chain_state/],
+      ["ops_save_project", { name: "x", createdAt: 1 }, /ops_save_project does not accept the field "createdAt"; it accepts: id, name, slug/],
+    ];
+    for (const [name, args, pattern] of cases) {
+      const result = await call(name, args);
+      assert.equal(result.isError, true, name);
+      assert.match(textOf(result), pattern, name);
+    }
+    assert.deepEqual(opsRequests(), []);
+  });
+
+  it("does not offer a tool to retire a source or remove a project", async () => {
+    const { tools } = await listAll();
+    assert.equal(tools.some((tool) => tool.name.startsWith("ops_") && /archive|delete|remove/.test(tool.name)), false);
   });
 
   it("returns validation errors unchanged with a hint to the guide", async () => {
@@ -552,6 +577,54 @@ describe("agent and chain tools", () => {
     assert.equal(textOf(await call("ops_chain_state", { id: "c2", state: "paused" })), "this Hub version does not have chains yet");
     route("POST", "/chains/c3/run", { status: 409, json: { error: "the chain is already running", code: "busy" } });
     assert.equal(textOf(await call("ops_chain_run", { id: "c3" })), "the chain is already running (code: busy)");
+  });
+});
+
+describe("settings tools", () => {
+  it("reads the settings, including the preset folders", async () => {
+    route("GET", "/settings", { json: { paused: false, limits: { maxRunsPerDay: null, maxTokensPerDay: null }, presetDirs: ["/presets"] } });
+    assert.deepEqual(jsonOf<{ presetDirs: string[] }>(await call("ops_settings")).presetDirs, ["/presets"]);
+  });
+
+  it("saves only presetDirs and refuses anything else", async () => {
+    route("PUT", "/settings", { json: { paused: false, presetDirs: ["/presets", "/more"] } });
+    const saved = jsonOf<{ presetDirs: string[] }>(await call("ops_save_settings", { presetDirs: ["/presets", "/more"] }));
+    assert.deepEqual(saved.presetDirs, ["/presets", "/more"]);
+    assert.deepEqual(opsRequests().map((entry) => entry.body), [{ presetDirs: ["/presets", "/more"] }]);
+    seen = [];
+    const paused = await call("ops_save_settings", { presetDirs: [], paused: true });
+    assert.equal(paused.isError, true);
+    assert.match(textOf(paused), /ops_save_settings does not accept the field "paused"; it accepts: presetDirs/);
+    const notList = await call("ops_save_settings", { presetDirs: "/presets" });
+    assert.equal(textOf(notList), "presetDirs must be an array of absolute folder paths");
+    assert.deepEqual(opsRequests(), []);
+  });
+
+  it("returns the Hub refusal of a bad folder unchanged", async () => {
+    route("PUT", "/settings", { status: 400, json: { error: "presetDirs[0]: network (UNC), device and extended-length paths are not allowed" } });
+    const result = await call("ops_save_settings", { presetDirs: ["//host/share"] });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /^presetDirs\[0\]: network \(UNC\)/);
+  });
+});
+
+describe("chain history and cancel", () => {
+  it("lists runs with and without a limit and cancels by run id", async () => {
+    route("GET", "/chains/c1/runs", { json: [{ id: "cr2" }, { id: "cr1" }] });
+    route("GET", "/chains/c1/runs?limit=1", { json: [{ id: "cr2" }] });
+    route("POST", "/chain-runs/cr2/cancel", { json: { id: "cr2", status: "cancelled" } });
+    assert.equal(jsonOf<unknown[]>(await call("ops_chain_runs", { id: "c1" })).length, 2);
+    assert.equal(jsonOf<unknown[]>(await call("ops_chain_runs", { id: "c1", limit: 1 })).length, 1);
+    assert.deepEqual(jsonOf(await call("ops_chain_cancel", { runId: "cr2" })), { id: "cr2", status: "cancelled" });
+  });
+
+  it("names the missing feature on an older Hub and returns refusals with their code", async () => {
+    assert.equal(textOf(await call("ops_chain_runs", { id: "c1" })), "this Hub version does not have chains yet");
+    assert.equal(textOf(await call("ops_chain_cancel", { runId: "cr9" })), "this Hub version does not have chains yet");
+    route("POST", "/chain-runs/cr3/cancel", { status: 409, json: { error: "the chain run already finished", code: "not-active" } });
+    assert.equal(textOf(await call("ops_chain_cancel", { runId: "cr3" })), "the chain run already finished (code: not-active)");
+    assert.equal(textOf(await call("ops_chain_runs", {})), "id is required");
+    assert.equal(textOf(await call("ops_chain_cancel", {})), "runId is required");
   });
 });
 

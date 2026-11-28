@@ -431,6 +431,17 @@ describe("preset routes", () => {
     assert.deepEqual(after, before);
   });
 
+  it("refuses Windows network, device and stream paths in presetDirs through the settings route", async () => {
+    const before = ((await hub.http("GET", `${BASE}/settings`)).json as { presetDirs: string[] }).presetDirs;
+    for (const bad of ["//host/share/presets", "C:/work/a.env:stream"]) {
+      const res = await hub.http("PUT", `${BASE}/settings`, { presetDirs: [bad] });
+      assert.equal(res.status, 400, bad);
+      assert.match((res.json as { error: string }).error, /^presetDirs\[0\]: /);
+    }
+    const after = ((await hub.http("GET", `${BASE}/settings`)).json as { presetDirs: string[] }).presetDirs;
+    assert.deepEqual(after, before);
+  });
+
   it("does not store presetDirs when the rest of the settings request is refused", async () => {
     const before = ((await hub.http("GET", `${BASE}/settings`)).json as { presetDirs: string[] }).presetDirs;
     const res = await hub.http("PUT", `${BASE}/settings`, { presetDirs: [folder("never-stored")], paused: "yes" });
