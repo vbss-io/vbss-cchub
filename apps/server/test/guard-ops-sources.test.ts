@@ -13,8 +13,8 @@ const finance = join(ws, "ops", "financas");
 const sibling = join(tmp, "other");
 const data = join(tmp, "data");
 
-for (const dir of [join(ws, "src"), join(ws, "ops", "notes"), join(ws, "ops", "env", "deep"), join(finance, "private"), join(finance, "2026"), join(sibling, "secret"), data]) mkdirSync(dir, { recursive: true });
-for (const file of [join(ws, "src", "a.ts"), join(ws, "ops", "notes", "n.md"), join(finance, "report.md"), join(finance, "private", "p.md"), join(finance, "2026", "q.md"), join(sibling, "secret", "s.md"), join(sibling, "ok.md"), join(finance, ".env"), join(data, "hub.db"), join(ws, "ops", "env", "a.md"), join(ws, "ops", "env", "deep", "b.md")]) {
+for (const dir of [join(ws, "src"), join(ws, "ops", "notes"), join(ws, "ops", "env", "deep"), join(finance, "private"), join(finance, "2026"), join(finance, "secret"), join(sibling, "secret"), data]) mkdirSync(dir, { recursive: true });
+for (const file of [join(ws, "src", "a.ts"), join(ws, "ops", "notes", "n.md"), join(finance, "report.md"), join(finance, "private", "p.md"), join(finance, "2026", "q.md"), join(sibling, "secret", "s.md"), join(sibling, "ok.md"), join(finance, ".env"), join(data, "hub.db"), join(ws, "ops", "env", "a.md"), join(finance, "secret", "k.txt"), join(ws, "ops", "env", "deep", "b.md")]) {
   writeFileSync(file, "x");
 }
 
@@ -51,6 +51,40 @@ const SEARCH_COVERS = /search covers a folder excluded/;
 const GLOB_LISTS = /\*\* pattern would list names inside a folder excluded/;
 
 const parentGrant = policyOf(dirRoot(ws, ["/ops/env/**"]), dirRoot(join(ws, "ops")));
+
+const WIDE = "/ops/financas/**";
+const NARROW = "/ops/financas/secret/**";
+const SECRET_NAMES = /excluded by the source|\*\* pattern would list names inside a folder excluded|search covers a folder excluded/;
+
+describe("operations guard honours every exclude that matches, whatever the order", () => {
+  const variants: [string, ReturnType<typeof policyOf>][] = [
+    ["wide first", policyOf(dirRoot(ws, [WIDE, NARROW]), dirRoot(finance))],
+    ["narrow first", policyOf(dirRoot(ws, [NARROW, WIDE]), dirRoot(finance))],
+    ["granting source first", policyOf(dirRoot(finance), dirRoot(ws, [NARROW, WIDE]))],
+    ["wildcard narrow", policyOf(dirRoot(ws, [WIDE, "**/secret/**"]), dirRoot(finance))],
+    ["wildcard narrow first", policyOf(dirRoot(ws, ["**/secret/**", WIDE]), dirRoot(finance))],
+  ];
+
+  for (const [name, policy] of variants) {
+    it(`keeps the narrower secret exclude inside a granted folder (${name})`, () => {
+      assert.equal(decide("Read", { file_path: join(finance, "report.md") }, policy), null);
+      assert.match(decide("Read", { file_path: join(finance, "secret", "k.txt") }, policy) ?? "", /excluded by the source/);
+      assert.match(decide("Glob", { pattern: "secret/*", path: finance }, policy) ?? "", SECRET_NAMES);
+      assert.match(decide("Glob", { pattern: "**/*", path: finance }, policy) ?? "", SECRET_NAMES);
+      assert.match(decide("Glob", { pattern: "*", path: join(finance, "secret") }, policy) ?? "", SECRET_NAMES);
+      assert.match(decide("Grep", { pattern: "x", path: finance }, policy) ?? "", SECRET_NAMES);
+      assert.match(decide("Grep", { pattern: "x", path: join(finance, "secret") }, policy) ?? "", SECRET_NAMES);
+      assert.equal(decide("Glob", { pattern: "*.md", path: finance }, policy), null);
+      assert.equal(decide("Glob", { pattern: "2026/*.md", path: finance }, policy), null);
+    });
+  }
+
+  it("allows the narrower folder only to a source rooted at or below it", () => {
+    const below = policyOf(dirRoot(ws, [WIDE, NARROW]), dirRoot(join(finance, "secret")));
+    assert.equal(decide("Read", { file_path: join(finance, "secret", "k.txt") }, below), null);
+    assert.match(decide("Read", { file_path: join(finance, "report.md") }, below) ?? "", /excluded by the source/);
+  });
+});
 
 describe("operations guard exclusions are per source", () => {
   it("never lets a source that grants a parent of the excluded path expose it", () => {
