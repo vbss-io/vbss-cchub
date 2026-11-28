@@ -981,6 +981,10 @@
   stroke-width: 2;
 }
 
+.ops-flow__link--reads {
+  opacity: 0.25;
+}
+
 .ops-flow__link--lit {
   stroke: var(--brand);
   stroke-width: 2.4;

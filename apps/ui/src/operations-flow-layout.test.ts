@@ -190,13 +190,114 @@ describe("agent heights, area frames and column tops", () => {
 });
 
 describe("column headers", () => {
-  test("the first area frame starts 8px below the header block, and so does everything else in the map", () => {
-    const layout = layoutOpsFlow(bigFlow());
+  const layout = layoutOpsFlow(bigFlow());
+  const columns = layout.headers.filter((item) => item.id !== "header:chains");
+
+  test("there are 24px or more between the bottom of every column subtitle and the top of what starts the column, the frame label for areas", () => {
+    expect(columns).toHaveLength(4);
+    columns.forEach((header, index) => {
+      const own = layout.boxes.filter((item) => item.column === index);
+      const frames = layout.frames.filter((item) => item.kind === "area" && item.x - 8 <= header.x && header.x <= item.x + 8 + 8);
+      const start = Math.min(...own.map((item) => item.y), ...frames.map((item) => item.y - 8));
+      expect(start - (header.y + 36), header.id).toBeGreaterThanOrEqual(24);
+    });
+  });
+
+  test("the first area frame starts below the header block with room for its label", () => {
     const frame = layout.frames.find((item) => item.kind === "area")!;
-    expect(frame.y).toBe(40 + 52 + 8);
-    const lowestHeader = Math.max(...layout.headers.filter((item) => item.id !== "header:chains").map((item) => item.y + 32));
-    expect(frame.y - 8).toBeGreaterThan(lowestHeader);
+    expect(frame.y - 8 - (columns[0]!.y + 36)).toBe(24);
     for (const item of layout.boxes.filter((box) => box.kind !== "chain" && box.kind !== "chip")) expect(item.y).toBeGreaterThanOrEqual(frame.y);
+  });
+});
+
+const segmentsOf = (path: string): [number, number, number, number][] => {
+  const tokens = path.match(/[MHVC]|-?\d+(?:\.\d+)?/g) ?? [];
+  const segments: [number, number, number, number][] = [];
+  let x = 0;
+  let y = 0;
+  let at = 0;
+  const num = () => Number(tokens[at++]);
+  while (at < tokens.length) {
+    const command = tokens[at++];
+    if (command === "M") {
+      x = num();
+      y = num();
+    } else if (command === "H") {
+      const nx = num();
+      segments.push([x, y, nx, y]);
+      x = nx;
+    } else if (command === "V") {
+      const ny = num();
+      segments.push([x, y, x, ny]);
+      y = ny;
+    } else {
+      const [x1, y1, x2, y2, x3, y3] = [num(), num(), num(), num(), num(), num()];
+      let px = x;
+      let py = y;
+      for (let step = 1; step <= 40; step += 1) {
+        const t = step / 40;
+        const u = 1 - t;
+        const nx = u * u * u * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+        const ny = u * u * u * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+        segments.push([px, py, nx, ny]);
+        px = nx;
+        py = ny;
+      }
+      x = x3;
+      y = y3;
+    }
+  }
+  return segments;
+};
+
+const crosses = (segment: [number, number, number, number], rect: { x: number; y: number; w: number; h: number }, shrink = 1): boolean => {
+  const left = rect.x + shrink;
+  const right = rect.x + rect.w - shrink;
+  const top = rect.y + shrink;
+  const bottom = rect.y + rect.h - shrink;
+  const [x1, y1, x2, y2] = segment;
+  for (let step = 0; step <= 20; step += 1) {
+    const t = step / 20;
+    const x = x1 + (x2 - x1) * t;
+    const y = y1 + (y2 - y1) * t;
+    if (x > left && x < right && y > top && y < bottom) return true;
+  }
+  return false;
+};
+
+describe("edges stay out of the cards they do not connect", () => {
+  const layout = layoutOpsFlow(bigFlow());
+
+  test("no reads or raises edge passes through an agent card it does not connect", () => {
+    const agents = layout.boxes.filter((item) => item.kind === "agent");
+    const checked = layout.links.filter((item) => item.kind === "reads" || item.kind === "raises");
+    expect(checked.length).toBeGreaterThan(30);
+    for (const link of checked) {
+      const others = agents.filter((item) => item.id !== link.from && item.id !== link.to);
+      for (const segment of segmentsOf(link.path)) for (const card of others) expect(crosses(segment, card), `${link.id} through ${card.id}`).toBe(false);
+    }
+  });
+
+  test("an edge that skips a column goes around under it and never behind an area frame or a card of the skipped column", () => {
+    const frames = layout.frames.filter((item) => item.kind === "area");
+    const detours = layout.links.filter((item) => item.path.includes(" H ") && item.path.includes(" V "));
+    expect(detours.length).toBeGreaterThan(0);
+    for (const link of detours) {
+      expect(["reads", "raises"]).toContain(link.kind);
+      const ends = layout.boxes.filter((item) => item.id === link.from || item.id === link.to);
+      const foreign = frames.filter((frame) => !ends.some((end) => end.x >= frame.x && end.x + end.w <= frame.x + frame.w && end.y >= frame.y && end.y + end.h <= frame.y + frame.h));
+      for (const segment of segmentsOf(link.path)) for (const frame of foreign) expect(crosses(segment, frame), `${link.id} through frame ${frame.label}`).toBe(false);
+    }
+  });
+
+  test("the detours fit inside the reported height", () => {
+    const lowest = Math.max(...segmentsOf(layout.links.filter((item) => item.path.includes(" V "))[0]!.path).map((segment) => Math.max(segment[1], segment[3])));
+    expect(lowest).toBeLessThan(layout.height);
+  });
+
+  test("with no skipped column the edges stay curves", () => {
+    const flat = layoutOpsFlow(flowFixture({ agents: [flowAgent({ id: "a1", sources: ["s1"] })], sources: [flowSource()] }));
+    expect(flat.links.find((item) => item.kind === "reads")!.path).toMatch(/^M [\d.]+ [\d.]+ C /);
   });
 });
 

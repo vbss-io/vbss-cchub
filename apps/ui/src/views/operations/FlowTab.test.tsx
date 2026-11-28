@@ -520,7 +520,7 @@ test("long names are cut so that no text runs past its box", async () => {
   );
   setup();
   const svg = await map();
-  const room: Record<string, number> = { agent: 280, source: 220, chip: 168, chain: 236, you: 208 };
+  const room: Record<string, number> = { agent: 280, source: 200, chip: 168, chain: 236, you: 180 };
   for (const node of Array.from(svg.querySelectorAll<SVGGElement>(".ops-flow__node"))) {
     const kind = Object.keys(room).find((key) => node.classList.contains(`ops-flow__node--${key}`)) as string;
     for (const text of Array.from(node.querySelectorAll("text:not(.ops-flow__badge text)"))) {
@@ -563,6 +563,23 @@ test("a paused agent stays Paused even when its chain has a next run", async () 
   setup();
   const svg = await map();
   expect(within(svg as unknown as HTMLElement).getByText("Never ran · Paused")).toBeTruthy();
+});
+
+test("edges are faint by default, and only the edges of the node under the mouse or selected are at full strength", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  const svg = await map();
+  const lit = () => Array.from(svg.querySelectorAll(".ops-flow__link--lit")).length;
+  const reads = () => Array.from(svg.querySelectorAll(".ops-flow__link--reads"));
+  expect(reads().length).toBe(3);
+  expect(lit()).toBe(0);
+  fireEvent.mouseEnter(node(/^Billing server\./));
+  expect(lit()).toBe(2);
+  fireEvent.mouseLeave(node(/^Billing server\./));
+  expect(lit()).toBe(0);
+  fireEvent.click(node(/^Repo folder\./));
+  expect(svg.querySelectorAll(".ops-flow__link--dim").length).toBeGreaterThan(0);
+  expect(lit()).toBeGreaterThan(0);
 });
 
 test("a conversation each way between two agents keeps its two labels apart", async () => {
@@ -612,11 +629,13 @@ test("a map that fits whole at 0.8 or more opens fitted, anchored top-left", asy
   });
 });
 
-test("startViewFor: full size when the map fits at 1 or more, the fit when it is 0.8 to 1, full size again below 0.8 or without a size", () => {
+test("startViewFor fits the width: full size when it fits at 1 or more, the fit when it needs 0.8 to 1, full size again below 0.8, whatever the height", () => {
   const layout = { width: 1000, height: 600 };
   expect(startViewFor({ w: 1400, h: 900 }, layout)).toEqual({ x: 16, y: 8, k: 1 });
   expect(startViewFor({ w: 932, h: 900 }, layout).k).toBeCloseTo(0.9);
-  expect(startViewFor({ w: 1400, h: 500 }, layout).k).toBeCloseTo(0.8067, 3);
+  expect(startViewFor({ w: 932, h: 100 }, layout).k).toBeCloseTo(0.9);
+  expect(startViewFor({ w: 832, h: 900 }, layout).k).toBeCloseTo(0.8);
+  expect(startViewFor({ w: 820, h: 900 }, layout).k).toBe(1);
   expect(startViewFor({ w: 700, h: 900 }, layout).k).toBe(1);
   expect(startViewFor(null, layout)).toEqual({ x: 16, y: 8, k: 1 });
   expect(startViewFor({ w: 0, h: 0 }, layout).k).toBe(1);

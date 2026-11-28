@@ -50,7 +50,7 @@ export const FIT_MIN_ZOOM = 0.8;
 
 export function startViewFor(size: { w: number; h: number } | null, layout: { width: number; height: number }): View {
   if (size === null || size.w === 0 || size.h === 0 || layout.width === 0 || layout.height === 0) return { ...START_VIEW };
-  const wanted = Math.min((size.w - START_VIEW.x * 2) / layout.width, (size.h - START_VIEW.y * 2) / layout.height);
+  const wanted = (size.w - START_VIEW.x * 2) / layout.width;
   return { x: START_VIEW.x, y: START_VIEW.y, k: wanted >= 1 ? 1 : wanted >= FIT_MIN_ZOOM ? wanted : 1 };
 }
 
@@ -74,10 +74,12 @@ interface NodeShell {
   className: string;
   onPick: (event: MouseEvent) => void;
   onKey: (event: KeyboardEvent) => void;
+  onEnter: () => void;
+  onLeave: () => void;
   children: ReactNode;
 }
 
-function Shell({ box, label, dim, selected, className, onPick, onKey, children }: NodeShell) {
+function Shell({ box, label, dim, selected, className, onPick, onKey, onEnter, onLeave, children }: NodeShell) {
   return (
     <g
       className={`ops-flow__node ${className} ${selected ? "ops-flow__node--sel" : ""} ${dim ? "ops-flow__node--dim" : ""}`}
@@ -88,6 +90,8 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, children }
       aria-pressed={selected}
       onClick={onPick}
       onKeyDown={onKey}
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
     >
       <title>{label}</title>
       <rect className="ops-flow__halo" x={-4} y={-4} width={box.w + 8} height={box.h + 8} rx={14} />
@@ -98,7 +102,7 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, children }
   );
 }
 
-function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean; viaChain: number | null } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean; viaChain: number | null } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey" | "onEnter" | "onLeave">) {
   const view = agentView(agent, now, waiting, viaChain);
   const lines = agentLines(agent, now, waiting, viaChain);
   const title = wrapTitle(agent.name);
@@ -141,7 +145,7 @@ function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { bo
   );
 }
 
-function SourceNode({ box, source, ...rest }: { box: FlowBox; source: OpsFlowSource } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+function SourceNode({ box, source, ...rest }: { box: FlowBox; source: OpsFlowSource } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey" | "onEnter" | "onLeave">) {
   const view = sourceView(source);
   return (
     <Shell box={box} label={`${source.name}. ${view.subtitle}`} className={`ops-flow__node--source ops-flow__node--${view.tone}`} {...rest}>
@@ -153,7 +157,7 @@ function SourceNode({ box, source, ...rest }: { box: FlowBox; source: OpsFlowSou
   );
 }
 
-function YouNode({ box, flow, ...rest }: { box: FlowBox; flow: OpsFlow } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+function YouNode({ box, flow, ...rest }: { box: FlowBox; flow: OpsFlow } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey" | "onEnter" | "onLeave">) {
   const lines = attentionLines(flow.attention);
   const total = lines.reduce((sum, line) => sum + line.count, 0);
   return (
@@ -170,7 +174,7 @@ function YouNode({ box, flow, ...rest }: { box: FlowBox; flow: OpsFlow } & Pick<
   );
 }
 
-function ChainNode({ box, chain, color, now, ...rest }: { box: FlowBox; chain: OpsFlowChain; color: number; now: number } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+function ChainNode({ box, chain, color, now, ...rest }: { box: FlowBox; chain: OpsFlowChain; color: number; now: number } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey" | "onEnter" | "onLeave">) {
   const run = chain.activeRun;
   const stage = stageSummary(run);
   const state = chain.state === "paused" ? "Paused" : "Active";
@@ -194,7 +198,7 @@ function ChainNode({ box, chain, color, now, ...rest }: { box: FlowBox; chain: O
   );
 }
 
-function ChipNode({ box, agent, chain, waiting, ...rest }: { box: FlowBox; agent: OpsFlowAgent | null; chain: OpsFlowChain; waiting: boolean } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
+function ChipNode({ box, agent, chain, waiting, ...rest }: { box: FlowBox; agent: OpsFlowAgent | null; chain: OpsFlowChain; waiting: boolean } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey" | "onEnter" | "onLeave">) {
   const step = stepOf(chain.activeRun, box.stage ?? 0, box.refId);
   const name = agent?.name ?? "Unknown agent";
   const askingAround = waiting && step?.status === "running";
@@ -239,6 +243,7 @@ const LINK_MARKER: Readonly<Record<FlowLink["kind"], string | undefined>> = {
 
 export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
   const [view, setView] = useState<View>({ ...START_VIEW });
+  const [hovered, setHovered] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(null);
   const touched = useRef(false);
@@ -358,9 +363,16 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
     selected: selected !== null && selected === box.id,
     onPick: pick(target),
     onKey: onActivate(() => onSelect(target)),
+    onEnter: () => setHovered(box.id),
+    onLeave: () => setHovered(null),
   });
 
   const dimmed = (from: string, to: string): boolean => lit !== null && !(lit.has(from) && lit.has(to));
+
+  const linkState = (link: FlowLink): string => {
+    if (selected !== null) return dimmed(link.from, link.to) ? "ops-flow__link--dim" : "ops-flow__link--lit";
+    return hovered !== null && (link.from === hovered || link.to === hovered) ? "ops-flow__link--lit" : "";
+  };
 
   const node = (box: FlowBox): ReactNode => {
     if (box.kind === "agent") {
@@ -445,7 +457,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
             </g>
           ))}
           {layout.links.map((link) => (
-            <path key={link.id} className={`ops-flow__link ops-flow__link--${link.kind} ${dimmed(link.from, link.to) ? "ops-flow__link--dim" : lit === null ? "" : "ops-flow__link--lit"}`} d={link.path} markerEnd={LINK_MARKER[link.kind]} />
+            <path key={link.id} className={`ops-flow__link ops-flow__link--${link.kind} ${linkState(link)}`} d={link.path} markerEnd={LINK_MARKER[link.kind]} />
           ))}
           {talks.map((link) => (
             <Talk key={link.id} link={link} dim={lit !== null && !(lit.has(agentBoxId(link.from)) && lit.has(agentBoxId(link.to)))} />
