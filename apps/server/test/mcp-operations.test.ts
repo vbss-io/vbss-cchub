@@ -465,6 +465,16 @@ describe("save tools", () => {
     assert.deepEqual(opsRequests(), []);
   });
 
+  it("describes the env file name rule and the chain merge the way the validators enforce them", async () => {
+    const { tools } = await listAll();
+    const text = (name: string): string => tools.find((tool) => tool.name === name)?.description ?? "";
+    assert.match(text("ops_env_template"), /exactly \.env or <name>\.env/);
+    assert.doesNotMatch(text("ops_env_template"), /\.env\.<name>\./);
+    assert.match(text("ops_save_chain"), /send only the keys that change/);
+    assert.match(text("ops_settings"), /Nothing else is returned/);
+    assert.match(text("ops_save_source"), /\[set\].*\[redacted\].*restores the stored values/);
+  });
+
   it("does not offer a tool to retire a source or remove a project", async () => {
     const { tools } = await listAll();
     assert.equal(tools.some((tool) => tool.name.startsWith("ops_") && /archive|delete|remove/.test(tool.name)), false);
@@ -478,6 +488,16 @@ describe("save tools", () => {
     route("POST", "/sources", { status: 400, json: { error: "config.env.API_KEY looks like a secret: keep it empty and put the value in envFile" } });
     const secret = await call("ops_save_source", { name: "x", config: { kind: "mcp" } });
     assert.match(textOf(secret), /^config\.env\.API_KEY looks like a secret: keep it empty and put the value in envFile\n/);
+  });
+
+  it("updates a chain with only the keys given, so the Hub can merge a partial config", async () => {
+    route("PUT", "/chains/c1", { json: { id: "c1", config: { schedule: null } } });
+    await call("ops_save_chain", { id: "c1", config: { schedule: { kind: "daily", time: "08:00" } } });
+    await call("ops_save_chain", { id: "c1", name: "Renamed" });
+    assert.deepEqual(opsRequests().map((entry) => [entry.method, entry.path, entry.body]), [
+      ["PUT", `${OPS}/chains/c1`, { config: { schedule: { kind: "daily", time: "08:00" } } }],
+      ["PUT", `${OPS}/chains/c1`, { name: "Renamed" }],
+    ]);
   });
 
   it("saves chains and answers a Hub without chains with a version message", async () => {
@@ -581,9 +601,11 @@ describe("agent and chain tools", () => {
 });
 
 describe("settings tools", () => {
-  it("reads the settings, including the preset folders", async () => {
-    route("GET", "/settings", { json: { paused: false, limits: { maxRunsPerDay: null, maxTokensPerDay: null }, presetDirs: ["/presets"] } });
-    assert.deepEqual(jsonOf<{ presetDirs: string[] }>(await call("ops_settings")).presetDirs, ["/presets"]);
+  it("returns only the preset folders, never the pause switch or the limits", async () => {
+    route("GET", "/settings", { json: { paused: true, limits: { maxRunsPerDay: 4, maxTokensPerDay: null }, presetDirs: ["/presets"] } });
+    assert.deepEqual(jsonOf(await call("ops_settings")), { presetDirs: ["/presets"] });
+    route("GET", "/settings", { json: { paused: false, limits: {} } });
+    assert.deepEqual(jsonOf(await call("ops_settings")), { presetDirs: [] });
   });
 
   it("saves only presetDirs and refuses anything else", async () => {

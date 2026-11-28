@@ -1,8 +1,12 @@
 import { INTERVAL_HOURS_MAX, INTERVAL_HOURS_MIN } from "../routine-schedule.js";
 import { MAX_AGENT_NOTIFICATIONS_PER_DAY, MAX_RUN_DECISIONS, MAX_RUN_NOTIFICATIONS, MAX_RUN_PROPOSALS } from "./agent-api.js";
+import { MAX_NOTES_PER_RUN, NOTE_TEXT_MAX } from "./agent-memory.js";
 import { NO_DATA_ERROR } from "./collector.js";
 import { MAX_DEPTH, MAX_REQUESTS, PAUSED_REASON } from "./coordinator.js";
+import { DECISION_OPTIONS_MAX, RESOLVED_WINDOW_DAYS, SIMILAR_CANDIDATES_MAX, SIMILARITY_THRESHOLD, TOPIC_RE } from "./decision-store.js";
+import { DEFERRED_PER_PAIR, DEFERRED_TTL_DAYS } from "./deferred-store.js";
 import { ACTION_HUB_TOOLS, READ_HUB_TOOLS } from "./hub-tools.js";
+import { DEPTH_MAX, FILE_SIZE_MAX, LIST_ENTRIES_MAX, SEARCH_MATCHES_MAX } from "./ops-files.js";
 import { PACK_FORMAT } from "./pack.js";
 import { MAX_PRESET_BYTES, MAX_PRESETS, PRESET_FILE_SUFFIX } from "./presets.js";
 import { RESERVED_SERVER_PROBLEM } from "./profile.js";
@@ -19,7 +23,12 @@ import {
 import {
   AGENT_ACCESS_MODES,
   AGENT_STATES,
+  CHAIN_DESCRIPTION_MAX,
+  CHAIN_MAX_AGENTS_PER_STAGE,
+  CHAIN_MAX_STAGES,
+  CHAIN_NAME_MAX,
   DECISION_STATUSES,
+  DEFAULT_AGENT_MEMORY,
   DEFAULT_AGENT_LIMITS,
   DEFAULT_AGENT_TRIGGERS,
   DEFAULT_COLLECT_SETTINGS,
@@ -31,7 +40,17 @@ import {
   SOURCE_STATES,
   type AgentConfig,
 } from "./types.js";
-import { MAX_CHANGE_THRESHOLD_PCT, MAX_COLLECT_EVERY_HOURS, MAX_DEBOUNCE_HOURS, MAX_LOOKBACK_DAYS, REMOTE_MCP_PROBLEM, SNAPSHOTS_NEED_COLLECT } from "./validation.js";
+import {
+  AREA_MAX,
+  MAX_CHANGE_THRESHOLD_PCT,
+  MAX_COLLECT_EVERY_HOURS,
+  MAX_DEBOUNCE_HOURS,
+  MAX_LOOKBACK_DAYS,
+  MEMORY_MAX_NOTES,
+  MEMORY_MAX_TTL_DAYS,
+  REMOTE_MCP_PROBLEM,
+  SNAPSHOTS_NEED_COLLECT,
+} from "./validation.js";
 
 export const SETUP_GUIDE_VERSION = 1;
 
@@ -65,20 +84,28 @@ export const GUIDE_LIMITS = {
   listMax: 200,
   maxTurnsMax: 200,
   maxDurationMinMax: 240,
-  areaMax: 40,
-  memoryNotesMax: 50,
-  memoryTtlDaysMax: 365,
-  memoryDefault: { mode: "off", maxNotes: 20, ttlDays: 30 },
-  noteTextMax: 600,
-  notesPerRun: 5,
-  deferredPerPair: 3,
-  deferredMaxAgeDays: 30,
-  chainNameMax: 80,
-  chainStagesMax: 10,
-  chainAgentsPerStageMax: 10,
-  topicRule: "^[a-z0-9][a-z0-9-]{0,59}$",
-  resolvedWindowDays: 30,
   alertsMax: 20,
+  areaMax: AREA_MAX,
+  memoryNotesMax: MEMORY_MAX_NOTES,
+  memoryTtlDaysMax: MEMORY_MAX_TTL_DAYS,
+  memoryDefault: DEFAULT_AGENT_MEMORY,
+  noteTextMax: NOTE_TEXT_MAX,
+  notesPerRun: MAX_NOTES_PER_RUN,
+  deferredPerPair: DEFERRED_PER_PAIR,
+  deferredMaxAgeDays: DEFERRED_TTL_DAYS,
+  chainNameMax: CHAIN_NAME_MAX,
+  chainDescriptionMax: CHAIN_DESCRIPTION_MAX,
+  chainStagesMax: CHAIN_MAX_STAGES,
+  chainAgentsPerStageMax: CHAIN_MAX_AGENTS_PER_STAGE,
+  topicRule: TOPIC_RE.source,
+  resolvedWindowDays: RESOLVED_WINDOW_DAYS,
+  similarityThreshold: SIMILARITY_THRESHOLD,
+  similarCandidatesMax: SIMILAR_CANDIDATES_MAX,
+  decisionOptionsMax: DECISION_OPTIONS_MAX,
+  filesDepthMax: DEPTH_MAX,
+  filesListMax: LIST_ENTRIES_MAX,
+  filesSearchMax: SEARCH_MATCHES_MAX,
+  filesSizeMax: FILE_SIZE_MAX,
 } as const;
 
 export type GuideBlock =
@@ -173,7 +200,8 @@ const working = (): GuideSection =>
       "New agents are always created as draft. Run a draft agent with ops_agent_run, read its report, and only then switch it to active with ops_agent_state.",
       "Never put a secret in any tool input. Secrets (tokens, passwords, API keys) live in an env file that only the person edits. Use ops_env_template to create the empty skeleton, then ask the person to fill it in and tell you the file path.",
       "No tool deletes anything. Retire an agent with ops_agent_state (archived) and a chain with ops_chain_state (archived). There is no tool to retire a source or remove a project: ask the person to archive the source or remove the project in the Hub screen.",
-      "Tool answers never show secrets: a source's env values appear as [set] (key names only), credential-looking command and args values appear as [redacted], and envFile is only a path.",
+      "Tool answers never show secrets: a source's env values appear as [set] (key names only), credential-looking command and args values appear as [redacted], and envFile is only a path. When you save a source back, keep those tokens as they are: the Hub puts back the stored value of the same env key and of the same args or command piece. A [set] on a key that has no stored value (a new key or a new source) is refused with \"replace [set] with the real value, or keep secrets in the env file\"; never invent a value, ask the person to put it in the env file.",
+      "ops_settings returns only presetDirs. ops_save_chain with an id takes only the keys you want to change: the Hub merges a partial config into the stored one, so to change the schedule send only `config: { schedule }`.",
       "The ops_save_* tools refuse a field they do not take (for example state); change an agent or chain state with ops_agent_state or ops_chain_state.",
       "A Hub that is older than this guide answers \"this Hub version does not have <feature> yet\" for chains, memory, alerts and flow. Skip that feature and tell the person.",
       "Ask the person what they want to learn from their data before creating agents; a few focused agents beat many generic ones.",
@@ -235,7 +263,8 @@ const secrets = (): GuideSection =>
       "Secrets only ever go in the env file. The Hub rejects a source whose command, args or env carry something that looks like a token, key, password or URL with credentials.",
       "Create the skeleton with ops_env_template (or the Create env file template button): it writes the keys and their descriptions with empty values to a path that does not exist yet and never overwrites a file. The person fills in the values.",
       "Point the source's `envFile` at that path. The Hub redacts the file's values from what it reads back from the server.",
-      "The template path must end in `.env` or `.env.<name>`, for example `analytics.env`. Keep the file outside any folder you give to an agent as a path source.",
+      "The template file must be named exactly `.env` or `<name>.env`, for example `analytics.env`: nothing may come after `.env`, so `.env.local`, `x.env.cmd` and `env.bat` are refused. Keep the file outside any folder you give to an agent as a path source.",
+      "Anything a source's server echoes back (problems, notes, errors) is redacted in tool answers when it matches an env value of 6 or more characters or looks like a credential.",
     ),
   );
 
@@ -262,7 +291,7 @@ const agents = (): GuideSection =>
       "`projects` and `sources` list ids. Every listed source must exist and not be archived.",
       `\`area\` (optional, up to ${GUIDE_LIMITS.areaMax} characters) is a free label such as "Finance" or "Security" used to group agents.`,
       `\`memory\` (optional): \`{ "mode": "off" | "notes", "maxNotes": 1-${GUIDE_LIMITS.memoryNotesMax}, "ttlDays": 1-${GUIDE_LIMITS.memoryTtlDaysMax} }\`, default \`${JSON.stringify(GUIDE_LIMITS.memoryDefault)}\`. With \`notes\` the agent can keep short notes between runs.`,
-      `Agent tools inside a run: ${joined(READ_HUB_TOOLS)} for every agent, plus ${joined(ACTION_HUB_TOOLS)} for \`hub-actions\`.`,
+      `Agent tools inside a run: ${joined(READ_HUB_TOOLS)} for every agent, plus ${joined(ACTION_HUB_TOOLS)} for \`hub-actions\`. For folder sources (kind path or workspace) \`ops_files\` lists (depth up to ${GUIDE_LIMITS.filesDepthMax}, at most ${GUIDE_LIMITS.filesListMax} entries) and searches (at most ${GUIDE_LIMITS.filesSearchMax} matches, files over ${GUIDE_LIMITS.filesSizeMax / 1_000_000} MB are skipped) without ever showing what the source excludes.`,
       `Limits per run for \`hub-actions\` agents: ${MAX_RUN_DECISIONS} decisions, ${MAX_RUN_NOTIFICATIONS} notifications, ${MAX_RUN_PROPOSALS} proposals; at most ${MAX_AGENT_NOTIFICATIONS_PER_DAY} notifications per agent per day.`,
       `Consulting: one investigation sends at most ${MAX_REQUESTS} requests and goes at most ${MAX_DEPTH} levels deep.`,
     ),
@@ -274,11 +303,11 @@ const features = (): GuideSection =>
     "Chains, memory, decisions and alerts",
     text("These features exist on Hubs that include them; an older Hub answers that it does not have the feature yet."),
     list(
-      `Chains run a group of agents in order. A chain is \`{ name, config: { description, stages: [{ agents: [agentId, ...] }], schedule, onFailure } }\`. The name is 1-${GUIDE_LIMITS.chainNameMax} characters; 1-${GUIDE_LIMITS.chainStagesMax} stages; 1-${GUIDE_LIMITS.chainAgentsPerStageMax} agents per stage; an agent appears at most once and must exist and not be archived. Stages run in order and every agent of a stage must settle before the next stage starts; agents inside one stage have no order among them. \`onFailure\` is \`continue\` (the chain goes on and ends partial) or \`stop\` (the chain ends failed and later steps are skipped). \`schedule\` has the same shape as an agent schedule and only applies while the chain is active. \`description\` and \`schedule\` may be null. Chain states: active, paused, archived. Creating a chain (no id) always creates it paused: activate it with ops_chain_state. A manual run (ops_chain_run) is allowed while the chain is paused. Only one run per chain at a time. Follow runs with ops_chain_runs and stop one with ops_chain_cancel (pending steps are skipped, the agent run already in progress is not killed). A refused chain run or state change comes back as an error with a code: \`busy\` (already running), \`paused\` (Operations are paused globally), \`archived\` or \`not-active\`.`,
-      "Agents in later stages are told which earlier steps finished and where their reports are, so put the agent that summarizes in the last stage. An agent can belong to several chains and keep its own schedule; a step on an agent that is already running waits for that run instead of failing.",
+      `Chains run a group of agents in order. A chain is \`{ name, config: { description, stages: [{ agents: [agentId, ...] }], schedule, onFailure } }\`. The name is 1-${GUIDE_LIMITS.chainNameMax} characters; the description is up to ${GUIDE_LIMITS.chainDescriptionMax}; 1-${GUIDE_LIMITS.chainStagesMax} stages; 1-${GUIDE_LIMITS.chainAgentsPerStageMax} agents per stage; an agent appears at most once and must exist and not be archived. Stages run in order and every agent of a stage must settle before the next stage starts; agents inside one stage have no order among them. \`onFailure\` is \`continue\` (the chain goes on and ends partial, the default) or \`stop\` (the chain ends failed and later steps are skipped). \`description\` and \`schedule\` may be null. \`schedule\` has the same shape as an agent schedule and only applies while the chain is active. Chain states: active, paused, archived. Creating a chain (no id) always creates it paused: activate it with ops_chain_state. Updating a chain (with an id) merges a partial config into the stored one, so send only the keys that change. A manual run (ops_chain_run) is allowed while the chain is paused. Only one run per chain at a time. Pausing or archiving a chain cancels its active run. Follow runs with ops_chain_runs and stop one with ops_chain_cancel (pending steps are skipped, the agent run already in progress is not killed). A refused chain run or state change comes back as an error with a code: \`busy\` (already running), \`paused\` (Operations are paused globally), \`archived\` or \`not-active\`.`,
+      "Agents in later stages are told which earlier steps finished and where their reports are, so put the agent that summarizes in the last stage. An agent can belong to several chains and keep its own schedule. A step on an agent that is already running waits for that run instead of failing, and a step also waits until the collaboration that agent started with ops_ask in `now` mode has finished, so the next stage never starts on half-finished work. An agent that belongs to a chain cannot be archived: ops_agent_state answers with the code `in-chain`; remove it from the chain first.",
       `Memory notes are short facts an agent saved in earlier runs (kind \`learning\`, \`baseline\` or \`caveat\`, up to ${GUIDE_LIMITS.noteTextMax} characters, at most ${GUIDE_LIMITS.notesPerRun} per run). They expire after \`ttlDays\` unless the agent confirms them, and the least recently confirmed note is evicted when \`maxNotes\` is exceeded. The prompt tells the agent to check notes against current data before relying on them. People can read and delete notes in the agent detail.`,
-      `Decisions are questions agents raise for a person (statuses ${joined(DECISION_STATUSES)}). Duplicates are merged: the same decision id, topic (\`${GUIDE_LIMITS.topicRule}\`) or a very similar question raises the count of the existing decision instead of creating another, and a decision resolved in the last ${GUIDE_LIMITS.resolvedWindowDays} days is not raised again. People resolve a decision by choosing an option or writing a resolution.`,
-      `Deferred questions: an agent can leave a question for another agent to answer in its next run instead of starting a run now. At most ${GUIDE_LIMITS.deferredPerPair} pending per asker and target; questions older than ${GUIDE_LIMITS.deferredMaxAgeDays} days are dropped.`,
+      `Decisions are questions agents raise for a person (statuses ${joined(DECISION_STATUSES)}, up to ${GUIDE_LIMITS.decisionOptionsMax} options). An agent raises one with ops_create_decision, optionally with a \`topic\` (\`${GUIDE_LIMITS.topicRule}\`) and a \`decisionId\`. The same decision id, topic or normalized question updates the existing open decision (its raised count goes up) instead of creating another. A question that is only similar (word overlap of ${GUIDE_LIMITS.similarityThreshold} or more with a decision of the same projects) is not created: the tool answers \`outcome: "similar"\` with up to ${GUIDE_LIMITS.similarCandidatesMax} candidates, and the agent then calls it again with the \`decisionId\` of a candidate to add evidence to it, or with \`distinct: true\` to create a separate decision. A decision from a report is created anyway and linked to the similar one (\`similarTo\`). A decision resolved in the last ${GUIDE_LIMITS.resolvedWindowDays} days is not raised again (\`outcome: "already-resolved"\`). People resolve a decision by choosing an option or writing a resolution, and can mark one as a duplicate of another.`,
+      `Deferred questions: an agent that needs another agent can ask with ops_ask in \`now\` mode (starts a full run of the other agent and waits for it, so it costs as much as a run) or in \`next-run\` mode (leaves the question, no run starts, and the other agent answers it in its next run of any trigger except a request, in a report section titled "Answers to questions"). At most ${GUIDE_LIMITS.deferredPerPair} deferred questions can be pending per asker and target; questions older than ${GUIDE_LIMITS.deferredMaxAgeDays} days are dropped.`,
       `Alerts: agents notify with a severity (${joined(NOTIFY_SEVERITIES)}). Unread critical notifications (at most ${GUIDE_LIMITS.alertsMax}, newest first) show as a banner across the app until a person marks them read.`,
     ),
   );
@@ -332,6 +361,7 @@ const errors = (): GuideSection =>
       "\"The MCP server did not initialize\" or \"health check failed\": the server started but did not answer the MCP handshake or `source_health` in time. Check its logs and the credential.",
       "Credential expired (source state `credential-expired`): the source reported an expired credential. Renew it in the env file and test again.",
       `Run refused with code \`busy\`: that agent already has a run in progress or queued. \`paused\`: Operations are paused globally. \`not-active\`: the agent is paused (draft agents can be run by hand but not by schedule). \`archived\`: the agent is archived. \`run-limit\`: the agent or global daily run limit was reached. \`plugin-off\`: turn the Operations plugin on in Settings > Plugins.`,
+      "Agent state change refused with code `in-chain`: the agent belongs to a chain and cannot be archived until it is removed from the chain (ops_get the chain, then ops_save_chain without that agent). \"config.stages references unknown or archived agent\": a chain lists an agent that does not exist or is archived.",
       `Run statuses: waiting (queued behind another run), analyzing, completed, partial (stopped early with a partial report), failed, cancelled. Only one analysis runs at a time; others wait their turn.`,
       "\"references unknown source\" / \"unknown agent\": the id does not exist or is archived. Use ops_list to get current ids.",
       "\"operations plugin is off\": the Operations plugin is switched off in Settings > Plugins.",

@@ -772,7 +772,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_save_source",
     title: "Save a source",
     annotations: writes(false, false),
-    description: `Create or update a data source. ${SAVE_RULES} Body: name, mode (investigation or collect), projects (project ids) and config. config.kind is mcp (serverName, command, args, env for non-secret values, envFile path, optional collect settings and agentAccess), path (path, excludePaths) or workspace (workspace, mcpServers, excludePaths). Start from a preset (ops_list presets); ops_setup_guide has the exact shapes.`,
+    description: `Create or update a data source. ${SAVE_RULES} Body: name, mode (investigation or collect), projects (project ids) and config. config.kind is mcp (serverName, command, args, env for non-secret values, envFile path, optional collect settings and agentAccess), path (path, excludePaths) or workspace (workspace, mcpServers, excludePaths). Start from a preset (ops_list presets); ops_setup_guide has the exact shapes. Answers show env values as [set] and credential-looking args or command pieces as [redacted]: when you save a config you got from ops_get, keep those tokens and the Hub restores the stored values; [set] on a key with no stored value (a new key or a new source) is refused, so keep secrets in the env file.`,
     inputSchema: objectSchema({
       id: idSchema("source"),
       name: { type: "string" },
@@ -794,8 +794,8 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_save_chain",
     title: "Save a chain",
     annotations: writes(false, false),
-    description: `Create or update a chain: an ordered group of agents. ${SAVE_RULES} Body: name and config { description, stages: [{ agents: [agentId] }], schedule, onFailure: continue or stop }. Stages run in order; the agents of one stage run in no particular order and all finish before the next stage starts. Needs a Hub version that has chains.`,
-    inputSchema: objectSchema({ id: idSchema("chain"), name: { type: "string" }, config: { type: "object", description: "Chain config; see ops_setup_guide" } }),
+    description: `Create or update a chain: an ordered group of agents. ${SAVE_RULES} Body: name and config { description, stages: [{ agents: [agentId] }], schedule, onFailure: continue or stop }. Stages run in order; the agents of one stage run in no particular order and all finish before the next stage starts. With an id, send only the keys that change: a partial config is merged into the stored one (for example only { schedule }). Creating always makes the chain paused; activate it with ops_chain_state. Needs a Hub version that has chains.`,
+    inputSchema: objectSchema({ id: idSchema("chain"), name: { type: "string" }, config: { type: "object", description: "Chain config, or only the keys to change when updating; see ops_setup_guide" } }),
     call: (args) => save("ops_save_chain", "chains", args, ["id", "name", "config"], "chains"),
   },
   {
@@ -875,7 +875,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Create an env file template",
     annotations: writes(false, false),
     description:
-      "Create an empty env file for a preset: the keys the source needs with their descriptions as comments and no values. path must be an absolute path that does not exist yet, in an existing folder, and end in .env or .env.<name>. It never overwrites a file and never writes values: ask the person to fill it in themselves, then set the source envFile to that path.",
+      "Create an empty env file for a preset: the keys the source needs with their descriptions as comments and no values. path must be an absolute path that does not exist yet, in an existing folder, and be named exactly .env or <name>.env (nothing after .env; .env.local, x.env.cmd and env.bat are refused). It never overwrites a file and never writes values: ask the person to fill it in themselves, then set the source envFile to that path.",
     inputSchema: objectSchema({ presetId: { type: "string", description: "Preset id from ops_list presets" }, path: { type: "string", description: "Absolute path of the env file to create" } }, ["presetId", "path"]),
     call: (args) => ops("POST", `/presets/${enc(idArg(args, "presetId"))}/env-template`, { path: args.path }),
   },
@@ -884,9 +884,9 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Operations settings",
     annotations: READ_ONLY,
     description:
-      "Read the Operations settings: whether everything is paused, the global daily limits and presetDirs, the absolute folders the Hub loads source presets from (each *.preset.json file in them is one preset).",
+      "Read presetDirs, the absolute folders the Hub loads source presets from (each *.preset.json file in them is one preset). Nothing else is returned: the pause switch and the global limits are not available to tools.",
     inputSchema: objectSchema({}),
-    call: () => ops("GET", "/settings"),
+    call: async () => ({ presetDirs: rows([await ops("GET", "/settings")])[0]?.presetDirs ?? [] }),
   },
   {
     name: "ops_save_settings",
