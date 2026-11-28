@@ -1,11 +1,13 @@
 import { db } from "../db.js";
 import "./collect-store.js";
+import "./chain-store.js";
 import "./collab-store.js";
 import "./hub-actions.js";
 import { resolveProjectRefs } from "./project-slug.js";
+import { listChains } from "./chain-store.js";
 import { listAgents, listProjects, listSources } from "./store.js";
 
-export const ACTIVITY_KINDS = ["run", "collection", "message", "decision", "notification", "proposal"] as const;
+export const ACTIVITY_KINDS = ["run", "collection", "message", "decision", "notification", "proposal", "chain"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 export interface ActivityItem {
@@ -192,11 +194,32 @@ function proposalItems(scope: Scope): ActivityItem[] {
   }));
 }
 
+function chainItems(scope: Scope): ActivityItem[] {
+  const names = new Map(listChains({ includeArchived: true }).map((chain) => [chain.id, chain.name]));
+  const rows = db.prepare(`SELECT id, chain_id, trigger, status, steps, started_at, finished_at FROM ops_chain_runs ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(scope.agents === null ? scope.limit : ACTIVITY_LIMIT_MAX) as {
+    id: string;
+    chain_id: string;
+    trigger: string;
+    status: string;
+    steps: string;
+    started_at: number;
+    finished_at: number | null;
+  }[];
+  const inScope = scope.agents === null ? rows : rows.filter((row) => (JSON.parse(row.steps) as { agentId: string }[]).some((step) => scope.agents?.includes(step.agentId)));
+  return inScope.flatMap((row): ActivityItem[] => {
+    const name = names.get(row.chain_id) ?? row.chain_id;
+    const refs = { chainId: row.chain_id, chainRunId: row.id };
+    const started: ActivityItem = { kind: "chain", id: row.id, at: row.started_at, agentId: null, title: clip(`Chain ${name}: ${row.trigger} run started`), status: "started", investigationId: null, refs };
+    if (row.finished_at === null) return [started];
+    return [started, { kind: "chain", id: `${row.id}:finished`, at: row.finished_at, agentId: null, title: clip(`Chain ${name}: run finished`), status: row.status, investigationId: null, refs }];
+  });
+}
+
 export function listActivity(filter: ActivityFilter = {}): ActivityItem[] {
   const scope = scopeOf(filter);
   const names = new Map(listAgents({ includeArchived: true }).map((agent) => [agent.id, agent.name]));
   const sourceNames = new Map(listSources({ includeArchived: true }).map((source) => [source.id, source.name]));
-  return [...runItems(scope, names), ...collectionItems(scope, sourceNames), ...messageItems(scope), ...decisionItems(scope), ...notificationItems(scope), ...proposalItems(scope)]
+  return [...runItems(scope, names), ...collectionItems(scope, sourceNames), ...messageItems(scope), ...decisionItems(scope), ...notificationItems(scope), ...proposalItems(scope), ...chainItems(scope)]
     .sort((a, b) => b.at - a.at || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id))
     .slice(0, scope.limit);
 }

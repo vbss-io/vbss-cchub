@@ -2,6 +2,7 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { NotFoundError } from "../delegation-launch.js";
 import { getSettings } from "../delegation-store.js";
 import { asString, sendError } from "../route-helpers.js";
+import { broadcast } from "../sse.js";
 import { ACTIVITY_LIMIT_MAX, listActivity } from "./activity.js";
 import { getInvestigation, listInvestigations, listMessages } from "./collab-store.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
@@ -109,7 +110,9 @@ export function collabRouter(): Router {
   router.post(
     "/notifications/:id/read",
     handle((req, res) => {
-      res.json(markNotificationRead(String(req.params.id)));
+      const notification = markNotificationRead(String(req.params.id));
+      broadcast("operations", { changedAt: Date.now() });
+      res.json(notification);
     }),
   );
 

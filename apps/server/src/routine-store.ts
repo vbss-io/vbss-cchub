@@ -42,10 +42,11 @@ db.exec(`
 `);
 
 const hubRoutineColumns = new Set((db.prepare(`PRAGMA table_info(hub_routines)`).all() as { name: string }[]).map((column) => column.name));
-for (const [name, type] of [["agent_id", "TEXT"]] as const) {
+for (const [name, type] of [["agent_id", "TEXT"], ["chain_id", "TEXT"]] as const) {
   if (!hubRoutineColumns.has(name)) db.exec(`ALTER TABLE hub_routines ADD COLUMN ${name} ${type}`);
 }
 db.exec(`CREATE INDEX IF NOT EXISTS idx_hub_routines_agent ON hub_routines(agent_id)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_hub_routines_chain ON hub_routines(chain_id)`);
 
 export const ROUTINE_TRIGGERS = ["schedule", "catch-up", "manual"] as const;
 export type RoutineTrigger = (typeof ROUTINE_TRIGGERS)[number];
@@ -70,6 +71,7 @@ export interface RoutineRecord {
   createdAt: number;
   updatedAt: number;
   agentId: string | null;
+  chainId: string | null;
 }
 
 export interface RoutineRunRecord {
@@ -108,6 +110,7 @@ interface RoutineRow {
   created_at: number;
   updated_at: number;
   agent_id: string | null;
+  chain_id: string | null;
 }
 
 interface RoutineRunRow {
@@ -155,6 +158,7 @@ const toRoutine = (row: RoutineRow): RoutineRecord => ({
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   agentId: row.agent_id ?? null,
+  chainId: row.chain_id ?? null,
 });
 
 const toRoutineRun = (row: RoutineRunRow): RoutineRunRecord => ({
@@ -179,11 +183,12 @@ const toRoutineRun = (row: RoutineRunRow): RoutineRunRecord => ({
 const RUN_SELECT = `SELECT rr.*, r.name AS routine_name FROM hub_routine_runs rr LEFT JOIN hub_routines r ON r.id = rr.routine_id`;
 
 const insertRoutineStmt = db.prepare(`
-  INSERT INTO hub_routines (id, name, prompt, workspace, repo, cwd, runner, model, schedule, enabled, anchor_at, next_fire_at, last_fired_at, created_at, updated_at, agent_id)
-  VALUES (@id, @name, @prompt, @workspace, @repo, @cwd, @runner, @model, @schedule, @enabled, @anchorAt, @nextFireAt, NULL, @now, @now, @agentId)
+  INSERT INTO hub_routines (id, name, prompt, workspace, repo, cwd, runner, model, schedule, enabled, anchor_at, next_fire_at, last_fired_at, created_at, updated_at, agent_id, chain_id)
+  VALUES (@id, @name, @prompt, @workspace, @repo, @cwd, @runner, @model, @schedule, @enabled, @anchorAt, @nextFireAt, NULL, @now, @now, @agentId, @chainId)
 `);
 const getRoutineStmt = db.prepare(`SELECT * FROM hub_routines WHERE id = ?`);
 const getRoutineByAgentStmt = db.prepare(`SELECT * FROM hub_routines WHERE agent_id = ? ORDER BY created_at ASC, rowid ASC LIMIT 1`);
+const getRoutineByChainStmt = db.prepare(`SELECT * FROM hub_routines WHERE chain_id = ? ORDER BY created_at ASC, rowid ASC LIMIT 1`);
 const listRoutinesStmt = db.prepare(`SELECT * FROM hub_routines ORDER BY created_at ASC, rowid ASC`);
 const updateRoutineStmt = db.prepare(`
   UPDATE hub_routines SET name = @name, prompt = @prompt, workspace = @workspace, repo = @repo, cwd = @cwd, runner = @runner, model = @model,
@@ -226,6 +231,7 @@ export interface RoutineInput {
   schedule: RoutineSchedule;
   enabled: boolean;
   agentId?: string | null;
+  chainId?: string | null;
 }
 
 export function createRoutine(input: RoutineInput, now: number = Date.now()): RoutineRecord {
@@ -245,6 +251,7 @@ export function createRoutine(input: RoutineInput, now: number = Date.now()): Ro
     nextFireAt: input.enabled ? nextFireAfter(input.schedule, now, now) : null,
     now,
     agentId: input.agentId ?? null,
+    chainId: input.chainId ?? null,
   });
   return getRoutine(id) as RoutineRecord;
 }
@@ -256,6 +263,11 @@ export function getRoutine(id: string): RoutineRecord | null {
 
 export function getRoutineByAgent(agentId: string): RoutineRecord | null {
   const row = getRoutineByAgentStmt.get(agentId) as RoutineRow | undefined;
+  return row ? toRoutine(row) : null;
+}
+
+export function getRoutineByChain(chainId: string): RoutineRecord | null {
+  const row = getRoutineByChainStmt.get(chainId) as RoutineRow | undefined;
   return row ? toRoutine(row) : null;
 }
 
