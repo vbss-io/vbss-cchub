@@ -93,6 +93,11 @@ const GUIDE_TOOLS = [
   "ops_save_settings",
   "ops_chain_runs",
   "ops_chain_cancel",
+  "ops_briefing",
+  "ops_project",
+  "ops_metrics",
+  "ops_reports",
+  "ops_agent_ask",
 ];
 
 let fake: Server;
@@ -194,7 +199,7 @@ after(async () => {
 });
 
 describe("operations tools in the listing", () => {
-  it("lists the 21 tools owned by the Operations plugin, each with a title and annotations", async () => {
+  it("lists the 26 tools owned by the Operations plugin, each with a title and annotations", async () => {
     const { tools, instructions } = await listAll();
     const ops = tools.filter((tool) => tool.name.startsWith("ops_"));
     assert.deepEqual(ops.map((tool) => tool.name).sort(), [...GUIDE_TOOLS].sort());
@@ -455,7 +460,7 @@ describe("save tools", () => {
       ["ops_save_source", { name: "x", state: "ready", config: {} }, /ops_save_source does not accept the field "state"; it accepts: id, name, mode, projects, config/],
       ["ops_save_source", { name: "x", archivedAt: 1 }, /does not accept the field "archivedAt"/],
       ["ops_save_chain", { name: "x", state: "active" }, /ops_save_chain does not accept the field "state".*ops_chain_state/],
-      ["ops_save_project", { name: "x", createdAt: 1 }, /ops_save_project does not accept the field "createdAt"; it accepts: id, name, slug/],
+      ["ops_save_project", { name: "x", createdAt: 1 }, /ops_save_project does not accept the field "createdAt"; it accepts: id, name, slug, keyMetrics/],
     ];
     for (const [name, args, pattern] of cases) {
       const result = await call(name, args);
@@ -663,6 +668,210 @@ describe("ops_env_template", () => {
     assert.equal(result.isError, true);
     assert.match(textOf(result), /^path already exists; the Hub never overwrites a file\n/);
     assert.equal(textOf(await call("ops_env_template", { presetId: "", path: "/x.env" })), "presetId is required");
+  });
+});
+
+describe("ops_save_project with pins", () => {
+  it("forwards keyMetrics on create and on an update that sends only the pins", async () => {
+    route("POST", "/projects", { json: { id: "p1", keyMetrics: [{ sourceId: "s1", metric: "visits" }] } });
+    route("PUT", "/projects/p1", { json: { id: "p1", keyMetrics: [] } });
+    await call("ops_save_project", { name: "One", keyMetrics: [{ sourceId: "s1", metric: "visits" }] });
+    await call("ops_save_project", { id: "p1", keyMetrics: [] });
+    assert.deepEqual(opsRequests().map((entry) => entry.body), [{ name: "One", keyMetrics: [{ sourceId: "s1", metric: "visits" }] }, { keyMetrics: [] }]);
+  });
+
+  it("tells the model to pin the 3-6 numbers that matter", async () => {
+    const { tools } = await listAll();
+    const tool = tools.find((item) => item.name === "ops_save_project");
+    assert.match(tool?.description ?? "", /pin the 3-6 numbers that matter/);
+    assert.ok(tool && "keyMetrics" in tool.inputSchema.properties);
+  });
+});
+
+describe("ops_briefing", () => {
+  const description = "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only.";
+
+  it("is read-only, described for a model that never saw the Hub, and forwards the optional agent", async () => {
+    const { tools } = await listAll();
+    const tool = tools.find((item) => item.name === "ops_briefing");
+    assert.ok(tool?.description.startsWith(description));
+    assert.equal(tool?.annotations?.readOnlyHint, true);
+    route("GET", "/briefing", { json: { generatedAt: 1, critical: [] } });
+    route("GET", "/briefing?agentId=a%201", { json: { generatedAt: 2 } });
+    assert.deepEqual(jsonOf(await call("ops_briefing")), { generatedAt: 1, critical: [] });
+    assert.deepEqual(jsonOf(await call("ops_briefing", { agentId: "a 1" })), { generatedAt: 2 });
+  });
+
+  it("returns a refusal from the Hub unchanged", async () => {
+    route("GET", "/briefing?agentId=ghost", { status: 404, json: { error: "agent not found" } });
+    assert.equal(textOf(await call("ops_briefing", { agentId: "ghost" })), "agent not found");
+  });
+});
+
+describe("ops_project and ops_metrics", () => {
+  it("ops_project reads the brief of a project by id or slug", async () => {
+    route("GET", "/projects/my-shop/brief", { json: { project: { id: "p1" }, pinned: [] } });
+    assert.deepEqual(jsonOf(await call("ops_project", { id: "my-shop" })), { project: { id: "p1" }, pinned: [] });
+    assert.equal(textOf(await call("ops_project", {})), "id is required");
+    route("GET", "/projects/ghost/brief", { status: 404, json: { error: "project not found" } });
+    assert.equal(textOf(await call("ops_project", { id: "ghost" })), "project not found");
+  });
+
+  it("ops_metrics forwards the filters, maps history to full and passes the cursors", async () => {
+    route("GET", "/metrics", { json: { total: 0, series: [] } });
+    route("GET", "/metrics?projectId=shop&sourceId=s1&metric=vis&limit=5&cursor=5&full=true&pointsCursor=0.1.120", { json: { total: 1, series: [{ metric: "visits" }] } });
+    assert.deepEqual(jsonOf(await call("ops_metrics")), { total: 0, series: [] });
+    const full = await call("ops_metrics", { projectId: "shop", sourceId: "s1", metric: "vis", limit: 5, cursor: "5", history: true, pointsCursor: "0.1.120" });
+    assert.equal(jsonOf<{ total: number }>(full).total, 1);
+    const { tools } = await listAll();
+    const tool = tools.find((item) => item.name === "ops_metrics");
+    assert.equal(tool?.annotations?.readOnlyHint, true);
+    assert.match(tool?.description ?? "", /nextCursor/);
+  });
+});
+
+describe("ops_reports and ops_get reports", () => {
+  const stored = {
+    id: "r1",
+    agentId: "a1",
+    title: "Weekly",
+    periodFrom: "2026-03-01",
+    periodTo: "2026-03-31",
+    createdAt: 5,
+    readAt: null,
+    body: "x".repeat(120_000),
+    structured: { title: "Weekly", period: { from: null, to: null }, summary: "s".repeat(2_000), facts: [{ text: "f", source: "src", period: null }], gaps: ["g"], hypotheses: [], recommendations: ["do it"], decisions: [], sourcesUsed: [] },
+  };
+
+  it("ops_reports lists the latest reports with the agent name and a cut summary", async () => {
+    route("GET", "/reports?limit=5", { json: [stored, { ...stored, id: "r2", agentId: "gone", structured: null, readAt: 9 }] });
+    route("GET", "/agents", { json: [{ id: "a1", name: "Analyst", config: {} }] });
+    const answer = jsonOf<{ total: number; items: { id: string; agentName: string; summary: string | null; read: boolean; period: unknown }[]; hint: string }>(await call("ops_reports"));
+    assert.equal(answer.total, 2);
+    assert.deepEqual(answer.items.map((item) => [item.id, item.agentName, item.read]), [["r1", "Analyst", false], ["r2", "gone", true]]);
+    assert.equal(answer.items[0]?.summary?.length, 1_503);
+    assert.equal(answer.items[1]?.summary, null);
+    assert.deepEqual(answer.items[0]?.period, { from: "2026-03-01", to: "2026-03-31" });
+    assert.match(answer.hint, /ops_get/);
+    assert.ok(!JSON.stringify(answer).includes("xxxx"));
+  });
+
+  it("ops_reports forwards the filters and bounds the limit", async () => {
+    route("GET", "/reports?agentId=a1&projectId=shop&limit=20", { json: [] });
+    route("GET", "/agents", { json: [] });
+    assert.equal(jsonOf<{ total: number }>(await call("ops_reports", { agentId: "a1", projectId: "shop", limit: 500 })).total, 0);
+    route("GET", "/reports?limit=5", { json: [] });
+    assert.equal(jsonOf<{ total: number }>(await call("ops_reports", { limit: 0.4 })).total, 0);
+  });
+
+  it("ops_get on a report keeps the structured parts, pages the body under the output cap and accepts the singular", async () => {
+    route("GET", "/reports/r1", { json: stored });
+    const first = jsonOf<{ body: string; structured: { facts: unknown[]; gaps: string[]; recommendations: string[] }; nextCursor: string; note: string; bodyChars: number }>(await call("ops_get", { what: "report", id: "r1" }));
+    assert.deepEqual(first.structured.facts, stored.structured.facts);
+    assert.deepEqual(first.structured.gaps, ["g"]);
+    assert.equal(first.bodyChars, 120_000);
+    assert.ok(JSON.stringify(first).length <= 45_000);
+    assert.match(first.note, /Call ops_get again with cursor/);
+    let cursor: string | null = first.nextCursor;
+    let total = first.body.length;
+    for (let guard = 0; guard < 10 && cursor !== null; guard += 1) {
+      const next = jsonOf<{ body: string; nextCursor: string | null; structured?: unknown }>(await call("ops_get", { what: "reports", id: "r1", cursor }));
+      assert.equal(next.structured, undefined);
+      total += next.body.length;
+      cursor = next.nextCursor;
+    }
+    assert.equal(cursor, null);
+    assert.equal(total, 120_000);
+  });
+
+  it("ops_get on a short report is returned whole, a tail starts where asked and a bad cursor is refused", async () => {
+    route("GET", "/reports/r3", { json: { ...stored, id: "r3", body: "short" } });
+    const whole = jsonOf<{ body: string; nextCursor: string | null; note?: string }>(await call("ops_get", { what: "reports", id: "r3" }));
+    assert.deepEqual([whole.body, whole.nextCursor, whole.note], ["short", null, undefined]);
+    assert.equal(textOf(await call("ops_get", { what: "reports", id: "r3", cursor: "abc" })), "cursor must be the nextCursor value of a previous call");
+    assert.equal(textOf(await call("ops_get", { what: "reports", id: "r3", cursor: "999" })), "cursor must be the nextCursor value of a previous call");
+    route("GET", "/reports/r4", { json: { ...stored, id: "r4", body: "abcdef" } });
+    const tail = jsonOf<{ body: string; note: string }>(await call("ops_get", { what: "reports", id: "r4", cursor: "2" }));
+    assert.equal(tail.body, "cdef");
+    assert.match(tail.note, /starting at character 2/);
+    route("GET", "/reports/r5", { json: { id: "r5" } });
+    assert.deepEqual(jsonOf(await call("ops_get", { what: "reports", id: "r5" })), { id: "r5" });
+  });
+});
+
+describe("ops_agent_ask", () => {
+  it("forwards the question, says it starts a run and returns the run id", async () => {
+    route("POST", "/agents/a1/ask", { status: 202, json: { run: { id: "run-9", status: "waiting" } } });
+    const answer = jsonOf<{ runId: string; status: string; hint: string }>(await call("ops_agent_ask", { agentId: "a1", question: "Why did sign-ups fall?", projectId: "p1" }));
+    assert.deepEqual([answer.runId, answer.status], ["run-9", "waiting"]);
+    assert.match(answer.hint, /costs like any run/);
+    assert.deepEqual(opsRequests().map((entry) => entry.body), [{ question: "Why did sign-ups fall?", projectId: "p1" }]);
+    const { tools } = await listAll();
+    const tool = tools.find((item) => item.name === "ops_agent_ask");
+    assert.match(tool?.description ?? "", /starts a run of that agent, so it costs like any run/);
+    assert.match(tool?.description ?? "", /Prefer ops_briefing and ops_reports first/);
+    assert.equal(tool?.annotations?.readOnlyHint, false);
+  });
+
+  it("requires the agent and the question and returns refusals with their code", async () => {
+    assert.equal(textOf(await call("ops_agent_ask", { question: "q" })), "agentId is required");
+    assert.equal(textOf(await call("ops_agent_ask", { agentId: "a1" })), "question is required");
+    route("POST", "/agents/a1/ask", { status: 409, json: { error: "operations are paused", code: "paused" } });
+    assert.equal(textOf(await call("ops_agent_ask", { agentId: "a1", question: "q" })), "operations are paused (code: paused)");
+    route("POST", "/agents/a2/ask", { status: 202, json: {} });
+    assert.equal(jsonOf<{ runId: unknown }>(await call("ops_agent_ask", { agentId: "a2", question: "q" })).runId, null);
+  });
+});
+
+describe("hub_brain_today operations block", () => {
+  const TODAY = "/delegation/brain/today";
+  const cannedToday = (): void => void canned.set(`GET ${TODAY}`, { json: { diary: "d" } });
+  const briefing = {
+    counts: { criticalAlerts: 5, openDecisions: 7, overdueDecisions: 2 },
+    critical: Array.from({ length: 5 }, (_, index) => ({ title: `Critical ${index} ${"t".repeat(200)}`, agentName: "Watcher", createdAt: index })),
+    reports: [{ agentName: "Weekly summary", title: "Weekly 12", createdAt: 9, summary: "s".repeat(2_000), body: "b".repeat(12_000) }],
+    projects: [{ id: "p", keyMetrics: new Array(50).fill({ big: "x".repeat(100) }) }],
+  };
+
+  it("adds a small operations block with the criticals, decision counts and the latest summary while the plugin is on", async () => {
+    cannedToday();
+    route("GET", "/briefing", { json: briefing });
+    const today = jsonOf<{ diary: string; operations: { critical: { title: string }[]; overdueDecisions: number; openDecisions: number; latestSummary: { agentName: string; summary: string }; hint: string } }>(await call("hub_brain_today"));
+    assert.equal(today.diary, "d");
+    assert.equal(today.operations.critical.length, 3);
+    assert.equal(today.operations.critical[0]?.title.length, 83);
+    assert.deepEqual([today.operations.overdueDecisions, today.operations.openDecisions], [2, 7]);
+    assert.equal(today.operations.latestSummary.agentName, "Weekly summary");
+    assert.equal(today.operations.latestSummary.summary.length, 403);
+    assert.equal(today.operations.hint, "call ops_briefing for the full picture");
+    assert.ok(JSON.stringify(today.operations).length < 1_500);
+  });
+
+  it("fills sensible defaults when the briefing has no counts or reports", async () => {
+    cannedToday();
+    route("GET", "/briefing", { json: {} });
+    const today = jsonOf<{ operations: { critical: unknown[]; overdueDecisions: number; openDecisions: number; latestSummary: unknown } }>(await call("hub_brain_today"));
+    assert.deepEqual([today.operations.critical, today.operations.overdueDecisions, today.operations.openDecisions, today.operations.latestSummary], [[], 0, 0, null]);
+  });
+
+  it("leaves the answer untouched when the plugin is off, when Operations errors or answers something odd", async () => {
+    cannedToday();
+    route("GET", "/briefing", { json: briefing });
+    operationsOn = false;
+    assert.deepEqual(jsonOf(await call("hub_brain_today")), { diary: "d" });
+    assert.deepEqual(opsRequests(), []);
+    operationsOn = true;
+    route("GET", "/briefing", { status: 500, json: { error: "database is locked" } });
+    const failed = await call("hub_brain_today");
+    assert.equal(failed.isError, false);
+    assert.deepEqual(jsonOf(failed), { diary: "d" });
+    route("GET", "/briefing", { json: [1] });
+    assert.deepEqual(jsonOf(await call("hub_brain_today")), { diary: "d" });
+  });
+
+  it("passes a today answer that is not an object through unchanged", async () => {
+    canned.set(`GET ${TODAY}`, { json: ["a"] });
+    assert.deepEqual(jsonOf<string[]>(await call("hub_brain_today")), ["a"]);
   });
 });
 

@@ -65,6 +65,7 @@ describe("setup guide structure", () => {
       "recommended-order",
       "limits",
       "common-errors",
+      "using-operations-from-a-claude-session",
       "examples",
     ]);
     assert.match(markdown, new RegExp(`^# ${built.title}\\n\\nGuide version ${built.version}\\.`));
@@ -112,7 +113,7 @@ describe("setup guide structure", () => {
   });
 
   it("names every Operations tool", () => {
-    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 21);
+    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 26);
     for (const tool of guide.OPERATIONS_MCP_TOOLS) assert.ok(markdown.includes(tool), tool);
   });
 
