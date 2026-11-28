@@ -137,10 +137,18 @@ export interface GlobalLimits {
   maxTokensPerDay: number | null;
 }
 
+export interface KeyMetricRef {
+  sourceId: string;
+  metric: string;
+  dimensions?: Record<string, string>;
+  label?: string;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
   slug: string;
+  keyMetrics: KeyMetricRef[];
   createdAt: number;
   updatedAt: number;
 }

@@ -327,7 +327,7 @@ describe("project slugs in packs", () => {
   it("round-trips: export carries the slug and importing it elsewhere restores it", () => {
     pack.importPack(edited((copy) => void (copy.projects = [{ id: "p1", name: "Acme Shop", slug: "shop" }])), { dryRun: false });
     const exported = pack.exportPack();
-    assert.deepEqual(exported.projects, [{ id: "p1", name: "Acme Shop", slug: "shop" }]);
+    assert.deepEqual(exported.projects, [{ id: "p1", name: "Acme Shop", slug: "shop", keyMetrics: [] }]);
     dbHandle.exec(`DELETE FROM ops_projects`);
     const again = pack.importPack(exported, { dryRun: false });
     assert.deepEqual(again.plan.projects.create, ["p1"]);
@@ -428,7 +428,7 @@ describe("exportPack", () => {
     assert.equal(typeof exported.timezone, "string");
     assert.deepEqual(exported.agents.map((agent) => agent.id), ["weekly-review"]);
     assert.equal(exported.agents[0]?.config.objective, "Summarise the fortnight");
-    assert.deepEqual(exported.projects, [{ id: "acme-retail", name: "Acme Retail", slug: "acme-retail" }]);
+    assert.deepEqual(exported.projects, [{ id: "acme-retail", name: "Acme Retail", slug: "acme-retail", keyMetrics: [] }]);
     assert.deepEqual(exported.audiences.map((audience) => audience.id), ["board"]);
     const text = JSON.stringify(exported);
     assert.equal(text.includes("lastCheck"), false);

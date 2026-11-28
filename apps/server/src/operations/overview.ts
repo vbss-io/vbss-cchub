@@ -4,10 +4,11 @@ import { countOpenDecisions, lastSuccessfulCollectionAt, latestSnapshot, listCol
 import { collectSettingsOf, isCollectSource } from "./collector.js";
 import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
 import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
+import { combineMatches, NO_PIN_MATCH, refMatches, type CombineMode } from "./key-metrics.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 import { getProject, listAgents, listProjects, listReports, listSources } from "./store.js";
-import type { ProjectRecord, SourceRecord, SourceState } from "./types.js";
+import type { KeyMetricRef, ProjectRecord, SourceRecord, SourceState } from "./types.js";
 
 const HOUR_MS = 3_600_000;
 const STALE_FACTOR = 2;
@@ -85,11 +86,21 @@ export interface OverviewReport {
   read: boolean;
 }
 
+export interface PinnedMetric {
+  ref: KeyMetricRef;
+  label: string | null;
+  matched: number;
+  combined: CombineMode | "none";
+  note: string | null;
+  metric: OverviewMetric;
+}
+
 export interface ProjectOverview {
-  project: { id: string; name: string; slug: string };
+  project: { id: string; name: string; slug: string; keyMetrics: KeyMetricRef[] };
   sources: OverviewSource[];
   metrics: OverviewMetric[];
   shared: SharedGroup[];
+  pinned: PinnedMetric[];
   latestReports: OverviewReport[];
   openDecisions: number;
 }
@@ -238,15 +249,31 @@ function sourceData(projects: readonly ProjectRecord[], now: number): SourceData
   });
 }
 
+function pinnedOf(project: ProjectRecord, data: SourceData[]): PinnedMetric[] {
+  return project.keyMetrics.map((ref) => {
+    const entry = data.find((item) => item.source.id === ref.sourceId);
+    const matches = entry === undefined ? [] : seriesOf(entry, project.id).filter((series) => refMatches(ref, series));
+    const combined = combineMatches(matches);
+    const label = ref.label ?? null;
+    if (entry === undefined || combined === null) {
+      const empty: SnapshotSeries = { metric: ref.metric, unit: "", dimensions: ref.dimensions ?? {}, points: [] };
+      const metric = { ...metricOf(ref.sourceId, empty, entry === undefined ? NO_CONTEXT : contextOf(entry)), missing: { code: "no_pin_match" as const, detail: NO_PIN_MATCH } };
+      return { ref, label, matched: 0, combined: "none" as const, note: null, metric };
+    }
+    return { ref, label, matched: matches.length, combined: combined.mode, note: combined.note, metric: metricOf(ref.sourceId, combined.series, contextOf(entry)) };
+  });
+}
+
 function overviewOf(project: ProjectRecord, data: SourceData[], now: number): ProjectOverview {
   const own = data.filter((entry) => belongs(entry, project.id));
   return {
-    project: { id: project.id, name: project.name, slug: project.slug },
+    project: { id: project.id, name: project.name, slug: project.slug, keyMetrics: project.keyMetrics },
     sources: own.map(({ source, stale, problem }) => ({ id: source.id, name: source.name, state: source.state, lastCollectedAt: source.lastCollectedAt, stale, reason: problem?.detail ?? null })),
     metrics: own.flatMap((entry) => metricsOf(entry, ownSeriesOf(entry, project.id))),
     shared: own
       .map((entry) => ({ sourceId: entry.source.id, sourceName: entry.source.name, metrics: metricsOf(entry, sharedSeriesOf(entry, project.id)) }))
       .filter((group) => group.metrics.length > 0),
+    pinned: pinnedOf(project, data),
     latestReports: latestReportsFor(project.id),
     openDecisions: countOpenDecisions(project.id, now),
   };

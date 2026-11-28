@@ -13,6 +13,7 @@ import {
   type Audience,
   type CollectionStatus,
   type GlobalLimits,
+  type KeyMetricRef,
   type OperationsOverview,
   type OpsReportPayload,
   type ProjectRecord,
@@ -119,6 +120,7 @@ if (!opsSourceColumns.has("last_collection_status")) db.exec(`ALTER TABLE ops_so
 
 const opsProjectColumns = new Set((db.prepare(`PRAGMA table_info(ops_projects)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsProjectColumns.has("slug")) db.exec(`ALTER TABLE ops_projects ADD COLUMN slug TEXT`);
+if (!opsProjectColumns.has("key_metrics")) db.exec(`ALTER TABLE ops_projects ADD COLUMN key_metrics TEXT`);
 
 export function backfillProjectSlugs(): void {
   const rows = db.prepare(`SELECT id, name, slug FROM ops_projects ORDER BY created_at, rowid`).all() as { id: string; name: string; slug: string | null }[];
@@ -146,6 +148,7 @@ interface ProjectRow {
   id: string;
   name: string;
   slug: string;
+  key_metrics: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -200,7 +203,14 @@ interface ReportRow {
   read_at: number | null;
 }
 
-const toProject = (row: ProjectRow): ProjectRecord => ({ id: row.id, name: row.name, slug: row.slug, createdAt: row.created_at, updatedAt: row.updated_at });
+const toProject = (row: ProjectRow): ProjectRecord => ({
+  id: row.id,
+  name: row.name,
+  slug: row.slug,
+  keyMetrics: row.key_metrics ? (JSON.parse(row.key_metrics) as KeyMetricRef[]) : [],
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
 
 function sourceConfigOf(raw: string): SourceConfig {
   const parsed = JSON.parse(raw) as SourceConfig;
@@ -257,7 +267,7 @@ const toReport = (row: ReportRow): ReportRecord => ({
   readAt: row.read_at,
 });
 
-const projectColumns = `id, name, slug, created_at, updated_at`;
+const projectColumns = `id, name, slug, key_metrics, created_at, updated_at`;
 
 export function listProjects(): ProjectRecord[] {
   return (db.prepare(`SELECT ${projectColumns} FROM ops_projects ORDER BY name COLLATE NOCASE, id`).all() as ProjectRow[]).map(toProject);
@@ -285,27 +295,28 @@ export function derivedSlug(name: string, ownerId: string | null): string {
   return uniqueSlug(slugify(name), new Set(rows.flatMap((row) => (row.slug ? [row.slug, row.id.toLowerCase()] : [row.id.toLowerCase()]))));
 }
 
-export function upsertProject(id: string, name: string, slug?: string): ProjectRecord {
+export function upsertProject(id: string, name: string, slug?: string, keyMetrics?: readonly KeyMetricRef[]): ProjectRecord {
   const apply = db.transaction((): void => {
     const existing = getProject(id);
     const next = slug ?? existing?.slug ?? derivedSlug(name, id);
     assertSlugFree(next, id);
     const now = Date.now();
+    const pins = JSON.stringify(keyMetrics ?? existing?.keyMetrics ?? []);
     db.prepare(
-      `INSERT INTO ops_projects (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET name = excluded.name, slug = excluded.slug, updated_at = excluded.updated_at`,
-    ).run(id, name, next, now, now);
+      `INSERT INTO ops_projects (id, name, slug, key_metrics, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, slug = excluded.slug, key_metrics = excluded.key_metrics, updated_at = excluded.updated_at`,
+    ).run(id, name, next, pins, now, now);
   });
   apply();
   return getProject(id) as ProjectRecord;
 }
 
-export const createProject = (name: string): ProjectRecord => upsertProject(randomUUID(), name);
+export const createProject = (name: string, keyMetrics?: readonly KeyMetricRef[]): ProjectRecord => upsertProject(randomUUID(), name, undefined, keyMetrics);
 
-export function updateProject(id: string, patch: { name?: string; slug?: string }): ProjectRecord {
+export function updateProject(id: string, patch: { name?: string; slug?: string; keyMetrics?: readonly KeyMetricRef[] }): ProjectRecord {
   const current = getProject(id);
   if (!current) throw new NotFoundError("project not found");
-  return upsertProject(id, patch.name ?? current.name, patch.slug);
+  return upsertProject(id, patch.name ?? current.name, patch.slug, patch.keyMetrics);
 }
 
 export function deleteProject(id: string): void {

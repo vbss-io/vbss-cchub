@@ -4,6 +4,7 @@ import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { agentApiRouter } from "./agent-api.js";
+import { briefingRouter } from "./briefing-routes.js";
 import { chainRouter } from "./chain-routes.js";
 import { chainAgentIds } from "./chain-validation.js";
 import { listChains } from "./chain-store.js";
@@ -13,9 +14,11 @@ import { collectRouter } from "./collect-routes.js";
 import { ensureCoordinator } from "./coordinator.js";
 import { decisionRouter } from "./decision-routes.js";
 import { flowRouter } from "./flow.js";
+import { parseKeyMetrics } from "./key-metrics.js";
 import { memoryRouter } from "./memory-routes.js";
 import { exportPack, importPack } from "./pack.js";
 import { presetRouter } from "./preset-routes.js";
+import { resolveProjectRef } from "./project-slug.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { runRouter } from "./run-routes.js";
 import { syncAgentRoutine } from "./runner.js";
@@ -48,6 +51,8 @@ import {
 import type { AgentConfig } from "./types.js";
 import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSlug, parseSourceInput } from "./validation.js";
 
+const REPORTS_BY_PROJECT_DEFAULT = 50;
+
 const notifyChanged = (): void => broadcast("operations", { changedAt: Date.now() });
 
 const handle =
@@ -71,6 +76,11 @@ function assertSourcesExist(config: AgentConfig): void {
   }
 }
 
+const sourceKnown = (id: string): boolean => {
+  const source = getSource(id);
+  return source !== null && source.archivedAt === null;
+};
+
 const consultable = (id: string): boolean => {
   const agent = getAgent(id);
   return agent !== null && agent.state !== "archived";
@@ -84,7 +94,9 @@ function projectsRouter(): Router {
   router.post(
     "/projects",
     handle((req, res) => {
-      const project = createProject(parseName(bodyOf(req).name, "name"));
+      const body = bodyOf(req);
+      const name = parseName(body.name, "name");
+      const project = createProject(name, body.keyMetrics === undefined ? undefined : parseKeyMetrics(body.keyMetrics, "keyMetrics", sourceKnown));
       notifyChanged();
       res.status(201).json(project);
     }),
@@ -95,8 +107,9 @@ function projectsRouter(): Router {
     handle((req, res) => {
       const body = bodyOf(req);
       const slug = body.slug === undefined ? undefined : parseSlug(body.slug, "slug");
-      const name = slug !== undefined && body.name === undefined ? undefined : parseName(body.name, "name");
-      const project = updateProject(idOf(req), { name, slug });
+      const keyMetrics = body.keyMetrics === undefined ? undefined : parseKeyMetrics(body.keyMetrics, "keyMetrics", sourceKnown);
+      const name = (slug !== undefined || keyMetrics !== undefined) && body.name === undefined ? undefined : parseName(body.name, "name");
+      const project = updateProject(idOf(req), { name, slug, keyMetrics });
       notifyChanged();
       res.json(project);
     }),
@@ -234,7 +247,21 @@ function reportsRouter(): Router {
     "/reports",
     handle((req, res) => {
       const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
-      res.json(listReports({ agentId: asString(req.query.agentId), limit: Number.isFinite(limit) ? limit : undefined }));
+      const options = { agentId: asString(req.query.agentId), limit: Number.isFinite(limit) ? limit : undefined };
+      const projectRef = asString(req.query.projectId);
+      if (projectRef === null) {
+        res.json(listReports(options));
+        return;
+      }
+      const projectId = resolveProjectRef(projectRef, listProjects());
+      const agents = listAgents({ includeArchived: true }).filter((agent) => agent.config.projects.includes(projectId) && (options.agentId === null || agent.id === options.agentId));
+      const wanted = options.limit ?? REPORTS_BY_PROJECT_DEFAULT;
+      res.json(
+        agents
+          .flatMap((agent) => listReports({ agentId: agent.id, limit: wanted }))
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, wanted),
+      );
     }),
   );
 
@@ -326,6 +353,7 @@ export function operationsRouter(): Router {
   router.use("/agent-api", agentApiRouter());
   router.use(noRunTokens);
   router.use(presetRouter());
+  router.use(briefingRouter());
   router.use(projectsRouter());
   router.use(sourcesRouter());
   router.use(agentsRouter());
