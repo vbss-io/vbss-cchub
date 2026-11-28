@@ -142,7 +142,7 @@ describe("tool catalogue", () => {
     assert.deepEqual(req("ops_snapshots", { sourceId: "s", history: true, snapshotId: "snap-1", pointsCursor: "120" })?.query, { projectId: undefined, sourceId: "s", snapshotId: "snap-1", metric: undefined, limit: undefined, cursor: undefined, full: undefined, pointsCursor: "120", history: "true" });
     assert.deepEqual(req("ops_ask", { agentId: "b", question: "q" })?.body, { agentId: "b", question: "q", projectId: undefined, when: undefined });
     assert.equal(req("ops_ask", { agentId: "b", question: "q", when: "next-run" })?.body?.when, "next-run");
-    assert.deepEqual(req("ops_create_decision", { question: "q", options: [], projects: [], topic: "renewal", decisionId: "d1" })?.body, { question: "q", options: [], projects: [], owner: undefined, due: undefined, topic: "renewal", decisionId: "d1" });
+    assert.deepEqual(req("ops_create_decision", { question: "q", options: [], projects: [], topic: "renewal", decisionId: "d1", distinct: true })?.body, { question: "q", options: [], projects: [], owner: undefined, due: undefined, topic: "renewal", decisionId: "d1", distinct: true });
     assert.deepEqual(req("ops_files", { sourceId: "s", action: "search", query: "x", fileGlob: "*.md", depth: 3 }), { method: "GET", path: "/files", query: { sourceId: "s", action: "search", path: undefined, depth: 3, query: "x", fileGlob: "*.md", cursor: undefined } });
     assert.deepEqual(req("ops_memory"), { method: "GET", path: "/memory" });
     assert.deepEqual(req("ops_remember", { text: "t", kind: "caveat", replaces: "n1" }), { method: "POST", path: "/memory", body: { text: "t", kind: "caveat", replaces: "n1" } });

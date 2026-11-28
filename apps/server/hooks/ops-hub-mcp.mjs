@@ -157,7 +157,7 @@ export const TOOLS = [
   {
     name: "ops_create_decision",
     description:
-      "Record a decision for a human in the Hub (hub-actions agents only). Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), merged (a similar open decision was found and counted again) or already-resolved (a human settled it in the last 30 days; the resolution is returned and nothing is created).",
+      "Record a decision for a human in the Hub (hub-actions agents only). Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), already-resolved (same topic or question settled by a human in the last 30 days; the resolution is returned and nothing is created) or similar (nothing is created; candidates lists up to 3 similar decisions: if it is the same decision call again with decisionId, if it is a different decision call again with distinct true).",
     inputSchema: schema(
       {
         question: text("The decision to take"),
@@ -167,12 +167,13 @@ export const TOOLS = [
         due: text("Optional due date"),
         topic: text("Optional stable slug for this decision (lowercase letters, digits, hyphens) so the same topic is never opened twice"),
         decisionId: text("Optional id of an open decision to add evidence to"),
+        distinct: { type: "boolean", description: "true when a similar decision is a different decision" },
       },
       ["question", "options", "projects"],
     ),
     ids: ["decisionId"],
     idLists: ["projects"],
-    request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due, topic: args.topic, decisionId: args.decisionId } }),
+    request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due, topic: args.topic, decisionId: args.decisionId, distinct: args.distinct } }),
   },
   {
     name: "ops_notify",
