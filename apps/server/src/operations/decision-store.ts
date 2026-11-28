@@ -24,7 +24,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_ops_decisions_status ON ops_decisions(status, created_at);
 `);
 
+const decisionTableColumns = new Set((db.prepare(`PRAGMA table_info(ops_decisions)`).all() as { name: string }[]).map((column) => column.name));
+if (!decisionTableColumns.has("topic")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN topic TEXT`);
+if (!decisionTableColumns.has("duplicate_of")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN duplicate_of TEXT`);
+if (!decisionTableColumns.has("chosen_option")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN chosen_option TEXT`);
+if (!decisionTableColumns.has("raised_count")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN raised_count INTEGER NOT NULL DEFAULT 1`);
+
 export const MAX_RESOLUTION = 2000;
+export const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
+export const DECISION_OPTIONS_MAX = 10;
+export const SIMILARITY_THRESHOLD = 0.5;
+export const RESOLVED_WINDOW_DAYS = 30;
+const DAY_MS = 86_400_000;
 export const DECISION_LIMIT_DEFAULT = 200;
 
 export class DecisionConflictError extends Error {
@@ -50,11 +61,15 @@ interface DecisionRow {
   status: DecisionStatus;
   snoozed_until: number | null;
   resolution: string | null;
+  topic: string | null;
+  duplicate_of: string | null;
+  chosen_option: string | null;
+  raised_count: number;
   created_at: number;
   updated_at: number;
 }
 
-const columns = `id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, created_at, updated_at`;
+const columns = `id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count, created_at, updated_at`;
 
 const toDecision = (row: DecisionRow): DecisionRecord => ({
   id: row.id,
@@ -68,6 +83,10 @@ const toDecision = (row: DecisionRow): DecisionRecord => ({
   status: row.status,
   snoozedUntil: row.snoozed_until,
   resolution: row.resolution,
+  topic: row.topic,
+  duplicateOf: row.duplicate_of,
+  chosenOption: row.chosen_option,
+  raisedCount: row.raised_count,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -126,48 +145,165 @@ export interface DecisionSource {
   now?: number;
 }
 
+export type RaiseOutcome = "created" | "updated" | "merged" | "already-resolved";
+
+export interface RaisedDecision {
+  reportId: string;
+  agentId: string;
+  projects: string[];
+  question: string;
+  options: string[];
+  owner: string | null;
+  due: string | null;
+  topic?: string | null;
+  decisionId?: string | null;
+  now?: number;
+}
+
+export interface RaiseResult {
+  outcome: RaiseOutcome;
+  decision: DecisionRecord;
+}
+
+export const parseTopic = (value: unknown, path = "topic"): string | null => {
+  if (value === undefined || value === null) return null;
+  return typeof value === "string" && TOPIC_RE.test(value) ? value : bad(`${path} must be a slug of lowercase letters, digits and hyphens, at most 60 characters`);
+};
+
+export function significantTokens(question: string): Set<string> {
+  return new Set(
+    normalizeQuestion(question)
+      .split(" ")
+      .filter((token) => token.length >= 4 || /\d/.test(token)),
+  );
+}
+
+export function similarity(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
+  if (left.size === 0 || right.size === 0) return 0;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared += 1;
+  return shared / (left.size + right.size - shared);
+}
+
+const projectsOverlap = (left: readonly string[], right: readonly string[]): boolean => left.length === 0 || right.length === 0 || left.some((project) => right.includes(project));
+
+function mergeOptions(current: readonly string[], extra: readonly string[]): string[] {
+  const merged = [...current];
+  for (const option of extra) if (!merged.includes(option) && merged.length < DECISION_OPTIONS_MAX) merged.push(option);
+  return merged;
+}
+
+function earlierDue(current: string | null, incoming: string | null): string | null {
+  if (current === null || incoming === null) return current ?? incoming;
+  const left = Date.parse(current);
+  const right = Date.parse(incoming);
+  return Number.isNaN(left) || Number.isNaN(right) || left <= right ? current : incoming;
+}
+
+function mostSimilar(candidates: readonly DecisionRecord[], input: RaisedDecision): DecisionRecord | undefined {
+  const wanted = significantTokens(input.question);
+  let best: DecisionRecord | undefined;
+  let bestScore = 0;
+  for (const candidate of candidates) {
+    if (!projectsOverlap(candidate.projects, input.projects)) continue;
+    const score = similarity(wanted, significantTokens(candidate.question));
+    if (score >= SIMILARITY_THRESHOLD && score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function rows(where: string, ...params: (string | number)[]): DecisionRecord[] {
+  return (db.prepare(`SELECT ${columns} FROM ops_decisions WHERE ${where} ORDER BY created_at, rowid`).all(...params) as DecisionRow[]).map(toDecision);
+}
+
+function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string | null, now: number): void {
+  db.prepare(`UPDATE ops_decisions SET report_id = ?, projects = ?, question = ?, options = ?, owner = ?, due = ?, topic = ?, raised_count = raised_count + 1, updated_at = ? WHERE id = ?`).run(
+    input.reportId,
+    JSON.stringify(input.projects.length > 0 ? input.projects : existing.projects),
+    input.question,
+    JSON.stringify(input.options.length > 0 ? input.options : existing.options),
+    input.owner ?? existing.owner,
+    input.due ?? existing.due,
+    topic ?? existing.topic,
+    now,
+    existing.id,
+  );
+}
+
+function absorb(existing: DecisionRecord, input: RaisedDecision, now: number): void {
+  db.prepare(`UPDATE ops_decisions SET report_id = ?, options = ?, due = ?, raised_count = raised_count + 1, updated_at = ? WHERE id = ?`).run(
+    input.reportId,
+    JSON.stringify(mergeOptions(existing.options, input.options)),
+    earlierDue(existing.due, input.due),
+    now,
+    existing.id,
+  );
+}
+
+function insertDecision(input: RaisedDecision, topic: string | null, now: number): string {
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO ops_decisions (id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, ?, NULL, NULL, 1, ?, ?)`,
+  ).run(id, input.reportId, input.agentId, JSON.stringify(input.projects), input.question, JSON.stringify(input.options), input.owner, input.due, topic, now, now);
+  return id;
+}
+
+export function raiseDecision(input: RaisedDecision): RaiseResult | null {
+  const key = normalizeQuestion(input.question);
+  if (key === "") return null;
+  const now = input.now ?? Date.now();
+  const topic = parseTopic(input.topic);
+  return db.transaction((): RaiseResult => {
+    revertSnoozed(now);
+    const active = rows(`status != 'resolved'`);
+    const direct = (input.decisionId ? active.find((item) => item.id === input.decisionId) : undefined) ?? (topic ? active.find((item) => item.topic === topic) : undefined) ?? active.find((item) => normalizeQuestion(item.question) === key);
+    if (direct) {
+      reraise(direct, input, topic, now);
+      return { outcome: "updated", decision: getDecision(direct.id, now) as DecisionRecord };
+    }
+    const similar = mostSimilar(active, input);
+    if (similar) {
+      absorb(similar, input, now);
+      return { outcome: "merged", decision: getDecision(similar.id, now) as DecisionRecord };
+    }
+    const settled = rows(`status = 'resolved' AND updated_at >= ?`, now - RESOLVED_WINDOW_DAYS * DAY_MS);
+    const closed = (topic ? settled.find((item) => item.topic === topic) : undefined) ?? settled.find((item) => normalizeQuestion(item.question) === key) ?? mostSimilar(settled, input);
+    if (closed) return { outcome: "already-resolved", decision: closed };
+    return { outcome: "created", decision: getDecision(insertDecision(input, topic, now), now) as DecisionRecord };
+  })();
+}
+
 export function recordDecisions(source: DecisionSource): DecisionRecord[] {
   const now = source.now ?? Date.now();
-  const stored: string[] = [];
-  const apply = db.transaction(() => {
-    revertSnoozed(now);
-    const active = db.prepare(`SELECT id, question FROM ops_decisions WHERE agent_id = ? AND status != 'resolved' ORDER BY created_at, rowid`).all(source.agentId) as { id: string; question: string }[];
-    const byQuestion = new Map(active.map((row) => [normalizeQuestion(row.question), row.id]));
-    for (const decision of source.payload.decisions) {
-      const key = normalizeQuestion(decision.question);
-      if (key === "") continue;
-      const existing = byQuestion.get(key);
-      if (existing) {
-        db.prepare(`UPDATE ops_decisions SET report_id = ?, projects = ?, question = ?, options = ?, owner = ?, due = ?, updated_at = ? WHERE id = ?`).run(
-          source.reportId,
-          JSON.stringify(source.projects),
-          decision.question,
-          JSON.stringify(decision.options),
-          decision.owner,
-          decision.due,
-          now,
-          existing,
-        );
-        if (!stored.includes(existing)) stored.push(existing);
-        continue;
-      }
-      const id = randomUUID();
-      db.prepare(
-        `INSERT INTO ops_decisions (id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, ?, ?)`,
-      ).run(id, source.reportId, source.agentId, JSON.stringify(source.projects), decision.question, JSON.stringify(decision.options), decision.owner, decision.due, now, now);
-      byQuestion.set(key, id);
-      stored.push(id);
-    }
-  });
-  apply();
-  return stored.map((id) => getDecision(id, now) as DecisionRecord);
+  const stored: DecisionRecord[] = [];
+  for (const item of source.payload.decisions) {
+    const result = raiseDecision({
+      reportId: source.reportId,
+      agentId: source.agentId,
+      projects: source.projects,
+      question: item.question,
+      options: item.options,
+      owner: item.owner,
+      due: item.due,
+      topic: item.topic !== undefined && item.topic !== null && TOPIC_RE.test(item.topic) ? item.topic : null,
+      decisionId: item.decisionId ?? null,
+      now,
+    });
+    if (result === null || result.outcome === "already-resolved") continue;
+    if (!stored.some((decision) => decision.id === result.decision.id)) stored.push(result.decision);
+  }
+  return stored.map((decision) => getDecision(decision.id, now) as DecisionRecord);
 }
 
 export interface DecisionPatch {
   status: DecisionStatus;
   snoozedUntil?: number | null;
   resolution?: string | null;
+  chosenOption?: string | null;
 }
 
 export function parseDecisionStatus(value: unknown, path = "status"): DecisionStatus {
@@ -184,6 +320,33 @@ export function updateDecision(id: string, patch: DecisionPatch, now: number = D
   const resolution = patch.status === "resolved" ? (patch.resolution ?? current.resolution) : null;
   if (patch.status !== "resolved" && patch.resolution !== undefined && patch.resolution !== null) throw new BadRequestError("resolution only applies to resolved decisions");
   if (resolution !== null && resolution.length > MAX_RESOLUTION) throw new BadRequestError(`resolution must be at most ${MAX_RESOLUTION} characters`);
-  db.prepare(`UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, updated_at = ? WHERE id = ?`).run(patch.status, snoozedUntil, resolution, now, id);
+  if (patch.status !== "resolved" && patch.chosenOption !== undefined && patch.chosenOption !== null) throw new BadRequestError("chosenOption only applies to resolved decisions");
+  const chosenOption = patch.status === "resolved" ? (patch.chosenOption ?? null) : null;
+  if (chosenOption !== null && !current.options.includes(chosenOption)) throw new BadRequestError("chosenOption must be one of the options of the decision");
+  db.prepare(`UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END, updated_at = ? WHERE id = ?`).run(
+    patch.status,
+    snoozedUntil,
+    resolution,
+    chosenOption,
+    patch.status,
+    now,
+    id,
+  );
+  return getDecision(id, now) as DecisionRecord;
+}
+
+export function mergeDecision(id: string, intoId: string, now: number = Date.now()): DecisionRecord {
+  if (id === intoId) throw new BadRequestError("a decision cannot be merged into itself");
+  const apply = db.transaction((): void => {
+    const source = getDecision(id, now);
+    if (!source) throw new NotFoundError("decision not found");
+    const target = getDecision(intoId, now);
+    if (!target) throw new NotFoundError("target decision not found");
+    if (source.status === "resolved") throw new DecisionConflictError("a resolved decision cannot be merged");
+    if (target.status === "resolved") throw new DecisionConflictError("a decision cannot be merged into a resolved decision");
+    db.prepare(`UPDATE ops_decisions SET raised_count = raised_count + ?, options = ?, updated_at = ? WHERE id = ?`).run(source.raisedCount, JSON.stringify(mergeOptions(target.options, source.options)), now, target.id);
+    db.prepare(`UPDATE ops_decisions SET status = 'resolved', snoozed_until = NULL, resolution = ?, duplicate_of = ?, chosen_option = NULL, updated_at = ? WHERE id = ?`).run(`Duplicate of ${target.id}`, target.id, now, source.id);
+  });
+  apply();
   return getDecision(id, now) as DecisionRecord;
 }

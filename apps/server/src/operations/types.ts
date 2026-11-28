@@ -92,6 +92,28 @@ export interface AgentPermissions {
   consults: string[];
 }
 
+export const MEMORY_MODES = ["off", "notes"] as const;
+export type MemoryMode = (typeof MEMORY_MODES)[number];
+
+export interface AgentMemoryConfig {
+  mode: MemoryMode;
+  maxNotes: number;
+  ttlDays: number;
+}
+
+export const NOTE_KINDS = ["learning", "baseline", "caveat"] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+
+export interface AgentNote {
+  id: string;
+  agentId: string;
+  kind: NoteKind;
+  text: string;
+  createdAt: number;
+  confirmedAt: number;
+  expiresAt: number;
+}
+
 export interface AgentConfig {
   objective: string;
   expectedOutcomes: string[];
@@ -106,6 +128,8 @@ export interface AgentConfig {
   instructions: string;
   triggers?: AgentTriggers;
   permissions?: AgentPermissions;
+  area?: string | null;
+  memory?: AgentMemoryConfig;
 }
 
 export interface GlobalLimits {
@@ -184,7 +208,7 @@ export interface OpsReportPayload {
   gaps: string[];
   hypotheses: { text: string; confidence: "low" | "medium" | "high" }[];
   recommendations: string[];
-  decisions: { question: string; options: string[]; owner: string | null; due: string | null }[];
+  decisions: { question: string; options: string[]; owner: string | null; due: string | null; topic?: string | null; decisionId?: string | null }[];
   sourcesUsed: { sourceId: string; freshness: string | null }[];
 }
 
@@ -218,6 +242,10 @@ export interface DecisionRecord {
   status: DecisionStatus;
   snoozedUntil: number | null;
   resolution: string | null;
+  topic: string | null;
+  duplicateOf: string | null;
+  chosenOption: string | null;
+  raisedCount: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -240,6 +268,7 @@ export const DEFAULT_AGENT_LIMITS: AgentLimits = { maxTurns: 30, maxDurationMin:
 export const DEFAULT_AGENT_ACCESS: AgentAccess = "tools";
 export const DEFAULT_COLLECT_SETTINGS: CollectSettings = { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 };
 export const DEFAULT_AGENT_TRIGGERS: AgentTriggers = { onSourceChange: [], debounceHours: 6 };
+export const DEFAULT_AGENT_MEMORY: AgentMemoryConfig = { mode: "off", maxNotes: 20, ttlDays: 30 };
 export const DEFAULT_AGENT_PERMISSIONS: AgentPermissions = { level: "read", consults: [] };
 export const DEFAULT_GLOBAL_LIMITS: GlobalLimits = { maxRunsPerDay: null, maxTokensPerDay: null };
 
