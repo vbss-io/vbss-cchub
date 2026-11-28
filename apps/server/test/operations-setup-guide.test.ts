@@ -112,7 +112,7 @@ describe("setup guide structure", () => {
   });
 
   it("names every Operations tool", () => {
-    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 17);
+    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 21);
     for (const tool of guide.OPERATIONS_MCP_TOOLS) assert.ok(markdown.includes(tool), tool);
   });
 
@@ -122,6 +122,26 @@ describe("setup guide structure", () => {
     const positions = steps.map((step) => order.indexOf(step));
     assert.ok(positions.every((position) => position >= 0));
     assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+  });
+});
+
+describe("setup guide statements stay true", () => {
+  it("states the memory eviction rule, null chain fields, paused creation and the refusal codes", () => {
+    assert.ok(markdown.includes("the least recently confirmed note is evicted"));
+    assert.ok(markdown.includes("`description` and `schedule` may be null"));
+    assert.ok(markdown.includes("Creating a chain (no id) always creates it paused: activate it with ops_chain_state"));
+    assert.ok(markdown.includes("A manual run (ops_chain_run) is allowed while the chain is paused"));
+    for (const code of ["busy", "paused", "archived", "not-active"]) assert.ok(markdown.includes("`" + code + "`"), code);
+  });
+
+  it("says how to retire things, where preset folders are set and that secrets are masked", () => {
+    assert.ok(markdown.includes("There is no tool to retire a source or remove a project"));
+    assert.ok(markdown.includes("ops_agent_state (archived)"));
+    assert.ok(markdown.includes("ops_chain_state (archived)"));
+    assert.ok(markdown.includes("read with ops_settings and set with ops_save_settings"));
+    assert.ok(markdown.includes("[set]") && markdown.includes("[redacted]"));
+    assert.ok(markdown.includes("refuse a field they do not take"));
+    assert.doesNotMatch(markdown, /set its state to archived/);
   });
 });
 

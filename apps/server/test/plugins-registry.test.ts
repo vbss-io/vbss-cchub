@@ -57,6 +57,10 @@ const ALL_TOOLS = [
   "ops_chain_run",
   "ops_chain_state",
   "ops_env_template",
+  "ops_settings",
+  "ops_save_settings",
+  "ops_chain_runs",
+  "ops_chain_cancel",
 ];
 
 const allOn: DelegationFeatures = {
@@ -87,10 +91,10 @@ after(() => {
 });
 
 describe("server plugin registry", () => {
-  it("maps each of the 42 MCP tools to exactly one plugin", () => {
+  it("maps each of the 46 MCP tools to exactly one plugin", () => {
     const mapped = plugins.flatMap((plugin) => [...plugin.tools]);
-    assert.equal(ALL_TOOLS.length, 42);
-    assert.equal(mapped.length, 42);
+    assert.equal(ALL_TOOLS.length, 46);
+    assert.equal(mapped.length, 46);
     assert.deepEqual([...mapped].sort(), [...ALL_TOOLS].sort());
     for (const tool of ALL_TOOLS) assert.equal(mapped.filter((name) => name === tool).length, 1, tool);
   });
@@ -104,7 +108,7 @@ describe("server plugin registry", () => {
     assert.deepEqual(toolsOf("workspaces"), ["hub_open_workspace", "hub_create_workspace", "hub_delete_workspace"]);
     assert.deepEqual(toolsOf("today"), ["hub_brain_today"]);
     const counts = Object.fromEntries(plugins.map((plugin) => [plugin.id, plugin.tools.length]));
-    assert.deepEqual(counts, { core: 6, today: 1, tasks: 0, delegated: 8, usage: 0, limits: 0, workspaces: 3, reports: 2, share: 5, trail: 0, operations: 17 });
+    assert.deepEqual(counts, { core: 6, today: 1, tasks: 0, delegated: 8, usage: 0, limits: 0, workspaces: 3, reports: 2, share: 5, trail: 0, operations: 21 });
   });
 
   it("mirrors the UI plugin ids, names and feature keys", () => {
@@ -149,12 +153,12 @@ describe("server plugin registry", () => {
   });
 
   it("derives enabled plugins and allowed tools from settings.features", () => {
-    assert.equal(registry.allowedTools(plugins, allOn).length, 42);
+    assert.equal(registry.allowedTools(plugins, allOn).length, 46);
     const noneOn = Object.fromEntries(Object.keys(allOn).map((key) => [key, false])) as unknown as DelegationFeatures;
     assert.deepEqual(registry.enabledPlugins(plugins, noneOn).map((plugin) => plugin.id), ["core"]);
     assert.deepEqual(registry.allowedTools(plugins, noneOn), ["hub_overview", "hub_workspaces", "hub_sessions", "hub_session_live", "hub_focus", "hub_claim"]);
     const lean = registry.allowedTools(plugins, { ...allOn, share: false, workspaces: false });
-    assert.equal(lean.length, 34);
+    assert.equal(lean.length, 38);
     for (const tool of ["hub_shares", "hub_share_create", "hub_share_update", "hub_share_activity", "hub_tunnel", "hub_open_workspace", "hub_create_workspace", "hub_delete_workspace"]) {
       assert.equal(lean.includes(tool), false, tool);
     }

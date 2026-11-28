@@ -693,9 +693,16 @@ async function sourceCollect(id: string): Promise<Json> {
   }
 }
 
-async function save(path: string, args: Json, feature?: string, drop: string[] = []): Promise<unknown> {
-  const { id, ...rest } = args;
-  const body = Object.fromEntries(Object.entries(rest).filter(([key]) => !drop.includes(key)));
+function onlyKeys(tool: string, args: Json, allowed: readonly string[]): void {
+  const unknown = Object.keys(args).find((key) => !allowed.includes(key));
+  if (unknown === undefined) return;
+  const hint = unknown === "state" ? " Change a state with ops_agent_state or ops_chain_state." : "";
+  throw new Error(`${tool} does not accept the field "${unknown}"; it accepts: ${allowed.join(", ")}.${hint}`);
+}
+
+async function save(tool: string, path: string, args: Json, allowed: readonly string[], feature?: string): Promise<unknown> {
+  onlyKeys(tool, args, allowed);
+  const { id, ...body } = args;
   const target = asString(id);
   const stored = target ? await ops("PUT", `/${path}/${enc(target)}`, body, feature) : await ops("POST", `/${path}`, body, feature);
   return without(stored, "revisions");
@@ -759,7 +766,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     annotations: writes(false, false),
     description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it.`,
     inputSchema: objectSchema({ id: idSchema("project"), name: { type: "string" }, slug: { type: "string", description: "Update only: lowercase letters, digits and hyphens" } }),
-    call: (args) => save("projects", args),
+    call: (args) => save("ops_save_project", "projects", args, ["id", "name", "slug"]),
   },
   {
     name: "ops_save_source",
@@ -773,7 +780,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
       projects: { type: "array", items: { type: "string" }, description: "Project ids this source belongs to" },
       config: { type: "object", description: "Source config with a kind of mcp, path or workspace" },
     }),
-    call: (args) => save("sources", args),
+    call: (args) => save("ops_save_source", "sources", args, ["id", "name", "mode", "projects", "config"]),
   },
   {
     name: "ops_save_agent",
@@ -781,7 +788,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     annotations: writes(false, false),
     description: `Create or update an analysis agent. ${SAVE_RULES} Body: name and config (objective, expectedOutcomes, projects, sources, limits, schedule, instructions, permissions with level read or hub-actions and consults, optional area and memory). New agents are always created as draft: run one with ops_agent_run, read the report, then activate it with ops_agent_state.`,
     inputSchema: objectSchema({ id: idSchema("agent"), name: { type: "string" }, config: { type: "object", description: "Agent config; see ops_setup_guide" } }),
-    call: (args) => save("agents", args, undefined, ["state"]),
+    call: (args) => save("ops_save_agent", "agents", args, ["id", "name", "config"]),
   },
   {
     name: "ops_save_chain",
@@ -789,7 +796,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     annotations: writes(false, false),
     description: `Create or update a chain: an ordered group of agents. ${SAVE_RULES} Body: name and config { description, stages: [{ agents: [agentId] }], schedule, onFailure: continue or stop }. Stages run in order; the agents of one stage run in no particular order and all finish before the next stage starts. Needs a Hub version that has chains.`,
     inputSchema: objectSchema({ id: idSchema("chain"), name: { type: "string" }, config: { type: "object", description: "Chain config; see ops_setup_guide" } }),
-    call: (args) => save("chains", args, "chains"),
+    call: (args) => save("ops_save_chain", "chains", args, ["id", "name", "config"], "chains"),
   },
   {
     name: "ops_source_test",
@@ -871,6 +878,46 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
       "Create an empty env file for a preset: the keys the source needs with their descriptions as comments and no values. path must be an absolute path that does not exist yet, in an existing folder, and end in .env or .env.<name>. It never overwrites a file and never writes values: ask the person to fill it in themselves, then set the source envFile to that path.",
     inputSchema: objectSchema({ presetId: { type: "string", description: "Preset id from ops_list presets" }, path: { type: "string", description: "Absolute path of the env file to create" } }, ["presetId", "path"]),
     call: (args) => ops("POST", `/presets/${enc(idArg(args, "presetId"))}/env-template`, { path: args.path }),
+  },
+  {
+    name: "ops_settings",
+    title: "Operations settings",
+    annotations: READ_ONLY,
+    description:
+      "Read the Operations settings: whether everything is paused, the global daily limits and presetDirs, the absolute folders the Hub loads source presets from (each *.preset.json file in them is one preset).",
+    inputSchema: objectSchema({}),
+    call: () => ops("GET", "/settings"),
+  },
+  {
+    name: "ops_save_settings",
+    title: "Save preset folders",
+    annotations: writes(false, true),
+    description:
+      "Set presetDirs, the absolute folders the Hub loads source presets from. The list replaces the previous one, so pass every folder you want to keep (read the current list with ops_settings first). Windows network, device and alternate-stream paths are refused. Only presetDirs can be changed here; the pause switch and limits are not available to tools. Check the result with ops_list presets, which also reports files that could not be loaded.",
+    inputSchema: objectSchema({ presetDirs: { type: "array", items: { type: "string" }, description: "Absolute folder paths" } }, ["presetDirs"]),
+    call: async (args) => {
+      onlyKeys("ops_save_settings", args, ["presetDirs"]);
+      if (!Array.isArray(args.presetDirs)) throw new Error("presetDirs must be an array of absolute folder paths");
+      return ops("PUT", "/settings", { presetDirs: args.presetDirs });
+    },
+  },
+  {
+    name: "ops_chain_runs",
+    title: "Chain run history",
+    annotations: READ_ONLY,
+    description:
+      "Recent runs of a chain, newest first (default 20): trigger, status (running, completed, partial, failed, cancelled), the current stage and every step with its agent, run id, status and note. Needs a Hub version that has chains.",
+    inputSchema: objectSchema({ id: idSchema("chain"), limit: { type: "integer", minimum: 1, maximum: 20 } }, ["id"]),
+    call: (args) => ops("GET", `/chains/${enc(idArg(args))}/runs${query({ limit: args.limit })}`, undefined, "chains"),
+  },
+  {
+    name: "ops_chain_cancel",
+    title: "Cancel a chain run",
+    annotations: writes(false, true),
+    description:
+      "Cancel a running chain run by its run id (from ops_chain_runs or ops_chain_run): pending steps are skipped and the chain ends cancelled. The agent run already in progress is not killed. Needs a Hub version that has chains.",
+    inputSchema: objectSchema({ runId: { type: "string", description: "Chain run id" } }, ["runId"]),
+    call: (args) => ops("POST", `/chain-runs/${enc(idArg(args, "runId"))}/cancel`, undefined, "chains"),
   },
 ];
 
