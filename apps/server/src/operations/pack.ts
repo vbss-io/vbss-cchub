@@ -264,9 +264,10 @@ export function parsePack(raw: unknown): OperationsPack {
     }
     located(`agent "${agent.id}"`, () => assertConsults(agent.config, agent.id, (id) => knownAgents.has(id)));
   }
+  const everKnown = new Set([...listSources({ includeArchived: true }).map((existing) => existing.id), ...sources.map((entry) => entry.id)]);
   for (const project of projects) {
     for (const ref of project.keyMetrics ?? []) {
-      if (!known.has(ref.sourceId)) bad(`project "${project.id}" pins a metric of unknown source "${ref.sourceId}"`);
+      if (!everKnown.has(ref.sourceId)) bad(`project "${project.id}" pins a metric of unknown source "${ref.sourceId}"`);
     }
   }
   const archivedInPack = new Set(agents.filter((agent) => agent.archived).map((agent) => agent.id));

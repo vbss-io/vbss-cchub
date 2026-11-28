@@ -33,6 +33,7 @@ import {
   getAgent,
   getGlobalLimits,
   getOverview,
+  getProject,
   getReport,
   getSource,
   isPaused,
@@ -107,7 +108,7 @@ function projectsRouter(): Router {
     handle((req, res) => {
       const body = bodyOf(req);
       const slug = body.slug === undefined ? undefined : parseSlug(body.slug, "slug");
-      const keyMetrics = body.keyMetrics === undefined ? undefined : parseKeyMetrics(body.keyMetrics, "keyMetrics", sourceKnown);
+      const keyMetrics = body.keyMetrics === undefined ? undefined : parseKeyMetrics(body.keyMetrics, "keyMetrics", sourceKnown, getProject(idOf(req))?.keyMetrics ?? []);
       const name = (slug !== undefined || keyMetrics !== undefined) && body.name === undefined ? undefined : parseName(body.name, "name");
       const project = updateProject(idOf(req), { name, slug, keyMetrics });
       notifyChanged();
