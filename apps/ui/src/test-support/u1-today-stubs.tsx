@@ -110,6 +110,7 @@ export function BacklogPanelStub(props: BacklogStubProps): ReactNode {
 }
 
 interface StartStubProps {
+  onOpenOperations?: () => void;
   noteExists: boolean;
   data: { carriedOver: { task: BoardTask }[] };
   onBring: (task: BoardTask) => void;
@@ -159,6 +160,11 @@ export function StartDayPanelStub(props: StartStubProps): ReactNode {
       <button type="button" onClick={props.onClose}>
         start-close
       </button>
+      {props.onOpenOperations !== undefined && (
+        <button type="button" onClick={props.onOpenOperations}>
+          start-operations
+        </button>
+      )}
       <button type="button" onClick={() => props.onError("start error")}>
         start-error
       </button>

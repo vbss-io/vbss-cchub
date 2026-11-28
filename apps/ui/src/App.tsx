@@ -1433,6 +1433,7 @@ export function App() {
                 onDelegated={announceDelegated}
                 onNotice={ok}
                 onError={fail}
+                onOpenOperations={operationsEnabled ? () => navigate("operations") : undefined}
               />
             )}
             {effectiveView === "board" && boardEnabled && (

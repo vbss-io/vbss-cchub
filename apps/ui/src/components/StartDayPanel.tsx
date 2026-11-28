@@ -10,6 +10,7 @@ import {
   type TodayData,
 } from "../delegation";
 import { renderInline } from "../markdown";
+import { StartDayOperations } from "./StartDayOperations";
 import {
   broughtLines,
   closeYesterdayBody,
@@ -40,6 +41,7 @@ interface Props {
   onClassic: () => void;
   onClose: () => void;
   onError: (text: string) => void;
+  onOpenOperations?: () => void;
 }
 
 const messageOf = (error: unknown, fallback: string): string => (error instanceof Error && error.message !== "" ? error.message : fallback);
@@ -52,7 +54,7 @@ const clearPlanDraft = (date: string): void => {
   }
 };
 
-export function StartDayPanel({ date, isToday, noteExists, data, tasks, busyIds, onBring, onTomorrow, onDrop, onBringAll, onOpenTask, onCreated, onRefine, onClassic, onClose, onError }: Props) {
+export function StartDayPanel({ date, isToday, noteExists, data, tasks, busyIds, onBring, onTomorrow, onDrop, onBringAll, onOpenTask, onCreated, onRefine, onClassic, onClose, onError, onOpenOperations }: Props) {
   const [prepare, setPrepare] = useState<DailyPrepare | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -222,6 +224,8 @@ export function StartDayPanel({ date, isToday, noteExists, data, tasks, busyIds,
           </button>
         </div>
       )}
+
+      {onOpenOperations !== undefined && <StartDayOperations onOpen={onOpenOperations} />}
 
       <div className="startday__block" aria-label="From yesterday">
         <div className="today__section-head">

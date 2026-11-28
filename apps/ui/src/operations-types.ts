@@ -109,6 +109,11 @@ export interface OpsKeyMetricRef {
   label?: string;
 }
 
+export interface OpsBriefing {
+  counts: { criticalAlerts: number; openDecisions: number; overdueDecisions: number };
+  reports: { agentName: string; title: string; createdAt: number }[];
+}
+
 export interface OpsProject {
   id: string;
   name: string;
