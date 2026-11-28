@@ -16,6 +16,7 @@ const { operationsRouter } = await import("../src/operations/routes.js");
 const { db } = await import("../src/db.js");
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const NOW = Date.parse("2026-11-10T12:00:00Z");
 const BASE = "/ops/decisions";
 const broadcasts: string[] = [];
@@ -118,13 +119,15 @@ describe("decisions from reports", () => {
     assert.equal(decisions.listDecisions({ now: NOW + HOUR }).length, 1);
   });
 
-  it("merges duplicates inside one report and keeps other agents and questions apart", () => {
+  it("merges duplicates inside one report and across agents, keeping different questions apart", () => {
     const one = store.createAgent("One", agentConfig(["alpha"]));
     const two = store.createAgent("Two", agentConfig(["alpha"]));
     const inside = record(one.id, [{ question: "Pick a vendor?" }, { question: "pick a vendor" }, { question: "Hire?" }]);
     assert.equal(inside.length, 2);
-    record(two.id, [{ question: "Pick a vendor?" }]);
-    assert.equal(decisions.listDecisions({ now: NOW }).length, 3);
+    const across = record(two.id, [{ question: "Pick a vendor?" }])[0] as DecisionRecord;
+    assert.equal(across.id, (inside[0] as DecisionRecord).id);
+    assert.equal(across.agentId, one.id);
+    assert.equal(decisions.listDecisions({ now: NOW }).length, 2);
   });
 
   it("keeps an acknowledged decision acknowledged when the question comes back", () => {
@@ -151,33 +154,35 @@ describe("decisions from reports", () => {
     assert.equal(decisions.listDecisions({ now: NOW + HOUR }).length, 1);
   });
 
-  it("creates a new open decision only when the latest one is resolved", () => {
+  it("creates a new open decision only when the resolved one is older than 30 days", () => {
     const agent = store.createAgent("Watcher", agentConfig(["alpha"]));
     const first = record(agent.id, [{ question: "Renew?" }])[0] as DecisionRecord;
     decisions.updateDecision(first.id, { status: "resolved", resolution: "done" }, NOW);
-    const again = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + HOUR)[0] as DecisionRecord;
+    assert.deepEqual(record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + HOUR), []);
+    assert.equal(decisions.listDecisions({ now: NOW + HOUR }).length, 1);
+    const again = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 31 * DAY)[0] as DecisionRecord;
     assert.notEqual(again.id, first.id);
     assert.equal(again.status, "open");
-    decisions.updateDecision(again.id, { status: "acknowledged" }, NOW + HOUR);
-    const third = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 2 * HOUR)[0] as DecisionRecord;
+    decisions.updateDecision(again.id, { status: "acknowledged" }, NOW + 31 * DAY);
+    const third = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 32 * DAY)[0] as DecisionRecord;
     assert.equal(third.id, again.id);
     assert.equal(third.status, "acknowledged");
-    decisions.updateDecision(third.id, { status: "resolved", resolution: "done" }, NOW + 2 * HOUR);
-    const fourth = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 3 * HOUR)[0] as DecisionRecord;
+    decisions.updateDecision(third.id, { status: "resolved", resolution: "done" }, NOW + 32 * DAY);
+    const fourth = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 63 * DAY)[0] as DecisionRecord;
     assert.notEqual(fourth.id, third.id);
-    assert.equal(decisions.listDecisions({ now: NOW + 3 * HOUR }).length, 3);
+    assert.equal(decisions.listDecisions({ now: NOW + 63 * DAY }).length, 3);
   });
 
   it("merges into the most recent active decision and leaves resolved ones alone", () => {
     const agent = store.createAgent("Watcher", agentConfig(["alpha"]));
     const first = record(agent.id, [{ question: "Renew?" }])[0] as DecisionRecord;
     decisions.updateDecision(first.id, { status: "resolved", resolution: "done" }, NOW);
-    const second = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + HOUR)[0] as DecisionRecord;
-    decisions.updateDecision(second.id, { status: "snoozed", snoozedUntil: NOW + 9 * HOUR }, NOW + HOUR);
-    const third = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 2 * HOUR)[0] as DecisionRecord;
+    const second = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 31 * DAY)[0] as DecisionRecord;
+    decisions.updateDecision(second.id, { status: "snoozed", snoozedUntil: NOW + 32 * DAY }, NOW + 31 * DAY);
+    const third = record(agent.id, [{ question: "Renew?" }], ["alpha"], NOW + 31 * DAY + HOUR)[0] as DecisionRecord;
     assert.equal(third.id, second.id);
-    assert.equal(decisions.getDecision(first.id, NOW + 2 * HOUR)?.status, "resolved");
-    assert.equal(decisions.listDecisions({ now: NOW + 2 * HOUR }).length, 2);
+    assert.equal(decisions.getDecision(first.id, NOW + 31 * DAY + HOUR)?.status, "resolved");
+    assert.equal(decisions.listDecisions({ now: NOW + 31 * DAY + HOUR }).length, 2);
   });
 
   it("reverts an expired snooze before looking for duplicates", () => {

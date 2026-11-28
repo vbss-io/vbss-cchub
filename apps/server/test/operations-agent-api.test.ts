@@ -160,7 +160,7 @@ describe("read endpoints", () => {
     const stranger = store.createAgent("Stranger", config({ projects: ["beta"] }));
     const agent = store.createAgent("Chief", config({ permissions: { level: "read", consults: [helper.id] } }));
     const { token: valid } = analyzing(agent.id);
-    const agents = (await call("GET", "/agents", valid)).json as { id: string; name: string; role?: string; projects?: string[]; state?: string; self: boolean; consultable: boolean }[];
+    const agents = ((await call("GET", "/agents", valid)).json as { agents: { id: string; name: string; role?: string; projects?: string[]; state?: string; self: boolean; consultable: boolean }[] }).agents;
     assert.deepEqual(
       agents.map((item) => [item.id, item.self, item.consultable]).sort(),
       [
@@ -224,7 +224,9 @@ describe("hub actions", () => {
     assert.equal((await call("POST", "/decisions", valid, { question: "Q", options: Array.from({ length: 11 }, (_, i) => `o${i}`), projects: [] })).status, 400);
     const created = await call("POST", "/decisions", valid, { question: "Renew the plan?", options: ["yes", "no"], projects: ["alpha"], owner: "ana", due: "2026-12-01" });
     assert.equal(created.status, 201);
-    const decision = created.json as { id: string; reportId: string; owner: string; projects: string[] };
+    const createdBody = created.json as { id: string; outcome: string };
+    assert.equal(createdBody.outcome, "created");
+    const decision = decisions.getDecision(createdBody.id) as { id: string; reportId: string; owner: string; projects: string[] };
     assert.equal(decision.reportId, run.id);
     assert.equal(decision.owner, "ana");
     assert.deepEqual(decision.projects, ["alpha"]);
@@ -349,7 +351,7 @@ describe("permissions read on every call", () => {
     assert.equal(refused.status, 403);
     assert.match(refused.text, /hub-actions/);
     assert.equal((await call("POST", "/ask", valid, { agentId: helper.id, question: "Still?" })).status, 403);
-    const agents = (await call("GET", "/agents", valid)).json as { id: string; consultable: boolean; role?: string }[];
+    const agents = ((await call("GET", "/agents", valid)).json as { agents: { id: string; consultable: boolean; role?: string }[] }).agents;
     assert.deepEqual(agents.find((item) => item.id === helper.id), { id: helper.id, name: "Helper", self: false, consultable: false });
     assert.equal((await call("GET", `/reports/latest?agentId=${helper.id}`, valid)).status, 403);
     store.setAgentState(agent.id, "archived");
