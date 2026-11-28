@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const DEFAULT_PROTOCOL = "2025-11-25";
-export const MAX_TEXT_CHARS = 48_000;
+export const MAX_TEXT_CHARS = 45_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const TOKEN_HEADER = "X-Ops-Run-Token";
 export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -53,17 +53,34 @@ export const TOOLS = [
   {
     name: "ops_snapshots",
     description:
-      "Series of the latest snapshot of this agent's sources, compact by default: per series the metric, unit, dimensions, the last 3 known points (period and completeness), pointCount and the comparison delta. Filter first: projectId (id or slug), sourceId, metric (name substring). Paged: limit up to 200 series (default 50); the answer gives nextCursor and says when it was cut. full true returns the 120 newest points per series, at most 20 series per page.",
+      "Series of the latest snapshot of this agent's sources, compact by default: per series the metric, unit, dimensions, the last 3 known points (period and completeness), pointCount and the comparison delta. Filter first: projectId (id or slug), sourceId, metric (name substring). Paged: limit up to 200 series (default 50); the answer gives nextCursor and says when it was cut. full true returns points instead, 120 per series and at most 20 series per page; when pointsOlder is above 0 repeat the call with the same cursor and pointsCursor (the nextPointsCursor of the answer) to read older points. history true with sourceId lists the earlier snapshots of that source (snapshotId, period, collectedAt, seriesCount), newest first, paged; snapshotId reads one of them with the same filters and paging.",
     inputSchema: schema({
       projectId: text("Only the series of this project (id or slug)"),
-      sourceId: text("Only this source"),
+      sourceId: text("Only this source (required with history)"),
       metric: text("Only metrics whose name contains this text"),
-      limit: count("Series per page (default 50, at most 20 with full)", 200),
+      limit: count("Series per page (default 50, at most 20 with full); snapshots per page with history (default 20)", 200),
       cursor: cursorField,
       full: { type: "boolean", description: "Return the points of each series instead of the last 3" },
+      pointsCursor: text("With full: the nextPointsCursor of the previous call, to read older points"),
+      history: { type: "boolean", description: "List the earlier snapshots of sourceId instead of series" },
+      snapshotId: text("Read this earlier snapshot instead of the latest one"),
     }),
-    ids: ["projectId", "sourceId"],
-    request: (args) => ({ method: "GET", path: "/snapshots", query: { projectId: args.projectId, sourceId: args.sourceId, metric: args.metric, limit: args.limit, cursor: args.cursor, full: args.full === true ? "true" : undefined } }),
+    ids: ["projectId", "sourceId", "snapshotId"],
+    request: (args) => ({
+      method: "GET",
+      path: "/snapshots",
+      query: {
+        projectId: args.projectId,
+        sourceId: args.sourceId,
+        snapshotId: args.snapshotId,
+        metric: args.metric,
+        limit: args.limit,
+        cursor: args.cursor,
+        full: args.full === true ? "true" : undefined,
+        pointsCursor: args.pointsCursor,
+        history: args.history === true ? "true" : undefined,
+      },
+    }),
   },
   {
     name: "ops_decisions",

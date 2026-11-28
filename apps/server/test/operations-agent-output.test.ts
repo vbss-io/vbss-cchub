@@ -81,7 +81,8 @@ interface SeriesRow {
   pointCount: number;
   recent?: { from: string; to: string; value: number | null; completeness: string }[];
   points?: unknown[];
-  pointsOmitted?: number;
+  pointsNewer?: number;
+  pointsOlder?: number;
   delta: { kind: string };
 }
 
@@ -91,6 +92,11 @@ interface SnapshotPage {
   nextCursor: string | null;
   note: string | null;
   full: boolean;
+  snapshotId: string | null;
+  nextPointsCursor?: string | null;
+  pointsNote?: string;
+  history?: boolean;
+  snapshots?: { snapshotId: string; collectedAt: number; seriesCount: number; periodFrom: string | null }[];
   sources: { sourceId: string; notes: string[] }[];
   series: SeriesRow[];
 }
@@ -252,15 +258,35 @@ describe("ops_snapshots", () => {
     assert.equal(page.full, true);
     assert.ok(page.returned <= output.FULL_SERIES_MAX);
     assert.ok(res.text.length < BUDGET, `${res.text.length} chars`);
-    assert.ok(page.series.every((row) => (row.points?.length ?? 0) === POINTS_PER_SERIES && row.pointsOmitted === 0 && row.recent === undefined));
+    assert.ok(page.series.every((row) => (row.points?.length ?? 0) === POINTS_PER_SERIES && row.pointsOlder === 0 && row.pointsNewer === 0 && row.recent === undefined));
+    assert.equal(page.nextPointsCursor, null);
+    assert.equal(page.pointsNote, undefined);
     assert.notEqual(page.nextCursor, null);
     const long = mcpSource("Long");
     insert(long, [series("Long daily", "proj-3", 400, 1)]);
     const reader = store.createAgent("Long reader", config({ sources: [long] }));
     const longPage = (await call("/snapshots?full=1", analyzing(reader.id))).json as SnapshotPage;
     assert.equal(longPage.series[0]?.points?.length, output.FULL_POINTS_MAX);
-    assert.equal(longPage.series[0]?.pointsOmitted, 400 - output.FULL_POINTS_MAX);
+    assert.equal(longPage.series[0]?.pointsOlder, 400 - output.FULL_POINTS_MAX);
     assert.equal(longPage.series[0]?.pointCount, 400);
+    assert.equal(longPage.nextPointsCursor, "120");
+    assert.match(longPage.pointsNote ?? "", /pointsCursor "120"/);
+    const seen: string[] = [];
+    let pointsCursor: string | null = "0";
+    let windows = 0;
+    while (pointsCursor !== null && windows < 10) {
+      const window = (await call(`/snapshots?full=1&pointsCursor=${pointsCursor}`, analyzing(reader.id))).json as SnapshotPage;
+      const row = window.series[0] as SeriesRow;
+      assert.equal(row.pointsNewer, Number(pointsCursor));
+      seen.unshift(...((row.points ?? []) as { from: string }[]).map((point) => point.from));
+      pointsCursor = window.nextPointsCursor ?? null;
+      windows += 1;
+    }
+    assert.equal(windows, 4);
+    assert.equal(seen.length, 400);
+    assert.equal(new Set(seen).size, 400);
+    assert.deepEqual(seen, [...seen].sort());
+    assert.equal((await call("/snapshots?pointsCursor=120", analyzing(reader.id))).status, 400);
   });
 
   it("clamps the limit and answers a refused source, project or cursor", async () => {
@@ -409,12 +435,58 @@ describe("through the MCP server", () => {
     for (const reply of replies) {
       assert.equal(reply.result.isError, false, reply.result.content[0]?.text);
       const text = reply.result.content[0]?.text ?? "";
-      assert.ok(text.length <= BUDGET + 4_000, `${calls[reply.id - 1]?.[0]} ${text.length}`);
-      assert.ok(text.length < hub.MAX_TEXT_CHARS);
+      assert.ok(text.length <= BUDGET, `${calls[reply.id - 1]?.[0]} ${text.length}`);
+      assert.ok(text.length <= hub.MAX_TEXT_CHARS);
       assert.doesNotThrow(() => JSON.parse(text));
     }
-    assert.ok(BUDGET < hub.MAX_TEXT_CHARS);
+    assert.equal(BUDGET, hub.MAX_TEXT_CHARS);
+    assert.equal(output.OUTPUT_CAP_CHARS, hub.MAX_TEXT_CHARS);
     assert.equal(BUDGET, Math.floor(output.CLI_TOOL_OUTPUT_TOKENS * output.JSON_CHARS_PER_TOKEN * 0.6));
+  });
+});
+
+describe("snapshot history", () => {
+  const older = (sourceId: string, factor: number): void => {
+    collect.insertSnapshot(sourceId, { contractVersion: 1, generatedAt: "2026-10-01T00:00:00Z", rawRef: null, revision: `old-${factor}`, period: { from: "2026-09-01", to: "2026-09-30" }, series: [series("Visits 0", "proj-0", 5, factor), series("Only old", "proj-0", 5, factor)], notes: ["old collection"] }, Date.now() - factor * 86_400_000);
+  };
+
+  it("lists the earlier snapshots of one source, newest first and paged", async () => {
+    for (const factor of [1, 2, 3]) older(sourceA, factor);
+    const agent = store.createAgent("Reader", config({ sources: [sourceA, sourceB] }));
+    const runToken = analyzing(agent.id);
+    const first = (await call(`/snapshots?history=true&sourceId=${sourceA}&limit=2`, runToken)).json as SnapshotPage;
+    assert.equal(first.history, true);
+    assert.equal(first.total, 4);
+    assert.equal(first.returned, 2);
+    assert.equal(first.nextCursor, "2");
+    assert.ok((first.snapshots?.[0]?.seriesCount ?? 0) > 2);
+    const second = (await call(`/snapshots?history=true&sourceId=${sourceA}&limit=2&cursor=2`, runToken)).json as SnapshotPage;
+    assert.deepEqual(second.snapshots?.map((item) => item.seriesCount), [2, 2]);
+    assert.equal(second.nextCursor, null);
+    assert.ok((first.snapshots?.[1]?.collectedAt ?? 0) >= (second.snapshots?.[0]?.collectedAt ?? 0));
+    assert.equal((await call("/snapshots?history=true", runToken)).status, 400);
+    assert.equal((await call(`/snapshots?history=true&sourceId=${foreign}`, runToken)).status, 403);
+    assert.equal((await call(`/snapshots?history=true&sourceId=${sourceA}&snapshotId=x`, runToken)).status, 400);
+  });
+
+  it("reads one earlier snapshot with the same filters and paging", async () => {
+    for (const factor of [1, 2]) older(sourceA, factor);
+    const agent = store.createAgent("Reader", config({ sources: [sourceA, sourceB] }));
+    const runToken = analyzing(agent.id);
+    const history = (await call(`/snapshots?history=true&sourceId=${sourceA}`, runToken)).json as SnapshotPage;
+    const oldest = history.snapshots?.[history.snapshots.length - 1] as { snapshotId: string };
+    const page = (await call(`/snapshots?snapshotId=${oldest.snapshotId}&metric=only`, runToken)).json as SnapshotPage;
+    assert.equal(page.snapshotId, oldest.snapshotId);
+    assert.deepEqual(page.series.map((row) => [row.sourceId, row.metric, row.recent?.length]), [[sourceA, "Only old", 3]]);
+    assert.deepEqual(page.sources.map((source) => source.notes), [["old collection"]]);
+    const full = (await call(`/snapshots?snapshotId=${oldest.snapshotId}&full=true&projectId=proj-0&limit=1&cursor=1`, runToken)).json as SnapshotPage;
+    assert.deepEqual(full.series.map((row) => [row.metric, row.points?.length]), [["Only old", 5]]);
+    const latest = (await call("/snapshots?metric=only", runToken)).json as SnapshotPage;
+    assert.equal(latest.total, 0);
+    assert.equal((await call(`/snapshots?snapshotId=${oldest.snapshotId}&sourceId=${sourceB}`, runToken)).status, 400);
+    assert.equal((await call("/snapshots?snapshotId=does-not-exist", runToken)).status, 404);
+    const stranger = collect.latestSnapshot(foreign)?.id ?? "";
+    assert.equal((await call(`/snapshots?snapshotId=${stranger}`, runToken)).status, 403);
   });
 });
 
@@ -434,7 +506,22 @@ describe("page helpers", () => {
     assert.deepEqual(output.metaOf(limited), { total: 10, returned: 2, nextCursor: "2", note: limited.note });
     assert.equal(output.pageOf([], { limit: 5, cursor: 0 }).total, 0);
     assert.equal(output.budgetAfter({ a: 1 }) < output.PAGE_BUDGET_CHARS, true);
-    assert.equal(output.budgetAfter("x".repeat(BUDGET)), output.MIN_PAGE_BUDGET_CHARS);
+    assert.equal(output.budgetAfter("x".repeat(BUDGET)), 0);
+  });
+
+  it("never returns a page above the output cap, even for items the page budget let through", () => {
+    const heavy = Array.from({ length: 6 }, (_, index) => ({ index, pad: "z".repeat(20_000) }));
+    const page = output.pageOf(heavy, { limit: 6, cursor: 0, budget: 200_000 });
+    assert.equal(page.items.length, 6);
+    const body = output.composePage(page, 0, (items, meta) => ({ ...meta, header: "h".repeat(3_000), items }));
+    assert.ok(JSON.stringify(body).length <= output.OUTPUT_CAP_CHARS);
+    assert.equal(body.returned, 2);
+    assert.equal(body.nextCursor, "2");
+    assert.match(body.note ?? "", /Output cut to stay within the tool output limit: 2 of 6 remaining shown/);
+    const single = output.composePage(output.pageOf(heavy.slice(0, 1), { limit: 1, cursor: 0 }), 0, (items, meta) => ({ ...meta, items }));
+    assert.equal(single.returned, 1);
+    const listed = output.headList(Array.from({ length: 40 }, (_, index) => index));
+    assert.deepEqual([listed.items.length, listed.omitted], [output.HEADER_ITEMS_MAX, 40 - output.HEADER_ITEMS_MAX]);
   });
 
   it("parses cursors strictly and clips notes", () => {
