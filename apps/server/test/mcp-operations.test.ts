@@ -1,0 +1,585 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, describe, it } from "node:test";
+import { freePort, makeSandbox, sandboxEnv, serverDir } from "./helpers.js";
+
+const dataDir = mkdtempSync(join(tmpdir(), "cch-mcp-ops-"));
+process.env.HUB_DATA_DIR = dataDir;
+
+const box = makeSandbox("cch-mcp-ops-box-");
+
+interface RpcReply {
+  id: number;
+  result?: Record<string, unknown>;
+}
+
+interface ToolResult {
+  content: { type: string; text: string }[];
+  isError: boolean;
+}
+
+interface Listed {
+  name: string;
+  title?: string;
+  description: string;
+  annotations?: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
+  inputSchema: { properties: Record<string, unknown>; required: string[] };
+}
+
+interface StatusView {
+  paused: boolean;
+  counts: unknown;
+  sources: { byState: Record<string, number>; failing: { id: string; name: string; state: string; reason: string; problems: unknown[] }[] };
+  agents: { byState: Record<string, number> };
+  chains: unknown;
+  nextRuns: unknown;
+  openDecisions: { count: number; items: { question: string }[] };
+  criticalAlerts: unknown;
+}
+
+interface AgentItem {
+  objective: string;
+  level: string;
+  consults: string[];
+  area: string | null;
+  revisions?: unknown;
+}
+
+interface SnapshotView {
+  seriesCount: number;
+  period: unknown;
+  notes: unknown;
+  firstSeries: string[];
+  series?: unknown;
+}
+
+interface Seen {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+interface Canned {
+  status?: number;
+  json?: unknown;
+  raw?: string;
+}
+
+const OPS = "/delegation/operations";
+const GUIDE_TOOLS = [
+  "ops_setup_guide",
+  "ops_status",
+  "ops_list",
+  "ops_get",
+  "ops_save_project",
+  "ops_save_source",
+  "ops_save_agent",
+  "ops_save_chain",
+  "ops_source_test",
+  "ops_source_collect",
+  "ops_source_data",
+  "ops_agent_run",
+  "ops_agent_state",
+  "ops_agent_runs",
+  "ops_chain_run",
+  "ops_chain_state",
+  "ops_env_template",
+];
+
+let fake: Server;
+let fakeUrl: string;
+let operationsOn = true;
+let seen: Seen[] = [];
+let canned = new Map<string, Canned>();
+let closeDb: () => void;
+let pluginTools: string[];
+
+const route = (method: string, path: string, answer: Canned): void => void canned.set(`${method} ${OPS}${path}`, answer);
+
+const runMcp = (hubUrl: string, messages: Record<string, unknown>[], env: Record<string, string> = {}): Promise<RpcReply[]> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--import", "tsx", join(serverDir, "src", "mcp.ts")], {
+      cwd: serverDir,
+      env: sandboxEnv(box, { HUB_URL: hubUrl, ...env }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => (out += chunk));
+    child.on("error", reject);
+    child.on("close", () => {
+      const replies = out
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line) => JSON.parse(line) as RpcReply);
+      resolve(replies.sort((a, b) => a.id - b.id));
+    });
+    child.stdin.end(messages.map((message, index) => JSON.stringify({ jsonrpc: "2.0", id: index + 1, ...message })).join("\n") + "\n");
+  });
+
+const call = async (name: string, args: Record<string, unknown> = {}, env: Record<string, string> = {}): Promise<ToolResult> => {
+  const [reply] = await runMcp(fakeUrl, [{ method: "tools/call", params: { name, arguments: args } }], env);
+  return reply?.result as unknown as ToolResult;
+};
+
+const textOf = (result: ToolResult): string => result.content[0]?.text ?? "";
+const jsonOf = <T = Record<string, unknown>>(result: ToolResult): T => JSON.parse(textOf(result)) as T;
+const opsRequests = (): Seen[] => seen.filter((entry) => entry.path.startsWith(OPS));
+
+const listAll = async (): Promise<{ tools: Listed[]; instructions: string }> => {
+  const [init, list] = await runMcp(fakeUrl, [
+    { method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
+    { method: "tools/list" },
+  ]);
+  return { tools: (list?.result as { tools: Listed[] }).tools, instructions: String((init?.result as { instructions?: unknown }).instructions) };
+};
+
+before(async () => {
+  const { operationsPlugin } = await import("../src/plugins/operations.js");
+  const { db } = await import("../src/db.js");
+  closeDb = () => db.close();
+  pluginTools = [...operationsPlugin.tools];
+  const port = await freePort();
+  fakeUrl = `http://127.0.0.1:${port}`;
+  fake = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const path = req.url ?? "/";
+      const raw = Buffer.concat(chunks).toString("utf8");
+      seen.push({ method: req.method ?? "GET", path, body: raw.length > 0 ? JSON.parse(raw) : undefined });
+      if (path === "/delegation/plugins") {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify([{ id: "operations", name: "Operations", enabled: operationsOn, tools: pluginTools }]));
+        return;
+      }
+      const answer = canned.get(`${req.method} ${path}`);
+      if (!answer) {
+        res.statusCode = 404;
+        res.end("Cannot find that route");
+        return;
+      }
+      res.statusCode = answer.status ?? 200;
+      if (answer.raw !== undefined) {
+        res.end(answer.raw);
+        return;
+      }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(answer.json ?? {}));
+    });
+  });
+  await new Promise<void>((resolve) => fake.listen(port, "127.0.0.1", resolve));
+});
+
+beforeEach(() => {
+  operationsOn = true;
+  seen = [];
+  canned = new Map();
+});
+
+after(async () => {
+  await new Promise<void>((resolve) => fake.close(() => resolve()));
+  closeDb();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+describe("operations tools in the listing", () => {
+  it("lists the 17 tools owned by the Operations plugin, each with a title and annotations", async () => {
+    const { tools, instructions } = await listAll();
+    const ops = tools.filter((tool) => tool.name.startsWith("ops_"));
+    assert.deepEqual(ops.map((tool) => tool.name).sort(), [...GUIDE_TOOLS].sort());
+    assert.deepEqual([...pluginTools].sort(), [...GUIDE_TOOLS].sort());
+    for (const tool of ops) {
+      assert.equal(typeof tool.title, "string", tool.name);
+      assert.equal(tool.annotations?.title, tool.title, tool.name);
+      assert.equal(typeof tool.annotations?.readOnlyHint, "boolean", tool.name);
+      if (tool.annotations?.readOnlyHint === false) {
+        assert.equal(tool.annotations.destructiveHint, false, `${tool.name} must not be destructive`);
+        assert.equal(typeof tool.annotations.idempotentHint, "boolean", tool.name);
+      }
+      assert.ok(tool.description.length > 40, tool.name);
+    }
+    assert.doesNotMatch(instructions, /ops_/);
+  });
+
+  it("marks reads as read-only, runs as open-world and offers no delete tool", async () => {
+    const { tools } = await listAll();
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    for (const name of ["ops_setup_guide", "ops_status", "ops_list", "ops_get", "ops_source_data", "ops_agent_runs"]) assert.equal(byName.get(name)?.annotations?.readOnlyHint, true, name);
+    for (const name of ["ops_source_test", "ops_source_collect", "ops_agent_run", "ops_chain_run"]) assert.equal(byName.get(name)?.annotations?.openWorldHint, true, name);
+    for (const name of GUIDE_TOOLS) assert.doesNotMatch(name, /delete|remove|destroy|secret|value/);
+    assert.match(byName.get("ops_setup_guide")?.description ?? "", /^Call this first, before any other Operations tool/);
+  });
+
+  it("describes the tools generically and states the secret and archive rules", async () => {
+    const { tools } = await listAll();
+    const all = tools.filter((tool) => tool.name.startsWith("ops_")).map((tool) => `${tool.description} ${JSON.stringify(tool.inputSchema)}`).join("\n");
+    assert.match(all, /Never put a secret in any field/);
+    assert.match(all, /nothing is deleted/);
+    assert.match(all, /always created as draft/);
+    assert.doesNotMatch(all, /—|[A-Za-z]:\\/);
+  });
+
+  it("drops every ops tool and refuses calls while the plugin is off", async () => {
+    operationsOn = false;
+    const { tools, instructions } = await listAll();
+    assert.equal(tools.some((tool) => tool.name.startsWith("ops_")), false);
+    assert.doesNotMatch(instructions, /ops_/);
+    const result = await call("ops_status");
+    assert.equal(result.isError, true);
+    assert.equal(textOf(result), "The Operations plugin is off in CC Hub (Settings > Plugins)");
+    assert.deepEqual(opsRequests(), []);
+  });
+});
+
+describe("ops_setup_guide", () => {
+  it("returns the markdown of the guide route", async () => {
+    route("GET", "/setup-guide", { json: { markdown: "# Guide\n\nbody\n", version: 1 } });
+    const result = await call("ops_setup_guide");
+    assert.equal(result.isError, false);
+    assert.equal(textOf(result), "# Guide\n\nbody\n");
+    assert.deepEqual(opsRequests().map((entry) => `${entry.method} ${entry.path}`), [`GET ${OPS}/setup-guide`]);
+  });
+
+  it("returns the raw answer when the route has no markdown", async () => {
+    route("GET", "/setup-guide", { json: { other: true } });
+    assert.deepEqual(jsonOf(await call("ops_setup_guide")), { other: true });
+  });
+});
+
+describe("ops_status", () => {
+  const happy = (): void => {
+    route("GET", "/overview", { json: { paused: true, counts: { agents: 3, activeAgents: 1 }, nextRuns: [{ agentId: "a1", nextFireAt: 5 }] } });
+    route("GET", "/sources", {
+      json: [
+        { id: "s1", name: "Ready one", state: "ready", lastCheck: { summary: "ok", problems: [] } },
+        { id: "s2", name: "Broken", state: "degraded", lastCheck: { summary: "The source reported problems (4)", problems: ["p1", "p2", "p3", "p4"] } },
+        { id: "s3", name: "Untested", state: "not-configured", lastCheck: null },
+        { id: "s4", name: "Idle", state: "paused", lastCheck: null },
+        { id: "s5", name: "Odd", state: "waiting-file", lastCheck: { summary: "Waiting for the path", problems: "nope" } },
+      ],
+    });
+    route("GET", "/agents", { json: [{ state: "active" }, { state: "draft" }, { state: "draft" }] });
+    route("GET", "/decisions", { json: [{ id: "d1", status: "open", due: "2026-02-01", question: "q".repeat(300) }, { id: "d2", status: "resolved" }, { id: "d3", status: "snoozed", due: null, question: "short" }] });
+  };
+
+  it("summarizes counts, failing sources with their reason, agents, decisions and alerts", async () => {
+    happy();
+    route("GET", "/alerts", { json: { critical: [{ id: "n1", title: "Revenue dropped", agentId: "a1", createdAt: 9 }] } });
+    route("GET", "/chains", { json: [{ state: "active" }, { state: "paused" }, { state: "active" }] });
+    const status = jsonOf<StatusView>(await call("ops_status"));
+    assert.equal(status.paused, true);
+    assert.deepEqual(status.counts, { agents: 3, activeAgents: 1 });
+    assert.deepEqual(status.sources.byState, { ready: 1, degraded: 1, "not-configured": 1, paused: 1, "waiting-file": 1 });
+    assert.deepEqual(status.sources.failing.map((source: { id: string }) => source.id), ["s2", "s3", "s5"]);
+    assert.deepEqual(status.sources.failing[0], { id: "s2", name: "Broken", state: "degraded", reason: "The source reported problems (4)", problems: ["p1", "p2", "p3"] });
+    assert.equal(status.sources.failing[1]?.reason, "not tested yet; call ops_source_test");
+    assert.deepEqual(status.sources.failing[2]?.problems, []);
+    assert.deepEqual(status.agents.byState, { active: 1, draft: 2 });
+    assert.deepEqual(status.chains, { byState: { active: 2, paused: 1 } });
+    assert.deepEqual(status.nextRuns, [{ agentId: "a1", nextFireAt: 5 }]);
+    assert.equal(status.openDecisions.count, 2);
+    assert.equal(status.openDecisions.items[0]?.question.length, 203);
+    assert.deepEqual(status.criticalAlerts, { count: 1, items: [{ id: "n1", title: "Revenue dropped", agentId: "a1", createdAt: 9 }] });
+  });
+
+  it("says so when this Hub has no alerts or chains yet and not when the answer is a real error", async () => {
+    happy();
+    route("GET", "/alerts", { status: 404, raw: "Cannot GET /alerts" });
+    route("GET", "/chains", { status: 404, json: { error: "not found" } });
+    const status = jsonOf<Record<string, unknown>>(await call("ops_status"));
+    assert.equal(status.criticalAlerts, "not available on this Hub version");
+    assert.equal(status.chains, "not available on this Hub version");
+    route("GET", "/alerts", { status: 500, json: { error: "database is locked" } });
+    const failed = await call("ops_status");
+    assert.equal(failed.isError, true);
+    assert.equal(textOf(failed), "database is locked");
+  });
+
+  it("copes with an overview that has no head or no paused flag", async () => {
+    route("GET", "/overview", { json: null });
+    route("GET", "/sources", { json: [] });
+    route("GET", "/agents", { json: [] });
+    route("GET", "/decisions", { json: [] });
+    route("GET", "/alerts", { json: {} });
+    route("GET", "/chains", { json: {} });
+    const status = jsonOf<StatusView>(await call("ops_status"));
+    assert.equal(status.paused, false);
+    assert.deepEqual(status.criticalAlerts, { count: 0, items: [] });
+    assert.deepEqual(status.openDecisions, { count: 0, items: [] });
+  });
+});
+
+describe("ops_list and ops_get", () => {
+  const agent = {
+    id: "a1",
+    name: "Weekly",
+    state: "draft",
+    config: { objective: "o".repeat(300), projects: ["p1"], sources: ["s1"], schedule: null, permissions: { level: "hub-actions", consults: ["a2"] }, area: "Finance" },
+    revisions: [{ revision: 1, config: { big: true } }],
+  };
+
+  it("lists summaries and caps the items", async () => {
+    route("GET", "/projects", { json: Array.from({ length: 120 }, (_, index) => ({ id: `p${index}`, name: `P${index}` })) });
+    route("GET", "/sources", { json: [{ id: "s1", name: "S", kind: "path", mode: "investigation", state: "ready", projects: ["p1"], config: { path: "/x" }, lastCheck: { huge: true }, lastCheckAt: 1, lastCollectedAt: null, lastCollectionStatus: null }] });
+    route("GET", "/agents", { json: [agent, { id: "a2", name: "Bare", state: "active", config: {} }] });
+    route("GET", "/chains", { json: [{ id: "c1" }] });
+    route("GET", "/presets", { json: { presets: [{ id: "folder", name: "Folder", description: "d", kind: "path", mode: "investigation", env: [], steps: ["x"] }], problems: [{ file: "f", reason: "r" }] } });
+    route("GET", "/decisions?status=open", { json: [{ id: "d1" }] });
+    route("GET", "/reports?agentId=a1&limit=5", { json: [{ id: "r1", agentId: "a1", title: "T", periodFrom: null, periodTo: null, createdAt: 3, readAt: null, body: "long body" }] });
+    const projects = jsonOf<{ total: number; items: unknown[] }>(await call("ops_list", { what: "projects" }));
+    assert.equal(projects.total, 120);
+    assert.equal(projects.items.length, 100);
+    const sources = jsonOf<{ items: Record<string, unknown>[] }>(await call("ops_list", { what: "sources" }));
+    assert.deepEqual(Object.keys(sources.items[0] ?? {}).sort(), ["id", "kind", "lastCheckAt", "lastCollectedAt", "lastCollectionStatus", "mode", "name", "projects", "state"]);
+    const agents = jsonOf<{ items: AgentItem[] }>(await call("ops_list", { what: "agents" }));
+    assert.equal(agents.items[0]?.objective.length, 203);
+    assert.equal(agents.items[0]?.level, "hub-actions");
+    assert.deepEqual(agents.items[0]?.consults, ["a2"]);
+    assert.equal(agents.items[0]?.area, "Finance");
+    assert.equal(agents.items[0]?.revisions, undefined);
+    assert.deepEqual(agents.items[1], { id: "a2", name: "Bare", state: "active", area: null, objective: "", level: "read", consults: [] });
+    assert.deepEqual(jsonOf(await call("ops_list", { what: "chains" })), { what: "chains", total: 1, items: [{ id: "c1" }] });
+    const presets = jsonOf<{ items: Record<string, unknown>[]; problems: unknown }>(await call("ops_list", { what: "presets" }));
+    assert.deepEqual(presets.items, [{ id: "folder", name: "Folder", description: "d", kind: "path", mode: "investigation" }]);
+    assert.deepEqual(presets.problems, [{ file: "f", reason: "r" }]);
+    assert.equal(jsonOf<{ total: number }>(await call("ops_list", { what: "decisions", status: "open" })).total, 1);
+    const reports = jsonOf<{ items: Record<string, unknown>[] }>(await call("ops_list", { what: "reports", agentId: "a1", limit: 5 }));
+    assert.deepEqual(reports.items, [{ id: "r1", agentId: "a1", title: "T", periodFrom: null, periodTo: null, createdAt: 3, read: false }]);
+  });
+
+  it("refuses an unknown kind of item and a missing id", async () => {
+    const list = await call("ops_list", { what: "secrets" });
+    assert.equal(list.isError, true);
+    assert.match(textOf(list), /what must be one of: projects, sources, agents, chains, presets, decisions, reports/);
+    const get = await call("ops_get", { what: "agents" });
+    assert.equal(textOf(get), "id is required");
+    assert.deepEqual(opsRequests(), []);
+  });
+
+  it("gets one item in full and finds projects and presets in their listings", async () => {
+    route("GET", "/agents/a1", { json: agent });
+    route("GET", "/sources/s%201", { json: { id: "s 1" } });
+    route("GET", "/decisions/d1", { json: { id: "d1", question: "q" } });
+    route("GET", "/reports/r1", { json: { id: "r1", body: "# Report body" } });
+    route("GET", "/chains/c1", { json: { id: "c1", name: "Chain" } });
+    route("GET", "/projects", { json: [{ id: "p1", name: "One", slug: "one" }] });
+    route("GET", "/presets", { json: { presets: [{ id: "folder", steps: ["x"], env: [] }], problems: [] } });
+    const full = jsonOf<Record<string, unknown>>(await call("ops_get", { what: "agents", id: "a1" }));
+    assert.equal(full.revisions, undefined);
+    assert.equal((full.config as { objective: string }).objective.length, 300);
+    assert.deepEqual(jsonOf(await call("ops_get", { what: "sources", id: "s 1" })), { id: "s 1" });
+    assert.ok(opsRequests().some((entry) => entry.path === `${OPS}/sources/s%201`));
+    assert.deepEqual(jsonOf(await call("ops_get", { what: "decisions", id: "d1" })), { id: "d1", question: "q" });
+    assert.equal(jsonOf<{ body: string }>(await call("ops_get", { what: "reports", id: "r1" })).body, "# Report body");
+    assert.deepEqual(jsonOf(await call("ops_get", { what: "chains", id: "c1" })), { id: "c1", name: "Chain" });
+    assert.deepEqual(jsonOf(await call("ops_get", { what: "projects", id: "p1" })), { id: "p1", name: "One", slug: "one" });
+    assert.deepEqual(jsonOf(await call("ops_get", { what: "presets", id: "folder" })), { id: "folder", steps: ["x"], env: [] });
+    const missing = await call("ops_get", { what: "projects", id: "nope" });
+    assert.equal(textOf(missing), "project not found: nope");
+    assert.equal(textOf(await call("ops_get", { what: "presets", id: "nope" })), "preset not found: nope");
+  });
+
+  it("returns a Hub error unchanged and a missing chains route as a version message", async () => {
+    route("GET", "/agents/zz", { status: 404, json: { error: "agent not found" } });
+    const notFound = await call("ops_get", { what: "agents", id: "zz" });
+    assert.equal(notFound.isError, true);
+    assert.equal(textOf(notFound), "agent not found");
+    const noChains = await call("ops_get", { what: "chains", id: "c1" });
+    assert.equal(textOf(noChains), "this Hub version does not have chains yet");
+    const noChainList = await call("ops_list", { what: "chains" });
+    assert.equal(textOf(noChainList), "this Hub version does not have chains yet");
+    route("GET", "/chains/c9", { status: 404, json: { error: "chain not found" } });
+    assert.equal(textOf(await call("ops_get", { what: "chains", id: "c9" })), "chain not found");
+  });
+});
+
+describe("save tools", () => {
+  it("creates without an id and updates with one, sending the route body only", async () => {
+    route("POST", "/projects", { status: 201, json: { id: "p1", name: "One" } });
+    route("PUT", "/projects/p1", { json: { id: "p1", name: "Renamed", slug: "renamed" } });
+    route("POST", "/sources", { status: 201, json: { id: "s1" } });
+    route("PUT", "/sources/s1", { json: { id: "s1", name: "Changed" } });
+    assert.deepEqual(jsonOf(await call("ops_save_project", { name: "One" })), { id: "p1", name: "One" });
+    assert.deepEqual(jsonOf(await call("ops_save_project", { id: "p1", name: "Renamed", slug: "renamed" })), { id: "p1", name: "Renamed", slug: "renamed" });
+    const config = { kind: "path", path: "/data/exports", excludePaths: ["private/"] };
+    await call("ops_save_source", { name: "Exports", mode: "investigation", projects: ["p1"], config });
+    await call("ops_save_source", { id: "s1", name: "Changed" });
+    assert.deepEqual(opsRequests().map((entry) => [entry.method, entry.path, entry.body]), [
+      ["POST", `${OPS}/projects`, { name: "One" }],
+      ["PUT", `${OPS}/projects/p1`, { name: "Renamed", slug: "renamed" }],
+      ["POST", `${OPS}/sources`, { name: "Exports", mode: "investigation", projects: ["p1"], config }],
+      ["PUT", `${OPS}/sources/s1`, { name: "Changed" }],
+    ]);
+  });
+
+  it("creates agents as drafts: it never forwards a state and hides the revision list", async () => {
+    route("POST", "/agents", { status: 201, json: { id: "a1", state: "draft", revisions: [{ revision: 1 }] } });
+    route("PUT", "/agents/a1", { json: { id: "a1", state: "active", revisions: [] } });
+    const created = jsonOf<Record<string, unknown>>(await call("ops_save_agent", { name: "Weekly", state: "active", config: { objective: "Summarize" } }));
+    assert.equal(created.state, "draft");
+    assert.equal(created.revisions, undefined);
+    await call("ops_save_agent", { id: "a1", state: "active", config: { objective: "Summarize more" } });
+    assert.deepEqual(opsRequests().map((entry) => [entry.method, entry.path, entry.body]), [
+      ["POST", `${OPS}/agents`, { name: "Weekly", config: { objective: "Summarize" } }],
+      ["PUT", `${OPS}/agents/a1`, { config: { objective: "Summarize more" } }],
+    ]);
+  });
+
+  it("returns validation errors unchanged with a hint to the guide", async () => {
+    route("POST", "/agents", { status: 400, json: { error: "config.objective is required" } });
+    const result = await call("ops_save_agent", { name: "x", config: {} });
+    assert.equal(result.isError, true);
+    assert.equal(textOf(result), "config.objective is required\nFix the input and call again; ops_setup_guide lists every field rule and limit.");
+    route("POST", "/sources", { status: 400, json: { error: "config.env.API_KEY looks like a secret: keep it empty and put the value in envFile" } });
+    const secret = await call("ops_save_source", { name: "x", config: { kind: "mcp" } });
+    assert.match(textOf(secret), /^config\.env\.API_KEY looks like a secret: keep it empty and put the value in envFile\n/);
+  });
+
+  it("saves chains and answers a Hub without chains with a version message", async () => {
+    route("POST", "/chains", { status: 201, json: { id: "c1", state: "paused" } });
+    assert.deepEqual(jsonOf(await call("ops_save_chain", { name: "Weekly chain", config: { stages: [{ agents: ["a1"] }] } })), { id: "c1", state: "paused" });
+    canned.delete(`POST ${OPS}/chains`);
+    const missing = await call("ops_save_chain", { id: "c1", name: "x" });
+    assert.equal(textOf(missing), "this Hub version does not have chains yet");
+  });
+});
+
+describe("source tools", () => {
+  it("tests a source and returns its state with the check", async () => {
+    route("POST", "/sources/s1/test", { json: { source: { id: "s1", state: "degraded", config: { env: {} } }, check: { ok: false, summary: "The source reported problems (1)", problems: ["credential expired"] } } });
+    assert.deepEqual(jsonOf(await call("ops_source_test", { id: "s1" })), { id: "s1", state: "degraded", check: { ok: false, summary: "The source reported problems (1)", problems: ["credential expired"] } });
+    route("POST", "/sources/s2/test", { json: { check: { ok: true } } });
+    assert.equal(jsonOf<{ state: unknown }>(await call("ops_source_test", { id: "s2" })).state, null);
+  });
+
+  it("collects and returns the finished collection", async () => {
+    route("POST", "/sources/s1/collect", { status: 202, json: { sourceId: "s1", status: "running" } });
+    route("GET", "/sources/s1/collections?limit=1", { json: [{ id: "run1", status: "ok", finishedAt: Date.now() + 60_000, snapshotId: "snap1" }] });
+    const result = jsonOf<{ state: string; collection: { status: string } }>(await call("ops_source_collect", { id: "s1" }));
+    assert.equal(result.state, "finished");
+    assert.equal(result.collection.status, "ok");
+  });
+
+  it("returns the running state with a hint when the collection outlives the wait", async () => {
+    route("POST", "/sources/s1/collect", { status: 202, json: { sourceId: "s1", status: "queued" } });
+    route("GET", "/sources/s1/collections?limit=1", { json: [{ id: "old", status: "ok", finishedAt: 1 }] });
+    const result = jsonOf<Record<string, unknown>>(await call("ops_source_collect", { id: "s1" }, { HUB_MCP_COLLECT_WAIT_MS: "700" }));
+    assert.equal(result.status, "queued");
+    assert.equal(result.sourceId, "s1");
+    assert.match(String(result.hint), /still in progress/);
+    const polls = opsRequests().filter((entry) => entry.path.includes("/collections"));
+    assert.ok(polls.length >= 2, `${polls.length} polls`);
+  });
+
+  it("falls back to the default wait for an unusable setting and surfaces a blocked collection", async () => {
+    route("POST", "/sources/s1/collect", { status: 409, json: { error: "Operations are paused", code: "blocked" } });
+    const blocked = await call("ops_source_collect", { id: "s1" }, { HUB_MCP_COLLECT_WAIT_MS: "not-a-number" });
+    assert.equal(blocked.isError, true);
+    assert.equal(textOf(blocked), "Operations are paused (code: blocked)");
+    route("POST", "/sources/s2/collect", { status: 400, json: { error: "only mcp sources in collect mode can be collected" } });
+    assert.match(textOf(await call("ops_source_collect", { id: "s2" })), /^only mcp sources in collect mode can be collected\nFix the input/);
+  });
+
+  it("summarizes the newest snapshot with at most 20 series names", async () => {
+    const series = Array.from({ length: 114 }, (_, index) => ({ metric: `metric-${index}`, unit: "count", dimensions: index === 0 ? { project: "demo", channel: "organic" } : {}, points: [] }));
+    route("GET", "/snapshots?sourceId=s1&limit=1", { json: [{ id: "snap1", sourceId: "s1", collectedAt: 7, periodFrom: "2026-01-01", periodTo: "2026-01-31", revision: "r1", series, notes: ["partial day"], rawRef: null }] });
+    const data = jsonOf<{ snapshot: SnapshotView }>(await call("ops_source_data", { id: "s1" }));
+    assert.equal(data.snapshot.seriesCount, 114);
+    assert.deepEqual(data.snapshot.period, { from: "2026-01-01", to: "2026-01-31" });
+    assert.deepEqual(data.snapshot.notes, ["partial day"]);
+    assert.equal(data.snapshot.firstSeries.length, 20);
+    assert.equal(data.snapshot.firstSeries[0], "metric-0 (project=demo, channel=organic)");
+    assert.equal(data.snapshot.firstSeries[1], "metric-1");
+    assert.equal(data.snapshot.series, undefined);
+    route("GET", "/snapshots?sourceId=s2&limit=1", { json: [] });
+    const empty = jsonOf<Record<string, unknown>>(await call("ops_source_data", { id: "s2" }));
+    assert.equal(empty.snapshot, null);
+    assert.match(String(empty.hint), /ops_source_collect/);
+  });
+});
+
+describe("agent and chain tools", () => {
+  it("runs an agent and returns the run, or the refusal with its code", async () => {
+    route("POST", "/agents/a1/run", { status: 202, json: { run: { id: "run1", status: "waiting" }, queued: true } });
+    assert.deepEqual(jsonOf(await call("ops_agent_run", { id: "a1" })), { run: { id: "run1", status: "waiting" }, queued: true });
+    route("POST", "/agents/a2/run", { status: 409, json: { error: "the agent already has a run in progress", code: "busy", run: { id: "x" } } });
+    const refused = await call("ops_agent_run", { id: "a2" });
+    assert.equal(refused.isError, true);
+    assert.equal(textOf(refused), "the agent already has a run in progress (code: busy)");
+  });
+
+  it("sets an agent state without exposing the revisions", async () => {
+    route("POST", "/agents/a1/state", { json: { id: "a1", state: "active", revisions: [{ revision: 1 }] } });
+    assert.deepEqual(jsonOf(await call("ops_agent_state", { id: "a1", state: "active" })), { id: "a1", state: "active" });
+    assert.deepEqual(opsRequests().map((entry) => entry.body), [{ state: "active" }]);
+    route("POST", "/agents/a3/state", { status: 400, json: { error: "state must be one of: draft, active, paused, archived" } });
+    assert.match(textOf(await call("ops_agent_state", { id: "a3", state: "gone" })), /^state must be one of/);
+  });
+
+  it("lists runs with a default of 10 and an explicit limit", async () => {
+    route("GET", "/agents/a1/runs?limit=10", { json: [{ id: "run1" }] });
+    route("GET", "/agents/a1/runs?limit=3", { json: [{ id: "run1" }, { id: "run2" }] });
+    assert.deepEqual(jsonOf(await call("ops_agent_runs", { id: "a1" })), [{ id: "run1" }]);
+    assert.equal(jsonOf<unknown[]>(await call("ops_agent_runs", { id: "a1", limit: 3 })).length, 2);
+  });
+
+  it("forwards chain runs and states, and names the missing feature on an older Hub", async () => {
+    route("POST", "/chains/c1/run", { status: 202, json: { id: "cr1", status: "running" } });
+    route("POST", "/chains/c1/state", { json: { id: "c1", state: "active" } });
+    assert.deepEqual(jsonOf(await call("ops_chain_run", { id: "c1" })), { id: "cr1", status: "running" });
+    assert.deepEqual(jsonOf(await call("ops_chain_state", { id: "c1", state: "active" })), { id: "c1", state: "active" });
+    assert.equal(textOf(await call("ops_chain_run", { id: "c2" })), "this Hub version does not have chains yet");
+    assert.equal(textOf(await call("ops_chain_state", { id: "c2", state: "paused" })), "this Hub version does not have chains yet");
+    route("POST", "/chains/c3/run", { status: 409, json: { error: "the chain is already running", code: "busy" } });
+    assert.equal(textOf(await call("ops_chain_run", { id: "c3" })), "the chain is already running (code: busy)");
+  });
+});
+
+describe("ops_env_template", () => {
+  it("forwards the preset id and path and returns the created path", async () => {
+    route("POST", "/presets/custom-mcp/env-template", { json: { path: "/work/source.env" } });
+    assert.deepEqual(jsonOf(await call("ops_env_template", { presetId: "custom-mcp", path: "/work/source.env" })), { path: "/work/source.env" });
+    assert.deepEqual(opsRequests().map((entry) => entry.body), [{ path: "/work/source.env" }]);
+  });
+
+  it("returns the refusal for an existing file unchanged", async () => {
+    route("POST", "/presets/custom-mcp/env-template", { status: 400, json: { error: "path already exists; the Hub never overwrites a file" } });
+    const result = await call("ops_env_template", { presetId: "custom-mcp", path: "/work/source.env" });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /^path already exists; the Hub never overwrites a file\n/);
+    assert.equal(textOf(await call("ops_env_template", { presetId: "", path: "/x.env" })), "presetId is required");
+  });
+});
+
+describe("hub errors", () => {
+  it("reports a plain 404 without a body and an unreachable hub", async () => {
+    const plain = await call("ops_get", { what: "sources", id: "ghost" });
+    assert.equal(plain.isError, true);
+    assert.equal(textOf(plain), "HTTP 404");
+    const closed = await freePort();
+    const [reply] = await runMcp(`http://127.0.0.1:${closed}`, [{ method: "tools/call", params: { name: "ops_status", arguments: {} } }]);
+    const result = reply?.result as unknown as ToolResult;
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /^hub unreachable at http:\/\/127\.0\.0\.1:/);
+  });
+
+  it("refuses a successful answer that is not JSON", async () => {
+    route("GET", "/setup-guide", { raw: "<html>" });
+    const result = await call("ops_setup_guide");
+    assert.equal(result.isError, true);
+    assert.equal(textOf(result), "the hub answered with something that is not JSON");
+  });
+
+  it("keeps the existing hub tools working against a body that is not JSON", async () => {
+    const [reply] = await runMcp(fakeUrl, [{ method: "tools/call", params: { name: "hub_overview", arguments: {} } }]);
+    const result = reply?.result as unknown as ToolResult;
+    assert.equal(result.isError, true);
+    assert.equal(textOf(result), "HTTP 404");
+  });
+});

@@ -70,7 +70,16 @@ const writes = (destructive: boolean, idempotent: boolean, openWorld = false): T
   openWorldHint: openWorld,
 });
 
-async function http(method: string, path: string, body?: unknown): Promise<unknown> {
+interface HubReply {
+  ok: boolean;
+  status: number;
+  json: unknown;
+  unparsable: boolean;
+}
+
+const isJson = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
+
+async function request(method: string, path: string, body?: unknown): Promise<HubReply> {
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {
@@ -83,12 +92,28 @@ async function http(method: string, path: string, body?: unknown): Promise<unkno
     throw new Error(`hub unreachable at ${base}: ${cause}`);
   }
   const text = await res.text();
-  const json: unknown = text.length > 0 ? JSON.parse(text) : null;
-  if (!res.ok) {
-    const message = (json as { error?: string } | null)?.error ?? `HTTP ${res.status}`;
-    throw new Error(message);
+  let json: unknown = null;
+  let unparsable = false;
+  try {
+    json = text.length > 0 ? JSON.parse(text) : null;
+  } catch {
+    unparsable = true;
   }
-  return json;
+  return { ok: res.ok, status: res.status, json, unparsable };
+}
+
+const NOT_JSON = "the hub answered with something that is not JSON";
+
+const replyError = (reply: HubReply): string => {
+  const message = isJson(reply.json) ? reply.json.error : undefined;
+  return typeof message === "string" ? message : `HTTP ${reply.status}`;
+};
+
+async function http(method: string, path: string, body?: unknown): Promise<unknown> {
+  const reply = await request(method, path, body);
+  if (!reply.ok) throw new Error(replyError(reply));
+  if (reply.unparsable) throw new Error(NOT_JSON);
+  return reply.json;
 }
 
 const query = (params: Record<string, unknown>): string => {
@@ -111,7 +136,7 @@ const objectSchema = (properties: Json, required: string[] = []): Json => ({
   additionalProperties: false,
 });
 
-const TOOLS: ToolDefinition[] = [
+const HUB_TOOLS: ToolDefinition[] = [
   {
     name: "hub_overview",
     title: "Hub overview",
@@ -434,6 +459,421 @@ const TOOLS: ToolDefinition[] = [
           : http("GET", "/delegation/tunnel"),
   },
 ];
+
+const OPS = "/delegation/operations";
+const VALIDATION_HINT = "Fix the input and call again; ops_setup_guide lists every field rule and limit.";
+const MISSING_ROUTE = "this Hub version does not have";
+const LIST_CAP = 100;
+const TEXT_CUT = 200;
+const SERIES_NAMES_MAX = 20;
+const COLLECT_POLL_MS = 500;
+const COLLECT_WAIT_DEFAULT_MS = 20_000;
+const STATUS_ITEMS_MAX = 10;
+const RUNS_DEFAULT = 10;
+
+const WHAT = ["projects", "sources", "agents", "chains", "presets", "decisions", "reports"] as const;
+type What = (typeof WHAT)[number];
+
+const bad = (message: string): never => {
+  throw new Error(message);
+};
+
+const idArg = (args: Json, key = "id"): string => asString(args[key]) ?? bad(`${key} is required`);
+
+const whatArg = (args: Json): What => WHAT.find((item) => item === args.what) ?? bad(`what must be one of: ${WHAT.join(", ")}`);
+
+const enc = (value: string): string => encodeURIComponent(value);
+
+const rows = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(isJson) : []);
+
+const cut = (value: unknown, max: number): string => {
+  const text = typeof value === "string" ? value : "";
+  return text.length > max ? `${text.slice(0, max)}...` : text;
+};
+
+const countBy = (items: Json[], key: string): Record<string, number> => {
+  const counts: Record<string, number> = {};
+  for (const item of items) {
+    const value = String(item[key]);
+    counts[value] = (counts[value] ?? 0) + 1;
+  }
+  return counts;
+};
+
+const without = (value: unknown, key: string): unknown => {
+  if (!isJson(value)) return value;
+  const { [key]: _dropped, ...rest } = value;
+  return rest;
+};
+
+async function ops(method: string, path: string, body?: unknown, feature?: string): Promise<unknown> {
+  const reply = await request(method, `${OPS}${path}`, body);
+  if (reply.ok && reply.unparsable) throw new Error(NOT_JSON);
+  if (reply.ok) return reply.json;
+  const message = isJson(reply.json) && typeof reply.json.error === "string" ? reply.json.error : null;
+  if (reply.status === 404 && feature !== undefined && (message === null || message === "not found")) throw new Error(`${MISSING_ROUTE} ${feature} yet`);
+  const code = isJson(reply.json) && typeof reply.json.code === "string" ? ` (code: ${reply.json.code})` : "";
+  const text = `${message ?? `HTTP ${reply.status}`}${code}`;
+  throw new Error(reply.status === 400 ? `${text}\n${VALIDATION_HINT}` : text);
+}
+
+async function opsOptional(path: string, feature: string): Promise<unknown> {
+  try {
+    return await ops("GET", path, undefined, feature);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith(MISSING_ROUTE)) return null;
+    throw err;
+  }
+}
+
+const agentSummary = (agent: Json): Json => {
+  const config = isJson(agent.config) ? agent.config : {};
+  const permissions = isJson(config.permissions) ? config.permissions : {};
+  return {
+    id: agent.id,
+    name: agent.name,
+    state: agent.state,
+    area: config.area ?? null,
+    objective: cut(config.objective, TEXT_CUT),
+    level: permissions.level ?? "read",
+    consults: permissions.consults ?? [],
+    projects: config.projects,
+    sources: config.sources,
+    schedule: config.schedule,
+  };
+};
+
+const sourceSummary = (source: Json): Json => ({
+  id: source.id,
+  name: source.name,
+  kind: source.kind,
+  mode: source.mode,
+  state: source.state,
+  projects: source.projects,
+  lastCheckAt: source.lastCheckAt,
+  lastCollectedAt: source.lastCollectedAt,
+  lastCollectionStatus: source.lastCollectionStatus,
+});
+
+const reportSummary = (report: Json): Json => ({
+  id: report.id,
+  agentId: report.agentId,
+  title: report.title,
+  periodFrom: report.periodFrom,
+  periodTo: report.periodTo,
+  createdAt: report.createdAt,
+  read: report.readAt !== null,
+});
+
+const presetSummary = (preset: Json): Json => ({ id: preset.id, name: preset.name, description: preset.description, kind: preset.kind, mode: preset.mode });
+
+const capped = (what: What, items: unknown[], extra: Json = {}): Json => ({ what, total: items.length, items: items.slice(0, LIST_CAP), ...extra });
+
+async function listWhat(what: What, args: Json): Promise<Json> {
+  switch (what) {
+    case "projects":
+      return capped(what, rows(await ops("GET", "/projects")));
+    case "sources":
+      return capped(what, rows(await ops("GET", "/sources")).map(sourceSummary));
+    case "agents":
+      return capped(what, rows(await ops("GET", "/agents")).map(agentSummary));
+    case "chains":
+      return capped(what, rows(await ops("GET", "/chains", undefined, "chains")));
+    case "presets": {
+      const catalog = (await ops("GET", "/presets")) as Json;
+      return capped(what, rows(catalog.presets).map(presetSummary), { problems: catalog.problems });
+    }
+    case "decisions":
+      return capped(what, rows(await ops("GET", `/decisions${query({ status: args.status })}`)));
+    case "reports":
+      return capped(what, rows(await ops("GET", `/reports${query({ agentId: args.agentId, limit: args.limit })}`)).map(reportSummary));
+  }
+}
+
+async function getWhat(what: What, id: string): Promise<unknown> {
+  switch (what) {
+    case "projects":
+    case "presets": {
+      const listing = what === "projects" ? await ops("GET", "/projects") : ((await ops("GET", "/presets")) as Json).presets;
+      return rows(listing).find((item) => item.id === id) ?? bad(`${what.slice(0, -1)} not found: ${id}`);
+    }
+    case "agents":
+      return without(await ops("GET", `/agents/${enc(id)}`), "revisions");
+    case "chains":
+      return ops("GET", `/chains/${enc(id)}`, undefined, "chains");
+    default:
+      return ops("GET", `/${what}/${enc(id)}`);
+  }
+}
+
+const failingSource = (source: Json): Json => {
+  const check = isJson(source.lastCheck) ? source.lastCheck : null;
+  const problems = check?.problems;
+  return {
+    id: source.id,
+    name: source.name,
+    state: source.state,
+    reason: check ? check.summary : "not tested yet; call ops_source_test",
+    problems: Array.isArray(problems) ? problems.slice(0, 3) : [],
+  };
+};
+
+async function opsStatus(): Promise<Json> {
+  const [overview, sources, agents, decisions, alerts, chains] = await Promise.all([
+    ops("GET", "/overview"),
+    ops("GET", "/sources"),
+    ops("GET", "/agents"),
+    ops("GET", "/decisions"),
+    opsOptional("/alerts", "alerts"),
+    opsOptional("/chains", "chains"),
+  ]);
+  const head = isJson(overview) ? overview : {};
+  const sourceRows = rows(sources);
+  const open = rows(decisions).filter((item) => item.status !== "resolved");
+  const critical = isJson(alerts) ? rows(alerts.critical) : null;
+  return {
+    paused: head.paused === true,
+    counts: head.counts,
+    sources: {
+      byState: countBy(sourceRows, "state"),
+      failing: sourceRows.filter((source) => source.state !== "ready" && source.state !== "paused").map(failingSource),
+    },
+    agents: { byState: countBy(rows(agents), "state") },
+    chains: chains === null ? "not available on this Hub version" : { byState: countBy(rows(chains), "state") },
+    nextRuns: head.nextRuns,
+    openDecisions: {
+      count: open.length,
+      items: open.slice(0, STATUS_ITEMS_MAX).map((item) => ({ id: item.id, status: item.status, due: item.due, question: cut(item.question, TEXT_CUT) })),
+    },
+    criticalAlerts:
+      critical === null
+        ? "not available on this Hub version"
+        : { count: critical.length, items: critical.slice(0, STATUS_ITEMS_MAX).map((item) => ({ id: item.id, title: item.title, agentId: item.agentId, createdAt: item.createdAt })) },
+  };
+}
+
+const seriesName = (series: Json): string => {
+  const dimensions = isJson(series.dimensions) ? Object.entries(series.dimensions).map(([key, value]) => `${key}=${String(value)}`) : [];
+  return dimensions.length > 0 ? `${String(series.metric)} (${dimensions.join(", ")})` : String(series.metric);
+};
+
+async function sourceData(id: string): Promise<Json> {
+  const latest = rows(await ops("GET", `/snapshots${query({ sourceId: id, limit: 1 })}`))[0];
+  if (!latest) return { sourceId: id, snapshot: null, hint: "No snapshot yet. Run ops_source_collect for a collect-mode source (path and workspace sources have no snapshots)." };
+  const series = rows(latest.series);
+  return {
+    sourceId: id,
+    snapshot: {
+      id: latest.id,
+      collectedAt: latest.collectedAt,
+      period: { from: latest.periodFrom, to: latest.periodTo },
+      revision: latest.revision,
+      seriesCount: series.length,
+      notes: latest.notes,
+      firstSeries: series.slice(0, SERIES_NAMES_MAX).map(seriesName),
+    },
+  };
+}
+
+const collectWaitMs = (): number => {
+  const configured = process.env.HUB_MCP_COLLECT_WAIT_MS === undefined ? Number.NaN : Number(process.env.HUB_MCP_COLLECT_WAIT_MS);
+  return Number.isFinite(configured) && configured >= 0 ? configured : COLLECT_WAIT_DEFAULT_MS;
+};
+
+async function sourceCollect(id: string): Promise<Json> {
+  const startedAt = Date.now();
+  const started = (await ops("POST", `/sources/${enc(id)}/collect`)) as Json;
+  const deadline = startedAt + collectWaitMs();
+  for (;;) {
+    const latest = rows(await ops("GET", `/sources/${enc(id)}/collections?limit=1`))[0];
+    if (latest && typeof latest.finishedAt === "number" && latest.finishedAt >= startedAt) return { sourceId: id, state: "finished", collection: latest };
+    if (Date.now() >= deadline) return { ...started, hint: "The collection is still in progress. Call ops_source_data later to see the newest snapshot." };
+    await new Promise((resolve) => setTimeout(resolve, COLLECT_POLL_MS));
+  }
+}
+
+async function save(path: string, args: Json, feature?: string, drop: string[] = []): Promise<unknown> {
+  const { id, ...rest } = args;
+  const body = Object.fromEntries(Object.entries(rest).filter(([key]) => !drop.includes(key)));
+  const target = asString(id);
+  const stored = target ? await ops("PUT", `/${path}/${enc(target)}`, body, feature) : await ops("POST", `/${path}`, body, feature);
+  return without(stored, "revisions");
+}
+
+const SAVE_RULES =
+  "Creates when id is omitted and updates when id is given. Validation errors are returned unchanged with what to fix. Never put a secret in any field; secrets belong in an env file.";
+
+const idSchema = (what: string): Json => ({ type: "string", description: `Id of the ${what} (from ops_list)` });
+
+const OPERATIONS_TOOLS: ToolDefinition[] = [
+  {
+    name: "ops_setup_guide",
+    title: "Operations setup guide",
+    annotations: READ_ONLY,
+    description:
+      "Call this first, before any other Operations tool. Returns the complete guide to setting up CC Hub Operations (scheduled analysis agents over your data sources): the concepts, the source contract, the recommended order, every field rule and limit, common errors and what they mean, and three example setups.",
+    inputSchema: objectSchema({}),
+    call: async () => {
+      const guide = await ops("GET", "/setup-guide");
+      return isJson(guide) && typeof guide.markdown === "string" ? guide.markdown : guide;
+    },
+  },
+  {
+    name: "ops_status",
+    title: "Operations status",
+    annotations: READ_ONLY,
+    description:
+      "One-call picture of Operations: whether it is paused, counts, sources by state with the reason of each one that is not ready, agents by state, chains by state, the next scheduled runs, open decisions and unread critical alerts.",
+    inputSchema: objectSchema({}),
+    call: () => opsStatus(),
+  },
+  {
+    name: "ops_list",
+    title: "List Operations items",
+    annotations: READ_ONLY,
+    description:
+      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved); reports accepts agentId and limit. At most 100 items are returned; total says how many exist.",
+    inputSchema: objectSchema(
+      {
+        what: { type: "string", enum: [...WHAT] },
+        status: { type: "string", description: "decisions only" },
+        agentId: { type: "string", description: "reports only" },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "reports only" },
+      },
+      ["what"],
+    ),
+    call: (args) => listWhat(whatArg(args), args),
+  },
+  {
+    name: "ops_get",
+    title: "Get an Operations item",
+    annotations: READ_ONLY,
+    description: "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the full body.",
+    inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" } }, ["what", "id"]),
+    call: (args) => getWhat(whatArg(args), idArg(args)),
+  },
+  {
+    name: "ops_save_project",
+    title: "Save a project",
+    annotations: writes(false, false),
+    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it.`,
+    inputSchema: objectSchema({ id: idSchema("project"), name: { type: "string" }, slug: { type: "string", description: "Update only: lowercase letters, digits and hyphens" } }),
+    call: (args) => save("projects", args),
+  },
+  {
+    name: "ops_save_source",
+    title: "Save a source",
+    annotations: writes(false, false),
+    description: `Create or update a data source. ${SAVE_RULES} Body: name, mode (investigation or collect), projects (project ids) and config. config.kind is mcp (serverName, command, args, env for non-secret values, envFile path, optional collect settings and agentAccess), path (path, excludePaths) or workspace (workspace, mcpServers, excludePaths). Start from a preset (ops_list presets); ops_setup_guide has the exact shapes.`,
+    inputSchema: objectSchema({
+      id: idSchema("source"),
+      name: { type: "string" },
+      mode: { type: "string", enum: ["investigation", "collect"] },
+      projects: { type: "array", items: { type: "string" }, description: "Project ids this source belongs to" },
+      config: { type: "object", description: "Source config with a kind of mcp, path or workspace" },
+    }),
+    call: (args) => save("sources", args),
+  },
+  {
+    name: "ops_save_agent",
+    title: "Save an agent",
+    annotations: writes(false, false),
+    description: `Create or update an analysis agent. ${SAVE_RULES} Body: name and config (objective, expectedOutcomes, projects, sources, limits, schedule, instructions, permissions with level read or hub-actions and consults, optional area and memory). New agents are always created as draft: run one with ops_agent_run, read the report, then activate it with ops_agent_state.`,
+    inputSchema: objectSchema({ id: idSchema("agent"), name: { type: "string" }, config: { type: "object", description: "Agent config; see ops_setup_guide" } }),
+    call: (args) => save("agents", args, undefined, ["state"]),
+  },
+  {
+    name: "ops_save_chain",
+    title: "Save a chain",
+    annotations: writes(false, false),
+    description: `Create or update a chain: an ordered group of agents. ${SAVE_RULES} Body: name and config { description, stages: [{ agents: [agentId] }], schedule, onFailure: continue or stop }. Stages run in order; the agents of one stage run in no particular order and all finish before the next stage starts. Needs a Hub version that has chains.`,
+    inputSchema: objectSchema({ id: idSchema("chain"), name: { type: "string" }, config: { type: "object", description: "Chain config; see ops_setup_guide" } }),
+    call: (args) => save("chains", args, "chains"),
+  },
+  {
+    name: "ops_source_test",
+    title: "Test a source",
+    annotations: writes(false, true, true),
+    description:
+      "Test a source now: starts its MCP server or reads its folder and checks health. Returns the source state (ready, degraded, not-configured, waiting-file, credential-expired) with a summary and the problems found. Run it after every change to a source and fix what it says before creating agents.",
+    inputSchema: objectSchema({ id: idSchema("source") }, ["id"]),
+    call: async (args) => {
+      const id = idArg(args);
+      const result = (await ops("POST", `/sources/${enc(id)}/test`)) as Json;
+      return { id, state: isJson(result.source) ? result.source.state : null, check: result.check };
+    },
+  },
+  {
+    name: "ops_source_collect",
+    title: "Collect a source",
+    annotations: writes(false, true, true),
+    description:
+      "Collect a snapshot now from a collect-mode mcp source. Waits for a short while and returns the collection result (status, duration, what changed), or the running state when it takes longer. Then call ops_source_data to inspect the data.",
+    inputSchema: objectSchema({ id: idSchema("source") }, ["id"]),
+    call: (args) => sourceCollect(idArg(args)),
+  },
+  {
+    name: "ops_source_data",
+    title: "Latest source snapshot",
+    annotations: READ_ONLY,
+    description: "Summary of the newest collected snapshot of a source: series count, period, notes and the first 20 series names. Use it to check that collection produced sensible data.",
+    inputSchema: objectSchema({ id: idSchema("source") }, ["id"]),
+    call: (args) => sourceData(idArg(args)),
+  },
+  {
+    name: "ops_agent_run",
+    title: "Run an agent now",
+    annotations: writes(false, false, true),
+    description:
+      "Run an agent now (works for draft agents too). It starts a Claude analysis that can take several minutes and spends tokens; if another analysis is running it is queued. Returns the run; follow it with ops_agent_runs and read the report with ops_list reports and ops_get. A refusal (paused, busy, run limit) comes back with its code.",
+    inputSchema: objectSchema({ id: idSchema("agent") }, ["id"]),
+    call: (args) => ops("POST", `/agents/${enc(idArg(args))}/run`),
+  },
+  {
+    name: "ops_agent_state",
+    title: "Set an agent state",
+    annotations: writes(false, true),
+    description:
+      "Set an agent state: draft (runs only by hand), active (follows its schedule and triggers), paused (skipped) or archived (retired; this is how an agent is removed, nothing is deleted). Activate an agent only after a draft run produced a good report.",
+    inputSchema: objectSchema({ id: idSchema("agent"), state: { type: "string", enum: ["draft", "active", "paused", "archived"] } }, ["id", "state"]),
+    call: async (args) => without(await ops("POST", `/agents/${enc(idArg(args))}/state`, { state: args.state }), "revisions"),
+  },
+  {
+    name: "ops_agent_runs",
+    title: "Agent run history",
+    annotations: READ_ONLY,
+    description: "Recent runs of an agent, newest first: trigger, status (waiting, analyzing, completed, partial, failed, cancelled), stop reason, error, duration, cost and the report id of each. Default 10 runs.",
+    inputSchema: objectSchema({ id: idSchema("agent"), limit: { type: "integer", minimum: 1, maximum: 50 } }, ["id"]),
+    call: (args) => ops("GET", `/agents/${enc(idArg(args))}/runs${query({ limit: args.limit ?? RUNS_DEFAULT })}`),
+  },
+  {
+    name: "ops_chain_run",
+    title: "Run a chain now",
+    annotations: writes(false, false, true),
+    description: "Run a chain now: its stages run in order, each agent as a normal run, so it can take a long time and spends tokens. Returns the chain run. Refused when the chain is already running. Needs a Hub version that has chains.",
+    inputSchema: objectSchema({ id: idSchema("chain") }, ["id"]),
+    call: (args) => ops("POST", `/chains/${enc(idArg(args))}/run`, undefined, "chains"),
+  },
+  {
+    name: "ops_chain_state",
+    title: "Set a chain state",
+    annotations: writes(false, true),
+    description: "Set a chain state: active (follows its schedule), paused or archived (retired; nothing is deleted). Needs a Hub version that has chains.",
+    inputSchema: objectSchema({ id: idSchema("chain"), state: { type: "string", enum: ["active", "paused", "archived"] } }, ["id", "state"]),
+    call: (args) => ops("POST", `/chains/${enc(idArg(args))}/state`, { state: args.state }, "chains"),
+  },
+  {
+    name: "ops_env_template",
+    title: "Create an env file template",
+    annotations: writes(false, false),
+    description:
+      "Create an empty env file for a preset: the keys the source needs with their descriptions as comments and no values. path must be an absolute path that does not exist yet, in an existing folder, and end in .env or .env.<name>. It never overwrites a file and never writes values: ask the person to fill it in themselves, then set the source envFile to that path.",
+    inputSchema: objectSchema({ presetId: { type: "string", description: "Preset id from ops_list presets" }, path: { type: "string", description: "Absolute path of the env file to create" } }, ["presetId", "path"]),
+    call: (args) => ops("POST", `/presets/${enc(idArg(args, "presetId"))}/env-template`, { path: args.path }),
+  },
+];
+
+const TOOLS: ToolDefinition[] = [...HUB_TOOLS, ...OPERATIONS_TOOLS];
 
 const isPluginState = (value: unknown): value is PluginState => {
   if (!value || typeof value !== "object") return false;
