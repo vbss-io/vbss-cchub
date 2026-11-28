@@ -275,7 +275,7 @@ describe("project detail", () => {
     assert.deepEqual(latest?.notes, ["demo"]);
     assert.deepEqual(latest?.series.map((item) => item.metric), ["orders"]);
     assert.equal(latest?.series[0]?.points.length, 2);
-    assert.deepEqual(Object.keys(detail).sort(), ["latestReports", "metrics", "openDecisions", "project", "shared", "snapshots", "sources"]);
+    assert.deepEqual(Object.keys(detail).sort(), ["latestReports", "metrics", "openDecisions", "pinned", "project", "shared", "snapshots", "sources"]);
     const missing = await s1Request(web.base, "GET", "/ops/projects/missing/overview");
     assert.equal(missing.status, 404);
   });
