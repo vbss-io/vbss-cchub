@@ -9,6 +9,8 @@ import { check, collectionRun, collectSource, folderSource, NOW, operationsState
 import { SourcesTab } from "./SourcesTab";
 
 const api = vi.hoisted(() => ({
+  fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
+  createOpsEnvTemplate: vi.fn<(presetId: string, path: string) => Promise<unknown>>(),
   createOpsSource: vi.fn<(input: unknown) => Promise<unknown>>(),
   updateOpsSource: vi.fn<(id: string, input: unknown) => Promise<unknown>>(),
   archiveOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
@@ -31,6 +33,7 @@ const uploaded = (overrides: { fileName?: string; size?: number; replaced?: bool
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.updateOpsSource.mockResolvedValue(source());
   api.collectOpsSource.mockResolvedValue({ sourceId: "s2", status: "running" });
   api.fetchOpsCollections.mockResolvedValue([collectionRun()]);

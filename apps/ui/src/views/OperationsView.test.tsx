@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   resumeOperations: vi.fn<() => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
   fetchOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
   fetchOpsFlowSummary: vi.fn<() => Promise<unknown>>(),
   fetchOpsChains: vi.fn<() => Promise<unknown>>(),
   fetchOpsChainRuns: vi.fn<(id: string, limit?: number) => Promise<unknown>>(),
@@ -73,6 +74,7 @@ beforeEach(() => {
   api.pauseOperations.mockResolvedValue({ paused: true, cancelled: 0 });
   api.resumeOperations.mockResolvedValue({ paused: false, cancelled: 0 });
   api.fetchOpsAgentMemory.mockResolvedValue(null);
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.fetchOpsFlowSummary.mockResolvedValue(null);
   api.fetchOpsChains.mockResolvedValue([]);
   api.fetchOpsChainRuns.mockResolvedValue([]);
@@ -733,4 +735,15 @@ test("the Home summary opens the sources that need attention", async () => {
   await user.click(summary.getByRole("button", { name: /need attention|needs attention/ }));
   expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.getByText("Showing the sources that need attention.")).toBeTruthy();
+});
+
+test("Setup offers a Set up with Claude box on every tab", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  expect(screen.queryByText("Set up with Claude")).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
+  expect(screen.getByText("Set up with Claude")).toBeTruthy();
+  await user.click(screen.getByRole("tab", { name: "Agents" }));
+  expect(screen.getByText("Set up with Claude")).toBeTruthy();
 });

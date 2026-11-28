@@ -7,6 +7,7 @@ import { ActivityTab } from "./ActivityTab";
 import { AgentsTab } from "./AgentsTab";
 import { GapsTab } from "./GapsTab";
 import { SettingsTab } from "./SettingsTab";
+import { SetupWithClaude } from "./SetupWithClaude";
 import { SourcesTab } from "./SourcesTab";
 
 interface Props {
@@ -41,6 +42,7 @@ export function SetupArea({ state, workspaces, now, pause, tab, inlineBack, sour
           ))}
         </div>
       </div>
+      <SetupWithClaude />
       <div id="ops-setup-panel" role="tabpanel" aria-labelledby={`ops-setup-tab-${tab}`} className="ops__panel">
         {tab === "sources" && <SourcesTab state={state} workspaces={workspaces} filter={sourceFilter} onShowAll={onShowAllSources} />}
         {tab === "agents" && <AgentsTab state={state} now={now} pause={pause} inlineBack={inlineBack} selectedId={agentId} onSelect={onSelectAgent} />}
