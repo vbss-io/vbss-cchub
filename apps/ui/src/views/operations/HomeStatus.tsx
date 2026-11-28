@@ -12,6 +12,8 @@ interface Props {
   state: OperationsState;
   now: number;
   onOpenAgents: () => void;
+  onOpenChains: (id: string | null) => void;
+  onOpenFlow: () => void;
   onOpenAttention: () => void;
   onOpenNeeds: () => void;
 }
@@ -46,7 +48,7 @@ function Tile({ label, value, detail, onOpen }: TileProps) {
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-export function HomeStatus({ state, now, onOpenAgents, onOpenAttention, onOpenNeeds }: Props) {
+export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow, onOpenAttention, onOpenNeeds }: Props) {
   const pulse = useRemote(loadPulse, "home-pulse", state.version, "Could not load the status.");
   const pulseData = dataOf(pulse.value);
   const overview = dataOf(state.overview);
@@ -67,14 +69,14 @@ export function HomeStatus({ state, now, onOpenAgents, onOpenAttention, onOpenNe
             label="Running now"
             value={running.analyzing === 0 && running.queued === 0 ? "Nothing running" : plural(running.analyzing, "agent analyzing", "agents analyzing")}
             detail={running.queued > 0 ? `${running.queued} queued` : undefined}
-            onOpen={onOpenAgents}
+            onOpen={onOpenFlow}
           />
         )}
         <Tile
           label="Next run"
           value={overview === null ? "unknown" : next === null ? "Nothing scheduled" : next.name}
           detail={next === null ? undefined : `${next.chain ? "Chain · " : ""}${formatLocalTime(next.at, now)}`}
-          onOpen={onOpenAgents}
+          onOpen={next !== null && next.chain ? () => onOpenChains(next.chainId) : onOpenAgents}
         />
         <Tile
           label="Sources"
@@ -91,7 +93,7 @@ export function HomeStatus({ state, now, onOpenAgents, onOpenAttention, onOpenNe
                 <StateChip label={statusLabel(last.run.status)} tone={statusTone(last.run.status)} /> {relativeTime(last.run.finishedAt ?? last.run.startedAt)}
               </>
             }
-            onOpen={onOpenAgents}
+            onOpen={() => onOpenChains(last.run.chainId)}
           />
         )}
       </ul>

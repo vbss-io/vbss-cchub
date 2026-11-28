@@ -23,6 +23,8 @@ interface Props {
   onOpenSources: () => void;
   onOpenAttention: () => void;
   onOpenAgents: () => void;
+  onOpenChains: (id: string | null) => void;
+  onOpenFlow: () => void;
   onOpenGaps: () => void;
   inlineBack?: boolean;
 }
@@ -34,17 +36,19 @@ interface MainProps {
   onOpenReport: (id: string) => void;
   onOpenAgent: (id: string) => void;
   onOpenAgents: () => void;
+  onOpenChains: (id: string | null) => void;
+  onOpenFlow: () => void;
   onOpenProject: (id: string) => void;
   onOpenSources: () => void;
   onOpenAttention: () => void;
   onOpenGaps: () => void;
 }
 
-function HomeMain({ state, now, onView, onOpenReport, onOpenAgent, onOpenAgents, onOpenProject, onOpenSources, onOpenAttention, onOpenGaps }: MainProps) {
+function HomeMain({ state, now, onView, onOpenReport, onOpenAgent, onOpenAgents, onOpenChains, onOpenFlow, onOpenProject, onOpenSources, onOpenAttention, onOpenGaps }: MainProps) {
   const gaps = useRemote(fetchOpsProjectGaps, "gaps", state.version, "Could not load the data gaps.");
   return (
     <div className="ops__stack ops__home">
-      <HomeStatus state={state} now={now} onOpenAgents={onOpenAgents} onOpenAttention={onOpenAttention} onOpenNeeds={() => onView("needs")} />
+      <HomeStatus state={state} now={now} onOpenAgents={onOpenAgents} onOpenChains={onOpenChains} onOpenFlow={onOpenFlow} onOpenAttention={onOpenAttention} onOpenNeeds={() => onView("needs")} />
       <NeedsYou state={state} now={now} onSeeAll={() => onView("needs")} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />
       <ProjectsGlance state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenGaps={onOpenGaps} />
       <WhatChanged state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenSources={onOpenSources} onOpenGaps={onOpenGaps} />
@@ -53,7 +57,7 @@ function HomeMain({ state, now, onView, onOpenReport, onOpenAgent, onOpenAgents,
   );
 }
 
-export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenReport, onOpenAgent, onOpenProject, onOpenSources, onOpenAttention, onOpenAgents, onOpenGaps, inlineBack = true }: Props) {
+export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenReport, onOpenAgent, onOpenProject, onOpenSources, onOpenAttention, onOpenAgents, onOpenChains, onOpenFlow, onOpenGaps, inlineBack = true }: Props) {
   const { reports, since } = state;
 
   if (reportId !== null) {
@@ -97,6 +101,8 @@ export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenRepo
       onOpenReport={onOpenReport}
       onOpenAgent={onOpenAgent}
       onOpenAgents={onOpenAgents}
+      onOpenChains={onOpenChains}
+      onOpenFlow={onOpenFlow}
       onOpenProject={onOpenProject}
       onOpenSources={onOpenSources}
       onOpenAttention={onOpenAttention}

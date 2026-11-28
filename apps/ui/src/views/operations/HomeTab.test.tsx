@@ -47,7 +47,7 @@ interface Options {
 }
 
 const setup = (state: OperationsState = operationsState({ projectOverviews: [projectOverview()] }), { view = "main", reportId = null, inlineBack }: Options = {}) => {
-  const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenAttention: vi.fn(), onOpenAgents: vi.fn(), onOpenGaps: vi.fn() };
+  const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenAttention: vi.fn(), onOpenAgents: vi.fn(), onOpenChains: vi.fn(), onOpenFlow: vi.fn(), onOpenGaps: vi.fn() };
   const rendered = render(<HomeTab state={state} now={NOW} view={view} reportId={reportId} inlineBack={inlineBack} {...handlers} />);
   return { state, ...handlers, ...rendered };
 };

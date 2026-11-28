@@ -826,3 +826,490 @@
 .ops__claude[open] summary {
   margin-bottom: 10px;
 }
+
+.ops-flow-tab {
+  --flow-height: clamp(460px, calc(100vh - 340px), 900px);
+}
+
+.ops-flow__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ops-flow__legend {
+  min-width: 0;
+  padding: 8px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+.ops-flow__legend[open] summary {
+  margin-bottom: 8px;
+}
+
+.ops-flow__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ops-gap-tight, 10px);
+  min-width: 0;
+}
+
+.ops-flow__layout--panel {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+.ops-flow__canvas {
+  position: relative;
+  min-width: 0;
+  height: var(--flow-height);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.ops-flow {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.ops-flow__controls {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+}
+
+.ops-flow__svg {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.ops-flow__svg:active {
+  cursor: grabbing;
+}
+
+.ops-flow__header {
+  fill: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ops-flow__headerhint {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.ops-flow__frame rect {
+  fill: transparent;
+  stroke: var(--border-2);
+  stroke-dasharray: 5 4;
+}
+
+.ops-flow__framelabel {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ops-flow__frame--stage rect {
+  fill: var(--panel);
+  stroke: var(--chain-color, var(--border-2));
+  stroke-dasharray: none;
+}
+
+.ops-flow__frame--stage .ops-flow__framelabel {
+  fill: var(--chain-color, var(--brand));
+}
+
+.ops-flow__frame--current rect {
+  stroke: var(--pend);
+  stroke-width: 2;
+}
+
+.ops-flow__link {
+  fill: none;
+  stroke: var(--border-2);
+  stroke-width: 1.4;
+}
+
+.ops-flow__link--consults {
+  stroke: var(--brand-2);
+  stroke-width: 1.8;
+}
+
+.ops-flow__link--raises {
+  stroke: var(--muted);
+  stroke-dasharray: 2 5;
+  opacity: 0.55;
+}
+
+.ops-flow__link--order {
+  stroke: var(--muted);
+  stroke-width: 2;
+}
+
+.ops-flow__link--lit {
+  stroke: var(--brand);
+  stroke-width: 2.4;
+  opacity: 1;
+}
+
+.ops-flow__link--dim {
+  opacity: 0.12;
+}
+
+.ops-flow__arrow {
+  fill: var(--muted);
+}
+
+.ops-flow__arrow--live {
+  fill: var(--pend);
+}
+
+.ops-flow__talkline {
+  fill: none;
+  stroke: var(--pend);
+  stroke-width: 3;
+}
+
+.ops-flow__talk--asking .ops-flow__talkline,
+.ops-flow__talk--answering .ops-flow__talkline {
+  stroke-dasharray: 10 6;
+  animation: ops-flow-dash 1s linear infinite;
+}
+
+.ops-flow__talk--answering .ops-flow__talkline {
+  stroke: var(--go);
+  animation-direction: reverse;
+}
+
+.ops-flow__talk--deferred .ops-flow__talkline {
+  stroke-dasharray: 3 6;
+  stroke-width: 2;
+  opacity: 0.8;
+}
+
+.ops-flow__tag {
+  fill: var(--panel-3);
+  stroke: var(--pend);
+}
+
+.ops-flow__tagtext {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ops-flow__node {
+  cursor: pointer;
+}
+
+.ops-flow__node:focus-visible {
+  outline: none;
+}
+
+.ops-flow__body {
+  fill: var(--panel-2);
+  stroke: var(--border-2);
+  stroke-width: 1;
+}
+
+.ops-flow__node:hover .ops-flow__body,
+.ops-flow__node:focus-visible .ops-flow__body {
+  stroke: var(--brand);
+}
+
+.ops-flow__node--sel .ops-flow__body {
+  stroke: var(--brand);
+  stroke-width: 2.4;
+}
+
+.ops-flow__node--dim {
+  opacity: 0.3;
+}
+
+.ops-flow__halo {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 0;
+}
+
+.ops-flow__stripe {
+  fill: var(--muted);
+}
+
+.ops-flow__node--go .ops-flow__stripe {
+  fill: var(--go);
+}
+
+.ops-flow__node--pend .ops-flow__stripe {
+  fill: var(--pend);
+}
+
+.ops-flow__node--hold .ops-flow__stripe {
+  fill: var(--hold);
+}
+
+.ops-flow__node--muted .ops-flow__stripe {
+  opacity: 0.5;
+}
+
+.ops-flow__node--you .ops-flow__body,
+.ops-flow__node--chain .ops-flow__body {
+  fill: var(--panel-3);
+}
+
+.ops-flow__node--chain .ops-flow__stripe {
+  fill: var(--chain-color, var(--brand));
+  opacity: 1;
+}
+
+.ops-flow__node--analyzing .ops-flow__halo {
+  stroke: var(--pend);
+  stroke-width: 3;
+  animation: ops-flow-pulse 1.4s ease-in-out infinite;
+}
+
+.ops-flow__node--waiting .ops-flow__halo {
+  stroke: var(--pend);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+
+.ops-flow__live {
+  fill: var(--pend);
+  animation: ops-flow-pulse 1.4s ease-in-out infinite;
+}
+
+.ops-flow__title {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ops-flow__title--chip {
+  font-size: 12px;
+}
+
+.ops-flow__sub {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.ops-flow__status {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ops-flow__status--go {
+  fill: var(--go);
+}
+
+.ops-flow__status--pend {
+  fill: var(--pend);
+}
+
+.ops-flow__status--hold {
+  fill: var(--hold);
+}
+
+.ops-flow__badge circle {
+  fill: var(--chain-color, var(--brand));
+}
+
+.ops-flow__badge text {
+  fill: var(--bg);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ops-flow__chain--c0 {
+  --chain-color: var(--brand);
+}
+
+.ops-flow__chain--c1 {
+  --chain-color: var(--go);
+}
+
+.ops-flow__chain--c2 {
+  --chain-color: var(--amber);
+}
+
+.ops-flow__chain--c3 {
+  --chain-color: var(--brand-2);
+}
+
+.ops-flow__chain--c4 {
+  --chain-color: var(--ok);
+}
+
+.ops-flow__chain--c5 {
+  --chain-color: var(--unread);
+}
+
+.ops-flow-inspect {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-height: var(--flow-height);
+  overflow-y: auto;
+  padding: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ops-flow-inspect__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ops-flow-inspect__kind {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ops-flow-inspect__title {
+  margin: 2px 0 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.ops-flow-inspect__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.ops-flow-inspect__row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ops-flow-inspect__row dt {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ops-flow-inspect__row dd {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ops-flow-inspect__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ops-chain__stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ops-chain__stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 200px;
+  max-width: 280px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ops-chain__stagehead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ops-chain__agents {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ops-chain__agent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ops-chain__run {
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+@keyframes ops-flow-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes ops-flow-dash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+@media (max-width: 900px) {
+  .ops-flow__layout--panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ops-flow-inspect {
+    max-height: none;
+  }
+
+  .ops-chain__stage {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ops-flow__node--analyzing .ops-flow__halo,
+  .ops-flow__live,
+  .ops-flow__talk--asking .ops-flow__talkline,
+  .ops-flow__talk--answering .ops-flow__talkline {
+    animation: none;
+  }
+}
