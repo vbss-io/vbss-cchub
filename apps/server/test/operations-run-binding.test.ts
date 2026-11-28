@@ -58,7 +58,7 @@ describe("ops createdBy parsing", () => {
   it("accepts only an operations agent id, a positive revision and a run uuid", () => {
     assert.deepEqual(profile.parseOpsCreatedBy(`ops:agent-1:3:${RUN_ID}`), { agentId: "agent-1", revision: 3, opsRunId: RUN_ID });
     for (const forged of [
-      "ops:weekly-sales:1:../../../../Documentos/Projetos/.workspaces/vbss/",
+      "ops:weekly-sales:1:../../../../Documents/Projects/.workspaces/demo/",
       "ops:weekly-sales:1:run-9",
       `ops:weekly-sales:1:${RUN_ID.toUpperCase()}`,
       `ops:../x:1:${RUN_ID}`,

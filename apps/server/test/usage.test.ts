@@ -196,7 +196,7 @@ describe("usage parsing", () => {
   it("turns each Codex token_count into one turn delta and drops repeated totals", async () => {
     const dirs = freshDirs();
     const now = Date.now();
-    const text = codexLines("codex-1", "C:\\Users\\vbss\\Projetos\\demo-app", "gpt-fixture", now - 60_000, [
+    const text = codexLines("codex-1", "C:\\Users\\dev\\Projects\\demo-app", "gpt-fixture", now - 60_000, [
       { at: now - 50_000, total: 1100, last: { input: 1000, cached: 600, output: 100, reasoning: 30 } },
       { at: now - 49_000, total: 1100, last: { input: 1000, cached: 600, output: 100, reasoning: 30 } },
       { at: now - 40_000, total: 2400, last: { input: 1200, cached: 1000, output: 100, reasoning: 0 } },
@@ -210,7 +210,7 @@ describe("usage parsing", () => {
     assert.equal(one.model, "gpt-fixture");
     assert.equal(one.sessionId, "codex-1");
     assert.equal(one.project, "demo-app");
-    assert.equal(one.cwd, "C:\\Users\\vbss\\Projetos\\demo-app");
+    assert.equal(one.cwd, "C:\\Users\\dev\\Projects\\demo-app");
     assert.equal(one.read, 1000);
     assert.equal(one.cacheRead, 600);
     assert.equal(one.fresh, 400);
