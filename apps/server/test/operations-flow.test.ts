@@ -148,7 +148,7 @@ describe("GET /flow", () => {
     store.updateAgentRun(done.id, { finishedAt: 2000 });
     const waiting = store.createAgentRun({ agentId: a.id, revision: 1, trigger: "manual", status: "waiting", startedAt: 3000 });
     const chain = chains.createChain("Live", chainConfig([[b.id]]), undefined, "active");
-    const attached = store.createAgentRun({ agentId: b.id, revision: 1, trigger: "manual", status: "analyzing", startedAt: 4000 });
+    const attached = store.createAgentRun({ agentId: b.id, revision: 1, trigger: "manual", status: "analyzing", startedAt: Date.now() });
     const run = chainRunner.startChainRun(chain.id, { trigger: "manual" });
 
     const result = await flow();

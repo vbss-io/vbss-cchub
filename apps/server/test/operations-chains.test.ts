@@ -17,6 +17,8 @@ const store = await import("../src/operations/store.js");
 const runner = await import("../src/operations/runner.js");
 const chainStore = await import("../src/operations/chain-store.js");
 const chainRunner = await import("../src/operations/chain-runner.js");
+const collab = await import("../src/operations/collab-store.js");
+const coordinator = await import("../src/operations/coordinator.js");
 const { lastDueAtOrBefore } = await import("../src/routine-schedule.js");
 
 const API = "/delegation/operations";
@@ -650,5 +652,179 @@ describe("chain activity", () => {
     assert.equal(scoped.filter((item) => item.kind === "chain").length, 2);
     const unrelated = (await get(`/activity?agentId=${other.id}`)).json as { kind: string }[];
     assert.equal(unrelated.filter((item) => item.kind === "chain").length, 0);
+  });
+});
+
+describe("collaboration, busy agents and stuck runs", () => {
+  const MIN = 60_000;
+
+  const askerRun = (agentId: string) => {
+    const run = manualRun(agentId, "analyzing");
+    const investigation = collab.createInvestigation({ rootRunId: run.id, agentId, question: "What changed?" });
+    store.setRunInvestigation(run.id, investigation.id);
+    return { run, investigation };
+  };
+
+  const runOf = (id: string) => store.getAgentRun(id) as NonNullable<ReturnType<typeof store.getAgentRun>>;
+
+  it("holds the next stage until the investigation of an asker is finished and uses the complement report", async () => {
+    const a = mkAgent("Asker");
+    const b = mkAgent("Next");
+    const { run: asker, investigation } = askerRun(a.id);
+    const first = store.createReport({ agentId: a.id, runId: asker.id, title: "First report", body: "first" });
+    const chain = mkChain("Collab", [[a.id], [b.id]]);
+    const run = chainRunner.startChainRun(chain.id, { trigger: "manual" });
+    assert.equal(run.steps[0]?.runId, asker.id);
+
+    store.updateAgentRun(asker.id, { status: "completed", finishedAt: Date.now(), reportId: first.id });
+    chainRunner.evaluateRunningChains();
+    let current = chainStore.getChainRun(run.id) as ChainRunRecord;
+    assert.equal(current.status, "running");
+    assert.equal(current.steps[0]?.status, "running");
+    assert.equal(current.stage, 0);
+    assert.equal(store.listAgentRuns(b.id).length, 0, "the next stage started before the collaboration finished");
+    assert.equal(chainRunner.chainRunView(current).steps[0]?.status, "running");
+
+    const answers = store.createAgentRun({ agentId: a.id, revision: 1, trigger: "answers", status: "analyzing", investigationId: investigation.id });
+    const item = collab.enqueue({ investigationId: investigation.id, kind: "answers", agentId: a.id, askerRunId: asker.id, answersMessageId: null, depth: 0 });
+    collab.updateQueueItem(item.id, { status: "started", runId: answers.id });
+    const complement = store.createReport({ agentId: a.id, runId: answers.id, title: "Final report", body: "final" });
+    store.updateAgentRun(answers.id, { status: "completed", finishedAt: Date.now(), reportId: complement.id });
+    chainRunner.evaluateRunningChains();
+    assert.equal(store.listAgentRuns(b.id).length, 0, "an unfinished investigation must still hold the stage");
+
+    coordinator.handleCoordinatorRun(runOf(answers.id));
+    assert.notEqual(collab.getInvestigation(investigation.id)?.status, "open");
+    current = chainStore.getChainRun(run.id) as ChainRunRecord;
+    assert.equal(current.steps[0]?.status, "completed");
+    assert.equal(current.stage, 1);
+    const next = store.listAgentRuns(b.id);
+    assert.equal(next.length, 1, "the coordinator must wake the chain once the investigation closes");
+    assert.equal(chainRunner.finalReportId(runOf(asker.id)), complement.id);
+    const prompt = delegationStore.getTask(next[0]?.taskId ?? "")?.prompt ?? "";
+    assert.match(prompt, new RegExp(`"Asker" \\(${a.id}\\): completed, report ${complement.id}`));
+    await waitFinal(run.id);
+  });
+
+  it("keeps the chain run open while the last stage still has collaboration work", () => {
+    const a = mkAgent("Asker");
+    const { run: asker, investigation } = askerRun(a.id);
+    const run = chainRunner.startChainRun(mkChain("Last", [[a.id]]).id, { trigger: "manual" });
+    settle(asker.id, "completed");
+    assert.equal(chainStore.getChainRun(run.id)?.status, "running");
+    coordinator.stopInvestigations("stopped for the test");
+    assert.equal(collab.getInvestigation(investigation.id)?.status, "partial");
+    const done = chainStore.getChainRun(run.id) as ChainRunRecord;
+    assert.equal(done.status, "completed");
+    assert.deepEqual(done.steps.map((item) => item.status), ["completed"]);
+  });
+
+  it("takes the status of the answers run when the continuation failed", () => {
+    const a = mkAgent("Asker");
+    const { run: asker, investigation } = askerRun(a.id);
+    const run = chainRunner.startChainRun(mkChain("Failing tail", [[a.id]]).id, { trigger: "manual" });
+    store.updateAgentRun(asker.id, { status: "completed", finishedAt: Date.now() });
+    const answers = store.createAgentRun({ agentId: a.id, revision: 1, trigger: "answers", status: "failed", investigationId: investigation.id, error: "answers run failed" });
+    const item = collab.enqueue({ investigationId: investigation.id, kind: "answers", agentId: a.id, askerRunId: asker.id, answersMessageId: null, depth: 0 });
+    collab.updateQueueItem(item.id, { status: "done", runId: answers.id });
+    collab.closeInvestigation(investigation.id, "partial", "answers run failed");
+    chainRunner.evaluateRunningChains();
+    const done = chainStore.getChainRun(run.id) as ChainRunRecord;
+    assert.equal(done.status, "partial");
+    assert.equal(done.steps[0]?.status, "failed");
+    assert.match(done.steps[0]?.note ?? "", /answers run failed/);
+  });
+
+  it("fails a step whose collaboration never finishes", () => {
+    const a = mkAgent("Asker");
+    const b = mkAgent("Next");
+    const { run: asker } = askerRun(a.id);
+    const run = chainRunner.startChainRun(mkChain("Stuck collab", [[a.id], [b.id]], { onFailure: "stop" }).id, { trigger: "manual" });
+    store.updateAgentRun(asker.id, { status: "completed", finishedAt: Date.now() });
+    chainRunner.evaluateChainRun(run.id, Date.now() + 10 * MIN);
+    assert.equal(chainStore.getChainRun(run.id)?.status, "running");
+    chainRunner.evaluateChainRun(run.id, Date.now() + 25 * MIN);
+    const done = chainStore.getChainRun(run.id) as ChainRunRecord;
+    assert.equal(done.status, "failed");
+    assert.match(done.steps[0]?.note ?? "", /the collaboration of the run did not finish within 19 minutes/);
+    assert.equal(done.steps[1]?.status, "skipped");
+  });
+
+  for (const trigger of ["manual", "schedule", "catch-up", "source-change"] as const) {
+    it(`attaches to a regular ${trigger} run`, () => {
+      const a = mkAgent("Alpha");
+      const existing = store.createAgentRun({ agentId: a.id, revision: 1, trigger, status: "analyzing" });
+      const run = chainRunner.startChainRun(mkChain("Regular", [[a.id]]).id, { trigger: "manual" });
+      assert.equal(run.steps[0]?.runId, existing.id);
+      assert.match(run.steps[0]?.note ?? "", new RegExp(`attached to the run already in progress \\(${trigger}\\)`));
+    });
+  }
+
+  for (const trigger of ["request", "answers", "ask", "follow-up"] as const) {
+    it(`waits for a ${trigger} run and then starts its own chain run`, async () => {
+      const a = mkAgent("Alpha");
+      const busy = store.createAgentRun({ agentId: a.id, revision: 1, trigger, status: "analyzing" });
+      const run = chainRunner.startChainRun(mkChain("Waiting", [[a.id]]).id, { trigger: "manual" });
+      assert.equal(run.steps[0]?.status, "pending");
+      assert.equal(run.steps[0]?.runId, null);
+      assert.equal(run.steps[0]?.note, `waiting for the ${trigger} run of the agent to end`);
+      chainRunner.evaluateRunningChains();
+      chainRunner.evaluateRunningChains();
+      assert.equal(store.listAgentRuns(a.id).length, 1, "a waiting step must not start a run");
+      settle(busy.id, "completed");
+      const own = store.listAgentRuns(a.id).filter((item) => item.trigger === "chain");
+      assert.equal(own.length, 1);
+      assert.equal(chainStore.getChainRun(run.id)?.steps[0]?.runId, own[0]?.id);
+      assert.equal(chainStore.getChainRun(run.id)?.steps[0]?.note, null);
+      await waitFinal(run.id);
+    });
+  }
+
+  it("skips a step whose agent was paused while its chain run was queued and lets the chain continue", async () => {
+    const blocker = mkAgent("Blocker");
+    const p = mkAgent("Pausable");
+    const q = mkAgent("Follower");
+    const active = manualRun(blocker.id, "analyzing");
+    const run = chainRunner.startChainRun(mkChain("Queued pause", [[p.id], [q.id]], { onFailure: "stop" }).id, { trigger: "manual" });
+    assert.equal(run.steps[0]?.status, "waiting");
+    store.setAgentState(p.id, "paused");
+    store.updateAgentRun(active.id, { status: "completed", finishedAt: Date.now() });
+    runner.startNextWaiting();
+    const final = await waitFinal(run.id);
+    assert.deepEqual(final.steps.map((item) => item.status), ["skipped", "partial"]);
+    assert.match(final.steps[0]?.note ?? "", /paused/);
+    assert.equal(final.status, "partial");
+  });
+
+  it("fails a step whose agent run stays in progress past its duration limit plus 15 minutes and goes on per onFailure", async () => {
+    const a = mkAgent("Slow");
+    const b = mkAgent("After");
+    const stuck = manualRun(a.id, "analyzing");
+    db.prepare(`UPDATE ops_agent_runs SET started_at = ? WHERE id = ?`).run(Date.now() - 16 * MIN, stuck.id);
+    const fresh = chainRunner.startChainRun(mkChain("Within limit", [[a.id]]).id, { trigger: "manual" });
+    assert.equal(fresh.steps[0]?.status, "running", "2 + 15 minutes have not passed yet");
+    chainStore.updateChainRun(fresh.id, { status: "cancelled", finishedAt: Date.now() });
+    db.prepare(`UPDATE ops_agent_runs SET started_at = ? WHERE id = ?`).run(Date.now() - 18 * MIN, stuck.id);
+    const run = chainRunner.startChainRun(mkChain("Past limit", [[a.id], [b.id]], { onFailure: "continue" }).id, { trigger: "manual" });
+    assert.equal(run.steps[0]?.status, "failed");
+    assert.match(run.steps[0]?.note ?? "", /the agent run did not finish within 17 minutes/);
+    assert.equal(run.stage, 1);
+    assert.equal(store.getAgentRun(stuck.id)?.status, "analyzing");
+    store.updateAgentRun(stuck.id, { status: "failed", finishedAt: Date.now() });
+    runner.startNextWaiting();
+    const final = await waitFinal(run.id);
+    assert.equal(final.status, "partial");
+  });
+
+  it("detects stuck steps on the scheduler tick", () => {
+    const a = mkAgent("Slow");
+    const attached = manualRun(a.id, "analyzing");
+    const run = chainRunner.startChainRun(mkChain("Ticked", [[a.id]], { onFailure: "stop" }).id, { trigger: "manual" });
+    assert.equal(run.steps[0]?.status, "running");
+    db.prepare(`UPDATE ops_agent_runs SET started_at = ? WHERE id = ?`).run(Date.now() - 30 * MIN, attached.id);
+    routines.runSchedulerTick(Date.now());
+    const done = chainStore.getChainRun(run.id) as ChainRunRecord;
+    assert.equal(done.status, "failed");
+    assert.match(done.steps[0]?.note ?? "", /did not finish within 17 minutes/);
   });
 });

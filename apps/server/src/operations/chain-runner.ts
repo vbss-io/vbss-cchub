@@ -1,15 +1,20 @@
 import { NotFoundError } from "../delegation-launch.js";
 import { createRoutine, getRoutineByChain, listRoutines, updateRoutine } from "../routine-store.js";
 import { broadcast } from "../sse.js";
-import { abandonSteps, advance, applyStart, closeSteps, observeAll, type ObservedRun, type StartOutcome } from "./chain-machine.js";
+import { abandonSteps, advance, applyStart, closeSteps, observeAll, type Observe, type ObservedRun, type StartOutcome } from "./chain-machine.js";
+import { continuationOf, getInvestigation } from "./collab-store.js";
 import { activeChainRun, createChainRun, getChain, getChainRun, listChains, listRunningChainRuns, updateChainRun } from "./chain-store.js";
 import { OpsConflictError } from "./hub-actions.js";
-import { addOpsRunHooks, listNextAgentRuns, OpsRunRefused, pluginGate, runAgent, type NextAgentRun, type PromptChain, type RefusalCode } from "./runner.js";
-import { getAgent, getAgentRun, isPaused, listActiveAgentRuns } from "./store.js";
-import type { ChainRecord, ChainRunRecord, ChainRunStatus, ChainRunTrigger, ChainStep } from "./types.js";
+import { addOpsRunHooks, listNextAgentRuns, OpsRunRefused, pluginGate, runAgent, STATE_MESSAGES, type NextAgentRun, type PromptChain, type RefusalCode } from "./runner.js";
+import { getAgent, getAgentRun, getRevision, isPaused, listActiveAgentRuns } from "./store.js";
+import type { AgentRunRecord, ChainRecord, ChainRunRecord, ChainRunStatus, ChainRunTrigger, ChainStep, RunTrigger } from "./types.js";
 
 export const CHAIN_ROUTINE_PROMPT = "Operations chain run (managed by Operations)";
 const MAX_PASSES = 100;
+export const STUCK_GRACE_MIN = 15;
+const MINUTE_MS = 60_000;
+const REGULAR_TRIGGERS: readonly RunTrigger[] = ["manual", "schedule", "catch-up", "source-change", "chain"];
+const FINAL_RUN_STATUSES: readonly string[] = ["completed", "partial", "failed", "cancelled"];
 
 const notifyChanged = (): void => broadcast("operations", { changedAt: Date.now() });
 
@@ -34,10 +39,43 @@ function fireChainHooks(run: ChainRunRecord): void {
   }
 }
 
-function observeRun(runId: string): ObservedRun | null {
-  const run = getAgentRun(runId);
-  return run ? { status: run.status, error: run.error } : null;
+function stuckLimitMin(run: AgentRunRecord, extraRuns: number): number {
+  const limits = (getRevision(run.agentId, run.revision)?.config ?? getAgent(run.agentId)?.config)?.limits;
+  return (limits?.maxDurationMin ?? 0) * (1 + extraRuns) + STUCK_GRACE_MIN;
 }
+
+const stuckNote = (minutes: number, what: string): string => `${what} did not finish within ${minutes} minutes (the duration limit of the agent plus ${STUCK_GRACE_MIN} minutes)`;
+
+export function finalReportId(run: AgentRunRecord): string | null {
+  const continuation = run.investigationId ? continuationOf(run.id) : null;
+  const complement = continuation?.runId ? getAgentRun(continuation.runId) : null;
+  return complement?.reportId ?? run.reportId;
+}
+
+function observerAt(now: number, detectStuck: boolean): Observe {
+  return (runId): ObservedRun | null => {
+    const run = getAgentRun(runId);
+    if (!run) return null;
+    if (!FINAL_RUN_STATUSES.includes(run.status)) {
+      const minutes = stuckLimitMin(run, 0);
+      if (detectStuck && now - run.startedAt > minutes * MINUTE_MS) return { status: "failed", error: stuckNote(minutes, "the agent run") };
+      return { status: run.status, error: null };
+    }
+    const investigation = run.investigationId ? getInvestigation(run.investigationId) : null;
+    if (investigation && investigation.status === "open") {
+      const minutes = stuckLimitMin(run, investigation.requests + 1);
+      if (detectStuck && now - (run.finishedAt ?? run.startedAt) > minutes * MINUTE_MS) return { status: "failed", error: stuckNote(minutes, "the collaboration of the run") };
+      return { status: "analyzing", error: null };
+    }
+    const continuation = run.investigationId ? continuationOf(run.id) : null;
+    const complement = continuation?.runId ? getAgentRun(continuation.runId) : null;
+    const effective = complement && FINAL_RUN_STATUSES.includes(complement.status) ? complement : run;
+    const paused = effective.trigger === "chain" && effective.status === "cancelled" && effective.error === STATE_MESSAGES["not-active"] && getAgent(effective.agentId)?.state === "paused";
+    return { status: effective.status, error: effective.error, ...(paused ? { skip: "the agent was paused before its run started" } : {}) };
+  };
+}
+
+const observeRun: Observe = observerAt(0, false);
 
 function refuse(code: RefusalCode, message: string): never {
   throw new OpsRunRefused(code, message);
@@ -48,6 +86,11 @@ function finalize(run: ChainRunRecord, status: ChainRunStatus, steps: ChainStep[
   notifyChanged();
   fireChainHooks(finished);
   return finished;
+}
+
+function reportIdOf(runId: string | null): string | null {
+  const run = runId === null ? null : getAgentRun(runId);
+  return run ? finalReportId(run) : null;
 }
 
 function promptFor(chain: ChainRecord, steps: readonly ChainStep[], step: ChainStep): PromptChain | undefined {
@@ -62,13 +105,17 @@ function promptFor(chain: ChainRecord, steps: readonly ChainStep[], step: ChainS
         agentId: other.agentId,
         agentName: getAgent(other.agentId)?.name ?? other.agentId,
         status: other.status,
-        reportId: other.runId === null ? null : (getAgentRun(other.runId)?.reportId ?? null),
+        reportId: reportIdOf(other.runId),
       })),
   };
 }
 
-function attach(runId: string, status: string, trigger: string): StartOutcome {
-  return { kind: "started", runId, runStatus: status === "waiting" ? "waiting" : "analyzing", attachedTo: trigger };
+function claim(agentId: string): StartOutcome | null {
+  const active = listActiveAgentRuns(agentId);
+  const regular = active.find((run) => REGULAR_TRIGGERS.includes(run.trigger));
+  if (regular) return { kind: "started", runId: regular.id, runStatus: regular.status === "waiting" ? "waiting" : "analyzing", attachedTo: regular.trigger };
+  const other = active[0];
+  return other ? { kind: "wait", note: `waiting for the ${other.trigger} run of the agent to end` } : null;
 }
 
 function startStep(run: ChainRunRecord, chain: ChainRecord, steps: readonly ChainStep[], step: ChainStep): StartOutcome {
@@ -76,22 +123,22 @@ function startStep(run: ChainRunRecord, chain: ChainRecord, steps: readonly Chai
   if (!agent) return { kind: "failed", note: "the agent no longer exists", runId: null };
   if (agent.state === "archived") return { kind: "failed", note: "the agent is archived", runId: null };
   if (agent.state === "paused") return { kind: "skipped", note: "the agent is paused" };
-  const active = listActiveAgentRuns(agent.id)[0];
-  if (active) return attach(active.id, active.status, active.trigger);
+  const busy = claim(agent.id);
+  if (busy) return busy;
   try {
     const started = runAgent(agent.id, { trigger: "chain", chainRunId: run.id, chain: promptFor(chain, steps, step) });
     return { kind: "started", runId: started.run.id, runStatus: started.run.status === "waiting" ? "waiting" : "analyzing", attachedTo: null };
   } catch (err) {
     if (err instanceof OpsRunRefused) {
-      const racing = err.code === "busy" ? listActiveAgentRuns(agent.id)[0] : undefined;
-      if (racing) return attach(racing.id, racing.status, racing.trigger);
+      const racing = err.code === "busy" ? claim(agent.id) : null;
+      if (racing) return racing;
       return { kind: "failed", note: err.message, runId: err.run?.id ?? null };
     }
     return { kind: "failed", note: err instanceof Error ? err.message : String(err), runId: null };
   }
 }
 
-function pass(id: string): boolean {
+function pass(id: string, now: number): boolean {
   const run = getChainRun(id);
   if (!run || run.status !== "running") return false;
   const chain = getChain(run.chainId);
@@ -103,25 +150,28 @@ function pass(id: string): boolean {
     finalize(run, "cancelled", closeSteps(run.steps, observeRun, "Operations are paused"), run.stage);
     return false;
   }
-  const next = advance({ stage: run.stage, steps: run.steps }, chain.config.onFailure, observeRun);
+  const next = advance({ stage: run.stage, steps: run.steps }, chain.config.onFailure, observerAt(now, true));
   if (next.status !== "running") {
     finalize(run, next.status, next.steps, next.stage);
     return false;
   }
   let steps = next.steps;
   if (next.changed) updateChainRun(run.id, { steps, stage: next.stage });
+  let progressed = false;
   for (const index of next.toStart) {
-    steps = applyStart(steps, index, startStep(run, chain, steps, steps[index] as ChainStep));
+    const outcome = startStep(run, chain, steps, steps[index] as ChainStep);
+    steps = applyStart(steps, index, outcome);
+    if (outcome.kind !== "wait") progressed = true;
     updateChainRun(run.id, { steps, stage: next.stage });
   }
-  if (next.toStart.length > 0) notifyChanged();
-  return next.toStart.length > 0;
+  if (progressed) notifyChanged();
+  return progressed;
 }
 
 const evaluating = new Set<string>();
 const dirty = new Set<string>();
 
-export function evaluateChainRun(id: string): void {
+export function evaluateChainRun(id: string, now: number = Date.now()): void {
   if (evaluating.has(id)) {
     dirty.add(id);
     return;
@@ -131,7 +181,7 @@ export function evaluateChainRun(id: string): void {
     do {
       dirty.delete(id);
       let passes = 0;
-      while (passes < MAX_PASSES && pass(id)) passes += 1;
+      while (passes < MAX_PASSES && pass(id, now)) passes += 1;
     } while (dirty.has(id));
   } finally {
     evaluating.delete(id);
@@ -139,8 +189,8 @@ export function evaluateChainRun(id: string): void {
   }
 }
 
-export function evaluateRunningChains(): void {
-  for (const run of listRunningChainRuns()) evaluateChainRun(run.id);
+export function evaluateRunningChains(now: number = Date.now()): void {
+  for (const run of listRunningChainRuns()) evaluateChainRun(run.id, now);
 }
 
 export interface StartChainOptions {
@@ -176,7 +226,7 @@ function recoverChainRuns(): void {
   for (const run of listRunningChainRuns()) finalize(run, "failed", abandonSteps(run.steps, "the hub restarted while the chain was running"), run.stage);
 }
 
-addOpsRunHooks({ finished: () => evaluateRunningChains(), paused: evaluateRunningChains, recovering: recoverChainRuns });
+addOpsRunHooks({ finished: () => evaluateRunningChains(), paused: () => evaluateRunningChains(), recovering: recoverChainRuns });
 
 export function chainRunView(run: ChainRunRecord): ChainRunRecord {
   if (run.status !== "running") return run;

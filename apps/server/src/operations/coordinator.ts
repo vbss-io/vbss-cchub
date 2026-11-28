@@ -1,6 +1,7 @@
 import { db } from "../db.js";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
 import { broadcast } from "../sse.js";
+import { evaluateRunningChains } from "./chain-runner.js";
 import {
   answerOf,
   closeInvestigation,
@@ -239,6 +240,7 @@ export function handleCoordinatorRun(run: AgentRunRecord, now: number = Date.now
   if (run.investigationId) settleRun(run, item, now);
   notifyChanged();
   schedulePump();
+  evaluateRunningChains();
 }
 
 export function stopInvestigations(reason: string, now: number = Date.now()): number {
@@ -254,6 +256,7 @@ export function stopInvestigations(reason: string, now: number = Date.now()): nu
     }
   })();
   if (stopped > 0) notifyChanged();
+  evaluateRunningChains();
   return stopped;
 }
 
@@ -393,6 +396,14 @@ function startItem(item: QueueItem, now: number): boolean {
 }
 
 export function pumpQueue(now: number = Date.now()): QueueItem | null {
+  try {
+    return pumpOnce(now);
+  } finally {
+    evaluateRunningChains();
+  }
+}
+
+function pumpOnce(now: number): QueueItem | null {
   if (!nextQueued()) return null;
   const gate = pluginGate() ?? (isPaused() ? PAUSED_REASON : null);
   if (gate) {
