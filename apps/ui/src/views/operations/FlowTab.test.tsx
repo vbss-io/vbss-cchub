@@ -1,0 +1,444 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { HubRequestError } from "../../hub-request";
+import type { OperationsState } from "../../operations-hooks";
+import type { OpsFlow } from "../../operations-types";
+import { NOW, operationsState } from "../../test-support/operations-fixtures";
+import { bigFlow, chainRunFixture, flowAgent, flowChain, flowFixture, flowSource } from "../../test-support/operations-flow-fixtures";
+import { FlowTab } from "./FlowTab";
+
+const api = vi.hoisted(() => ({
+  fetchOpsFlow: vi.fn<() => Promise<unknown>>(),
+  runOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
+  runOpsChain: vi.fn<(id: string) => Promise<unknown>>(),
+}));
+
+vi.mock("../../operations-api", () => api);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsFlow.mockResolvedValue(flowFixture());
+  api.runOpsAgent.mockResolvedValue({ queued: false, run: { status: "analyzing" } });
+  api.runOpsChain.mockResolvedValue({});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const small = (): OpsFlow =>
+  flowFixture({
+    agents: [
+      flowAgent({ id: "a1", name: "Cost watcher", sources: ["s1"], schedule: { kind: "daily", time: "09:00" }, nextRunAt: NOW + 3_600_000, memoryNotes: 2, lastRun: { status: "completed", finishedAt: NOW - 3_600_000, trigger: "schedule" } }),
+      flowAgent({ id: "a2", name: "Release helper", area: "Engineering", level: "hub-actions", consults: ["a1"], sources: ["s1", "s2"] }),
+    ],
+    sources: [flowSource({ id: "s1", name: "Billing server" }), flowSource({ id: "s2", name: "Repo folder", kind: "path", mode: "investigation", state: "degraded" })],
+    chains: [flowChain({ id: "c1", name: "Weekly review", stages: [{ agents: ["a1"] }, { agents: ["a2"] }], nextRunAt: NOW + 7_200_000 })],
+    attention: { openDecisions: 3, criticalAlerts: 0, pendingProposals: 1 },
+  });
+
+const setup = (state: OperationsState = operationsState({ version: 1 })) => {
+  const actions = { onOpenAgent: vi.fn(), onOpenSources: vi.fn(), onOpenNeeds: vi.fn(), onOpenChain: vi.fn() };
+  const onOpenSetup = vi.fn();
+  const rendered = render(<FlowTab state={state} actions={actions} onOpenSetup={onOpenSetup} />);
+  return { ...actions, onOpenSetup, ...rendered };
+};
+
+const map = () => screen.findByRole("group", { name: "Map of your agents, sources and chains" });
+
+const node = (name: RegExp | string) => screen.getByRole("button", { name });
+
+test("while the map loads it says so, and an older hub gets a plain message", async () => {
+  api.fetchOpsFlow.mockResolvedValue(null);
+  setup();
+  expect(screen.getByText("Loading the flow...")).toBeTruthy();
+  expect(await screen.findByText(/not available in this version of CC Hub/)).toBeTruthy();
+});
+
+test("a failed first load shows the error", async () => {
+  api.fetchOpsFlow.mockRejectedValue(new HubRequestError("The hub fell over", 500, null));
+  setup();
+  expect(await screen.findByRole("alert")).toBeTruthy();
+});
+
+test("with no agents it explains what the map shows and links to Setup", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ sources: [flowSource()] }));
+  const { onOpenSetup } = setup();
+  expect(await screen.findByText(/No agents yet/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Go to Setup" }));
+  expect(onOpenSetup).toHaveBeenCalledTimes(1);
+});
+
+test("the map shows the columns, the agents with their facts and the chain lane", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  const svg = await map();
+  const text = within(svg as unknown as HTMLElement);
+  for (const label of ["Sources", "Agents", "Agents that ask others", "You", "Run order", "Stage 1", "Stage 2"]) expect(text.getAllByText(label).length).toBeGreaterThan(0);
+  expect(text.getByText("Finance · Active")).toBeTruthy();
+  expect(text.getByText("Engineering · Active")).toBeTruthy();
+  expect(text.getByText("Reads only")).toBeTruthy();
+  expect(text.getByText("Can act in the Hub")).toBeTruthy();
+  expect(text.getByText("Last run: completed 1h ago")).toBeTruthy();
+  expect(text.getByText("Next: Today 13:00")).toBeTruthy();
+  expect(text.getByText("2 notes remembered")).toBeTruthy();
+  expect(text.getByText("Needs attention")).toBeTruthy();
+  expect(text.getByText("3 decisions to make")).toBeTruthy();
+  expect(text.getByText("Next: Today 14:00")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("2 agents, 2 sources, 1 chain. Nothing running right now.");
+});
+
+test("a running agent shows its status and elapsed time, a queued one says queued, and a conversation shows on the line", async () => {
+  api.fetchOpsFlow.mockResolvedValue(
+    flowFixture({
+      ...small(),
+      agents: small().agents.map((agent) => (agent.id === "a1" ? { ...agent, running: { runId: "r1", status: "analyzing" as const, trigger: "request", startedAt: NOW - 130_000 } } : { ...agent, running: { runId: "r2", status: "waiting" as const, trigger: "schedule", startedAt: NOW } })),
+      conversations: [
+        { from: "a2", to: "a1", kind: "answering", since: NOW },
+        { from: "a2", to: "a1", kind: "deferred", since: NOW },
+        { from: "a2", to: "a1", kind: "deferred", since: NOW },
+      ],
+    }),
+  );
+  setup();
+  await map();
+  expect(screen.getByText("Analyzing · 2m 10s")).toBeTruthy();
+  expect(screen.getByText("Queued, waiting its turn")).toBeTruthy();
+  expect(screen.getByText("answering · 2 waiting")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain("1 agent is analyzing, 1 queued");
+  expect(screen.getByText("Updating live")).toBeTruthy();
+});
+
+test("asking and a lone waiting question get their own labels", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), conversations: [{ from: "a2", to: "a1", kind: "asking", since: NOW }] }));
+  const first = setup();
+  expect(await screen.findByText("asking")).toBeTruthy();
+  first.unmount();
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), conversations: [{ from: "a2", to: "a1", kind: "deferred", since: NOW }] }));
+  setup();
+  expect(await screen.findByText("1 waiting")).toBeTruthy();
+});
+
+test("a running chain shows the current stage and the status of each step", async () => {
+  const run = chainRunFixture({ stage: 1, steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "completed", note: null }, { stage: 1, agentId: "a2", runId: "r2", status: "running", note: null }] });
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), chains: [flowChain({ id: "c1", name: "Weekly review", stages: [{ agents: ["a1"] }, { agents: ["a2"] }], activeRun: run })] }));
+  setup();
+  await map();
+  expect(screen.getByText("Running · Stage 2 of 2")).toBeTruthy();
+  expect(screen.getByText("Done")).toBeTruthy();
+  expect(screen.getByText("Running")).toBeTruthy();
+  expect(node("Release helper, stage 2 of Weekly review, running")).toBeTruthy();
+});
+
+test("a step with a note shows it, and a chip of an unknown agent does nothing", async () => {
+  const run = chainRunFixture({ steps: [{ stage: 0, agentId: "a1", runId: null, status: "skipped", note: "paused" }] });
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), chains: [flowChain({ id: "c1", stages: [{ agents: ["a1", "gone"] }], activeRun: run })] }));
+  const user = userEvent.setup();
+  setup();
+  await map();
+  expect(screen.getByText("Skipped · paused")).toBeTruthy();
+  await user.click(node(/^Unknown agent, stage 1/));
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+test("an agent in more than three chains shows how many more", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), chains: ["c1", "c2", "c3", "c4", "c5"].map((id) => flowChain({ id, name: `Chain ${id}`, stages: [{ agents: ["a1"] }] })) }));
+  setup();
+  await map();
+  expect(screen.getByText("+2")).toBeTruthy();
+});
+
+test("two agents that ask each other are both drawn and linked", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent({ id: "a1", name: "One", consults: ["a2"] }), flowAgent({ id: "a2", name: "Two", consults: ["a1"] })], conversations: [{ from: "a1", to: "a2", kind: "asking", since: NOW }] }));
+  setup();
+  const svg = await map();
+  expect(svg.querySelectorAll(".ops-flow__link--consults")).toHaveLength(2);
+  expect(screen.getByText("asking")).toBeTruthy();
+});
+
+test("clicking an agent opens its details with the buttons, and Run now starts a run", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const view = setup();
+  await map();
+  await user.click(node(/^Release helper\./));
+  const panel = within(screen.getByRole("complementary", { name: "Agent details" }));
+  expect(panel.getByRole("heading", { name: "Release helper" })).toBeTruthy();
+  expect(panel.getByText("Engineering")).toBeTruthy();
+  expect(panel.getByText("Can act in the Hub")).toBeTruthy();
+  expect(panel.getAllByText("Billing server").length).toBeGreaterThan(0);
+  expect(panel.getByText("Repo folder")).toBeTruthy();
+  expect(panel.getByText("Cost watcher")).toBeTruthy();
+  expect(panel.getByText("Weekly review, stage 2")).toBeTruthy();
+  expect(panel.getByText("Not scheduled")).toBeTruthy();
+  expect(panel.getByText("Has not run yet")).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "Open agent" }));
+  expect(view.onOpenAgent).toHaveBeenCalledWith("a2");
+  await user.click(panel.getByRole("button", { name: "Open decisions" }));
+  expect(view.onOpenNeeds).toHaveBeenCalledTimes(1);
+  await user.click(panel.getByRole("button", { name: "Run now" }));
+  expect(api.runOpsAgent).toHaveBeenCalledWith("a2");
+  expect(await panel.findByText("Started.")).toBeTruthy();
+  await waitFor(() => expect(api.fetchOpsFlow.mock.calls.length).toBeGreaterThan(1));
+});
+
+test("a run that is queued says so, and a run that fails shows the error", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  api.runOpsAgent.mockResolvedValueOnce({ queued: true, run: { status: "waiting" } });
+  setup();
+  await map();
+  await user.click(node(/^Cost watcher\./));
+  await user.click(screen.getByRole("button", { name: "Run now" }));
+  expect(await screen.findByText("Queued behind another run. It starts when the hub is free.")).toBeTruthy();
+  api.runOpsAgent.mockRejectedValueOnce(new HubRequestError("Operations is paused", 409, null));
+  await user.click(screen.getByRole("button", { name: "Run now" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+});
+
+test("an agent that is running cannot be started again from the map", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent({ running: { runId: "r1", status: "analyzing", trigger: "manual", startedAt: NOW - 1000 }, consults: [] })] }));
+  setup();
+  await map();
+  await user.click(node(/^Cost watcher\./));
+  expect((screen.getByRole("button", { name: "Run now" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("the agent panel lists who it asks, who asks it and what is being said right now", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(
+    flowFixture({
+      ...small(),
+      conversations: [
+        { from: "a2", to: "a1", kind: "asking", since: NOW },
+        { from: "a1", to: "a2", kind: "answering", since: NOW },
+        { from: "a2", to: "a1", kind: "deferred", since: NOW },
+        { from: "a1", to: "a2", kind: "deferred", since: NOW },
+        { from: "a1", to: "a2", kind: "asking", since: NOW },
+        { from: "a2", to: "a1", kind: "answering", since: NOW },
+      ],
+    }),
+  );
+  setup();
+  await map();
+  await user.click(node(/^Cost watcher\./));
+  const panel = within(screen.getByRole("complementary", { name: "Agent details" }));
+  expect(panel.getByText("Release helper")).toBeTruthy();
+  expect(panel.getByText("Being asked by Release helper")).toBeTruthy();
+  expect(panel.getByText("Answering Release helper")).toBeTruthy();
+  expect(panel.getByText("Has a question waiting from Release helper")).toBeTruthy();
+  expect(panel.getByText("Asking Release helper")).toBeTruthy();
+  expect(panel.getByText("Left a question for Release helper")).toBeTruthy();
+  expect(panel.getByText("Being answered by Release helper")).toBeTruthy();
+  expect(panel.getByText(/Every day at 09:00/)).toBeTruthy();
+});
+
+test("a source shows who reads it and opens the sources", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const view = setup();
+  await map();
+  await user.click(node(/^Billing server/));
+  const panel = within(screen.getByRole("complementary", { name: "Source details" }));
+  expect(panel.getByText("Cost watcher")).toBeTruthy();
+  expect(panel.getByText("Release helper")).toBeTruthy();
+  expect(panel.getByText("MCP server · Collect")).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "Open sources" }));
+  expect(view.onOpenSources).toHaveBeenCalledTimes(1);
+});
+
+test("You shows the counts and opens the decisions", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const view = setup();
+  await map();
+  await user.click(node(/^You\./));
+  const panel = within(screen.getByRole("complementary", { name: "You details" }));
+  expect(panel.getByText("Decisions to make")).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "Open decisions" }));
+  expect(view.onOpenNeeds).toHaveBeenCalledTimes(1);
+});
+
+test("a chain shows its order, opens its screen and runs now unless it is already running", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const view = setup();
+  await map();
+  await user.click(node(/^Chain Weekly review/));
+  const panel = within(screen.getByRole("complementary", { name: "Chain details" }));
+  expect(panel.getByText("1. Cost watcher")).toBeTruthy();
+  expect(panel.getByText("2. Release helper")).toBeTruthy();
+  expect(panel.getByText("Not scheduled")).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "Open chain" }));
+  expect(view.onOpenChain).toHaveBeenCalledWith("c1");
+  await user.click(panel.getByRole("button", { name: "Run now" }));
+  expect(api.runOpsChain).toHaveBeenCalledWith("c1");
+  expect(await panel.findByText("Started.")).toBeTruthy();
+});
+
+test("a running chain lists its steps and cannot be started again", async () => {
+  const user = userEvent.setup();
+  const run = chainRunFixture({ stage: 0, steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "running", note: null }] });
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), chains: [flowChain({ id: "c1", name: "Weekly review", stages: [{ agents: ["a1"] }], schedule: { kind: "daily", time: "09:00" }, activeRun: run })] }));
+  setup();
+  await map();
+  await user.click(node(/^Chain Weekly review/));
+  const panel = within(screen.getByRole("complementary", { name: "Chain details" }));
+  expect(panel.getByText(/Running, stage 1 of 1/)).toBeTruthy();
+  expect((panel.getByRole("button", { name: "Run now" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(panel.getByText(/Every day at 09:00/)).toBeTruthy();
+});
+
+test("a chain that cannot start shows the error", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  api.runOpsChain.mockRejectedValueOnce(new HubRequestError("busy", 409, null));
+  setup();
+  await map();
+  await user.click(node(/^Chain Weekly review/));
+  await user.click(screen.getByRole("button", { name: "Run now" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+});
+
+test("clicking a chip of a chain opens that agent, and clicking the background or the close button clears it", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  const svg = await map();
+  await user.click(node("Release helper, stage 2 of Weekly review"));
+  expect(screen.getByRole("heading", { name: "Release helper" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Clear selection" }));
+  expect(screen.queryByRole("complementary")).toBeNull();
+  await user.click(node(/^Cost watcher\./));
+  expect(screen.getByRole("complementary", { name: "Agent details" })).toBeTruthy();
+  await user.click(svg);
+  expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+test("nodes can be picked with the keyboard", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  await map();
+  const target = node(/^Cost watcher\./);
+  fireEvent.keyDown(target, { key: "a" });
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.keyDown(target, { key: "Enter" });
+  expect(screen.getByRole("complementary", { name: "Agent details" })).toBeTruthy();
+  fireEvent.keyDown(target, { key: " " });
+  expect(screen.getByRole("complementary", { name: "Agent details" })).toBeTruthy();
+});
+
+test("a selected item that is gone after a refresh closes its panel", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const first = operationsState({ version: 1 });
+  const view = setup(first);
+  await map();
+  await user.click(node(/^Release helper\./));
+  expect(screen.getByRole("complementary")).toBeTruthy();
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), agents: small().agents.filter((agent) => agent.id !== "a2"), chains: [] }));
+  view.rerender(<FlowTab state={operationsState({ version: 2 })} actions={{ onOpenAgent: vi.fn(), onOpenSources: vi.fn(), onOpenNeeds: vi.fn(), onOpenChain: vi.fn() }} onOpenSetup={vi.fn()} />);
+  await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+});
+
+test("a refresh that fails keeps the last map and warns that it is old", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const view = setup(operationsState({ version: 1 }));
+  await map();
+  api.fetchOpsFlow.mockRejectedValue(new HubRequestError("down", 500, null));
+  view.rerender(<FlowTab state={operationsState({ version: 2 })} actions={{ onOpenAgent: vi.fn(), onOpenSources: vi.fn(), onOpenNeeds: vi.fn(), onOpenChain: vi.fn() }} onOpenSetup={vi.fn()} />);
+  expect(await screen.findByText(/refresh failed/)).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Map of your agents, sources and chains" })).toBeTruthy();
+});
+
+test("the legend explains how to read the map", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  await map();
+  await user.click(screen.getByText("How to read this map"));
+  expect(screen.getByText(/A line from a source to an agent means the agent reads it/)).toBeTruthy();
+});
+
+test("while something runs the map refreshes every 5 seconds and the elapsed time ticks, and when idle it does not", async () => {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: NOW });
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent({ running: { runId: "r1", status: "analyzing", trigger: "manual", startedAt: NOW } })] }));
+  const view = setup();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.getByText("Analyzing · 0s")).toBeTruthy();
+  const before = api.fetchOpsFlow.mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
+  });
+  expect(api.fetchOpsFlow.mock.calls.length).toBe(before + 1);
+  expect(screen.getByText("Analyzing · 5s")).toBeTruthy();
+  view.unmount();
+  api.fetchOpsFlow.mockReset();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(11_000);
+  });
+  expect(api.fetchOpsFlow).toHaveBeenCalledTimes(1);
+});
+
+test("the map can be zoomed, dragged and refitted, and a drag does not pick a node", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(small());
+  setup();
+  const svg = await map();
+  const group = () => svg.querySelector("svg > g:not(defs)") as SVGGElement;
+  expect(group().getAttribute("transform")).toBe("translate(0 0) scale(1)");
+  await user.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(group().getAttribute("transform")).toBe("translate(0 0) scale(1.12)");
+  await user.click(screen.getByRole("button", { name: "Zoom out" }));
+  await user.click(screen.getByRole("button", { name: "Zoom out" }));
+  expect(group().getAttribute("transform")).toContain("scale(0.8");
+  await user.click(screen.getByRole("button", { name: "Fit" }));
+  act(() => {
+    svg.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, cancelable: true, bubbles: true }));
+  });
+  act(() => {
+    svg.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true, bubbles: true }));
+  });
+  fireEvent.mouseDown(svg, { button: 0, clientX: 10, clientY: 10 });
+  fireEvent.mouseMove(svg, { clientX: 70, clientY: 40 });
+  expect(group().getAttribute("transform")).toMatch(/^translate\(60 30\)/);
+  fireEvent.mouseUp(svg);
+  fireEvent.click(node(/^Cost watcher\./));
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.mouseMove(svg, { clientX: 100, clientY: 100 });
+  fireEvent.mouseDown(svg, { button: 2, clientX: 0, clientY: 0 });
+  fireEvent.mouseLeave(svg);
+});
+
+test("the map fits to the space it has", async () => {
+  api.fetchOpsFlow.mockResolvedValue(small());
+  const original = SVGElement.prototype.getBoundingClientRect;
+  SVGElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600, toJSON: () => ({}) });
+  try {
+    setup();
+    const svg = await map();
+    const group = svg.querySelector("svg > g:not(defs)") as SVGGElement;
+    await waitFor(() => expect(group.getAttribute("transform")).not.toBe("translate(0 0) scale(1)"));
+    expect(group.getAttribute("transform")).toMatch(/scale\(\d/);
+  } finally {
+    SVGElement.prototype.getBoundingClientRect = original;
+  }
+});
+
+test("20 sources, 12 agents and 2 chains still render as separate readable nodes", async () => {
+  api.fetchOpsFlow.mockResolvedValue(bigFlow());
+  setup();
+  const svg = await map();
+  expect(svg.querySelectorAll(".ops-flow__node--source")).toHaveLength(20);
+  expect(svg.querySelectorAll(".ops-flow__node--agent")).toHaveLength(12);
+  expect(svg.querySelectorAll(".ops-flow__node--chip")).toHaveLength(10);
+});

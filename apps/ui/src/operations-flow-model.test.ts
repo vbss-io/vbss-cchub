@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  agentStateLabel,
+  agentView,
+  attentionLines,
+  chainNext,
+  chainRunLabel,
+  formatElapsed,
+  isRunningNow,
+  memberships,
+  sourceView,
+  stageSummary,
+  stepOf,
+  stepTone,
+  talkLabel,
+} from "./operations-flow-model";
+import { chainRunFixture, flowAgent, flowChain, flowFixture, flowSource } from "./test-support/operations-flow-fixtures";
+import { NOW } from "./test-support/operations-fixtures";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("formatElapsed", () => {
+  test("seconds, minutes and hours", () => {
+    expect(formatElapsed(-5)).toBe("0s");
+    expect(formatElapsed(42_000)).toBe("42s");
+    expect(formatElapsed(130_000)).toBe("2m 10s");
+    expect(formatElapsed(3_900_000)).toBe("1h 05m");
+  });
+});
+
+describe("isRunningNow", () => {
+  test("is false without data and when nothing moves", () => {
+    expect(isRunningNow(null)).toBe(false);
+    expect(isRunningNow(flowFixture({ agents: [flowAgent()], chains: [flowChain({ activeRun: chainRunFixture({ status: "completed" }) })], conversations: [{ from: "a1", to: "a2", kind: "deferred", since: 1 }] }))).toBe(false);
+  });
+
+  test("is true for a running agent, a running chain or a live conversation", () => {
+    expect(isRunningNow(flowFixture({ agents: [flowAgent({ running: { runId: "r1", status: "waiting", trigger: "manual", startedAt: NOW } })] }))).toBe(true);
+    expect(isRunningNow(flowFixture({ chains: [flowChain({ activeRun: chainRunFixture() })] }))).toBe(true);
+    expect(isRunningNow(flowFixture({ conversations: [{ from: "a1", to: "a2", kind: "asking", since: 1 }] }))).toBe(true);
+  });
+});
+
+describe("agentView", () => {
+  test("an analyzing agent shows its elapsed time and pulses", () => {
+    const view = agentView(flowAgent({ running: { runId: "r1", status: "analyzing", trigger: "manual", startedAt: NOW - 130_000 } }), NOW);
+    expect(view).toMatchObject({ live: "analyzing", tone: "pend", status: "Analyzing · 2m 10s", headline: "Finance · Active" });
+  });
+
+  test("a waiting agent says it is queued", () => {
+    expect(agentView(flowAgent({ running: { runId: "r1", status: "waiting", trigger: "schedule", startedAt: NOW } }), NOW)).toMatchObject({ live: "waiting", status: "Queued, waiting its turn" });
+  });
+
+  test("an idle agent shows its last run, with when it finished", () => {
+    const ok = agentView(flowAgent({ lastRun: { status: "completed", finishedAt: NOW - 3_600_000, trigger: "schedule" } }), NOW);
+    expect(ok).toMatchObject({ live: null, tone: "go", status: "Last run: completed 1h ago" });
+    expect(agentView(flowAgent({ lastRun: { status: "failed", finishedAt: null, trigger: "manual" } }), NOW)).toMatchObject({ tone: "hold", status: "Last run: failed" });
+    expect(agentView(flowAgent(), NOW)).toMatchObject({ tone: "muted", status: "Has not run yet" });
+  });
+
+  test("paused and draft agents are muted and say what they wait for", () => {
+    expect(agentView(flowAgent({ state: "paused", nextRunAt: NOW + 1000 }), NOW)).toMatchObject({ tone: "muted", next: "Paused" });
+    expect(agentView(flowAgent({ state: "draft" }), NOW).next).toBe("Draft: runs only when you start it");
+  });
+
+  test("the next run, the memory notes and a missing area are worded plainly", () => {
+    expect(agentView(flowAgent({ nextRunAt: NOW + 3_600_000 }), NOW).next).toBe("Next: Today 13:00");
+    expect(agentView(flowAgent(), NOW).next).toBe("Not scheduled");
+    expect(agentView(flowAgent({ memoryNotes: 1 }), NOW).notes).toBe("1 note remembered");
+    expect(agentView(flowAgent({ memoryNotes: 3 }), NOW).notes).toBe("3 notes remembered");
+    expect(agentView(flowAgent(), NOW).notes).toBeNull();
+    expect(agentView(flowAgent({ area: null }), NOW).headline).toBe("Active");
+    expect(agentView(flowAgent({ area: "  " }), NOW).headline).toBe("Active");
+  });
+
+  test("an unknown state is shown as written", () => {
+    expect(agentStateLabel("active")).toBe("Active");
+    expect(agentStateLabel("on-hold")).toBe("On hold");
+  });
+});
+
+describe("sourceView", () => {
+  test("known kinds, modes and states use the screen words", () => {
+    expect(sourceView(flowSource())).toEqual({ tone: "go", subtitle: "MCP server · Collect · Ready", state: "Ready", kind: "MCP server", mode: "Collect" });
+    expect(sourceView(flowSource({ state: "degraded" })).tone).toBe("hold");
+  });
+
+  test("unknown ones are kept as the hub sent them", () => {
+    expect(sourceView(flowSource({ kind: "feed", mode: "stream", state: "warming-up" }))).toMatchObject({ tone: "muted", kind: "feed", mode: "stream", state: "Warming up" });
+  });
+});
+
+describe("memberships", () => {
+  test("lists the chains of each agent with a stable colour and the stage number", () => {
+    const found = memberships([flowChain({ id: "c1", name: "One", stages: [{ agents: ["a1", "a1"] }, { agents: ["a2"] }] }), flowChain({ id: "c2", name: "Two", stages: [{ agents: ["a2"] }] })]);
+    expect(found.get("a1")).toEqual([{ chainId: "c1", chainName: "One", color: 0, stage: 1 }]);
+    expect(found.get("a2")).toEqual([
+      { chainId: "c1", chainName: "One", color: 0, stage: 2 },
+      { chainId: "c2", chainName: "Two", color: 1, stage: 1 },
+    ]);
+    expect(found.get("a3")).toBeUndefined();
+  });
+});
+
+describe("talkLabel", () => {
+  test("combines what is live with what is waiting", () => {
+    expect(talkLabel("asking", 0)).toBe("asking");
+    expect(talkLabel("answering", 2)).toBe("answering · 2 waiting");
+    expect(talkLabel(null, 1)).toBe("1 waiting");
+  });
+});
+
+describe("chain steps", () => {
+  const run = chainRunFixture({ stage: 1, steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "completed", note: null }, { stage: 1, agentId: "a2", runId: null, status: "skipped", note: "paused" }] });
+
+  test("finds a step and tones it", () => {
+    expect(stepOf(run, 0, "a1")?.status).toBe("completed");
+    expect(stepOf(run, 0, "a2")).toBeNull();
+    expect(stepOf(null, 0, "a1")).toBeNull();
+    expect(stepTone("completed")).toBe("go");
+    expect(stepTone("failed")).toBe("hold");
+    expect(stepTone("skipped")).toBe("muted");
+    expect(stepTone("pending")).toBe("muted");
+    expect(stepTone("running")).toBe("pend");
+  });
+
+  test("names the current stage only while the run is going", () => {
+    expect(stageSummary(run)).toBe("Stage 2");
+    expect(stageSummary(chainRunFixture({ status: "completed" }))).toBeNull();
+    expect(stageSummary(null)).toBeNull();
+    expect(chainRunLabel("partial")).toBe("Partial");
+  });
+
+  test("the next run of a chain", () => {
+    expect(chainNext(flowChain({ state: "paused" }), NOW)).toBe("Paused");
+    expect(chainNext(flowChain(), NOW)).toBe("Not scheduled");
+    expect(chainNext(flowChain({ nextRunAt: NOW + 3_600_000 }), NOW)).toBe("Next: Today 13:00");
+  });
+});
+
+describe("attentionLines", () => {
+  test("says one or many in plain words", () => {
+    expect(attentionLines({ openDecisions: 1, criticalAlerts: 0, pendingProposals: 2 })).toEqual([
+      { label: "decision to make", count: 1 },
+      { label: "critical alerts", count: 0 },
+      { label: "proposals to review", count: 2 },
+    ]);
+    expect(attentionLines({ openDecisions: 2, criticalAlerts: 1, pendingProposals: 1 }).map((line) => line.label)).toEqual(["decisions to make", "critical alert", "proposal to review"]);
+  });
+});
