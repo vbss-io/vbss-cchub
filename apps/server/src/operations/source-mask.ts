@@ -98,10 +98,10 @@ function maskEnv(env: unknown): unknown {
 
 const isMcpConfig = (value: Record<string, unknown>): boolean => value.kind === "mcp" && !Object.hasOwn(value, "config");
 
-function maskConfig(config: Record<string, unknown>, scope: readonly string[]): Record<string, unknown> {
+function maskConfig(config: Record<string, unknown>): Record<string, unknown> {
   const masked: Record<string, unknown> = { ...config, env: maskEnv(config.env) };
-  if (config.args !== undefined) masked.args = Array.isArray(config.args) ? maskArgs(config.args, scope) : REDACTED;
-  if (config.command !== undefined) masked.command = typeof config.command === "string" ? maskCommand(config.command, scope) : REDACTED;
+  if (config.args !== undefined) masked.args = Array.isArray(config.args) ? maskArgs(config.args, []) : REDACTED;
+  if (config.command !== undefined) masked.command = typeof config.command === "string" ? maskCommand(config.command, []) : REDACTED;
   if (config.envFile !== undefined && config.envFile !== null && typeof config.envFile !== "string") masked.envFile = REDACTED;
   return masked;
 }
@@ -119,13 +119,15 @@ function storedEnvValues(sourceId: unknown): string[] {
 
 function scopeSecrets(node: Record<string, unknown>): string[] {
   const source = isObject(node.source) ? node.source : null;
+  const refs = isObject(node.refs) ? node.refs : null;
   return [
     ...envValues(node.config),
-    ...(isMcpConfig(node) ? envValues(node) : []),
     ...(source ? envValues(source.config) : []),
-    ...storedEnvValues(node.sourceId ?? source?.id),
+    ...storedEnvValues(node.sourceId ?? source?.id ?? refs?.sourceId),
   ];
 }
+
+const DIAGNOSTIC_FIELDS: ReadonlySet<string> = new Set(["problems", "detail", "details", "error", "reason", "notes", "summary", "title"]);
 
 function redactExact(text: string, scope: readonly string[]): string {
   let out = text;
@@ -133,13 +135,13 @@ function redactExact(text: string, scope: readonly string[]): string {
   return out;
 }
 
-export function maskSecrets(value: unknown, inherited: readonly string[] = []): unknown {
-  if (typeof value === "string") return inherited.length === 0 ? value : redactExact(value, inherited);
-  if (Array.isArray(value)) return value.map((item) => maskSecrets(item, inherited));
+export function maskSecrets(value: unknown, inherited: readonly string[] = [], diagnostic = false): unknown {
+  if (typeof value === "string") return diagnostic && inherited.length > 0 ? redactExact(value, inherited) : value;
+  if (Array.isArray(value)) return value.map((item) => maskSecrets(item, inherited, diagnostic));
   if (!isObject(value)) return value;
+  if (isMcpConfig(value)) return maskConfig(value);
   const scope = [...inherited, ...scopeSecrets(value)];
-  if (isMcpConfig(value)) return maskConfig(value, scope);
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, maskSecrets(entry, scope)]));
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, maskSecrets(entry, scope, diagnostic || DIAGNOSTIC_FIELDS.has(key))]));
 }
 
 const refuse = (): never => bad(UNMASK_REFUSAL);
@@ -175,20 +177,19 @@ function restoreEnv(env: unknown, stored: Record<string, unknown> | null): unkno
 export function unmaskConfig(incoming: unknown, stored: unknown): unknown {
   if (!isObject(incoming) || !isMcpConfig(incoming)) return incoming;
   const previous = isObject(stored) && isMcpConfig(stored) ? stored : null;
-  const scope = previous ? envValues(previous) : [];
   const out: Record<string, unknown> = { ...incoming };
   if (incoming.env !== undefined) out.env = restoreEnv(incoming.env, previous);
   if (incoming.envFile === REDACTED) out.envFile = typeof previous?.envFile === "string" ? previous.envFile : refuse();
   if (incoming.args === REDACTED) out.args = storedStrings(previous?.args) ?? refuse();
   else if (Array.isArray(incoming.args)) {
     const given = incoming.args.map((item) => (typeof item === "string" ? item : refuse()));
-    out.args = given.some((piece) => piece.includes(REDACTED)) ? restorePieces(given, storedStrings(previous?.args) ?? refuse(), [...argsKnown(storedStrings(previous?.args) ?? []), ...scope]) : given;
+    out.args = given.some((piece) => piece.includes(REDACTED)) ? restorePieces(given, storedStrings(previous?.args) ?? refuse(), argsKnown(storedStrings(previous?.args) ?? [])) : given;
   }
   if (incoming.command === REDACTED) out.command = typeof previous?.command === "string" ? previous.command : refuse();
   else if (typeof incoming.command === "string" && incoming.command.includes(REDACTED)) {
     const storedCommand = typeof previous?.command === "string" ? previous.command : refuse();
     const split = (text: string): string[] => text.split(/\s+/).filter((part) => part !== "");
-    const restored = restorePieces(split(incoming.command), split(storedCommand), [...commandKnown(storedCommand), ...scope]);
+    const restored = restorePieces(split(incoming.command), split(storedCommand), commandKnown(storedCommand));
     const parts = incoming.command.split(/(\s+)/);
     let next = 0;
     out.command = parts.map((part) => (part === "" || /^\s+$/.test(part) ? part : (restored[next++] as string))).join("");
