@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
 
 export const LIST_ENTRIES_MAX = 400;
@@ -77,16 +77,29 @@ export function excludeMatcher(glob: string): RegExp {
   return new RegExp(`^${out}(?:/.*)?$`, "i");
 }
 
+export interface GuardedRoot {
+  path: string;
+  file: boolean;
+  exclude: readonly string[];
+}
+
 export interface FolderSource {
   root: string;
-  exclude: readonly string[];
+  roots: readonly GuardedRoot[];
   hubDataDir: string;
+}
+
+interface Base {
+  base: string;
+  file: boolean;
+  globs: readonly string[];
+  matchers: RegExp[];
 }
 
 interface Context {
   source: FolderSource;
   realRoot: string;
-  matchers: RegExp[];
+  bases: Base[];
   realData: string | null;
 }
 
@@ -106,14 +119,39 @@ function within(target: string, root: string): boolean {
 function contextOf(source: FolderSource): Context {
   const realRoot = realOf(source.root);
   if (realRoot === null) throw new NotFoundError("the source folder is not available");
-  return { source, realRoot, matchers: source.exclude.map(excludeMatcher), realData: realOf(source.hubDataDir) };
+  const bases = source.roots.map((entry) => ({ base: realOf(entry.path) ?? resolve(entry.path), file: entry.file, globs: entry.exclude, matchers: entry.exclude.map(excludeMatcher) }));
+  return { source, realRoot, bases, realData: realOf(source.hubDataDir) };
 }
 
-function hidden(context: Context, rel: string, abs: string, folder: boolean): boolean {
+function excludedPath(base: string, rel: string, glob: string): string {
+  const matcher = excludeMatcher(glob);
+  const segments = rel === "" ? [] : rel.split("/");
+  for (let length = 0; length <= segments.length; length += 1) {
+    const prefix = segments.slice(0, length).join("/");
+    if ((prefix !== "" && matcher.test(prefix)) || matcher.test(prefix === "" ? LISTING_PROBE : `${prefix}/${LISTING_PROBE}`)) return join(base, ...segments.slice(0, length));
+  }
+  return base;
+}
+
+function overridesOf(entry: Base, abs: string, folder: boolean): string[] | null {
+  if (entry.file) return null;
+  const rel = relative(entry.base, abs).split(sep).filter(Boolean).join("/");
+  const hits = entry.globs.filter((_, index) => {
+    const matcher = entry.matchers[index] as RegExp;
+    return (rel !== "" && matcher.test(rel)) || (folder && matcher.test(rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`));
+  });
+  return hits.length === 0 ? null : hits.map((glob) => excludedPath(entry.base, rel, glob));
+}
+
+function hidden(context: Context, abs: string, folder: boolean): boolean {
   if (isSecretPath(abs)) return true;
   if (context.realData !== null && within(abs, context.realData)) return true;
-  const probe = `${rel}/${LISTING_PROBE}`;
-  return context.matchers.some((matcher) => (rel !== "" && matcher.test(rel)) || (folder && matcher.test(rel === "" ? LISTING_PROBE : probe)));
+  const matches = context.bases.filter((entry) => (entry.file ? fold(abs) === fold(entry.base) : within(abs, entry.base)));
+  if (matches.length === 0) return true;
+  const verdicts = matches.map((entry) => overridesOf(entry, abs, folder));
+  const limits = verdicts.flatMap((verdict) => verdict ?? []);
+  if (limits.length === 0) return false;
+  return !matches.some((entry, index) => verdicts[index] === null && limits.every((limit) => within(entry.base, limit)));
 }
 
 const MISSING = "path not found in this source";
@@ -142,7 +180,7 @@ function targetOf(context: Context, path: string | null): Target {
   if (real === null || !within(real, context.realRoot)) throw new NotFoundError(MISSING);
   const rel = relative(context.realRoot, real).split(sep).filter(Boolean).join("/");
   const folder = statSync(real).isDirectory();
-  if (hidden(context, rel, real, folder) || hidden(context, segments.join("/"), abs, folder)) throw new NotFoundError(MISSING);
+  if (hidden(context, real, folder) || hidden(context, join(context.realRoot, ...segments), folder)) throw new NotFoundError(MISSING);
   return { abs: real, rel, folder };
 }
 
@@ -172,7 +210,7 @@ function childrenOf(context: Context, dir: string, rel: string): Child[] {
     }
     if (entry.isSymbolicLink() || info.isSymbolicLink() || (!info.isDirectory() && !info.isFile())) continue;
     const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
-    if (hidden(context, childRel, abs, info.isDirectory())) continue;
+    if (hidden(context, abs, info.isDirectory())) continue;
     if (info.isDirectory() && fold(realOf(abs) ?? "") !== fold(abs)) continue;
     children.push({ name: entry.name, abs, rel: childRel, folder: info.isDirectory(), size: info.size });
   }

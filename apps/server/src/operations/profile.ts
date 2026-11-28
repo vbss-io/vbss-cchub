@@ -390,6 +390,22 @@ export function opsSystemContext(ref: OpsTaskRef, unavailable: readonly Unavaila
   return lines.join("\n");
 }
 
+export function guardRootsOf(plan: SourcePlan, mcp: OpsMcpConfig): PlanRoot[] {
+  const dropped = new Set(mcp.unavailable.map((item) => item.sourceId));
+  return plan.roots.filter((root) => !dropped.has(root.sourceId));
+}
+
+export interface RunGuardView {
+  roots: PlanRoot[];
+  unavailable: UnavailableSource[];
+}
+
+export function runGuardView(agentConfig: AgentConfig): RunGuardView {
+  const plan = planSources(agentConfig);
+  const mcp = buildMcpConfig(plan);
+  return { roots: guardRootsOf(plan, mcp), unavailable: [...plan.unavailable, ...mcp.unavailable] };
+}
+
 export function buildOpsProfile(ref: OpsTaskRef, taskId: string): OpsRunProfile {
   const run = authorizeOpsRun(ref, taskId);
   const revision = getRevision(ref.agentId, ref.revision);
@@ -404,8 +420,7 @@ export function buildOpsProfile(ref: OpsTaskRef, taskId: string): OpsRunProfile 
   const hubTools = hubToolsFor(level).map(hubToolName);
   const blockedHubTools = level === "hub-actions" ? [] : ACTION_HUB_TOOLS.map(hubToolName);
   const unavailable = [...plan.unavailable, ...mcp.unavailable, ...mcp.gaps];
-  const dropped = new Set(mcp.unavailable.map((item) => item.sourceId));
-  const roots: GuardRoot[] = plan.roots.filter((root) => !dropped.has(root.sourceId)).map(({ path, file, exclude }) => ({ path, file, exclude: [...exclude] }));
+  const roots: GuardRoot[] = guardRootsOf(plan, mcp).map(({ path, file, exclude }) => ({ path, file, exclude: [...exclude] }));
   const builtIns = roots.length > 0 ? [...READ_TOOLS] : [];
   const mcpConfigPath = writeMcpConfig(ref.opsRunId, servers);
   return {

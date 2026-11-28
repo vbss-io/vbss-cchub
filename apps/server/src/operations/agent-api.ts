@@ -15,7 +15,7 @@ import { RUN_TOKEN_HEADER, runOfToken } from "./run-token.js";
 import { recordSourceServed } from "./run-sources.js";
 import { ANSWER_BODY_MAX } from "./runner.js";
 import type { SnapshotSeries } from "./source-contract.js";
-import { workspaceRoot } from "./profile.js";
+import { runGuardView } from "./profile.js";
 import { getAgent, getRevision, getSource, listAgents, listProjects, listReports } from "./store.js";
 import { NOTIFY_SEVERITIES, type AgentConfig, type AgentMemoryConfig, type AgentRunRecord, type NotifySeverity } from "./types.js";
 import { bad, memoryOf, object, permissionsOf, requiredText, stringList } from "./validation.js";
@@ -172,18 +172,17 @@ function queryDepth(value: unknown): number {
   return parsed;
 }
 
-function folderSource(sourceId: string): FolderSource {
+function folderSource(caller: Caller, sourceId: string): FolderSource {
   const source = getSource(sourceId);
   if (!source || source.archivedAt !== null) throw new NotFoundError("source not found");
-  const sourceConfig = source.config;
-  if (sourceConfig.kind === "mcp") throw new BadRequestError(`ops_files only reads folder sources (kind path or workspace); source "${sourceId}" is an MCP source`);
-  let root: string;
-  try {
-    root = sourceConfig.kind === "path" ? sourceConfig.path : workspaceRoot(sourceConfig.workspace);
-  } catch (err) {
-    throw new NotFoundError(err instanceof Error ? err.message : "the source folder is not available");
+  if (source.config.kind === "mcp") throw new BadRequestError(`ops_files only reads folder sources (kind path or workspace); source "${sourceId}" is an MCP source`);
+  const view = runGuardView(caller.config);
+  const own = view.roots.find((root) => root.sourceId === sourceId);
+  if (!own) {
+    const reason = view.unavailable.find((item) => item.sourceId === sourceId)?.reason ?? "the run file guard does not cover it";
+    throw new AgentApiError(409, `source "${sourceId}" is not readable in this run: ${reason}`);
   }
-  return { root, exclude: sourceConfig.excludePaths ?? [], hubDataDir: hubConfig.dataDir };
+  return { root: own.path, roots: view.roots.map(({ path, file, exclude }) => ({ path, file, exclude })), hubDataDir: hubConfig.dataDir };
 }
 
 async function filesResponse(req: Request, caller: Caller): Promise<unknown> {
@@ -192,7 +191,7 @@ async function filesResponse(req: Request, caller: Caller): Promise<unknown> {
   ownSource(caller, sourceId);
   const action = FILES_ACTIONS.find((item) => item === queryText(req.query.action));
   if (!action) throw new BadRequestError(`action must be one of: ${FILES_ACTIONS.join(", ")}`);
-  const folder = folderSource(sourceId);
+  const folder = folderSource(caller, sourceId);
   const path = queryText(req.query.path);
   const cursor = parseCursor(req.query.cursor);
   if (action === "list") {
