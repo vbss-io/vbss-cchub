@@ -305,16 +305,30 @@ export function raiseDecision(input: RaisedDecision): RaiseResult | null {
     revertSnoozed(now);
     const since = now - RESOLVED_WINDOW_DAYS * DAY_MS;
     const active = rows(`status != 'resolved'`);
-    const direct = (input.decisionId ? active.find((item) => item.id === input.decisionId) : undefined) ?? (topic ? active.find((item) => item.topic === topic) : undefined) ?? active.find((item) => normalizeQuestion(item.question) === key);
-    if (direct) return updated(direct, false);
+    const given = input.decisionId ? (db.prepare(`SELECT ${columns} FROM ops_decisions WHERE id = ?`).get(input.decisionId) as DecisionRow | undefined) : undefined;
+    const named = given ? toDecision(given) : null;
+    let idUsable = false;
+    if (named && named.status !== "resolved") return updated(named, false);
+    if (named && named.duplicateOf !== null) {
+      const final = finalTarget(named);
+      if (final && final.status !== "resolved") return updated(final, true);
+      if (final) {
+        idUsable = true;
+        if (final.updatedAt >= since && projectsOverlap(final.projects, input.projects) && !overridden) return { outcome: "already-resolved", decision: final, candidates: [] };
+      }
+    }
     const merged = rows(`status = 'resolved' AND duplicate_of IS NOT NULL`);
-    const viaMerged = (input.decisionId ? merged.find((item) => item.id === input.decisionId) : undefined) ?? (topic ? merged.find((item) => item.topic === topic) : undefined) ?? merged.find((item) => normalizeQuestion(item.question) === key);
-    const target = viaMerged ? finalTarget(viaMerged) : null;
-    if (target && target.status !== "resolved") return updated(target, true);
-    if (target && target.updatedAt >= since && projectsOverlap(target.projects, input.projects) && !overridden) return { outcome: "already-resolved", decision: target, candidates: [] };
-    const settled = rows(`status = 'resolved' AND duplicate_of IS NULL AND updated_at >= ?`, since).filter((item) => projectsOverlap(item.projects, input.projects));
-    const closed = (topic ? settled.find((item) => item.topic === topic) : undefined) ?? settled.find((item) => normalizeQuestion(item.question) === key);
-    if (closed && !overridden) return { outcome: "already-resolved", decision: closed, candidates: [] };
+    if (!idUsable) {
+      const direct = (topic ? active.find((item) => item.topic === topic) : undefined) ?? active.find((item) => normalizeQuestion(item.question) === key);
+      if (direct) return updated(direct, false);
+      const viaMerged = (topic ? merged.find((item) => item.topic === topic) : undefined) ?? merged.find((item) => normalizeQuestion(item.question) === key);
+      const target = viaMerged ? finalTarget(viaMerged) : null;
+      if (target && target.status !== "resolved") return updated(target, true);
+      if (target && target.updatedAt >= since && projectsOverlap(target.projects, input.projects) && !overridden) return { outcome: "already-resolved", decision: target, candidates: [] };
+      const settled = rows(`status = 'resolved' AND duplicate_of IS NULL AND updated_at >= ?`, since).filter((item) => projectsOverlap(item.projects, input.projects));
+      const closed = (topic ? settled.find((item) => item.topic === topic) : undefined) ?? settled.find((item) => normalizeQuestion(item.question) === key);
+      if (closed && !overridden) return { outcome: "already-resolved", decision: closed, candidates: [] };
+    }
     const pool: PoolEntry[] = [...active, ...rows(`status = 'resolved' AND duplicate_of IS NULL AND updated_at >= ?`, since)].map((record) => ({ record, text: record.question, projects: record.projects }));
     for (const item of merged) {
       const final = finalTarget(item);
