@@ -22,7 +22,8 @@ import { slugify, uniqueSlug } from "./project-slug.js";
 import { assertChainAgents, parseChainConfig, parseChainName } from "./chain-validation.js";
 import { reconcileChain } from "./chain-runner.js";
 import { createChain, getChain, listChains, updateChain } from "./chain-store.js";
-import type { AgentConfig, ChainConfig, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
+import { parseKeyMetrics } from "./key-metrics.js";
+import type { AgentConfig, ChainConfig, KeyMetricRef, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
 import { agentSourceIds, assertConsults, bad, canonicalTimezone, object, parseAgentConfig, parseId, parseName, parseAudience, parseSlug, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
 
 export const PACK_FORMAT = "cchub-operations-pack";
@@ -32,6 +33,7 @@ export interface PackProject {
   id: string;
   name: string;
   slug: string;
+  keyMetrics?: KeyMetricRef[];
 }
 
 export interface PackSource {
@@ -144,7 +146,7 @@ export function exportPack(): ExportResult {
     format: PACK_FORMAT,
     version: PACK_VERSION,
     timezone: getTimezone(),
-    projects: listProjects().map((project) => ({ id: project.id, name: project.name, slug: project.slug })),
+    projects: listProjects().map((project) => ({ id: project.id, name: project.name, slug: project.slug, keyMetrics: project.keyMetrics })),
     sources,
     agents: agents.map((agent): PackAgent => ({ id: agent.id, name: agent.name, config: agent.config, ...(agent.state === "archived" ? { archived: true as const } : {}) })),
     audiences: getAudiences(),
@@ -187,7 +189,8 @@ function parsedProjects(value: unknown): PackProject[] {
     listOf(value, "pack.projects").map((item, index) => {
       const entry = object(item, `projects[${index}]`);
       const slug = entry.slug === undefined ? null : parseSlug(entry.slug, `projects[${index}].slug`);
-      return { id: parseId(entry.id, `projects[${index}].id`), name: parseName(entry.name, `projects[${index}].name`), slug };
+      const keyMetrics = entry.keyMetrics === undefined ? undefined : parseKeyMetrics(entry.keyMetrics, `projects[${index}].keyMetrics`);
+      return { id: parseId(entry.id, `projects[${index}].id`), name: parseName(entry.name, `projects[${index}].name`), slug, keyMetrics };
     }),
     "projects",
   );
@@ -208,10 +211,11 @@ function parsedProjects(value: unknown): PackProject[] {
   const taken = new Set(final.flatMap((project) => (project.slug === null ? [] : [project.slug])));
   return entries.map((entry, index) => {
     const known = final[kept.length + index] as FinalProject;
-    if (known.slug !== null) return { id: entry.id, name: entry.name, slug: known.slug };
+    const pins = entry.keyMetrics === undefined ? {} : { keyMetrics: entry.keyMetrics };
+    if (known.slug !== null) return { id: entry.id, name: entry.name, slug: known.slug, ...pins };
     const slug = uniqueSlug(slugify(entry.name), new Set([...taken, ...others(entry.id).map((other) => other.id.toLowerCase())]));
     taken.add(slug);
-    return { id: entry.id, name: entry.name, slug };
+    return { id: entry.id, name: entry.name, slug, ...pins };
   });
 }
 
@@ -260,6 +264,11 @@ export function parsePack(raw: unknown): OperationsPack {
     }
     located(`agent "${agent.id}"`, () => assertConsults(agent.config, agent.id, (id) => knownAgents.has(id)));
   }
+  for (const project of projects) {
+    for (const ref of project.keyMetrics ?? []) {
+      if (!known.has(ref.sourceId)) bad(`project "${project.id}" pins a metric of unknown source "${ref.sourceId}"`);
+    }
+  }
   const archivedInPack = new Set(agents.filter((agent) => agent.archived).map((agent) => agent.id));
   for (const chain of chains) {
     located(`chain "${chain.id}"`, () => assertChainAgents(chain.config, (id) => knownAgents.has(id) && !archivedInPack.has(id) && getAgent(id)?.state !== "archived"));
@@ -306,12 +315,12 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
   for (const project of pack.projects) {
     const existing = getProject(project.id);
     if (!existing) plan.projects.create.push(project.id);
-    else if (existing.name !== project.name || existing.slug !== project.slug) plan.projects.update.push(project.id);
+    else if (existing.name !== project.name || existing.slug !== project.slug || !same(existing.keyMetrics, project.keyMetrics ?? existing.keyMetrics)) plan.projects.update.push(project.id);
     else {
       plan.projects.unchanged.push(project.id);
       continue;
     }
-    steps.push(() => void upsertProject(project.id, project.name, project.slug));
+    steps.push(() => void upsertProject(project.id, project.name, project.slug, project.keyMetrics));
   }
 
   for (const entry of pack.sources) {

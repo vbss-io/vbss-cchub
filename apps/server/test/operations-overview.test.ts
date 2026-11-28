@@ -100,7 +100,7 @@ describe("project mapping and metrics", () => {
     const res = await s1Request(web.base, "GET", "/ops/projects/overview");
     assert.equal(res.status, 200, res.text);
     const list = res.json as ProjectOverview[];
-    assert.deepEqual(list.map((entry) => entry.project), [{ id: "alpha", name: "Alpha", slug: "alpha" }, { id: "beta", name: "Beta", slug: "beta" }]);
+    assert.deepEqual(list.map((entry) => entry.project), [{ id: "alpha", name: "Alpha", slug: "alpha", keyMetrics: [] }, { id: "beta", name: "Beta", slug: "beta", keyMetrics: [] }]);
     const alpha = byProject(list, "alpha");
     assert.deepEqual(alpha.sources.map((source) => source.id).sort(), ["shared", "tagged"]);
     assert.deepEqual(alpha.metrics.map((metric) => `${metric.sourceId}:${metric.metric}`), ["tagged:signups", "tagged:single"]);
@@ -261,7 +261,7 @@ describe("project detail", () => {
     const res = await s1Request(web.base, "GET", "/ops/projects/alpha/overview");
     assert.equal(res.status, 200, res.text);
     const detail = res.json as ProjectDetail;
-    assert.deepEqual(detail.project, { id: "alpha", name: "Alpha", slug: "alpha" });
+    assert.deepEqual(detail.project, { id: "alpha", name: "Alpha", slug: "alpha", keyMetrics: [] });
     assert.deepEqual(detail.sources.map((source) => source.id), ["shared", "silent"]);
     assert.equal(detail.metrics.length, 0);
     assert.equal(detail.shared[0]?.metrics[0]?.latest?.value, 10);

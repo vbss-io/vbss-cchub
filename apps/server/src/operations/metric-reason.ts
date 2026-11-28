@@ -4,7 +4,7 @@ import { resolveProjectRef, type ProjectRef } from "./project-slug.js";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 import type { SourceRecord, SourceState } from "./types.js";
 
-export const MISSING_CODES = ["source_not_ready", "never_collected", "collection_failed", "unknown_by_source", "period_withheld", "no_points"] as const;
+export const MISSING_CODES = ["source_not_ready", "never_collected", "collection_failed", "unknown_by_source", "period_withheld", "no_points", "no_pin_match"] as const;
 export type MissingCode = (typeof MISSING_CODES)[number];
 
 export interface MissingReason {
