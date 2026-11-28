@@ -136,7 +136,7 @@ describe("setup guide statements stay true", () => {
 
   it("matches the final contracts: similar decisions, chain merge, in-chain, cancel on pause, ask wait, env names", () => {
     assert.ok(markdown.includes('the tool answers `outcome: "similar"` with up to 3 candidates'));
-    assert.ok(markdown.includes("`decisionId` of a candidate"));
+    assert.ok(markdown.includes("`decisionId` of an open candidate"));
     assert.ok(markdown.includes("`distinct: true`"));
     assert.ok(markdown.includes("(`similarTo`)"));
     assert.doesNotMatch(markdown, /very similar question raises the count/);
@@ -147,8 +147,26 @@ describe("setup guide statements stay true", () => {
     assert.ok(markdown.includes("exactly `.env` or `<name>.env`"));
     assert.doesNotMatch(markdown, /\.env\.<name>`, for example/);
     assert.ok(markdown.includes("ops_settings returns only presetDirs"));
-    assert.ok(markdown.includes("env value of 6 or more characters"));
+    assert.ok(markdown.includes("exact occurrence of one of that source's env values of 6 or more characters"));
+    assert.ok(markdown.includes("returned exactly as stored"));
+    assert.doesNotMatch(markdown, /or looks like a credential/);
     assert.ok(markdown.includes("replace [set] with the real value, or keep secrets in the env file"));
+  });
+
+  it("tells the model what to do with an already resolved similar candidate", () => {
+    assert.ok(markdown.includes("the `decisionId` of an open candidate to add evidence to it"));
+    assert.ok(markdown.includes("When the candidate is already resolved, `distinct: true` is for a decision that is really different"));
+    assert.ok(markdown.includes("nothing to do, it is settled (passing its `decisionId` would only return similar again)"));
+  });
+
+  it("documents the known limit of the mask honestly, in the guide and in DELEGATION.md", () => {
+    const delegation = readFileSync(join(serverDir, "DELEGATION.md"), "utf8");
+    for (const text of [markdown, delegation]) {
+      assert.ok(text.includes("keeps secret values out of the model's context in normal use"));
+      assert.ok(text.includes("not a boundary against a caller that deliberately reconfigures a source's command to print its own environment"));
+      assert.ok(text.includes("whoever can configure a source's command can read what that command receives"));
+      assert.ok(text.includes("Secrets belong in the env file, which only the user edits."));
+    }
   });
 
   it("builds its numbers from the contract constants of this tree", async () => {

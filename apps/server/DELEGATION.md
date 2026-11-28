@@ -92,8 +92,10 @@ the Claude Code registration (`~/.claude.json`), so keep both installed. The too
 | `ops_source_test`, `ops_source_collect`, `ops_source_data` | Operations plugin: test a source, collect a snapshot (waits briefly, `HUB_MCP_COLLECT_WAIT_MS`, default 20000), summarize the newest snapshot |
 | `ops_agent_run`, `ops_agent_state`, `ops_agent_runs` | Operations plugin: run now, set the state (`archived` retires, nothing is deleted), run history |
 | `ops_chain_run`, `ops_chain_state`, `ops_chain_runs`, `ops_chain_cancel` | Operations plugin: run a chain, set its state, read its runs, cancel a run; need a Hub that has chains |
-| `ops_settings`, `ops_save_settings` | Operations plugin: read the settings; set only `presetDirs` (absolute folders the Hub loads presets from) |
+| `ops_settings`, `ops_save_settings` | Operations plugin: read `presetDirs`; set only `presetDirs` (absolute folders the Hub loads presets from) |
 | `ops_env_template` | Operations plugin: write an empty env file skeleton for a preset to a new absolute path (never overwrites, never writes values) |
+
+Known limit of the secret mask: it keeps secret values out of the model's context in normal use (a source's env values appear as `[set]`, credential-looking command and args pieces as `[redacted]`, and exact env values of 6 or more characters are replaced in the answers that belong to that source). It is not a boundary against a caller that deliberately reconfigures a source's command to print its own environment: whoever can configure a source's command can read what that command receives. Secrets belong in the env file, which only the user edits.
 
 Shell alias: `POST /delegation/connect/shell` appends a guarded block to `~/.bashrc` or the
 PowerShell profile that exports `WORKSPACES_ROOT` and sources `shell/wk.sh` or `shell/wk.ps1`
