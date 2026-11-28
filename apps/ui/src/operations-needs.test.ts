@@ -46,7 +46,7 @@ describe("needs you", () => {
         decision({ id: "dmy", due: "25/12/2026", createdAt: NOW - 20 }),
         decision({ id: "iso-late", due: "2026-12-20" }),
         decision({ id: "iso-early", due: "2026-11-02T10:00:00Z" }),
-        decision({ id: "ambiguous", due: "03/04/2026", createdAt: NOW - 30 }),
+        decision({ id: "ambiguous", due: "13/13/2026", createdAt: NOW - 30 }),
       ],
       [],
       [],
