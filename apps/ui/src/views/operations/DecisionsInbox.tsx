@@ -8,6 +8,7 @@ import {
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
   DECISION_STATUSES,
+  decisionsByDue,
   decisionsWithStatus,
   DEFAULT_SNOOZE_KEY,
   duplicateCandidates,
@@ -18,6 +19,7 @@ import {
   SNOOZE_OPTIONS,
   snoozePatch,
 } from "../../operations-decisions";
+import { isOverdue } from "../../operations-due";
 import { agentName, dataOf, isStale, projectName } from "../../operations-model";
 import { projectsSummary } from "../../operations-readable";
 import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
@@ -118,6 +120,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
         <StateChip label={DECISION_STATUS_LABEL[status]} tone={DECISION_STATUS_TONE[status]} />
         {topic !== null && topic.length > 0 && <span className="chip">{topic}</span>}
         {raised !== null && <span className="chip">{raised}</span>}
+        {!settled && isOverdue(decision.due, now) && <StateChip label="Overdue" tone="hold" />}
         <span className="spacer" />
         <button type="button" className="act act--ghost" onClick={() => onOpenReport(decision.reportId)}>
           Open report
@@ -231,7 +234,7 @@ export const duplicateQuestion = (decision: OpsDecision, everyDecision: readonly
 function DecisionList({ items, shown, everyDecision, agents, projects, now, onChanged, onOpenReport }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const visible = decisionsWithStatus(items, shown);
+  const visible = shown === "resolved" ? decisionsWithStatus(items, shown) : decisionsByDue(decisionsWithStatus(items, shown));
 
   const run = async (decision: OpsDecision, action: () => Promise<unknown>) => {
     setBusy(decision.id);

@@ -39,6 +39,21 @@ describe("needs you", () => {
     expect(items.map((item) => item.key)).toEqual(["decision:overdue", "decision:soon", "decision:late", "decision:none-new", "decision:empty-due", "decision:none-old"]);
   });
 
+  test("due is parsed: numeric dates sort with ISO ones, and text that is not a date sorts after the dated ones", () => {
+    const items = needsYouItems(
+      [
+        decision({ id: "text", due: "next Friday", createdAt: NOW - 10 }),
+        decision({ id: "dmy", due: "25/12/2026", createdAt: NOW - 20 }),
+        decision({ id: "iso-late", due: "2026-12-20" }),
+        decision({ id: "iso-early", due: "2026-11-02T10:00:00Z" }),
+        decision({ id: "ambiguous", due: "03/04/2026", createdAt: NOW - 30 }),
+      ],
+      [],
+      [],
+    );
+    expect(items.map((item) => item.key)).toEqual(["decision:iso-early", "decision:iso-late", "decision:dmy", "decision:text", "decision:ambiguous"]);
+  });
+
   test("the rest (proposals and quieter notifications) go by date", () => {
     const items = needsYouItems([], [proposal({ id: "p1", createdAt: NOW - 300 })], [notification({ id: "n1", createdAt: NOW - 100 }), notification({ id: "n2", createdAt: NOW - 500 })]);
     expect(items.map((item) => item.key)).toEqual(["notification:n1", "proposal:p1", "notification:n2"]);
