@@ -9,6 +9,7 @@ import {
   gapsAt,
   investigationAt,
   needsAt,
+  OPS_NEEDS_EVENT,
   placeLabel,
   projectAt,
   reportAt,
@@ -55,6 +56,16 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), NOW_TICK_MS);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const show = () => {
+      setTrail([]);
+      setPlace((current) => needsAt(current));
+      setCrossed(false);
+    };
+    window.addEventListener(OPS_NEEDS_EVENT, show);
+    return () => window.removeEventListener(OPS_NEEDS_EVENT, show);
   }, []);
 
   if (!enabled) return <p className="empty">The hub is not running, so Operations is unavailable. It needs a live hub and is not shown with sample data.</p>;
@@ -123,6 +134,8 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
             onOpenAgent={(id) => go(agentAt(place, id))}
             onOpenProject={(id) => go(projectAt(place, id))}
             onOpenSources={() => go(sourcesAt(place, null))}
+            onOpenAttention={() => go(sourcesAt(place, "attention"))}
+            onOpenAgents={() => go(agentAt(place, null))}
             onOpenGaps={() => go(gapsAt(place))}
           />
         )}

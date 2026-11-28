@@ -1,0 +1,222 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { OperationsState } from "../../operations-hooks";
+import { failedOf, LOADING } from "../../operations-model";
+import type { OpsChain, OpsChainRun, OpsOverviewMetric } from "../../operations-types";
+import { agent, decision, metric, notification, NOW, operationsState, overview, projectOverview, source } from "../../test-support/operations-fixtures";
+import { HomeTab } from "./HomeTab";
+
+const api = vi.hoisted(() => ({
+  fetchOpsProjectGaps: vi.fn<() => Promise<unknown>>(),
+  markOpsReportRead: vi.fn<(id: string) => Promise<unknown>>(),
+  followUpOpsReport: vi.fn<(id: string, question: string) => Promise<unknown>>(),
+  updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsDecisions: vi.fn<(filter?: unknown) => Promise<unknown>>(),
+  fetchOpsFlowSummary: vi.fn<() => Promise<unknown>>(),
+  fetchOpsChains: vi.fn<() => Promise<unknown>>(),
+  fetchOpsChainRuns: vi.fn<(id: string, limit?: number) => Promise<unknown>>(),
+}));
+
+vi.mock("../../operations-api", () => api);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [] });
+  api.fetchOpsDecisions.mockResolvedValue([]);
+  api.fetchOpsFlowSummary.mockResolvedValue(null);
+  api.fetchOpsChains.mockResolvedValue([]);
+  api.fetchOpsChainRuns.mockResolvedValue([]);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const setup = (state: OperationsState = operationsState({ projectOverviews: [projectOverview()] })) => {
+  const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenAttention: vi.fn(), onOpenAgents: vi.fn(), onOpenGaps: vi.fn() };
+  const rendered = render(<HomeTab state={state} now={NOW} view="main" reportId={null} {...handlers} />);
+  return { state, ...handlers, ...rendered };
+};
+
+const summary = () => within(screen.getByRole("region", { name: "Operation summary" }));
+
+const glance = () => within(screen.getByRole("region", { name: "Projects at a glance" }));
+
+const tile = (label: string) => within(summary().getByText(label).closest("li") as HTMLElement);
+
+const chain = (overrides: Partial<OpsChain> = {}): OpsChain => ({ id: "c1", name: "Weekly review", state: "active", config: { description: null, stages: [{ agents: ["a1"] }], schedule: null, onFailure: "stop" }, createdAt: NOW, updatedAt: NOW, ...overrides });
+
+const chainRun = (overrides: Partial<OpsChainRun> = {}): OpsChainRun => ({ id: "cr1", chainId: "c1", trigger: "manual", status: "completed", stage: 0, steps: [], startedAt: NOW - 7_200_000, finishedAt: NOW - 3_600_000, ...overrides });
+
+const quiet = (name: string, overrides: Partial<OpsOverviewMetric> = {}) => metric({ metric: name, dimensions: {}, completeDelta: { kind: "no_change", pct: 0, abs: 0, reason: null }, ...overrides });
+
+test("the summary row has the next run, the sources and the decisions, each with its own words", () => {
+  setup(operationsState({ projectOverviews: [], decisions: [decision(), decision({ id: "d2" })], sources: [source(), source({ id: "s9", state: "degraded" })] }));
+  expect(tile("Next run").getByText("Cost watcher")).toBeTruthy();
+  expect(tile("Next run").getByText("Today 13:00")).toBeTruthy();
+  expect(tile("Sources").getByText("1 needs attention")).toBeTruthy();
+  expect(tile("Decisions").getByText("2 open decisions")).toBeTruthy();
+});
+
+test("a quiet operation reads plainly: nothing scheduled, all good, none open", () => {
+  setup(operationsState({ projectOverviews: [], overview: overview({ nextRuns: [] }), sources: [source()], decisions: [] }));
+  expect(tile("Next run").getByText("Nothing scheduled")).toBeTruthy();
+  expect(tile("Sources").getByText("All good")).toBeTruthy();
+  expect(tile("Decisions").getByText("None open")).toBeTruthy();
+});
+
+test("while the overview, sources or decisions are not loaded the tiles say unknown, never zero", () => {
+  setup(operationsState({ projectOverviews: [], overview: LOADING, sources: LOADING, decisions: LOADING }));
+  expect(tile("Next run").getByText("unknown")).toBeTruthy();
+  expect(tile("Sources").getByText("unknown")).toBeTruthy();
+  expect(tile("Decisions").getByText("unknown")).toBeTruthy();
+});
+
+test("the next run picks the earliest and tells a chain from an agent", () => {
+  const nextRuns = [
+    { agentId: "a1", agentName: "Cost watcher", routineId: "r1", nextFireAt: NOW + 7_200_000 },
+    { agentId: "c1", agentName: "Weekly review", routineId: "r2", nextFireAt: NOW + 3_600_000, kind: "chain" as const, chainId: "c1", chainName: "Weekly review" },
+  ];
+  setup(operationsState({ projectOverviews: [], overview: overview({ nextRuns }) }));
+  expect(tile("Next run").getByText("Weekly review")).toBeTruthy();
+  expect(tile("Next run").getByText("Chain · Today 13:00")).toBeTruthy();
+});
+
+test("each tile links to its place, and the ones with nothing to open do not", async () => {
+  const user = userEvent.setup();
+  const { onOpenAgents, onOpenAttention, onView } = setup(operationsState({ projectOverviews: [], decisions: [decision()], sources: [source({ state: "degraded" })] }));
+  await user.click(tile("Next run").getByRole("button"));
+  expect(onOpenAgents).toHaveBeenCalledTimes(1);
+  await user.click(tile("Sources").getByRole("button"));
+  expect(onOpenAttention).toHaveBeenCalledTimes(1);
+  await user.click(tile("Decisions").getByRole("button"));
+  expect(onView).toHaveBeenCalledWith("needs");
+});
+
+test("a tile with nothing to open is not a button", () => {
+  setup(operationsState({ projectOverviews: [], decisions: [], sources: [source()] }));
+  expect(tile("Sources").queryByRole("button")).toBeNull();
+  expect(tile("Decisions").queryByRole("button")).toBeNull();
+});
+
+test("Running now and Last chain run show only when the hub can tell, and never as a zero otherwise", async () => {
+  const none = setup(operationsState({ projectOverviews: [] }));
+  await waitFor(() => expect(api.fetchOpsFlowSummary).toHaveBeenCalled());
+  expect(summary().queryByText("Running now")).toBeNull();
+  expect(summary().queryByText("Last chain run")).toBeNull();
+  none.unmount();
+  api.fetchOpsFlowSummary.mockResolvedValue({ agents: [{ id: "a1", running: { runId: "r1", status: "analyzing", trigger: "manual", startedAt: NOW } }, { id: "a2", running: { runId: "r2", status: "waiting", trigger: "schedule", startedAt: NOW } }] });
+  api.fetchOpsChains.mockResolvedValue([chain()]);
+  api.fetchOpsChainRuns.mockResolvedValue([chainRun({ status: "partial" })]);
+  const { onOpenAgents } = setup(operationsState({ projectOverviews: [] }));
+  expect(await summary().findByText("1 agent analyzing")).toBeTruthy();
+  expect(tile("Running now").getByText("1 queued")).toBeTruthy();
+  expect(tile("Last chain run").getByText("Weekly review")).toBeTruthy();
+  expect(tile("Last chain run").getByText("Partial")).toBeTruthy();
+  expect(tile("Last chain run").getByText(/1h ago/)).toBeTruthy();
+  await userEvent.setup().click(tile("Running now").getByRole("button"));
+  expect(onOpenAgents).toHaveBeenCalledTimes(1);
+});
+
+test("with the hub idle Running now says nothing is running", async () => {
+  api.fetchOpsFlowSummary.mockResolvedValue({ agents: [{ id: "a1", running: null }] });
+  setup(operationsState({ projectOverviews: [] }));
+  expect(await summary().findByText("Nothing running")).toBeTruthy();
+});
+
+test("a stale source or decision list warns that the summary may be old", () => {
+  setup(operationsState({ projectOverviews: [], sources: failedOf("sources down", [source()]) }));
+  expect(summary().getByText(/may be out of date/)).toBeTruthy();
+});
+
+test("Projects at a glance shows one compact row per project with its decisions and data gaps", async () => {
+  api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [{ sourceId: "s2", sourceName: "Metrics server", sourceState: "ready", project: "ghost", markedFor: ["p1"], metric: metric() }], missingSources: [{ id: "m1", name: "Billing", state: "not-configured", reason: "Not set up", projectIds: ["p1", "p2"] }] });
+  setup(operationsState({ projectOverviews: [projectOverview(), projectOverview({ project: { id: "p2", name: "Growth", slug: "growth" }, openDecisions: 0, metrics: [quiet("visits")] })] }));
+  const rows = within(glance().getByRole("list", { name: "Projects" })).getAllByRole("listitem", { name: /^(Platform|Growth)$/ });
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Platform", "Growth"]);
+  const platform = within(rows[0] as HTMLElement);
+  expect(platform.getByText("2 open decisions")).toBeTruthy();
+  await waitFor(() => expect(platform.getByText("2 data gaps")).toBeTruthy());
+  const growth = within(rows[1] as HTMLElement);
+  expect(growth.queryByText(/open decision/)).toBeNull();
+  expect(growth.getByText("1 data gap")).toBeTruthy();
+});
+
+test("a project row holds at most four key numbers, the ones that moved first", () => {
+  const moved = metric({ metric: "net_revenue", dimensions: {}, completeDelta: { kind: "change", pct: 60, abs: 400, reason: null } });
+  const metrics = [quiet("alpha"), quiet("bravo"), moved, quiet("charlie"), quiet("delta"), quiet("echo")];
+  setup(operationsState({ projectOverviews: [projectOverview({ metrics })] }));
+  const numbers = within(glance().getByRole("list", { name: "Key numbers for Platform" })).getAllByRole("listitem");
+  expect(numbers).toHaveLength(4);
+  expect(within(numbers[0] as HTMLElement).getByText("Net revenue")).toBeTruthy();
+  expect(within(numbers[0] as HTMLElement).getByText("+60%")).toBeTruthy();
+  expect(within(numbers[1] as HTMLElement).getByText("Alpha")).toBeTruthy();
+});
+
+test("an unknown number reads unknown, never 0", () => {
+  const unknown = quiet("refunds", { latestComplete: null, previousComplete: null, current: null, latest: null, previous: null, completeDelta: { kind: "unknown", pct: null, abs: null, reason: null }, missing: { code: "never_collected", detail: "Not collected yet." } });
+  setup(operationsState({ projectOverviews: [projectOverview({ metrics: [unknown] })] }));
+  const row = within(glance().getByRole("listitem", { name: "Platform" }));
+  expect(row.getByText("unknown")).toBeTruthy();
+  expect(row.queryByText(/^\$?0(\.00)?$/)).toBeNull();
+});
+
+test("a project with no data says No data yet and links to the data gaps", async () => {
+  const user = userEvent.setup();
+  const { onOpenGaps } = setup(operationsState({ projectOverviews: [projectOverview({ metrics: [], shared: [], openDecisions: 0 })] }));
+  const row = within(glance().getByRole("listitem", { name: "Platform" }));
+  expect(row.getByText(/No data yet\./)).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "See data gaps" }));
+  expect(onOpenGaps).toHaveBeenCalledTimes(1);
+});
+
+test("a project with only shared numbers points at the project instead of claiming no data", () => {
+  const shared = [{ sourceId: "s9", sourceName: "Billing server", metrics: [metric({ sourceId: "s9", metric: "refunds", dimensions: {} })] }];
+  setup(operationsState({ projectOverviews: [projectOverview({ metrics: [], shared })] }));
+  const row = within(glance().getByRole("listitem", { name: "Platform" }));
+  expect(row.getByText(/Only shared numbers so far/)).toBeTruthy();
+  expect(row.queryByText(/No data yet/)).toBeNull();
+});
+
+test("Open on the row opens the project", async () => {
+  const user = userEvent.setup();
+  const { onOpenProject } = setup();
+  await user.click(glance().getByRole("button", { name: "Open Platform" }));
+  expect(onOpenProject).toHaveBeenCalledWith("p1");
+});
+
+test("the glance has its own empty, loading, failed and stale states, and leaves the stale banner to What changed", () => {
+  const empty = setup(operationsState({ projectOverviews: [] }));
+  expect(glance().getByText(/No projects yet/)).toBeTruthy();
+  empty.unmount();
+  const loading = setup(operationsState({ projectOverviews: LOADING }));
+  expect(glance().getByText("Loading projects...")).toBeTruthy();
+  loading.unmount();
+  const failed = setup(operationsState({ projectOverviews: failedOf("overview down") }));
+  expect(glance().getByText("Unavailable until Operations loads.")).toBeTruthy();
+  expect(glance().queryByRole("alert")).toBeNull();
+  failed.unmount();
+  setup(operationsState({ projectOverviews: failedOf("overview down", [projectOverview()]) }));
+  expect(glance().queryByRole("status")).toBeNull();
+  expect(glance().getByRole("listitem", { name: "Platform" })).toBeTruthy();
+});
+
+test("the gaps count is left out while the gaps are unknown, and the gaps request is shared with What changed", async () => {
+  api.fetchOpsProjectGaps.mockRejectedValue(new Error("gaps down"));
+  setup();
+  await waitFor(() => expect(api.fetchOpsProjectGaps).toHaveBeenCalledTimes(1));
+  expect(glance().queryByText(/data gap/)).toBeNull();
+});
+
+test("an older hub without flow or chains leaves the summary and the glance working", async () => {
+  api.fetchOpsFlowSummary.mockRejectedValue(new Error("not found"));
+  api.fetchOpsChains.mockRejectedValue(new Error("not found"));
+  setup(operationsState({ projectOverviews: [projectOverview()], notifications: [notification()], agents: [agent()] }));
+  await waitFor(() => expect(api.fetchOpsChains).toHaveBeenCalled());
+  expect(summary().getByText("Next run")).toBeTruthy();
+  expect(summary().queryByText("Running now")).toBeNull();
+  expect(glance().getByRole("listitem", { name: "Platform" })).toBeTruthy();
+});

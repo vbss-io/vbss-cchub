@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceRecord } from "../delegation";
 import { activityItem, agent, agentDetail, decision, investigation, investigationDetail, metric, notification, NOW, overview, project, projectDetail, projectOverview, proposal, report, source, stats } from "../test-support/operations-fixtures";
+import { OPS_NEEDS_EVENT } from "../operations-nav";
 import { OperationsView } from "./OperationsView";
 
 const api = vi.hoisted(() => ({
@@ -29,6 +30,10 @@ const api = vi.hoisted(() => ({
   pauseOperations: vi.fn<(cancel: boolean) => Promise<unknown>>(),
   resumeOperations: vi.fn<() => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  fetchOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsFlowSummary: vi.fn<() => Promise<unknown>>(),
+  fetchOpsChains: vi.fn<() => Promise<unknown>>(),
+  fetchOpsChainRuns: vi.fn<(id: string, limit?: number) => Promise<unknown>>(),
 }));
 
 vi.mock("../operations-api", () => api);
@@ -67,6 +72,10 @@ beforeEach(() => {
   api.markOpsReportRead.mockResolvedValue(report({ readAt: NOW }));
   api.pauseOperations.mockResolvedValue({ paused: true, cancelled: 0 });
   api.resumeOperations.mockResolvedValue({ paused: false, cancelled: 0 });
+  api.fetchOpsAgentMemory.mockResolvedValue(null);
+  api.fetchOpsFlowSummary.mockResolvedValue(null);
+  api.fetchOpsChains.mockResolvedValue([]);
+  api.fetchOpsChainRuns.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -689,4 +698,39 @@ test("Back restores the cross-navigation state of the place it returns to", asyn
   expect(screen.getAllByRole("button", { name: /^Back/ })).toHaveLength(1);
   expect(screen.getByRole("button", { name: "Back to Home" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Back to projects" })).toBeNull();
+});
+
+test("the global alert event opens Home on the full Needs you list from anywhere", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Setup" }));
+  expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent(OPS_NEEDS_EVENT));
+  });
+  expect(screen.getByRole("tab", { name: /Home/ }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("heading", { name: "Needs you" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Back to/ })).toBeNull();
+});
+
+test("the Home summary opens Setup, Agents from the next run tile", async () => {
+  const user = userEvent.setup();
+  setup();
+  await loaded();
+  const summary = within(screen.getByRole("region", { name: "Operation summary" }));
+  await user.click(summary.getByText("Next run").closest("button") as HTMLElement);
+  expect(screen.getByRole("tab", { name: "Setup" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("the Home summary opens the sources that need attention", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsSources.mockResolvedValue(mixedSources());
+  setup();
+  await loaded();
+  const summary = within(screen.getByRole("region", { name: "Operation summary" }));
+  await user.click(summary.getByRole("button", { name: /need attention|needs attention/ }));
+  expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByText("Showing the sources that need attention.")).toBeTruthy();
 });

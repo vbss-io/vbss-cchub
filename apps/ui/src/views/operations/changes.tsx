@@ -1,13 +1,13 @@
-import { fetchOpsProjectGaps } from "../../operations-api";
 import { changesOf, groupByScope, type ChangeItem } from "../../operations-changes";
-import { useRemote, type OperationsState } from "../../operations-hooks";
+import type { OperationsState, Remote } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
-import type { OpsSource } from "../../operations-types";
+import type { OpsProjectGaps, OpsSource } from "../../operations-types";
 import { MetricFigures, MetricName, SourceBadges } from "./metrics";
 import { LoadableBlock, Section } from "./parts";
 
 interface Props {
   state: OperationsState;
+  gaps: Remote<OpsProjectGaps>;
   onOpenProject: (id: string) => void;
   onOpenSources: () => void;
   onOpenGaps: () => void;
@@ -41,8 +41,7 @@ function ChangeRow({ item, sources, onOpenProject, onOpenSources }: { item: Chan
   );
 }
 
-function GapsNote({ version, onOpenGaps }: { version: number; onOpenGaps: () => void }) {
-  const gaps = useRemote(fetchOpsProjectGaps, "gaps", version, "Could not load the data gaps.");
+function GapsNote({ gaps, onOpenGaps }: { gaps: Remote<OpsProjectGaps>; onOpenGaps: () => void }) {
   const data = dataOf(gaps.value);
   const count = data === null ? 0 : data.missingSources.length + data.unmatched.length;
   if (count === 0) return null;
@@ -56,8 +55,8 @@ function GapsNote({ version, onOpenGaps }: { version: number; onOpenGaps: () => 
   );
 }
 
-export function WhatChanged({ state, onOpenProject, onOpenSources, onOpenGaps }: Props) {
-  const { projectOverviews, since, version } = state;
+export function WhatChanged({ state, gaps, onOpenProject, onOpenSources, onOpenGaps }: Props) {
+  const { projectOverviews, since } = state;
   return (
     <Section title="What changed">
       <LoadableBlock value={projectOverviews} since={since.projectOverviews} loading="Loading what changed...">
@@ -74,7 +73,7 @@ export function WhatChanged({ state, onOpenProject, onOpenSources, onOpenGaps }:
           );
         }}
       </LoadableBlock>
-      <GapsNote version={version} onOpenGaps={onOpenGaps} />
+      <GapsNote gaps={gaps} onOpenGaps={onOpenGaps} />
     </Section>
   );
 }
