@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { fetchOpsFlow } from "../../operations-api";
-import { layoutOpsFlow } from "../../operations-flow-layout";
+import { layoutOf } from "../../operations-flow-layout";
 import { FLOW_POLL_MS, FLOW_TICK_MS, isRunningNow } from "../../operations-flow-model";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf, errorOf } from "../../operations-model";
@@ -60,7 +60,7 @@ export function FlowTab({ state, actions, onOpenSetup }: Props) {
     if (data !== null) setNow(Date.now());
   }, [data]);
 
-  const layout = useMemo(() => (data === null ? null : layoutOpsFlow(data)), [data]);
+  const layout = useMemo(() => (data === null ? null : layoutOf(data)), [data]);
   const hasMap = layout !== null && layout.boxes.length > 0;
 
   useLayoutEffect(() => {

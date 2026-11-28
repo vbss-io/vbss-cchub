@@ -20,7 +20,7 @@ export function AgentMemory({ agent, version }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
-  const memory = useRemote(() => fetchOpsAgentMemory(agent.id), agent.id, `${version}|${refresh}`, "Could not load the memory.");
+  const memory = useRemote(() => fetchOpsAgentMemory(agent.id), `agent-memory|${agent.id}`, `${version}|${refresh}`, "Could not load the memory.");
   const loaded = dataOf(memory.value);
   if (memory.value.status === "loading" || (memory.value.status === "loaded" && loaded === null)) return null;
 
