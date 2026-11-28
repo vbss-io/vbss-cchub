@@ -61,18 +61,25 @@ export interface Rect {
 }
 
 export const MARGIN = 40;
-export const HEADER_H = 64;
-export const SOURCE_SIZE = { w: 196, h: 28 } as const;
-export const AGENT_SIZE = { w: 248, h: 108 } as const;
-export const YOU_SIZE = { w: 208, h: 124 } as const;
+export const HEADER_Y = MARGIN + 14;
+export const SUBTITLE_BOTTOM = HEADER_Y + 36;
+export const HEADER_CLEARANCE = 24;
+export const LABEL_OVERHANG = 8;
+export const SOURCE_SIZE = { w: 200, h: 28 } as const;
+export const AGENT_SIZE = { w: 280, h: 70 } as const;
+export const AGENT_TALL_H = 86;
+export const TITLE_ROOM = AGENT_SIZE.w - 32;
+export const TITLE_CHAR_PX = 7.6;
+export const YOU_SIZE = { w: 180, h: 124 } as const;
 export const CHAIN_SIZE = { w: 236, h: 92 } as const;
 export const CHIP_SIZE = { w: 168, h: 44 } as const;
 
-const COLUMN_GAP = 128;
+const COLUMN_GAP = 72;
+const DETOUR_LANES = 8;
 const SOURCE_GAP = 8;
-const AGENT_GAP = 18;
-const GROUP_PAD = 12;
-const GROUP_LABEL_H = 28;
+const AGENT_GAP = 12;
+const GROUP_PAD = 8;
+const GROUP_LABEL_H = 14;
 const GROUP_GAP = 24;
 const STAGE_PAD = 12;
 const STAGE_LABEL_H = 28;
@@ -128,17 +135,33 @@ export function curveBetween(from: Rect, to: Rect): Curve {
   return { d: `M ${x1} ${fromMid} C ${bulge} ${fromMid}, ${bulge} ${toMid}, ${x2} ${toMid}`, mx: (x1 + x2) / 2 - (LOOP_OFFSET * 3) / 4, my: (fromMid + toMid) / 2 };
 }
 
+export function wrapTitle(name: string, room: number = TITLE_ROOM, px: number = TITLE_CHAR_PX): string[] {
+  const per = Math.max(4, Math.floor(room / px));
+  const text = name.trim();
+  if (text.length <= per) return [text];
+  const cut = text.lastIndexOf(" ", per);
+  const first = cut > 0 ? text.slice(0, cut) : text.slice(0, per);
+  const rest = text.slice(first.length).trim();
+  return [first, rest.length <= per ? rest : `${rest.slice(0, per - 1).trimEnd()}…`];
+}
+
+const agentHeight = (agent: OpsFlowAgent): number => (wrapTitle(agent.name).length > 1 ? AGENT_TALL_H : AGENT_SIZE.h);
+
 const sourceOrder = (sources: readonly OpsFlowSource[], agentOrder: ReadonlyMap<string, number>, agents: readonly OpsFlowAgent[]): OpsFlowSource[] => {
   const positions = new Map<string, number[]>();
   for (const agent of agents) {
     const at = agentOrder.get(agent.id) ?? 0;
     for (const id of new Set(agent.sources)) positions.set(id, [...(positions.get(id) ?? []), at]);
   }
+  const first = (source: OpsFlowSource): number => Math.min(...(positions.get(source.id) ?? [Number.POSITIVE_INFINITY]));
   const center = (source: OpsFlowSource): number => {
     const list = positions.get(source.id);
     return list === undefined ? Number.POSITIVE_INFINITY : list.reduce((sum, value) => sum + value, 0) / list.length;
   };
   return [...sources].sort((a, b) => {
+    const firstA = first(a);
+    const firstB = first(b);
+    if (firstA !== firstB) return firstA < firstB ? -1 : 1;
     const left = center(a);
     const right = center(b);
     if (left !== right) return left < right ? -1 : 1;
@@ -164,7 +187,9 @@ const groupByArea = (agents: readonly OpsFlowAgent[]): Group[] => {
 
 const stackHeight = (count: number, item: number, gap: number): number => (count === 0 ? 0 : count * item + (count - 1) * gap);
 
-const groupHeight = (group: Group): number => GROUP_LABEL_H + stackHeight(group.agents.length, AGENT_SIZE.h, AGENT_GAP) + GROUP_PAD;
+const agentsHeight = (agents: readonly OpsFlowAgent[]): number => agents.reduce((sum, agent) => sum + agentHeight(agent), 0) + Math.max(0, agents.length - 1) * AGENT_GAP;
+
+const groupHeight = (group: Group): number => GROUP_LABEL_H + agentsHeight(group.agents) + GROUP_PAD;
 
 const groupsHeight = (groups: readonly Group[]): number => groups.reduce((sum, group) => sum + groupHeight(group), 0) + Math.max(0, groups.length - 1) * GROUP_GAP;
 
@@ -203,11 +228,11 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
   const columns: { key: "sources" | "alone" | "askers" | "you"; w: number; h: number }[] = [];
   if (sources.length > 0) columns.push({ key: "sources", w: SOURCE_SIZE.w, h: stackHeight(sources.length, SOURCE_SIZE.h, SOURCE_GAP) });
   if (alone.length > 0) columns.push({ key: "alone", w: AGENT_SIZE.w, h: groupsHeight(groups) });
-  if (askers.length > 0) columns.push({ key: "askers", w: AGENT_SIZE.w, h: stackHeight(askers.length, AGENT_SIZE.h, AGENT_GAP) });
+  if (askers.length > 0) columns.push({ key: "askers", w: AGENT_SIZE.w, h: agentsHeight(askers) });
   columns.push({ key: "you", w: YOU_SIZE.w, h: YOU_SIZE.h });
 
-  const mainHeight = Math.max(...columns.map((column) => column.h));
-  const top = MARGIN + HEADER_H;
+  const mainHeight = Math.max(...columns.map((column) => (column.key === "alone" ? column.h : GROUP_LABEL_H + column.h)));
+  const top = SUBTITLE_BOTTOM + HEADER_CLEARANCE + LABEL_OVERHANG;
   const boxes: FlowBox[] = [];
   const frames: FlowFrame[] = [];
   const headers: FlowHeader[] = [];
@@ -227,30 +252,61 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
   };
   columns.forEach((column, index) => {
     const x = cursor;
-    const y = top + (mainHeight - column.h) / 2;
-    headers.push({ id: `header:${column.key}`, x, y: MARGIN + 14, label: textFor[column.key].label, hint: textFor[column.key].hint });
+    const y = top + GROUP_LABEL_H;
+    headers.push({ id: `header:${column.key}`, x, y: HEADER_Y, label: textFor[column.key].label, hint: textFor[column.key].hint });
     if (column.key === "sources") {
       sources.forEach((source, at) => place(box(sourceBoxId(source.id), "source", source.id, x, y + at * (SOURCE_SIZE.h + SOURCE_GAP), SOURCE_SIZE, index)));
     } else if (column.key === "alone") {
-      let groupTop = y;
+      let groupTop = top;
       groups.forEach((group, groupIndex) => {
         frames.push({ id: `area:${group.area ?? ""}:${groupIndex}`, kind: "area", label: group.area ?? NO_AREA, x: x - GROUP_PAD, y: groupTop, w: AGENT_SIZE.w + GROUP_PAD * 2, h: groupHeight(group), chainId: null });
-        group.agents.forEach((agent, at) => place(box(agentBoxId(agent.id), "agent", agent.id, x, groupTop + GROUP_LABEL_H + at * (AGENT_SIZE.h + AGENT_GAP), AGENT_SIZE, index)));
+        let agentTop = groupTop + GROUP_LABEL_H;
+        for (const agent of group.agents) {
+          place(box(agentBoxId(agent.id), "agent", agent.id, x, agentTop, { w: AGENT_SIZE.w, h: agentHeight(agent) }, index));
+          agentTop += agentHeight(agent) + AGENT_GAP;
+        }
         groupTop += groupHeight(group) + GROUP_GAP;
       });
     } else if (column.key === "askers") {
-      askers.forEach((agent, at) => place(box(agentBoxId(agent.id), "agent", agent.id, x, y + at * (AGENT_SIZE.h + AGENT_GAP), AGENT_SIZE, index)));
+      let agentTop = y;
+      for (const agent of askers) {
+        place(box(agentBoxId(agent.id), "agent", agent.id, x, agentTop, { w: AGENT_SIZE.w, h: agentHeight(agent) }, index));
+        agentTop += agentHeight(agent) + AGENT_GAP;
+      }
     } else {
       place(box(YOU_BOX_ID, "you", YOU_BOX_ID, x, y, YOU_SIZE, index));
     }
     cursor += column.w + COLUMN_GAP;
   });
 
+  const boxOf = new Map(boxes.map((item) => [item.id, item]));
+  const aloneIndex = columns.findIndex((column) => column.key === "alone");
+  const columnBottom = (index: number): number => {
+    const own = boxes.filter((item) => item.column === index).map((item) => item.y + item.h);
+    const framed = index === aloneIndex ? frames.filter((item) => item.kind === "area").map((item) => item.y + item.h) : [];
+    return Math.max(top, ...own, ...framed);
+  };
+  let lane = 0;
+  let detourBottom = 0;
   const addLink = (kind: FlowLinkKind, from: string, to: string): void => {
-    const a = rectOf.get(from);
-    const b = rectOf.get(to);
+    const a = boxOf.get(from);
+    const b = boxOf.get(to);
     if (a === undefined || b === undefined) return;
-    links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: curveBetween(a, b).d });
+    const skipped = a.column !== null && b.column !== null && b.column - a.column >= 2 && (kind === "reads" || kind === "raises");
+    if (!skipped) {
+      links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: curveBetween(a, b).d });
+      return;
+    }
+    const slot = lane % DETOUR_LANES;
+    lane += 1;
+    const under = Math.max(...Array.from({ length: b.column! - a.column! - 1 }, (_, at) => columnBottom(a.column! + 1 + at)));
+    const sink = under + 14 + slot * 5;
+    detourBottom = Math.max(detourBottom, sink);
+    const x1 = a.x + a.w;
+    const x2 = b.x;
+    const near = x1 + 12 + slot * 4;
+    const far = x2 - 12 - slot * 4;
+    links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: `M ${x1} ${a.y + a.h / 2} H ${near} V ${sink} H ${far} V ${b.y + b.h / 2} H ${x2}` });
   };
   for (const agent of flow.agents) {
     for (const id of new Set(agent.sources)) addLink("reads", sourceBoxId(id), agentBoxId(agent.id));
@@ -258,7 +314,7 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
     if (agent.level === "hub-actions") addLink("raises", agentBoxId(agent.id), YOU_BOX_ID);
   }
 
-  let bottom = top + mainHeight;
+  let bottom = Math.max(top + mainHeight, detourBottom + 12);
   let right = cursor - COLUMN_GAP;
 
   if (flow.chains.length > 0) {

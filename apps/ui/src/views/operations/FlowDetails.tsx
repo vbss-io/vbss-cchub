@@ -3,7 +3,7 @@ import { IconClose } from "../../icons";
 import { errorText } from "../../hub-request";
 import { runOpsAgent, runOpsChain } from "../../operations-api";
 import { isQueued, statusLabel } from "../../operations-collab";
-import { agentStateLabel, agentView, attentionLines, chainNext, chainRunLabel, LEVEL_LABEL, memberships, sourceView, stageSummary, stepLabel, stepTone, waitingForAnswers } from "../../operations-flow-model";
+import { agentStateLabel, agentView, attentionLines, chainNext, chainNextAts, chainRunLabel, LEVEL_LABEL, memberships, sourceView, stageSummary, stepLabel, stepTone, waitingForAnswers } from "../../operations-flow-model";
 import { AGENT_STATE_TONE } from "../../operations-model";
 import type { OpsFlow } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
@@ -111,7 +111,8 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
   if (kind === "agent") {
     const agent = agents.get(id);
     if (agent === undefined) return null;
-    const view = agentView(agent, now, waiting.has(agent.id));
+    const viaChain = chainNextAts(flow).get(agent.id) ?? null;
+    const view = agentView(agent, now, waiting.has(agent.id), viaChain);
     const asks = flow.conversations.filter((item) => item.from === id);
     const asked = flow.conversations.filter((item) => item.to === id);
     const chains = memberships(flow.chains).get(id) ?? [];
@@ -132,7 +133,7 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
         <Row label="What it can do">{LEVEL_LABEL[agent.level]}</Row>
         <Row label="Right now">{view.live === null && !waiting.has(agent.id) ? "Idle" : view.status}</Row>
         <Row label="Last run">{agent.lastRun === null ? "Has not run yet" : `${statusLabel(agent.lastRun.status)}${agent.lastRun.finishedAt === null ? "" : `, ${relativeTime(agent.lastRun.finishedAt)}`}`}</Row>
-        <Row label="Schedule">{agent.schedule === null ? "Not scheduled" : `${describeSchedule(agent.schedule)}. ${view.next}`}</Row>
+        <Row label="Schedule">{agent.schedule === null ? (agent.nextRunAt === null && viaChain !== null && agent.state !== "paused" ? view.next : "Not scheduled") : `${describeSchedule(agent.schedule)}. ${view.next}`}</Row>
         <Row label="Reads">{names(agent.sources.map(sourceName))}</Row>
         <Row label="Can ask">{names(agent.consults.map(agentName))}</Row>
         <Row label="Asked by">{names(askedBy)}</Row>
