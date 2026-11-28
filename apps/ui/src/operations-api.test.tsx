@@ -125,3 +125,68 @@ test("a blocked collection surfaces the server message", async () => {
   stub = stubFetch(() => json({ error: "operations are paused", code: "blocked" }, 409));
   await expect(ops.collectOpsSource("s1")).rejects.toThrow("operations are paused");
 });
+
+test("the OPS2 calls use the contract methods, URLs and bodies", async () => {
+  stub = stubFetch(() => json({ ok: true }));
+  const limits = { maxRunsPerDay: 3, maxTokensPerDay: null };
+  const cases: [() => Promise<unknown>, string, string, unknown][] = [
+    [() => ops.saveOpsPresetDirs(limits, ["/presets"]), "PUT", "/settings", { limits, presetDirs: ["/presets"] }],
+    [() => ops.updateOpsDecision("d1", { status: "resolved", chosenOption: "Keep", resolution: "Because" }), "PATCH", "/decisions/d1", { status: "resolved", chosenOption: "Keep", resolution: "Because" }],
+    [() => ops.mergeOpsDecision("d/1", "d2"), "POST", "/decisions/d%2F1/merge", { into: "d2" }],
+    [() => ops.createOpsEnvTemplate("web/analytics", "/home/me/a.env"), "POST", "/presets/web%2Fanalytics/env-template", { path: "/home/me/a.env" }],
+    [() => ops.deleteOpsAgentNote("a1", "n/1"), "DELETE", "/agents/a1/memory/n%2F1", undefined],
+    [() => ops.clearOpsAgentMemory("a1"), "DELETE", "/agents/a1/memory", undefined],
+  ];
+  for (const [call, method, path, body] of cases) {
+    await expect(call()).resolves.toEqual({ ok: true });
+    const sent = stub.last();
+    expect(sent.url).toBe(`${root}${path}`);
+    expect(sent.method).toBe(method);
+    expect(sent.body).toEqual(body);
+  }
+});
+
+test("the OPS2 reads ask the contract URLs and pass the answer through", async () => {
+  stub = stubFetch(() => json({ critical: [{ id: "n1" }], presets: [{ id: "p" }], problems: [], notes: [{ id: "x" }], agents: [] }));
+  await expect(ops.fetchOpsAlerts()).resolves.toMatchObject({ critical: [{ id: "n1" }] });
+  expect(stub.last().url).toBe(`${root}/alerts`);
+  await expect(ops.fetchOpsPresets()).resolves.toMatchObject({ presets: [{ id: "p" }] });
+  expect(stub.last().url).toBe(`${root}/presets`);
+  await expect(ops.fetchOpsAgentMemory("a/1")).resolves.toMatchObject({ notes: [{ id: "x" }] });
+  expect(stub.last().url).toBe(`${root}/agents/a%2F1/memory`);
+  await expect(ops.fetchOpsFlowSummary()).resolves.toMatchObject({ agents: [] });
+  expect(stub.last().url).toBe(`${root}/flow`);
+});
+
+test("an older hub answering 404 reads as nothing available, never as a failure", async () => {
+  stub = stubFetch(() => json({ error: "not found" }, 404));
+  await expect(ops.fetchOpsAlerts()).resolves.toEqual({ critical: [] });
+  await expect(ops.fetchOpsPresets()).resolves.toEqual({ presets: [], problems: [] });
+  await expect(ops.fetchOpsAgentMemory("a1")).resolves.toBeNull();
+  await expect(ops.fetchOpsFlowSummary()).resolves.toBeNull();
+  await expect(ops.fetchOpsChains()).resolves.toEqual([]);
+  await expect(ops.fetchOpsChainRuns("c1")).resolves.toEqual([]);
+});
+
+test("any other failure of those reads still surfaces", async () => {
+  stub = stubFetch(() => json({ error: "boom" }, 500));
+  await expect(ops.fetchOpsAlerts()).rejects.toThrow("boom");
+  await expect(ops.fetchOpsPresets()).rejects.toThrow("boom");
+  await expect(ops.fetchOpsChains()).rejects.toThrow("boom");
+});
+
+test("chains and their runs accept a plain list or a wrapped one", async () => {
+  stub = stubFetch(() => json([{ id: "c1" }]));
+  await expect(ops.fetchOpsChains()).resolves.toEqual([{ id: "c1" }]);
+  expect(stub.last().url).toBe(`${root}/chains`);
+  await expect(ops.fetchOpsChainRuns("c/1", 1)).resolves.toEqual([{ id: "c1" }]);
+  expect(stub.last().url).toBe(`${root}/chains/c%2F1/runs?limit=1`);
+  stub.restore();
+  stub = stubFetch(() => json({ chains: [{ id: "c2" }], runs: [{ id: "r2" }] }));
+  await expect(ops.fetchOpsChains()).resolves.toEqual([{ id: "c2" }]);
+  await expect(ops.fetchOpsChainRuns("c1")).resolves.toEqual([{ id: "r2" }]);
+  expect(stub.last().url).toBe(`${root}/chains/c1/runs?limit=20`);
+  stub.restore();
+  stub = stubFetch(() => json({}));
+  await expect(ops.fetchOpsChains()).resolves.toEqual([]);
+});
