@@ -295,6 +295,43 @@ test("the full view has Decisions, Proposals and Notifications in that order", a
   expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
 });
 
+test("the full view puts critical alerts first, then decisions by due date with the overdue first, then the rest newest first", async () => {
+  api.fetchOpsDecisions.mockImplementation(async () => [decision({ id: "late", question: "Late one?", due: "2026-12-24" }), decision({ id: "none", question: "Undated one?", due: null }), decision({ id: "over", question: "Overdue one?", due: "2026-11-01" }), decision({ id: "odd", question: "Odd one?", due: "whenever" })]);
+  setupAll(
+    operationsState({
+      projects: [project()],
+      proposals: [proposal({ id: "pa", title: "Older proposal", createdAt: NOW - 9_000 }), proposal({ id: "pb", title: "Newer proposal", createdAt: NOW - 1_000 })],
+      notifications: [
+        notification({ id: "n1", title: "Quiet note", severity: "info", createdAt: NOW - 100 }),
+        notification({ id: "n2", title: "Old fire", severity: "critical", createdAt: NOW - 5_000 }),
+        notification({ id: "n3", title: "New fire", severity: "critical", createdAt: NOW - 500 }),
+        notification({ id: "n4", title: "Older note", severity: "warning", createdAt: NOW - 700 }),
+      ],
+    }),
+  );
+  await screen.findByText("Overdue one?");
+  const order = screen
+    .getAllByRole("region")
+    .map((region) => region.getAttribute("aria-label"))
+    .filter((name) => ["Critical alerts", "Decisions", "Proposals", "Notifications"].includes(name ?? ""));
+  expect(order).toEqual(["Critical alerts", "Decisions", "Proposals", "Notifications"]);
+  const titles = (name: string) => Array.from(part(name).getAllByRole("listitem")).map((item) => item.getAttribute("aria-label"));
+  expect(titles("Critical alerts")).toEqual(["New fire", "Old fire"]);
+  expect(Array.from(part("Decisions").getByRole("list", { name: "Open decisions" }).children).map((item) => item.getAttribute("aria-label"))).toEqual(["Overdue one?", "Late one?", "Undated one?", "Odd one?"]);
+  expect(Array.from(part("Proposals").getByRole("list", { name: "Pending proposals" }).children).map((item) => item.getAttribute("aria-label"))).toEqual(["Newer proposal", "Older proposal"]);
+  expect(titles("Notifications")).toEqual(["Quiet note", "Older note"]);
+  expect(within(screen.getByRole("listitem", { name: "Overdue one?" })).getByText("Overdue")).toBeTruthy();
+  expect(within(screen.getByRole("listitem", { name: "Late one?" })).queryByText("Overdue")).toBeNull();
+  expect(within(screen.getByRole("listitem", { name: "Odd one?" })).queryByText("Overdue")).toBeNull();
+});
+
+test("with only critical alerts the Notifications part says there are no others", async () => {
+  serveDecisions();
+  setupAll(operationsState({ notifications: [notification({ severity: "critical" })] }));
+  expect(part("Critical alerts").getByText("Mark read")).toBeTruthy();
+  expect(part("Notifications").getByText("No other unread notifications.")).toBeTruthy();
+});
+
 test("Decisions is the full inbox: Open by default, then Acknowledged, Snoozed and Resolved", async () => {
   const user = userEvent.setup();
   serveDecisions();
@@ -324,16 +361,16 @@ test("a decision with no project is reachable and can be reopened from Resolved"
   expect(state.reload).toHaveBeenCalled();
 });
 
-test("Proposals shows the pending ones first, with Approve and Reject", async () => {
+test("Proposals shows the pending ones newest first, with Approve and Reject", async () => {
   const user = userEvent.setup();
   serveDecisions();
   const { state } = setupAll(operationsState({ proposals: [proposal({ id: "a", title: "Older pending", createdAt: NOW - 5_000 }), proposal({ id: "b", title: "Newer pending", createdAt: NOW - 1_000 })] }));
   const list = part("Proposals").getByRole("list", { name: "Pending proposals" });
-  expect(Array.from(list.children).map((item) => item.getAttribute("aria-label"))).toEqual(["Older pending", "Newer pending"]);
-  await user.click(within(list.children[1] as HTMLElement).getByRole("button", { name: "Reject" }));
+  expect(Array.from(list.children).map((item) => item.getAttribute("aria-label"))).toEqual(["Newer pending", "Older pending"]);
+  await user.click(within(list.children[0] as HTMLElement).getByRole("button", { name: "Reject" }));
   await waitFor(() => expect(api.rejectOpsProposal).toHaveBeenCalledWith("b"));
   await waitFor(() => expect(state.reload).toHaveBeenCalled());
-  await user.click(within(list.children[0] as HTMLElement).getByRole("button", { name: "Approve" }));
+  await user.click(within(list.children[1] as HTMLElement).getByRole("button", { name: "Approve" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Approve and start" }));
   await waitFor(() => expect(api.approveOpsProposal).toHaveBeenCalledWith("a"));
 });
