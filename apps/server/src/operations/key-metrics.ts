@@ -7,12 +7,23 @@ export const KEY_METRIC_LABEL_MAX = 40;
 export const KEY_METRIC_DIMENSIONS_MAX = 10;
 const KEY_METRIC_TEXT_MAX = 200;
 
+export const MAPPING_DIMENSIONS: readonly string[] = ["project"];
+
 export const NO_PIN_MATCH = "no series matches this pin";
+export const SOURCE_ARCHIVED = "source archived";
+export const SOURCE_MISSING = "source no longer exists";
+export const NOT_SUMMABLE = "the series to add have different units or periods, so they are not added";
+
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 const boundedText = (value: unknown, path: string, max: number): string => {
-  if (typeof value !== "string" || value.trim().length === 0) return bad(`${path} must be a non-empty string`);
-  return value.length > max ? bad(`${path} must be at most ${max} characters`) : value;
+  if (typeof value !== "string") return bad(`${path} must be a non-empty string`);
+  const text = value.trim();
+  if (text.length === 0) return bad(`${path} must be a non-empty string`);
+  return text.length > max ? bad(`${path} must be at most ${max} characters`) : text;
 };
+
+const safeKey = (key: string, path: string): string => (FORBIDDEN_KEYS.has(key) ? bad(`${path} must not use the name "${key}"`) : key);
 
 function parseDimensions(value: unknown, path: string): Record<string, string> | undefined {
   if (value === undefined) return undefined;
@@ -21,6 +32,7 @@ function parseDimensions(value: unknown, path: string): Record<string, string> |
   if (entries.length > KEY_METRIC_DIMENSIONS_MAX) return bad(`${path} must have at most ${KEY_METRIC_DIMENSIONS_MAX} entries`);
   const parsed: Record<string, string> = {};
   for (const [key, entry] of entries) {
+    safeKey(key, `${path} key`);
     boundedText(key, `${path} key`, KEY_METRIC_TEXT_MAX);
     parsed[key] = typeof entry === "string" && entry.length <= KEY_METRIC_TEXT_MAX ? entry : bad(`${path}.${key} must be a string of at most ${KEY_METRIC_TEXT_MAX} characters`);
   }
@@ -28,26 +40,31 @@ function parseDimensions(value: unknown, path: string): Record<string, string> |
 }
 
 export const refKey = (ref: KeyMetricRef): string =>
-  JSON.stringify([ref.sourceId, ref.metric, Object.entries(ref.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]);
+  JSON.stringify([ref.sourceId, ref.metric, Object.entries(ref.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), ref.aggregate ?? null, ref.by ?? null]);
 
-export function parseKeyMetrics(value: unknown, path: string, sourceExists: (id: string) => boolean = () => true): KeyMetricRef[] {
+export function parseKeyMetrics(value: unknown, path: string, sourceExists: (id: string) => boolean = () => true, previous: readonly KeyMetricRef[] = []): KeyMetricRef[] {
   if (!Array.isArray(value)) return bad(`${path} must be an array`);
   if (value.length > KEY_METRICS_MAX) return bad(`${path} must have at most ${KEY_METRICS_MAX} items`);
+  const kept = new Set(previous.map(refKey));
   const seen = new Set<string>();
   const refs: KeyMetricRef[] = [];
   value.forEach((item, index) => {
     const at = `${path}[${index}]`;
     if (!isObject(item)) return bad(`${at} must be an object`);
     const sourceId = boundedText(item.sourceId, `${at}.sourceId`, KEY_METRIC_TEXT_MAX);
-    if (!sourceExists(sourceId)) return bad(`${at}.sourceId references unknown source "${sourceId}"`);
     const ref: KeyMetricRef = { sourceId, metric: boundedText(item.metric, `${at}.metric`, KEY_METRIC_TEXT_MAX) };
     const dimensions = parseDimensions(item.dimensions, `${at}.dimensions`);
     if (dimensions !== undefined) ref.dimensions = dimensions;
-    if (item.label !== undefined && item.label !== null && item.label !== "") {
-      const label = boundedText(item.label, `${at}.label`, KEY_METRIC_LABEL_MAX).trim();
-      ref.label = label;
-    }
+    if (item.aggregate !== undefined && item.aggregate !== null) {
+      if (item.aggregate !== "sum") return bad(`${at}.aggregate must be "sum"`);
+      const by = safeKey(boundedText(item.by, `${at}.by`, KEY_METRIC_TEXT_MAX), `${at}.by`);
+      if (MAPPING_DIMENSIONS.includes(by) || (ref.dimensions !== undefined && Object.hasOwn(ref.dimensions, by))) return bad(`${at}.by must name a dimension that is not already fixed by the pin`);
+      ref.aggregate = "sum";
+      ref.by = by;
+    } else if (item.by !== undefined && item.by !== null) return bad(`${at}.by needs aggregate "sum"`);
+    if (item.label !== undefined && item.label !== null && item.label !== "") ref.label = boundedText(item.label, `${at}.label`, KEY_METRIC_LABEL_MAX);
     const key = refKey(ref);
+    if (!kept.has(key) && !sourceExists(sourceId)) return bad(`${at}.sourceId references unknown source "${sourceId}"`);
     if (seen.has(key)) return;
     seen.add(key);
     refs.push(ref);
@@ -55,18 +72,27 @@ export function parseKeyMetrics(value: unknown, path: string, sourceExists: (id:
   return refs;
 }
 
-export const refMatches = (ref: KeyMetricRef, series: SnapshotSeries): boolean =>
-  series.metric === ref.metric && Object.entries(ref.dimensions ?? {}).every(([key, value]) => series.dimensions[key] === value);
+const substantive = (dimensions: Record<string, string>): [string, string][] =>
+  Object.entries(dimensions)
+    .filter(([key]) => !MAPPING_DIMENSIONS.includes(key))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+const sameEntries = (a: readonly [string, string][], b: readonly [string, string][]): boolean => a.length === b.length && a.every(([key, value], index) => b[index]?.[0] === key && b[index]?.[1] === value);
+
+export function refMatches(ref: KeyMetricRef, series: SnapshotSeries): boolean {
+  if (series.metric !== ref.metric) return false;
+  const wanted = substantive(ref.dimensions ?? {});
+  const have = substantive(series.dimensions);
+  if (ref.aggregate !== "sum") return sameEntries(wanted, have);
+  const rest = have.filter(([key]) => key !== ref.by);
+  return have.length === wanted.length + 1 && have.some(([key]) => key === ref.by) && sameEntries(wanted, rest);
+}
 
 const periodShape = (series: SnapshotSeries): string => JSON.stringify(series.points.map((point) => `${point.from}|${point.to}`).sort());
 
 export type CombineMode = "single" | "sum" | "first";
 
-export interface Combined {
-  series: SnapshotSeries;
-  mode: CombineMode;
-  note: string | null;
-}
+export type Combined = { series: SnapshotSeries; mode: CombineMode; note: string | null } | { series: null; reason: string };
 
 const completenessOf = (points: readonly SnapshotPoint[]): SnapshotPoint["completeness"] => {
   if (points.some((point) => point.completeness === "unknown")) return "unknown";
@@ -88,11 +114,12 @@ function summed(list: readonly SnapshotSeries[]): SnapshotSeries {
   return { metric: head.metric, unit: head.unit, dimensions: commonDimensions(list), points };
 }
 
-export function combineMatches(matches: readonly SnapshotSeries[]): Combined | null {
+export function combineMatches(matches: readonly SnapshotSeries[], ref: KeyMetricRef): Combined | null {
   const [first] = matches;
   if (first === undefined) return null;
   if (matches.length === 1) return { series: first, mode: "single", note: null };
+  if (ref.aggregate !== "sum") return { series: first, mode: "first", note: `${matches.length} series carry exactly these dimensions, so only the first one is shown` };
   const comparable = matches.every((series) => series.unit === first.unit && periodShape(series) === periodShape(first));
-  if (comparable) return { series: summed(matches), mode: "sum", note: `${matches.length} series match this pin; their values are added together` };
-  return { series: first, mode: "first", note: `${matches.length} series match this pin but their units or periods differ, so only the first one is shown` };
+  if (!comparable) return { series: null, reason: NOT_SUMMABLE };
+  return { series: summed(matches), mode: "sum", note: `sum of ${matches.length} series by ${ref.by}` };
 }

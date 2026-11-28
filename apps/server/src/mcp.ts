@@ -854,7 +854,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_save_project",
     title: "Save a project",
     annotations: writes(false, false),
-    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it. Also pin the 3-6 numbers that matter for the project with keyMetrics (up to 6, in the order they should appear on the Home screen): without pins the Hub shows whatever moved most, which is often noise, so ask the person which numbers they care about (revenue, cost, sign-ups, visits, uptime) and pin those. Each pin is { sourceId, metric, dimensions?, label? }: it matches the series of that source with that metric name whose dimensions contain every given pair (when several match with the same unit and periods they are added together, otherwise the first one is used; the answer to ops_project says which). With an id you can send only keyMetrics; the list replaces the previous one. Find metric names and dimensions with ops_source_data.`,
+    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it. Also pin the 3-6 numbers that matter for the project with keyMetrics (up to 6, in the order they should appear on the Home screen): without pins the Hub shows whatever moved most, which is often noise, so ask the person which numbers they care about (revenue, cost, sign-ups, visits, uptime) and pin those. Each pin is { sourceId, metric, dimensions?, label?, aggregate?, by? }: it selects exactly one series of that source: the one with that metric name whose dimensions, leaving out the project mapping dimension, are exactly the given ones. A pin without dimensions selects the total series only, never the total plus its breakdowns. To add a breakdown, say so explicitly with aggregate "sum" and by (the dimension key to add over, for example kind): it adds the series that have exactly the pin dimensions plus that one key, and only when their unit and periods agree (currencies are never mixed). With an id you can send only keyMetrics; the list replaces the previous one, and pins of sources that were archived since are kept as they are. Find metric names and dimensions with ops_source_data.`,
     inputSchema: objectSchema({
       id: idSchema("project"),
       name: { type: "string" },
@@ -863,7 +863,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
         type: "array",
         maxItems: 6,
         description: "Pinned key numbers, in display order",
-        items: objectSchema({ sourceId: { type: "string" }, metric: { type: "string" }, dimensions: { type: "object", description: "Dimension pairs the series must contain" }, label: { type: "string", description: "Optional display name, up to 40 characters" } }, ["sourceId", "metric"]),
+        items: objectSchema({ sourceId: { type: "string" }, metric: { type: "string" }, dimensions: { type: "object", description: "The exact dimensions of the series, without the project dimension" }, aggregate: { type: "string", enum: ["sum"], description: "Add the breakdown series by the key in by" }, by: { type: "string", description: "Dimension key to add over; needs aggregate" }, label: { type: "string", description: "Optional display name, up to 40 characters" } }, ["sourceId", "metric"]),
       },
     }),
     call: (args) => save("ops_save_project", "projects", args, ["id", "name", "slug", "keyMetrics"]),

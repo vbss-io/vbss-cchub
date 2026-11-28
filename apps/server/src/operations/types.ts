@@ -141,6 +141,8 @@ export interface KeyMetricRef {
   sourceId: string;
   metric: string;
   dimensions?: Record<string, string>;
+  aggregate?: "sum";
+  by?: string;
   label?: string;
 }
 

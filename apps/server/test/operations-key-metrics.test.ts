@@ -102,6 +102,41 @@ describe("parseKeyMetrics", () => {
   });
 });
 
+describe("parseKeyMetrics edge cases", () => {
+  it("trims the label before checking its length", () => {
+    const label = `  ${"x".repeat(39)}  `;
+    assert.equal(keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", label }], "keyMetrics")[0]?.label, "x".repeat(39));
+    assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", label: "x".repeat(41) }], "keyMetrics"), /label must be at most 40 characters/);
+    assert.equal(keyMetrics.parseKeyMetrics([{ sourceId: "  s1 ", metric: " m " }], "keyMetrics")[0]?.metric, "m");
+  });
+
+  it("refuses prototype-polluting dimension keys instead of dropping them", () => {
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      const dimensions = JSON.parse(`{ "${key}": "x" }`) as Record<string, string>;
+      assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", dimensions }], "keyMetrics"), new RegExp(`must not use the name "${key}"`));
+      assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", aggregate: "sum", by: key }], "keyMetrics"), new RegExp(`must not use the name "${key}"`));
+    }
+  });
+
+  it("validates the aggregate: only sum, with a by that the pin does not already fix", () => {
+    const ok = keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", dimensions: { channel: "web" }, aggregate: "sum", by: "kind" }], "keyMetrics");
+    assert.deepEqual(ok, [{ sourceId: "s1", metric: "m", dimensions: { channel: "web" }, aggregate: "sum", by: "kind" }]);
+    assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", aggregate: "avg", by: "kind" }], "keyMetrics"), /aggregate must be "sum"/);
+    assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", aggregate: "sum" }], "keyMetrics"), /\.by must be a non-empty string/);
+    assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", by: "kind" }], "keyMetrics"), /\.by needs aggregate "sum"/);
+    assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", dimensions: { kind: "a" }, aggregate: "sum", by: "kind" }], "keyMetrics"), /not already fixed/);
+    assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", aggregate: "sum", by: "project" }], "keyMetrics"), /not already fixed/);
+    assert.equal(keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", dimensions: { toString: "a" }, aggregate: "sum", by: "valueOf" }], "keyMetrics").length, 1);
+    assert.equal(keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "m", aggregate: "sum", by: "a" }, { sourceId: "s1", metric: "m", aggregate: "sum", by: "b" }, { sourceId: "s1", metric: "m" }, { sourceId: "s1", metric: "m", aggregate: null, by: null }], "keyMetrics").length, 3);
+  });
+
+  it("checks only new or changed pins against live sources", () => {
+    const previous = [{ sourceId: "gone", metric: "m" }];
+    assert.equal(keyMetrics.parseKeyMetrics([{ sourceId: "gone", metric: "m", label: "Kept" }], "keyMetrics", () => false, previous).length, 1);
+    assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "gone", metric: "other" }], "keyMetrics", () => false, previous), /unknown source "gone"/);
+  });
+});
+
 describe("project routes with pins", () => {
   beforeEach(() => void makeSource("s1", ["alpha"], [series("visits", { project: "alpha" }, [10, 20, 30])]));
 
@@ -159,30 +194,64 @@ describe("resolving pins in the overview", () => {
     assert.equal(visits.note, null);
   });
 
-  it("matches series with extra dimensions and ignores series of other projects or with another value", async () => {
-    makeSource("s1", ["alpha", "beta"], [series("visits", { project: "alpha", channel: "web", country: "x" }, [1, 2, 3]), series("visits", { project: "beta", channel: "web" }, [90, 90, 90]), series("visits", { project: "alpha", channel: "mail" }, [7, 7, 7])]);
-    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "visits", dimensions: { channel: "web" } }] });
-    const [pin] = pins("alpha");
-    assert.equal(pin?.matched, 1);
-    assert.equal(pin?.metric.latestComplete?.value, 3);
-    assert.deepEqual(pin?.metric.dimensions, { project: "alpha", channel: "web", country: "x" });
+  it("matches exactly: a pin with no dimensions selects the total series only, never the total plus its breakdowns", async () => {
+    makeSource("s1", ["alpha"], [
+      series("clicks", { project: "alpha" }, [100, 100, 100]),
+      series("clicks", { project: "alpha", country: "x" }, [60, 60, 60]),
+      series("clicks", { project: "alpha", country: "y" }, [40, 40, 40]),
+      series("clicks", { project: "alpha", device: "phone" }, [70, 70, 70]),
+    ]);
+    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "clicks" }, { sourceId: "s1", metric: "clicks", dimensions: { country: "x" } }, { sourceId: "s1", metric: "clicks", dimensions: { country: "x", device: "phone" } }] });
+    const [total, country, none] = pins("alpha");
+    assert.deepEqual([total?.matched, total?.combined, total?.metric.latestComplete?.value], [1, "single", 100]);
+    assert.deepEqual([country?.matched, country?.metric.latestComplete?.value], [1, 60]);
+    assert.equal(none?.matched, 0);
   });
 
-  it("adds the values of several matches that share unit and periods and says so", async () => {
-    makeSource("s1", ["alpha"], [series("revenue", { project: "alpha", plan: "a" }, [10, 20, 30], "usd"), series("revenue", { project: "alpha", plan: "b" }, [1, 2, 3], "usd")]);
-    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "revenue" }] });
+  it("ignores the dimensions that only map a series to its project, on both sides", async () => {
+    makeSource("s1", ["alpha", "beta"], [series("visits", { project: "alpha", channel: "web" }, [1, 2, 3]), series("visits", { project: "beta", channel: "web" }, [90, 90, 90])]);
+    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "visits", dimensions: { channel: "web" } }, { sourceId: "s1", metric: "visits", dimensions: { project: "alpha", channel: "web" } }] });
+    const list = pins("alpha");
+    assert.deepEqual(list.map((pin) => [pin.matched, pin.metric.latestComplete?.value]), [[1, 3], [1, 3]]);
+  });
+
+  it("adds a breakdown only with an explicit aggregate by one key, and only the series with exactly the pin's dimensions plus that key", async () => {
+    makeSource("s1", ["alpha"], [
+      series("generations", { project: "alpha" }, [100, 100, 100]),
+      series("generations", { project: "alpha", kind: "image" }, [10, 20, 30]),
+      series("generations", { project: "alpha", kind: "video" }, [1, 2, 3]),
+      series("generations", { project: "alpha", plan: "pro" }, [500, 500, 500]),
+      series("generations", { project: "alpha", kind: "image", plan: "pro" }, [999, 999, 999]),
+    ]);
+    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "generations", aggregate: "sum", by: "kind" }] });
     const [pin] = pins("alpha");
-    assert.equal(pin?.matched, 2);
-    assert.equal(pin?.combined, "sum");
-    assert.match(pin?.note ?? "", /2 series match this pin; their values are added together/);
-    assert.equal(pin?.metric.latestComplete?.value, 33);
-    assert.equal(pin?.metric.previousComplete?.value, 22);
+    assert.deepEqual([pin?.matched, pin?.combined, pin?.metric.latestComplete?.value, pin?.metric.previousComplete?.value], [2, "sum", 33, 22]);
+    assert.equal(pin?.note, "sum of 2 series by kind");
     assert.deepEqual(pin?.metric.dimensions, { project: "alpha" });
   });
 
-  it("an added value is unknown when any addend is unknown and never counts it as 0", async () => {
+  it("an aggregate with a fixed dimension adds only the breakdown under it", async () => {
+    makeSource("s1", ["alpha"], [series("sessions", { project: "alpha", channel: "web", device: "phone" }, [4, 4, 4]), series("sessions", { project: "alpha", channel: "web", device: "desktop" }, [6, 6, 6]), series("sessions", { project: "alpha", channel: "mail", device: "phone" }, [50, 50, 50])]);
+    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "sessions", dimensions: { channel: "web" }, aggregate: "sum", by: "device" }] });
+    assert.equal(pins("alpha")[0]?.metric.latestComplete?.value, 10);
+  });
+
+  it("never adds different currencies or periods: the pin is unknown with the reason", async () => {
+    makeSource("s1", ["alpha"], [series("revenue", { project: "alpha", currency: "usd" }, [10, 20, 30], "USD"), series("revenue", { project: "alpha", currency: "brl" }, [1, 2, 3], "BRL")]);
+    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "revenue", aggregate: "sum", by: "currency" }] });
+    let [pin] = pins("alpha");
+    assert.deepEqual([pin?.matched, pin?.combined, pin?.metric.latestComplete], [2, "none", null]);
+    assert.deepEqual(pin?.metric.missing, { code: "no_pin_match", detail: "the series to add have different units or periods, so they are not added" });
+    store.archiveSource("s1");
+    makeSource("s2", ["alpha"], [series("revenue", { project: "alpha", plan: "a" }, [10, 20, 30]), series("revenue", { project: "alpha", plan: "b" }, [1, 2])]);
+    await put("alpha", { keyMetrics: [{ sourceId: "s2", metric: "revenue", aggregate: "sum", by: "plan" }] });
+    [pin] = pins("alpha");
+    assert.equal(pin?.combined, "none");
+  });
+
+  it("an aggregate sum is unknown when any addend is unknown and never counts it as 0", async () => {
     makeSource("s1", ["alpha"], [series("revenue", { project: "alpha", plan: "a" }, [10, 20, null], "usd"), series("revenue", { project: "alpha", plan: "b" }, [1, 2, 3], "usd")]);
-    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "revenue" }] });
+    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "revenue", aggregate: "sum", by: "plan" }] });
     const [pin] = pins("alpha");
     assert.equal(pin?.combined, "sum");
     assert.equal(pin?.metric.latestComplete?.value, 22);
@@ -190,20 +259,11 @@ describe("resolving pins in the overview", () => {
     assert.equal(pin?.metric.latest?.completeness, "unknown");
   });
 
-  it("uses the first match when units or periods differ and says which it did", async () => {
-    makeSource("s1", ["alpha"], [series("revenue", { project: "alpha", plan: "a" }, [10, 20, 30], "usd"), series("revenue", { project: "alpha", plan: "b" }, [1, 2, 3], "eur")]);
-    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "revenue" }] });
-    let [pin] = pins("alpha");
-    assert.equal(pin?.combined, "first");
-    assert.match(pin?.note ?? "", /units or periods differ, so only the first one is shown/);
-    assert.equal(pin?.metric.unit, "usd");
-    assert.equal(pin?.metric.latestComplete?.value, 30);
-    store.archiveSource("s1");
-    makeSource("s2", ["alpha"], [series("revenue", { project: "alpha", plan: "a" }, [10, 20, 30]), series("revenue", { project: "alpha", plan: "b" }, [1, 2])]);
-    await put("alpha", { keyMetrics: [{ sourceId: "s2", metric: "revenue" }] });
-    [pin] = pins("alpha");
-    assert.equal(pin?.combined, "first");
-    assert.equal(pin?.metric.latestComplete?.value, 30);
+  it("with duplicated series of exactly the same dimensions the first one is shown and the note says so", async () => {
+    makeSource("s1", ["alpha"], [series("visits", { project: "alpha" }, [1, 2, 3]), series("visits", { project: "alpha" }, [9, 9, 9])]);
+    await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "visits" }] });
+    const [pin] = pins("alpha");
+    assert.deepEqual([pin?.combined, pin?.metric.latestComplete?.value, pin?.note], ["first", 3, "2 series carry exactly these dimensions, so only the first one is shown"]);
   });
 
   it("a pin that matches nothing comes back unknown with the reason and never 0", async () => {
@@ -221,13 +281,29 @@ describe("resolving pins in the overview", () => {
     assert.deepEqual(list[1]?.metric.dimensions, { channel: "web" });
   });
 
-  it("a pin on a source that was archived afterwards is unknown, not an error", async () => {
+  it("a pin on a source that was archived afterwards is unknown with the reason, not an error", async () => {
     makeSource("s1", ["alpha"], [series("visits", { project: "alpha" }, [1, 2, 3])]);
     await put("alpha", { keyMetrics: [{ sourceId: "s1", metric: "visits" }] });
     store.archiveSource("s1");
     const [pin] = pins("alpha");
     assert.equal(pin?.matched, 0);
-    assert.equal(pin?.metric.missing?.detail, "no series matches this pin");
+    assert.deepEqual(pin?.metric.missing, { code: "no_pin_match", detail: "source archived" });
+    db.exec(`DELETE FROM ops_sources WHERE id = 's1'`);
+    assert.equal(pins("alpha")[0]?.metric.missing?.detail, "source no longer exists");
+  });
+
+  it("reorders and renames the remaining pins after one source was archived, and refuses only new pins on archived sources", async () => {
+    makeSource("s1", ["alpha"], [series("visits", { project: "alpha" }, [1, 2, 3])]);
+    makeSource("s2", ["alpha"], [series("orders", { project: "alpha" }, [4, 5, 6])]);
+    const pinsList = [{ sourceId: "s1", metric: "visits" }, { sourceId: "s2", metric: "orders" }];
+    await put("alpha", { keyMetrics: pinsList });
+    store.archiveSource("s1");
+    const reordered = await put("alpha", { keyMetrics: [pinsList[1], { ...pinsList[0], label: "Visits" }] });
+    assert.equal(reordered.status, 200, reordered.text);
+    assert.deepEqual((reordered.json as ProjectRecord).keyMetrics.map((ref) => ref.sourceId), ["s2", "s1"]);
+    const added = await put("alpha", { keyMetrics: [...pinsList, { sourceId: "s1", metric: "new_metric" }] });
+    assert.equal(added.status, 400);
+    assert.match((added.json as { error: string }).error, /unknown source "s1"/);
   });
 
   it("is exposed by the project overview and the project detail routes with the pinned refs", async () => {

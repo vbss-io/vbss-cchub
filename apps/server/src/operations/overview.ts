@@ -4,10 +4,10 @@ import { countOpenDecisions, lastSuccessfulCollectionAt, latestSnapshot, listCol
 import { collectSettingsOf, isCollectSource } from "./collector.js";
 import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
 import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
-import { combineMatches, NO_PIN_MATCH, refMatches, type CombineMode } from "./key-metrics.js";
+import { combineMatches, NO_PIN_MATCH, refMatches, SOURCE_ARCHIVED, SOURCE_MISSING, type CombineMode } from "./key-metrics.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
-import { getProject, listAgents, listProjects, listReports, listSources } from "./store.js";
+import { getProject, getSource, listAgents, listProjects, listReports, listSources } from "./store.js";
 import type { KeyMetricRef, ProjectRecord, SourceRecord, SourceState } from "./types.js";
 
 const HOUR_MS = 3_600_000;
@@ -249,18 +249,21 @@ function sourceData(projects: readonly ProjectRecord[], now: number): SourceData
   });
 }
 
+function unknownPin(project: ProjectRecord, ref: KeyMetricRef, detail: string, entry: SourceData | undefined): PinnedMetric {
+  const empty: SnapshotSeries = { metric: ref.metric, unit: "", dimensions: ref.dimensions ?? {}, points: [] };
+  const metric = { ...metricOf(ref.sourceId, empty, entry === undefined ? NO_CONTEXT : contextOf(entry)), missing: { code: "no_pin_match" as const, detail } };
+  return { ref, label: ref.label ?? null, matched: 0, combined: "none", note: null, metric };
+}
+
 function pinnedOf(project: ProjectRecord, data: SourceData[]): PinnedMetric[] {
   return project.keyMetrics.map((ref) => {
     const entry = data.find((item) => item.source.id === ref.sourceId);
-    const matches = entry === undefined ? [] : seriesOf(entry, project.id).filter((series) => refMatches(ref, series));
-    const combined = combineMatches(matches);
-    const label = ref.label ?? null;
-    if (entry === undefined || combined === null) {
-      const empty: SnapshotSeries = { metric: ref.metric, unit: "", dimensions: ref.dimensions ?? {}, points: [] };
-      const metric = { ...metricOf(ref.sourceId, empty, entry === undefined ? NO_CONTEXT : contextOf(entry)), missing: { code: "no_pin_match" as const, detail: NO_PIN_MATCH } };
-      return { ref, label, matched: 0, combined: "none" as const, note: null, metric };
-    }
-    return { ref, label, matched: matches.length, combined: combined.mode, note: combined.note, metric: metricOf(ref.sourceId, combined.series, contextOf(entry)) };
+    if (entry === undefined) return unknownPin(project, ref, getSource(ref.sourceId) === null ? SOURCE_MISSING : SOURCE_ARCHIVED, entry);
+    const matches = seriesOf(entry, project.id).filter((series) => refMatches(ref, series));
+    const combined = combineMatches(matches, ref);
+    if (combined === null) return unknownPin(project, ref, NO_PIN_MATCH, entry);
+    if (combined.series === null) return { ...unknownPin(project, ref, combined.reason, entry), matched: matches.length };
+    return { ref, label: ref.label ?? null, matched: matches.length, combined: combined.mode, note: combined.note, metric: metricOf(ref.sourceId, combined.series, contextOf(entry)) };
   });
 }
 
