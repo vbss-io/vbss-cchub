@@ -15,6 +15,9 @@ const api = vi.hoisted(() => ({
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
   markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsDecisions: vi.fn<(filter?: unknown) => Promise<unknown>>(),
+  fetchOpsFlowSummary: vi.fn<() => Promise<unknown>>(),
+  fetchOpsChains: vi.fn<() => Promise<unknown>>(),
+  fetchOpsChainRuns: vi.fn<(id: string, limit?: number) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -28,6 +31,9 @@ beforeEach(() => {
   api.updateOpsDecision.mockResolvedValue({});
   api.markOpsNotificationRead.mockResolvedValue({});
   api.fetchOpsDecisions.mockResolvedValue([]);
+  api.fetchOpsFlowSummary.mockResolvedValue(null);
+  api.fetchOpsChains.mockResolvedValue([]);
+  api.fetchOpsChainRuns.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -41,7 +47,7 @@ interface Options {
 }
 
 const setup = (state: OperationsState = operationsState({ projectOverviews: [projectOverview()] }), { view = "main", reportId = null, inlineBack }: Options = {}) => {
-  const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenGaps: vi.fn() };
+  const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenAttention: vi.fn(), onOpenAgents: vi.fn(), onOpenGaps: vi.fn() };
   const rendered = render(<HomeTab state={state} now={NOW} view={view} reportId={reportId} inlineBack={inlineBack} {...handlers} />);
   return { state, ...handlers, ...rendered };
 };
@@ -58,13 +64,13 @@ const missing = (id: string) => ({ id, name: `Source ${id}`, state: "not-configu
 
 const reports = (count: number) => Array.from({ length: count }, (_, index) => report({ id: `r${index}`, title: `Report ${index}`, createdAt: NOW - index * 60_000, readAt: index === 0 ? null : NOW }));
 
-test("the sections come in order: What changed, Needs you, History", () => {
+test("the sections come in order: the summary, Needs you, Projects at a glance, What changed, History", () => {
   setup(operationsState({ projectOverviews: [projectOverview()], notifications: [notification()] }));
   const names = screen
     .getAllByRole("region")
     .map((region) => region.getAttribute("aria-label"))
-    .filter((name) => name === "What changed" || name === "Needs you" || name === "History");
-  expect(names).toEqual(["What changed", "Needs you", "History"]);
+    .filter((name) => name === "Operation summary" || name === "What changed" || name === "Needs you" || name === "Projects at a glance" || name === "History");
+  expect(names).toEqual(["Operation summary", "Needs you", "Projects at a glance", "What changed", "History"]);
 });
 
 test("the old counter tiles, Next runs and the attention block are gone from Home", () => {
