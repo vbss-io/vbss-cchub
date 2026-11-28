@@ -280,12 +280,18 @@ test("a run that cannot be cancelled shows the error", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("Already finished");
 });
 
-test("pause, activate and archive change the state, and archive asks first", async () => {
+test("pause, activate and archive change the state, and pause and archive ask first and say a run in progress is cancelled", async () => {
   const user = userEvent.setup();
   const view = setup({ selectedId: "c1" });
   await user.click(await screen.findByRole("button", { name: "Pause" }));
+  expect(within(screen.getByRole("dialog")).getByText(/it is cancelled/)).toBeTruthy();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(api.setOpsChainState).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Pause" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
   expect(api.setOpsChainState).toHaveBeenCalledWith("c1", "paused");
   await user.click(screen.getByRole("button", { name: "Archive" }));
+  expect(within(screen.getByRole("dialog")).getByText(/it is cancelled/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(api.setOpsChainState).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "Archive" }));
@@ -304,6 +310,7 @@ test("a state change that fails shows the error", async () => {
   api.setOpsChainState.mockRejectedValueOnce(new HubRequestError("No", 400, null));
   setup({ selectedId: "c1" });
   await user.click(await screen.findByRole("button", { name: "Pause" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
   expect(await screen.findByRole("alert")).toBeTruthy();
 });
 

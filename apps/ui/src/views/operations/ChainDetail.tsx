@@ -4,6 +4,7 @@ import { errorText } from "../../hub-request";
 import { cancelOpsChainRun, fetchOpsChainRuns, runOpsChain, setOpsChainState } from "../../operations-api";
 import {
   agentsInChain,
+  CANCELS_ACTIVE_RUN,
   chainRunStatusLabel,
   chainRunTone,
   CHAIN_STATE_LABEL,
@@ -64,6 +65,7 @@ export function ChainDetail({ chain, agents, now, nextAt, version, onBack, onEdi
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const runs = useRemote(() => fetchOpsChainRuns(chain.id), chain.id, `${version}:${tick}`, "Could not load the runs.");
   const list = dataOf(runs.value) ?? [];
   const live = isChainRunning(list);
@@ -110,7 +112,7 @@ export function ChainDetail({ chain, agents, now, nextAt, version, onBack, onEdi
           </button>
         )}
         {chain.state === "active" && (
-          <button type="button" className="act" disabled={busy} onClick={() => changeState("paused")}>
+          <button type="button" className="act" disabled={busy} onClick={() => setPausing(true)}>
             Pause
           </button>
         )}
@@ -191,10 +193,23 @@ export function ChainDetail({ chain, agents, now, nextAt, version, onBack, onEdi
         </LoadableBlock>
       </Section>
 
+      {pausing && (
+        <ConfirmDialog
+          title={`Pause "${chain.name}"?`}
+          body={`The chain does not run on its schedule until you activate it again. ${CANCELS_ACTIVE_RUN}`}
+          confirmLabel="Pause"
+          onCancel={() => setPausing(false)}
+          onConfirm={() => {
+            setPausing(false);
+            changeState("paused");
+          }}
+        />
+      )}
+
       {archiving && (
         <ConfirmDialog
           title={`Archive "${chain.name}"?`}
-          body="The chain stops running and its schedule is removed. Its run history stays. The agents in it are not changed."
+          body={`The chain stops running and its schedule is removed. ${CANCELS_ACTIVE_RUN} Its run history stays. The agents in it are not changed.`}
           confirmLabel="Archive"
           danger
           onCancel={() => setArchiving(false)}
