@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { AREA_MAX, buildAgentPayload, MEMORY_EXPLANATION, MEMORY_MODE_LABEL, MEMORY_MODES, MEMORY_NOTES_MAX, MEMORY_TTL_MAX, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
 import type { OpsAgent, OpsProject, OpsSource } from "../../operations-types";
-import { EVERY_HOURS_MAX, EVERY_HOURS_MIN, SCHEDULE_KINDS, toggleDay, WEEKDAY_SHORT, type ScheduleKind } from "../../routine-model";
 import { isCollectSource } from "../../operations-format";
 import { consultOptions, PERMISSION_EXPLANATION, PERMISSION_LABEL, PERMISSION_LEVELS } from "../../operations-collab";
+import { ScheduleFields } from "./ScheduleFields";
 import { ChipPicker, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 
 interface Props {
@@ -22,8 +22,6 @@ interface Props {
   onSubmit: (payload: AgentPayload) => void;
   onCancel: () => void;
 }
-
-const DAY_ORDER: readonly number[] = [1, 2, 3, 4, 5, 6, 0];
 
 export function AgentForm({ initial, editing, sources, projects, agents, selfId, sourcesNote, projectsNote, agentsNote, stale, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<AgentFormState>(initial);
@@ -91,56 +89,7 @@ export function AgentForm({ initial, editing, sources, projects, agents, selfId,
           </div>
         </fieldset>
 
-        <fieldset className="ops__list">
-          <legend>Schedule</legend>
-          <label className="check">
-            <input type="checkbox" checked={form.scheduled} onChange={(event) => patch({ scheduled: event.target.checked })} />
-            Run on a schedule
-          </label>
-          {form.scheduled && (
-            <>
-              <div className="rt__row">
-                <label className="field rt__grow">
-                  <span>Repeats</span>
-                  <select className="select" value={form.scheduleKind} onChange={(event) => patch({ scheduleKind: event.target.value as ScheduleKind })}>
-                    {SCHEDULE_KINDS.map((kind) => (
-                      <option key={kind.key} value={kind.key}>
-                        {kind.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {form.scheduleKind !== "interval" && (
-                  <label className="field">
-                    <span>Time</span>
-                    <input className="in rt__time" type="time" value={form.time} onChange={(event) => patch({ time: event.target.value })} />
-                  </label>
-                )}
-                {form.scheduleKind === "interval" && (
-                  <label className="field">
-                    <span>Every (hours)</span>
-                    <input className="in rt__time" inputMode="numeric" value={form.everyHours} onChange={(event) => patch({ everyHours: event.target.value })} />
-                  </label>
-                )}
-              </div>
-              {form.scheduleKind === "weekdays" && (
-                <div className="rt__days" role="group" aria-label="Days">
-                  {DAY_ORDER.map((day) => (
-                    <button key={day} type="button" className={`pill ${form.days.includes(day) ? "pill--on" : ""}`} aria-pressed={form.days.includes(day)} onClick={() => patch({ days: toggleDay(form.days, day) })}>
-                      {WEEKDAY_SHORT[day]}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {form.scheduleKind === "interval" && (
-                <small className="hint">
-                  From {EVERY_HOURS_MIN} to {EVERY_HOURS_MAX} hours. Times are in this computer's local time.
-                </small>
-              )}
-            </>
-          )}
-          <small className="hint">Schedules run through Routines; they fire only while the Delegated plugin is on.</small>
-        </fieldset>
+        <ScheduleFields value={form} hint="Schedules run through Routines; they fire only while the Delegated plugin is on." onChange={patch} />
 
         <fieldset className="ops__list">
           <legend>Triggers</legend>
