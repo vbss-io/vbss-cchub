@@ -12,10 +12,13 @@ import {
   decisionsWithStatus,
   DEFAULT_SNOOZE_KEY,
   duplicateCandidates,
+  hasSimilar,
   raisedLabel,
   reopenPatch,
   resolutionProblem,
+  resolutionNote,
   resolvePatch,
+  similarQuestion as similarQuestionOf,
   SNOOZE_OPTIONS,
   snoozePatch,
 } from "../../operations-decisions";
@@ -53,6 +56,7 @@ export interface DecisionCardProps {
   now: number;
   busy: boolean;
   duplicateOfQuestion?: string | null;
+  similarQuestion?: string | null;
   onPatch: (patch: OpsDecisionPatch) => void;
   onMerge: (into: string) => void;
   onOpenReport: (id: string) => void;
@@ -99,9 +103,10 @@ function DuplicatePicker({ selfId, busy, onMerge, onCancel }: PickerProps) {
   );
 }
 
-export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, onPatch, onMerge, onOpenReport }: DecisionCardProps) {
+export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, similarQuestion = null, onPatch, onMerge, onOpenReport }: DecisionCardProps) {
   const [resolving, setResolving] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [similarHidden, setSimilarHidden] = useState(false);
   const [note, setNote] = useState("");
   const [snoozeKey, setSnoozeKey] = useState(DEFAULT_SNOOZE_KEY);
   const status = decision.status;
@@ -112,6 +117,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const settled = status === "resolved";
   const topic = decision.topic ?? null;
   const chosen = decision.chosenOption ?? null;
+  const settledNote = resolutionNote(decision);
 
   return (
     <li className="ops__card" aria-label={decision.question}>
@@ -126,6 +132,19 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           Open report
         </button>
       </div>
+      {!settled && !similarHidden && similarQuestion !== null && decision.similarTo != null && (
+        <div className="ops__ask" role="group" aria-label="Looks similar">
+          <p className="ops__meta">Looks similar to: {similarQuestion}</p>
+          <div className="actions">
+            <button type="button" className="act" disabled={busy} onClick={() => onMerge(decision.similarTo as string)}>
+              Same decision
+            </button>
+            <button type="button" className="act act--ghost" onClick={() => setSimilarHidden(true)}>
+              Different
+            </button>
+          </div>
+        </div>
+      )}
       {decision.duplicateOf !== undefined && decision.duplicateOf !== null && <p className="ops__meta">Duplicate of {duplicateOfQuestion ?? "another decision"}</p>}
       {decision.options.length > 0 &&
         (settled ? (
@@ -162,7 +181,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           Chosen: <strong>{chosen}</strong>
         </p>
       )}
-      {settled && <p className="ops__text">{decision.resolution ?? "No resolution note."}</p>}
+      {settled && (decision.resolution === null ? <p className="ops__text">No resolution note.</p> : settledNote !== null && settledNote.length > 0 ? <p className="ops__text">{settledNote}</p> : null)}
 
       {resolving ? (
         <div className="ops__ask">
@@ -265,6 +284,7 @@ function DecisionList({ items, shown, everyDecision, agents, projects, now, onCh
               now={now}
               busy={busy !== null}
               duplicateOfQuestion={duplicateQuestion(decision, everyDecision)}
+              similarQuestion={similarQuestionOf(decision, everyDecision)}
               onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))}
               onMerge={(into) => void run(decision, () => mergeOpsDecision(decision.id, into))}
               onOpenReport={onOpenReport}
@@ -283,7 +303,7 @@ export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
   const key = `${status}|${projectId ?? ""}`;
   const { value, since } = useRemote(() => fetchOpsDecisions({ status, ...(projectId === undefined ? {} : { projectId }) }), key, version, "Could not load the decisions.");
   const items = dataOf(value);
-  const needTargets = status === "resolved" && mergedAway(items);
+  const needTargets = (status === "resolved" && mergedAway(items)) || hasSimilar(items);
   const targets = useRemote(() => (needTargets ? fetchOpsDecisions(projectId === undefined ? {} : { projectId }) : Promise.resolve([])), `targets|${needTargets}|${projectId ?? ""}`, version, "Could not load the decisions.");
 
   return (

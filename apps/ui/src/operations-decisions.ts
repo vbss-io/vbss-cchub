@@ -64,10 +64,22 @@ export const snoozePatch = (now: number, days: number): OpsDecisionPatch => ({ s
 
 export function resolvePatch(resolution: string, chosenOption?: string): OpsDecisionPatch {
   const text = resolution.trim();
-  return { status: "resolved", ...(text.length > 0 ? { resolution: text } : {}), ...(chosenOption === undefined ? {} : { chosenOption }) };
+  if (chosenOption !== undefined) return { status: "resolved", chosenOption, resolution: choiceNote(chosenOption, text) };
+  return { status: "resolved", ...(text.length > 0 ? { resolution: text } : {}) };
+}
+
+export function resolutionNote(decision: Pick<OpsDecision, "resolution" | "chosenOption">): string | null {
+  const resolution = decision.resolution;
+  const chosen = decision.chosenOption ?? null;
+  if (resolution === null || chosen === null) return resolution;
+  const prefix = choiceNote(chosen, undefined);
+  if (resolution === prefix) return null;
+  return resolution.startsWith(`${prefix}. `) ? resolution.slice(prefix.length + 2) : resolution;
 }
 
 export const MERGE_UNSUPPORTED = "This Hub version cannot merge decisions.";
+
+export const isMissingRoute = (message: string): boolean => /^(not found|cannot (get|post|put|patch|delete) .*)?$/i.test(message.trim());
 
 export const choiceNote = (option: string, note: string | undefined): string => {
   const text = (note ?? "").trim();
@@ -79,6 +91,15 @@ export const raisedLabel = (count: number | undefined): string | null => (count 
 export const QUESTION_CUT = 80;
 
 export const cutQuestion = (text: string, max: number = QUESTION_CUT): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
+
+export function similarQuestion(decision: Pick<OpsDecision, "similarTo" | "status">, everyDecision: readonly OpsDecision[]): string | null {
+  const target = decision.similarTo ?? null;
+  if (target === null || decision.status === "resolved") return null;
+  const found = everyDecision.find((item) => item.id === target);
+  return found === undefined || found.status === "resolved" ? null : cutQuestion(found.question);
+}
+
+export const hasSimilar = (decisions: readonly OpsDecision[] | null): boolean => (decisions ?? []).some((item) => (item.similarTo ?? null) !== null && item.status !== "resolved");
 
 export const duplicateCandidates = (decisions: readonly OpsDecision[], selfId: string): OpsDecision[] =>
   decisions.filter((decision) => decision.id !== selfId && decision.status !== "resolved").sort((a, b) => b.updatedAt - a.updatedAt);
