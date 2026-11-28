@@ -1,8 +1,8 @@
-import { keyNumbersOf } from "../../operations-changes";
+import { hasData, projectsModel } from "../../operations-derived";
 import { gapsByProject } from "../../operations-glance";
 import type { OperationsState, Remote } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
-import type { OpsProjectGaps, OpsProjectOverview } from "../../operations-types";
+import type { OpsOverviewMetric, OpsProjectGaps, OpsProjectOverview } from "../../operations-types";
 import { MetricFigures, MetricName } from "./metrics";
 import { LoadableBlock, Section, StateChip } from "./parts";
 
@@ -13,12 +13,10 @@ interface Props {
   onOpenGaps: () => void;
 }
 
-const hasData = (overview: OpsProjectOverview): boolean => overview.metrics.length > 0 || overview.shared.length > 0;
-
-export const withDataFirst = (list: readonly OpsProjectOverview[]): OpsProjectOverview[] => [...list.filter(hasData), ...list.filter((item) => !hasData(item))];
 
 interface RowProps {
   overview: OpsProjectOverview;
+  numbers: readonly OpsOverviewMetric[];
   gapCount: number | null;
   onOpen: () => void;
   onOpenGaps: () => void;
@@ -43,9 +41,8 @@ function EmptyProjectRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) {
   );
 }
 
-function ProjectGlanceRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) {
-  if (!hasData(overview)) return <EmptyProjectRow overview={overview} gapCount={gapCount} onOpen={onOpen} onOpenGaps={onOpenGaps} />;
-  const numbers = keyNumbersOf(overview);
+function ProjectGlanceRow({ overview, numbers, gapCount, onOpen, onOpenGaps }: RowProps) {
+  if (!hasData(overview)) return <EmptyProjectRow overview={overview} numbers={numbers} gapCount={gapCount} onOpen={onOpen} onOpenGaps={onOpenGaps} />;
   const decisions = overview.openDecisions;
   return (
     <li className="ops__glancerow" aria-label={overview.project.name}>
@@ -82,17 +79,18 @@ export function ProjectsGlance({ state, gaps, onOpenProject, onOpenGaps }: Props
   return (
     <Section title="Projects at a glance">
       <LoadableBlock value={projectOverviews} since={since.projectOverviews} loading="Loading projects..." banner={false} quiet>
-        {(list) =>
-          list.length === 0 ? (
+        {(list) => {
+          const model = projectsModel(list);
+          return list.length === 0 ? (
             <p className="hint">No projects yet. Add projects in Setup, then link sources and agents to them.</p>
           ) : (
             <ul className="ops__glance" aria-label="Projects">
-              {withDataFirst(list).map((overview) => (
-                <ProjectGlanceRow key={overview.project.id} overview={overview} gapCount={counts === null ? null : (counts.get(overview.project.id) ?? 0)} onOpen={() => onOpenProject(overview.project.id)} onOpenGaps={onOpenGaps} />
+              {model.ordered.map((overview) => (
+                <ProjectGlanceRow key={overview.project.id} overview={overview} numbers={model.keyNumbers.get(overview.project.id) ?? []} gapCount={counts === null ? null : (counts.get(overview.project.id) ?? 0)} onOpen={() => onOpenProject(overview.project.id)} onOpenGaps={onOpenGaps} />
               ))}
             </ul>
-          )
-        }
+          );
+        }}
       </LoadableBlock>
     </Section>
   );
