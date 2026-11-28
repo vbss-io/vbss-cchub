@@ -10,13 +10,16 @@ import type {
   OpsAlerts,
   OpsAskResult,
   OpsChain,
+  OpsChainInput,
   OpsChainRun,
+  OpsChainState,
   OpsCollectionRun,
   OpsCollectStarted,
   OpsDecision,
   OpsDecisionPatch,
   OpsDecisionStatus,
   OpsExportResult,
+  OpsFlow,
   OpsFlowSummary,
   OpsGlobalLimits,
   OpsImportResult,
@@ -154,7 +157,24 @@ export const fetchOpsFlowSummary = (): Promise<OpsFlowSummary | null> => orMissi
 
 const listOf = <T>(value: T[] | Record<string, T[] | undefined> | null, key: string): T[] => (Array.isArray(value) ? value : (value?.[key] ?? []));
 
-export const fetchOpsChains = async (): Promise<OpsChain[]> => listOf(await orMissing(() => hubRequest<OpsChain[] | { chains: OpsChain[] }>("GET", `${root}/chains`), []), "chains");
+export const fetchOpsFlow = (): Promise<OpsFlow | null> => orMissing(() => hubRequest<OpsFlow | null>("GET", `${root}/flow`), null);
+
+export const fetchOpsChainsIfAvailable = async (): Promise<OpsChain[] | null> => {
+  const found = await orMissing(() => hubRequest<OpsChain[] | { chains: OpsChain[] } | null>("GET", `${root}/chains`), null);
+  return found === null ? null : listOf(found, "chains");
+};
+
+export const fetchOpsChains = async (): Promise<OpsChain[]> => (await fetchOpsChainsIfAvailable()) ?? [];
+
+export const createOpsChain = (input: OpsChainInput): Promise<OpsChain> => hubRequest("POST", `${root}/chains`, input);
+
+export const updateOpsChain = (id: string, input: OpsChainInput): Promise<OpsChain> => hubRequest("PUT", `${root}/chains/${enc(id)}`, input);
+
+export const setOpsChainState = (id: string, state: OpsChainState): Promise<OpsChain> => hubRequest("POST", `${root}/chains/${enc(id)}/state`, { state });
+
+export const runOpsChain = (id: string): Promise<unknown> => hubRequest("POST", `${root}/chains/${enc(id)}/run`);
+
+export const cancelOpsChainRun = (id: string): Promise<unknown> => hubRequest("POST", `${root}/chain-runs/${enc(id)}/cancel`);
 
 export const fetchOpsChainRuns = async (id: string, limit = 20): Promise<OpsChainRun[]> =>
   listOf(await orMissing(() => hubRequest<OpsChainRun[] | { runs: OpsChainRun[] }>("GET", `${root}/chains/${enc(id)}/runs?limit=${limit}`), []), "runs");
