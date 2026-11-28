@@ -60,7 +60,7 @@ after(async () => {
 });
 
 beforeEach(() => {
-  db.exec(`DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_agent_runs; DELETE FROM ops_agent_notes; DELETE FROM ops_projects;`);
+  db.exec(`DELETE FROM ops_agents; DELETE FROM ops_agent_revisions; DELETE FROM ops_agent_runs; DELETE FROM ops_agent_notes; DELETE FROM ops_note_writes; DELETE FROM ops_projects;`);
   store.upsertProject("alpha", "Alpha");
 });
 
@@ -216,6 +216,23 @@ describe("agent tools", () => {
     assert.equal((await call("DELETE", `/memory/${foreign.id}`)).status, 404);
     assert.equal(((await call("GET", "/memory")).json as { notes: unknown[] }).notes.length, 5);
     assert.equal(memory.listActiveNotes(other.id, { maxNotes: 20, ttlDays: 30 }).length, 1);
+  });
+
+  it("counts every write of the run, so forgetting a note does not give a new allowance", async () => {
+    const agent = store.createAgent("On", withMemory());
+    const { call } = session(agent.id);
+    for (let index = 0; index < 5; index += 1) {
+      const saved = (await call("POST", "/memory", { text: `note ${index}`, kind: "learning" })).json as AgentNote;
+      assert.equal((await call("DELETE", `/memory/${saved.id}`)).status, 200);
+    }
+    assert.equal(memory.countRunNoteWrites(session(agent.id).runId), 0);
+    const sixth = await call("POST", "/memory", { text: "note 5", kind: "learning" });
+    assert.equal(sixth.status, 429);
+    const replaced = session(agent.id);
+    const first = (await replaced.call("POST", "/memory", { text: "keep me", kind: "learning" })).json as AgentNote;
+    for (let index = 0; index < 4; index += 1) assert.equal((await replaced.call("POST", "/memory", { text: `rewrite ${index}`, kind: "caveat", replaces: first.id })).status, 200);
+    assert.equal((await replaced.call("POST", "/memory", { text: "rewrite 4", kind: "caveat", replaces: first.id })).status, 429);
+    assert.equal(memory.countRunNoteWrites(replaced.runId), 5);
   });
 
   it("returns a bad request for invalid notes", async () => {
