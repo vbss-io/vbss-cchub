@@ -26,11 +26,17 @@ interface View {
   k: number;
 }
 
-export const FLOW_TEXT_PX = { title: 8.6, sub: 7, chip: 7.8, frame: 8.8, tag: 7.2 } as const;
+export const FLOW_TEXT_PX = { title: 8.6, sub: 7, chip: 8.6, frame: 8.8, tag: 7.2 } as const;
 const TITLE_PX = FLOW_TEXT_PX.title;
 const SUB_PX = FLOW_TEXT_PX.sub;
 const MIN_ZOOM = 0.2;
-const START_ZOOM_FLOOR = 0.6;
+export const START_VIEW = { x: 16, y: 8, k: 1 } as const;
+
+export function clampPan(view: View, size: { w: number; h: number }, layout: { width: number; height: number }): View {
+  const minX = Math.min(START_VIEW.x, size.w - layout.width * view.k - START_VIEW.x);
+  const minY = Math.min(START_VIEW.y, size.h - layout.height * view.k - 24);
+  return { ...view, x: Math.min(START_VIEW.x, Math.max(minX, view.x)), y: Math.min(START_VIEW.y, Math.max(minY, view.y)) };
+}
 const MAX_ZOOM = 2.5;
 
 const clip = (text: string, room: number, px: number): string => {
@@ -77,31 +83,45 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, children }
   );
 }
 
+function LevelIcon({ level, x, y }: { level: OpsFlowAgent["level"]; x: number; y: number }) {
+  return (
+    <g className={`ops-flow__level ops-flow__level--${level}`} transform={`translate(${x} ${y})`}>
+      <title>{LEVEL_LABEL[level]}</title>
+      {level === "read" ? (
+        <>
+          <path d="M1 7 C3 3 11 3 13 7 C11 11 3 11 1 7 Z" />
+          <circle cx={7} cy={7} r={2} />
+        </>
+      ) : (
+        <path d="M8 1 L3 8 H7 L6 13 L11 5 H7 Z" />
+      )}
+    </g>
+  );
+}
+
 function AgentNode({ box, agent, now, chains, waiting, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
   const view = agentView(agent, now, waiting);
-  const room = box.w - 44;
+  const room = box.w - 32;
   const label = `${agent.name}. ${view.headline}. ${LEVEL_LABEL[agent.level]}. ${view.status}. ${view.next}`;
   const live = view.live === null ? "" : `ops-flow__node--${view.live}`;
   return (
     <Shell box={box} label={label} className={`ops-flow__node--agent ops-flow__node--${view.tone} ${live}`} {...rest}>
-      <text className="ops-flow__title" x={16} y={24}>
-        {clip(agent.name, room - 14, TITLE_PX)}
+      <text className="ops-flow__title" x={16} y={22}>
+        {clip(agent.name, room - 44, TITLE_PX)}
       </text>
-      {view.live !== null && <circle className="ops-flow__live" cx={box.w - 18} cy={19} r={5} />}
-      <text className="ops-flow__sub" x={16} y={44}>
+      <LevelIcon level={agent.level} x={box.w - 52} y={9} />
+      {view.live !== null ? <circle className="ops-flow__live" cx={box.w - 20} cy={16} r={5} /> : null}
+      <text className="ops-flow__sub" x={16} y={42}>
         {clip(view.headline, room, SUB_PX)}
       </text>
-      <text className="ops-flow__sub" x={16} y={62}>
-        {LEVEL_LABEL[agent.level]}
-      </text>
-      <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={16} y={82}>
+      <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={16} y={60}>
         {clip(view.status, room, SUB_PX)}
       </text>
-      <text className="ops-flow__sub" x={16} y={100}>
+      <text className="ops-flow__sub" x={16} y={78}>
         {clip(view.next, room, SUB_PX)}
       </text>
       {view.notes !== null && (
-        <text className="ops-flow__sub" x={16} y={box.h - 8}>
+        <text className="ops-flow__sub" x={16} y={96}>
           {clip(view.notes, box.w - 100, SUB_PX)}
         </text>
       )}
@@ -127,11 +147,9 @@ function SourceNode({ box, source, ...rest }: { box: FlowBox; source: OpsFlowSou
   const view = sourceView(source);
   return (
     <Shell box={box} label={`${source.name}. ${view.subtitle}`} className={`ops-flow__node--source ops-flow__node--${view.tone}`} {...rest}>
-      <text className="ops-flow__title" x={16} y={22}>
-        {clip(source.name, box.w - 28, TITLE_PX)}
-      </text>
-      <text className="ops-flow__sub" x={16} y={40}>
-        {clip(view.state, box.w - 28, SUB_PX)}
+      <circle className={`ops-flow__dot ops-flow__dot--${view.tone}`} cx={14} cy={box.h / 2} r={4.5} />
+      <text className="ops-flow__title" x={28} y={box.h / 2 + 4.5}>
+        {clip(source.name, box.w - 40, TITLE_PX)}
       </text>
     </Shell>
   );
@@ -222,7 +240,7 @@ const LINK_MARKER: Readonly<Record<FlowLink["kind"], string | undefined>> = {
 };
 
 export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
-  const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
+  const [view, setView] = useState<View>({ ...START_VIEW });
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(null);
   const touched = useRef(false);
@@ -236,20 +254,18 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
   const talks = useMemo(() => talkLinks(layout, flow.conversations), [layout, flow.conversations]);
   const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
 
-  const fit = useCallback(
-    (floor: number) => {
-      const rect = svgRef.current?.getBoundingClientRect();
-      if (rect === undefined || rect.width === 0 || layout.width === 0) return;
-      const wanted = Math.min(rect.width / layout.width, rect.height / layout.height) * 0.94;
-      const k = Math.min(1.2, Math.max(floor, wanted));
-      setView({ x: wanted < floor ? 16 : Math.max(8, (rect.width - layout.width * k) / 2), y: 8, k });
-    },
-    [layout.width, layout.height],
-  );
+  const startView = useCallback(() => setView({ x: START_VIEW.x, y: START_VIEW.y, k: START_VIEW.k }), []);
+
+  const fitAll = useCallback(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (rect === undefined || rect.width === 0 || layout.width === 0) return;
+    const k = Math.min(1.2, Math.max(MIN_ZOOM, Math.min(rect.width / layout.width, rect.height / layout.height) * 0.94));
+    setView({ x: Math.max(8, (rect.width - layout.width * k) / 2), y: 8, k });
+  }, [layout.width, layout.height]);
 
   useEffect(() => {
-    if (!touched.current) fit(START_ZOOM_FLOOR);
-  }, [fit]);
+    if (!touched.current) startView();
+  }, [startView, layout.width, layout.height]);
 
   const zoomAt = (clientX: number, clientY: number, factor: number) => {
     touched.current = true;
@@ -269,13 +285,28 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
 
   const zoomRef = useRef(zoomAt);
   zoomRef.current = zoomAt;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const sizeRef = useRef(layout);
+  sizeRef.current = layout;
 
   useEffect(() => {
     const svg = svgRef.current;
     if (svg === null) return;
     const onWheel = (event: globalThis.WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        zoomRef.current(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 0.89);
+        return;
+      }
+      const lines = event.deltaMode === 1 ? 16 : 1;
+      const rect = svg.getBoundingClientRect();
+      const current = viewRef.current;
+      const next = clampPan({ ...current, x: current.x - event.deltaX * lines, y: current.y - event.deltaY * lines }, { w: rect.width, h: rect.height }, sizeRef.current);
+      if (next.x === current.x && next.y === current.y) return;
       event.preventDefault();
-      zoomRef.current(event.clientX, event.clientY, event.deltaY < 0 ? 1.12 : 0.89);
+      touched.current = true;
+      setView(next);
     };
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
@@ -336,8 +367,8 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
     <div className="ops-flow">
       <div className="ops-flow__controls">
         <button type="button" className="act" onClick={() => {
-            touched.current = false;
-            fit(MIN_ZOOM);
+            touched.current = true;
+            fitAll();
           }}>
           Fit
         </button>

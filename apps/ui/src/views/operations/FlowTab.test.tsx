@@ -86,7 +86,7 @@ test("the map shows the columns, the agents with their facts and the chain lane"
   expect(text.getByText("Last run: completed 1h ago")).toBeTruthy();
   expect(text.getByText("Next: Today 13:00")).toBeTruthy();
   expect(text.getByText("2 notes remembered")).toBeTruthy();
-  expect(text.getByText("Needs attention")).toBeTruthy();
+  expect(node("Repo folder. Folder · Investigation · Needs attention")).toBeTruthy();
   expect(text.getByText("3 decisions to make")).toBeTruthy();
   expect(text.getByText("Next: Today 14:00")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toBe("2 agents, 2 sources, 1 chain. Nothing running right now.");
@@ -440,29 +440,55 @@ test("the map can be zoomed, dragged and refitted, and a drag does not pick a no
   api.fetchOpsFlow.mockResolvedValue(small());
   setup();
   const svg = await map();
-  const group = () => svg.querySelector("svg > g:not(defs)") as SVGGElement;
-  expect(group().getAttribute("transform")).toBe("translate(0 0) scale(1)");
+  expect(viewOf(svg)).toEqual({ x: 16, y: 8, k: 1 });
   await user.click(screen.getByRole("button", { name: "Zoom in" }));
-  expect(group().getAttribute("transform")).toBe("translate(0 0) scale(1.12)");
+  expect(viewOf(svg).k).toBeCloseTo(1.12);
   await user.click(screen.getByRole("button", { name: "Zoom out" }));
   await user.click(screen.getByRole("button", { name: "Zoom out" }));
-  expect(group().getAttribute("transform")).toContain("scale(0.8");
+  expect(viewOf(svg).k).toBeLessThan(1);
   await user.click(screen.getByRole("button", { name: "Fit" }));
-  act(() => {
-    svg.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, cancelable: true, bubbles: true }));
-  });
-  act(() => {
-    svg.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true, bubbles: true }));
-  });
+  const before = viewOf(svg);
   fireEvent.mouseDown(svg, { button: 0, clientX: 10, clientY: 10 });
   fireEvent.mouseMove(svg, { clientX: 70, clientY: 40 });
-  expect(group().getAttribute("transform")).toMatch(/^translate\(60 30\)/);
+  expect(viewOf(svg)).toMatchObject({ x: before.x + 60, y: before.y + 30 });
   fireEvent.mouseUp(svg);
   fireEvent.click(node(/^Cost watcher\./));
   expect(screen.queryByRole("complementary")).toBeNull();
   fireEvent.mouseMove(svg, { clientX: 100, clientY: 100 });
   fireEvent.mouseDown(svg, { button: 2, clientX: 0, clientY: 0 });
   fireEvent.mouseLeave(svg);
+});
+
+test("the mouse wheel pans the map, ctrl and the pinch gesture zoom it, and a wheel with nowhere to go is left to the page", async () => {
+  api.fetchOpsFlow.mockResolvedValue(bigFlow());
+  setup();
+  const svg = await map();
+  const wheel = (init: WheelEventInit): WheelEvent => {
+    const event = new WheelEvent("wheel", { cancelable: true, bubbles: true, ...init });
+    act(() => {
+      svg.dispatchEvent(event);
+    });
+    return event;
+  };
+  const down = wheel({ deltaY: 120 });
+  expect(down.defaultPrevented).toBe(true);
+  expect(viewOf(svg)).toMatchObject({ x: 16, y: -112, k: 1 });
+  const sideways = wheel({ deltaX: 40, deltaY: 0 });
+  expect(sideways.defaultPrevented).toBe(true);
+  expect(viewOf(svg).x).toBe(-24);
+  const lines = wheel({ deltaY: 2, deltaMode: 1 });
+  expect(lines.defaultPrevented).toBe(true);
+  expect(viewOf(svg).y).toBe(-144);
+  const up = wheel({ deltaY: -10000 });
+  expect(up.defaultPrevented).toBe(true);
+  expect(viewOf(svg)).toMatchObject({ x: -24, y: 8 });
+  const atTop = wheel({ deltaY: -50 });
+  expect(atTop.defaultPrevented).toBe(false);
+  const zoomed = wheel({ deltaY: -100, ctrlKey: true });
+  expect(zoomed.defaultPrevented).toBe(true);
+  expect(viewOf(svg).k).toBeCloseTo(1.12);
+  wheel({ deltaY: 100, metaKey: true });
+  expect(viewOf(svg).k).toBeCloseTo(1);
 });
 
 test("the map fits to the space it has", async () => {
@@ -528,26 +554,24 @@ const viewOf = (svg: HTMLElement): { x: number; y: number; k: number } => {
   return { x: Number(match?.[1]), y: Number(match?.[2]), k: Number(match?.[3]) };
 };
 
-test("a map bigger than the space starts at 0.6 anchored top-left and Fit shows all of it", async () => {
+test("the map starts at full size anchored top-left whatever its size, and Fit shows all of a big map", async () => {
   const user = userEvent.setup();
   api.fetchOpsFlow.mockResolvedValue(bigFlow());
   await withRect(1000, 600, async () => {
     setup();
     const svg = await map();
-    await waitFor(() => expect(viewOf(svg).k).toBe(0.6));
-    expect(viewOf(svg)).toMatchObject({ x: 16, y: 8, k: 0.6 });
+    expect(viewOf(svg)).toEqual({ x: 16, y: 8, k: 1 });
     await user.click(screen.getByRole("button", { name: "Fit" }));
     expect(viewOf(svg).k).toBeLessThan(0.6);
   });
 });
 
-test("a map that fits starts centred at or above 0.6", async () => {
+test("a small map also starts at full size, top-left", async () => {
   api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent()] }));
   await withRect(1400, 700, async () => {
     setup();
     const svg = await map();
-    await waitFor(() => expect(viewOf(svg).k).toBeGreaterThanOrEqual(0.6));
-    expect(viewOf(svg).x).toBeGreaterThan(16);
+    expect(viewOf(svg)).toEqual({ x: 16, y: 8, k: 1 });
   });
 });
 
