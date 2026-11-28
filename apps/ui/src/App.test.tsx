@@ -459,9 +459,33 @@ test("a critical alert shows a banner above every view with the newest alert, th
   expect(banner.textContent).toContain("5m ago");
   expect(banner.textContent).toContain("+2 more");
   const main = document.querySelector(".main") as HTMLElement;
-  expect(main.firstElementChild).toBe(banner);
+  expect(main.firstElementChild?.classList.contains("critical-sticky")).toBe(true);
+  expect(main.firstElementChild?.contains(banner)).toBe(true);
+  expect(main.children[1]?.classList.contains("head")).toBe(true);
   await goto("#/settings");
   expect(screen.getByRole("alert").textContent).toContain("Backups stopped");
+});
+
+test("the banner sits above the sticky header and the header offset includes it, then drops it when the banner goes", async () => {
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.classList.contains("critical-sticky") ? 48 : this.classList.contains("head") ? 70 : 0;
+    },
+  });
+  try {
+    opsApi.fetchOpsAlerts.mockResolvedValueOnce({ critical: [alertOf()] }).mockResolvedValue({ critical: [] });
+    await boot({ hash: "#/sessions", features: { operations: true } });
+    expect(document.documentElement.style.getPropertyValue("--banner-h")).toBe("48px");
+    expect(document.documentElement.style.getPropertyValue("--head-h")).toBe("118px");
+    await run(() => screen.getByRole("button", { name: "Mark as read" }).click());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--banner-h")).toBe("0px");
+    expect(document.documentElement.style.getPropertyValue("--head-h")).toBe("70px");
+  } finally {
+    if (original !== undefined) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+  }
 });
 
 test("no banner without alerts, and none (nor any request) when the Operations plugin is off", async () => {

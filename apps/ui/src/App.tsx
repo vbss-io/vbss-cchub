@@ -996,15 +996,23 @@ export function App() {
   const drawerSession = drawer ? (sessions[drawer] ?? null) : null;
   const codexDrawerThread = codexDrawer ? (codexSessions.find((thread) => thread.id === codexDrawer) ?? null) : null;
   const headRef = useRef<HTMLElement | null>(null);
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+  const bannerShown = criticalAlerts.alerts.length > 0;
   useEffect(() => {
     const head = headRef.current;
     if (!head) return;
-    const apply = () => document.documentElement.style.setProperty("--head-h", `${head.offsetHeight}px`);
+    const banner = bannerShown ? bannerRef.current : null;
+    const apply = () => {
+      const above = banner?.offsetHeight ?? 0;
+      document.documentElement.style.setProperty("--banner-h", `${above}px`);
+      document.documentElement.style.setProperty("--head-h", `${above + head.offsetHeight}px`);
+    };
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(head);
+    if (banner !== null) observer.observe(banner);
     return () => observer.disconnect();
-  }, []);
+  }, [bannerShown]);
 
   useEffect(() => {
     if (isMock || !limitsEnabled) {
@@ -1325,15 +1333,17 @@ export function App() {
         </nav>
 
         <div className="main">
-          {criticalAlerts.alerts.length > 0 && (
-            <CriticalAlertBanner
-              alerts={criticalAlerts.alerts}
-              agentNames={criticalAlerts.agentNames}
-              busy={criticalAlerts.busy}
-              error={criticalAlerts.error}
-              onOpen={() => goThenDispatch("operations", OPS_NEEDS_EVENT)}
-              onMarkRead={(id) => void criticalAlerts.markRead(id)}
-            />
+          {bannerShown && (
+            <div className="critical-sticky" ref={bannerRef}>
+              <CriticalAlertBanner
+                alerts={criticalAlerts.alerts}
+                agentNames={criticalAlerts.agentNames}
+                busy={criticalAlerts.busy}
+                error={criticalAlerts.error}
+                onOpen={() => goThenDispatch("operations", OPS_NEEDS_EVENT)}
+                onMarkRead={(id) => void criticalAlerts.markRead(id)}
+              />
+            </div>
           )}
           <header className="head" ref={headRef}>
             <div className="head__title">

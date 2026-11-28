@@ -356,7 +356,7 @@ h3 {
   padding: 22px 28px 12px;
   flex-wrap: wrap;
   position: sticky;
-  top: 0;
+  top: var(--banner-h, 0px);
   z-index: 20;
   background: var(--bg);
 }
@@ -6029,6 +6029,13 @@ button.board-reason--add:focus-visible {
 
 .offline-banner__error {
   font-weight: 500;
+}
+
+.critical-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  min-width: 0;
 }
 
 .critical-banner {
