@@ -61,10 +61,11 @@ test("sharePercent rounds and clamps", () => {
 });
 
 test("shortProject prefers the cwd basename and falls back to the encoded folder tail", () => {
-  assert.equal(shortProject("C--x", "C:\\Users\\jane\\Projetos\\vbss-cchub\\"), "vbss-cchub");
+  assert.equal(shortProject("C--x", "C:\\Users\\jane\\code\\vbss-cchub\\"), "vbss-cchub");
   assert.equal(shortProject("C--x", "/home/jane/vbss-cchub"), "vbss-cchub");
-  assert.equal(shortProject("C--Users-jane-Documents-Projetos--workspaces-ws-acme", null), "ws-acme");
-  assert.equal(shortProject("C--Users-jane-Documents-Projetos-ACME-acme-partner-hub"), "ACME-acme-partner-hub");
+  assert.equal(shortProject("C--Users-jane-Documents-code--workspaces-ws-acme", null), "ws-acme");
+  assert.equal(shortProject("C--Users-jane-Documents-code-acme-partner-hub"), "C--Users-jane-Documents-code-acme-partner-hub");
+  assert.equal(shortProject("-home-jane-work-notes"), "-home-jane-work-notes");
   assert.equal(shortProject("te"), "te");
 });
 
