@@ -726,6 +726,7 @@ export interface OpsChain {
   id: string;
   name: string;
   state: OpsChainState;
+  nextRunAt?: number | null;
   config: { description: string | null; stages: { agents: string[] }[]; schedule: RoutineSchedule | null; onFailure: "continue" | "stop" };
   createdAt: number;
   updatedAt: number;

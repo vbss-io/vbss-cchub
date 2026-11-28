@@ -181,20 +181,43 @@ test("Resolve asks for an optional note and sends it trimmed", async () => {
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Kept for now" }));
 });
 
-test("a resolution note over 2000 characters is refused before sending, 2000 is accepted", async () => {
+test("a resolution note over 2000 characters is refused before sending, 2000 is accepted, for a decision without options", async () => {
+  const user = userEvent.setup();
+  await setup();
+  const first = card("Raise the limit?");
+  await user.click(first.getByRole("button", { name: "Resolve" }));
+  const note = first.getByLabelText("Resolution note (optional)");
+  await user.click(note);
+  await user.paste("x".repeat(2001));
+  expect(first.getByRole("alert").textContent).toBe("The resolution note can have up to 2000 characters. It has 2001.");
+  expect(first.getByText("2001 of 2000 characters")).toBeTruthy();
+  expect((first.getByRole("button", { name: "Confirm resolved" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.type(note, "{Backspace}");
+  expect(first.queryByRole("alert")).toBeNull();
+  await user.click(first.getByRole("button", { name: "Confirm resolved" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d2", { status: "resolved", resolution: "x".repeat(2000) }));
+});
+
+test("with options the limit counts the Chosen prefix of the longest option, so the combined text never passes 2000", async () => {
   const user = userEvent.setup();
   await setup();
   const first = card("Keep the item?");
   await user.click(first.getByRole("button", { name: "Resolve" }));
   const note = first.getByLabelText("Resolution note (optional)");
   await user.click(note);
-  await user.paste("x".repeat(2001));
-  expect(first.getByRole("alert").textContent).toBe("The resolution note can have up to 2000 characters. It has 2001.");
-  expect((first.getByRole("button", { name: "Confirm resolved" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.paste("x".repeat(1985));
+  expect(first.getByRole("alert").textContent).toBe("The resolution note can have up to 1984 characters. It has 1985.");
+  expect(first.getByText("1985 of 1984 characters, counting the option you pick")).toBeTruthy();
+  expect((first.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((first.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(true);
   await user.type(note, "{Backspace}");
   expect(first.queryByRole("alert")).toBeNull();
-  await user.click(first.getByRole("button", { name: "Confirm resolved" }));
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "x".repeat(2000) }));
+  await user.click(first.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledTimes(1));
+  const sent = api.updateOpsDecision.mock.calls[0]![1] as { resolution: string; chosenOption: string };
+  expect(sent.chosenOption).toBe("Remove");
+  expect(sent.resolution).toBe(`Chosen: Remove. ${"x".repeat(1984)}`);
+  expect(sent.resolution.length).toBe(2000);
 });
 
 test("Resolve without a note sends no resolution, and Cancel backs out", async () => {

@@ -95,6 +95,20 @@ test("the list shows each chain with its state, stages, agents, schedule and nex
   expect(view.onSelect).toHaveBeenCalledWith("c1");
 });
 
+test("the next run comes from the chain record, ahead of the overview, and null means none", async () => {
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([twoStage({ nextRunAt: NOW + 7_200_000 }), chainFixture({ id: "c3", name: "Quiet one", nextRunAt: null })]);
+  const state = operationsState({ agents, version: 1, overview: overview({ nextRuns: [{ kind: "chain", chainId: "c1", chainName: "Weekly review", routineId: "rt", nextFireAt: NOW + 3_600_000 }, { kind: "chain", chainId: "c3", chainName: "Quiet one", routineId: "rt3", nextFireAt: NOW + 3_600_000 }] }) });
+  setup({ state });
+  expect(await screen.findByText(/Next Today 14:00/)).toBeTruthy();
+  expect(screen.queryByText(/Today 13:00/)).toBeNull();
+});
+
+test("the detail uses the chain's own next run", async () => {
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([twoStage({ nextRunAt: NOW + 7_200_000 })]);
+  setup({ selectedId: "c1" });
+  expect(await screen.findByText(/Next run Today 14:00/)).toBeTruthy();
+});
+
 test("when every chain is archived the list says how to see them", async () => {
   api.fetchOpsChainsIfAvailable.mockResolvedValue([chainFixture({ state: "archived" })]);
   setup();
@@ -266,12 +280,18 @@ test("a run that cannot be cancelled shows the error", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("Already finished");
 });
 
-test("pause, activate and archive change the state, and archive asks first", async () => {
+test("pause, activate and archive change the state, and pause and archive ask first and say a run in progress is cancelled", async () => {
   const user = userEvent.setup();
   const view = setup({ selectedId: "c1" });
   await user.click(await screen.findByRole("button", { name: "Pause" }));
+  expect(within(screen.getByRole("dialog")).getByText(/it is cancelled/)).toBeTruthy();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(api.setOpsChainState).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Pause" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
   expect(api.setOpsChainState).toHaveBeenCalledWith("c1", "paused");
   await user.click(screen.getByRole("button", { name: "Archive" }));
+  expect(within(screen.getByRole("dialog")).getByText(/it is cancelled/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(api.setOpsChainState).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("button", { name: "Archive" }));
@@ -290,6 +310,7 @@ test("a state change that fails shows the error", async () => {
   api.setOpsChainState.mockRejectedValueOnce(new HubRequestError("No", 400, null));
   setup({ selectedId: "c1" });
   await user.click(await screen.findByRole("button", { name: "Pause" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Pause" }));
   expect(await screen.findByRole("alert")).toBeTruthy();
 });
 

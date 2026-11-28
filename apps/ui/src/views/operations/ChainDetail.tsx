@@ -4,6 +4,7 @@ import { errorText } from "../../hub-request";
 import { cancelOpsChainRun, fetchOpsChainRuns, runOpsChain, setOpsChainState } from "../../operations-api";
 import {
   agentsInChain,
+  CANCELS_ACTIVE_RUN,
   chainRunStatusLabel,
   chainRunTone,
   CHAIN_STATE_LABEL,
@@ -17,7 +18,7 @@ import {
 import { FLOW_POLL_MS, STEP_LABEL, stepTone } from "../../operations-flow-model";
 import { useRemote } from "../../operations-hooks";
 import { dataOf, TRIGGER_LABEL } from "../../operations-model";
-import type { OpsAgent, OpsChain, OpsChainRun, OpsChainState, OpsNextRun } from "../../operations-types";
+import type { OpsAgent, OpsChain, OpsChainRun, OpsChainState } from "../../operations-types";
 import { describeSchedule, formatLocalTime } from "../../routine-model";
 import { BackBar, ErrorLine, LoadableBlock, Section, StateChip } from "./parts";
 
@@ -25,7 +26,7 @@ interface Props {
   chain: OpsChain;
   agents: readonly OpsAgent[];
   now: number;
-  nextRun: OpsNextRun | null;
+  nextAt: number | null;
   version: number;
   onBack: (() => void) | null;
   onEdit: () => void;
@@ -58,12 +59,13 @@ function RunRow({ run, names, now, busy, onCancel }: { run: OpsChainRun; names: 
   );
 }
 
-export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEdit, onOpenFlow, onChanged }: Props) {
+export function ChainDetail({ chain, agents, now, nextAt, version, onBack, onEdit, onOpenFlow, onChanged }: Props) {
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const runs = useRemote(() => fetchOpsChainRuns(chain.id), chain.id, `${version}:${tick}`, "Could not load the runs.");
   const list = dataOf(runs.value) ?? [];
   const live = isChainRunning(list);
@@ -110,7 +112,7 @@ export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEd
           </button>
         )}
         {chain.state === "active" && (
-          <button type="button" className="act" disabled={busy} onClick={() => changeState("paused")}>
+          <button type="button" className="act" disabled={busy} onClick={() => setPausing(true)}>
             Pause
           </button>
         )}
@@ -145,7 +147,7 @@ export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEd
       {config.description !== null && <p className="ops__meta">{config.description}</p>}
       <p className="ops__meta">
         {config.schedule === null ? "No schedule. It runs only when you start it." : describeSchedule(config.schedule)}
-        {nextRun !== null && chain.state === "active" && ` · Next run ${formatLocalTime(nextRun.nextFireAt, now)}`}
+        {nextAt !== null && chain.state === "active" && ` · Next run ${formatLocalTime(nextAt, now)}`}
       </p>
       {conflicts.length > 0 && (
         <p className="callout callout--warn" role="status">
@@ -191,10 +193,23 @@ export function ChainDetail({ chain, agents, now, nextRun, version, onBack, onEd
         </LoadableBlock>
       </Section>
 
+      {pausing && (
+        <ConfirmDialog
+          title={`Pause "${chain.name}"?`}
+          body={`The chain does not run on its schedule until you activate it again. ${CANCELS_ACTIVE_RUN}`}
+          confirmLabel="Pause"
+          onCancel={() => setPausing(false)}
+          onConfirm={() => {
+            setPausing(false);
+            changeState("paused");
+          }}
+        />
+      )}
+
       {archiving && (
         <ConfirmDialog
           title={`Archive "${chain.name}"?`}
-          body="The chain stops running and its schedule is removed. Its run history stays. The agents in it are not changed."
+          body={`The chain stops running and its schedule is removed. ${CANCELS_ACTIVE_RUN} Its run history stays. The agents in it are not changed.`}
           confirmLabel="Archive"
           danger
           onCancel={() => setArchiving(false)}
