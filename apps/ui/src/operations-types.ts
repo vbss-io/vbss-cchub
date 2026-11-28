@@ -10,7 +10,7 @@ export type OpsSourceState = "not-configured" | "waiting-file" | "ready" | "degr
 
 export type OpsAgentState = "draft" | "active" | "paused" | "archived";
 
-export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask" | "request" | "answers";
+export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask" | "request" | "answers" | "chain";
 
 export type OpsCollectionStatus = "ok" | "unchanged" | "failed";
 
@@ -129,6 +129,26 @@ export interface OpsAgentPermissions {
   consults: string[];
 }
 
+export type OpsMemoryMode = "off" | "notes";
+
+export interface OpsAgentMemory {
+  mode: OpsMemoryMode;
+  maxNotes: number;
+  ttlDays: number;
+}
+
+export type OpsNoteKind = "learning" | "baseline" | "caveat";
+
+export interface OpsAgentNote {
+  id: string;
+  agentId: string;
+  kind: OpsNoteKind;
+  text: string;
+  createdAt: number;
+  confirmedAt: number;
+  expiresAt: number;
+}
+
 export interface OpsAgentConfig {
   objective: string;
   expectedOutcomes: string[];
@@ -143,6 +163,8 @@ export interface OpsAgentConfig {
   instructions: string;
   triggers?: OpsAgentTriggers;
   permissions?: OpsAgentPermissions;
+  area?: string | null;
+  memory?: OpsAgentMemory;
 }
 
 export interface OpsAgent {
@@ -253,12 +275,17 @@ export interface OpsDecision {
   resolution: string | null;
   createdAt: number;
   updatedAt: number;
+  topic?: string | null;
+  duplicateOf?: string | null;
+  chosenOption?: string | null;
+  raisedCount?: number;
 }
 
 export interface OpsDecisionPatch {
   status: OpsDecisionStatus;
   snoozedUntil?: number;
   resolution?: string;
+  chosenOption?: string;
 }
 
 export interface OpsSnapshotPoint {
@@ -586,6 +613,7 @@ export interface OpsGlobalLimits {
 export interface OpsSettings {
   paused: boolean;
   limits: OpsGlobalLimits;
+  presetDirs?: string[];
 }
 
 export interface OpsNextRun {
@@ -593,6 +621,9 @@ export interface OpsNextRun {
   agentName: string;
   routineId: string;
   nextFireAt: number;
+  kind?: "agent" | "chain";
+  chainId?: string;
+  chainName?: string;
 }
 
 export interface OpsOverview {
@@ -653,6 +684,65 @@ export interface OpsExportResult {
 export interface OpsSourceTestResult {
   source: OpsSource;
   check: OpsSourceCheck;
+}
+
+export interface OpsPresetEnvKey {
+  key: string;
+  description: string;
+  required: boolean;
+  secret: boolean;
+  example?: string;
+}
+
+export interface OpsSourcePreset {
+  id: string;
+  name: string;
+  description: string;
+  kind: OpsSourceKind;
+  mode: OpsSourceMode;
+  mcp?: { serverName: string; command: string; args: string[]; collect?: { everyHours: number; lookbackDays: number }; agentAccess?: OpsAgentAccess };
+  env: OpsPresetEnvKey[];
+  steps: string[];
+  docsUrl?: string;
+}
+
+export interface OpsPresets {
+  presets: OpsSourcePreset[];
+  problems: { file: string; reason: string }[];
+}
+
+export interface OpsAlerts {
+  critical: OpsNotification[];
+}
+
+export type OpsChainState = "active" | "paused" | "archived";
+
+export type OpsChainStepStatus = "pending" | "waiting" | "running" | "completed" | "partial" | "failed" | "cancelled" | "skipped";
+
+export type OpsChainRunStatus = "running" | "completed" | "partial" | "failed" | "cancelled";
+
+export interface OpsChain {
+  id: string;
+  name: string;
+  state: OpsChainState;
+  config: { description: string | null; stages: { agents: string[] }[]; schedule: RoutineSchedule | null; onFailure: "continue" | "stop" };
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface OpsChainRun {
+  id: string;
+  chainId: string;
+  trigger: "manual" | "schedule" | "catch-up";
+  status: OpsChainRunStatus;
+  stage: number;
+  steps: { stage: number; agentId: string; runId: string | null; status: OpsChainStepStatus; note: string | null }[];
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+export interface OpsFlowSummary {
+  agents: { id: string; running: { runId: string; status: "waiting" | "analyzing"; trigger: string; startedAt: number } | null }[];
 }
 
 export type OpsSubscribe = (listener: () => void) => () => void;

@@ -3,11 +3,13 @@ import type {
   OpsAgent,
   OpsAgentAccess,
   OpsAgentConfig,
+  OpsAgentMemory,
   OpsAgentState,
   OpsCollectSettings,
   OpsCredentialState,
   OpsMcpConfig,
   Loadable,
+  OpsMemoryMode,
   OpsPermissionLevel,
   OpsHealthValue,
   OpsPlanBucket,
@@ -20,6 +22,7 @@ import type {
   OpsSourceKind,
   OpsSourceConfig,
   OpsSourceMode,
+  OpsSourcePreset,
   OpsSourceState,
   OpsStopReason,
 } from "./operations-types";
@@ -99,6 +102,7 @@ export const TRIGGER_LABEL: Readonly<Record<OpsRunTrigger, string>> = {
   ask: "Question",
   request: "Request",
   answers: "Answers",
+  chain: "Chain",
 };
 
 export const SOURCE_KIND_LABEL: Readonly<Record<OpsSourceKind, string>> = {
@@ -140,6 +144,20 @@ export const DEBOUNCE_MAX = 720;
 export const DEFAULT_COLLECT_FORM = { everyHours: "24", lookbackDays: "35", changeThresholdPct: "10" } as const;
 
 export const DEFAULT_DEBOUNCE_HOURS = "6";
+
+export const AREA_MAX = 40;
+
+export const MEMORY_NOTES_MAX = 50;
+
+export const MEMORY_TTL_MAX = 365;
+
+export const DEFAULT_MEMORY = { maxNotes: "20", ttlDays: "30" } as const;
+
+export const MEMORY_MODE_LABEL: Readonly<Record<OpsMemoryMode, string>> = { off: "Off", notes: "Notes" };
+
+export const MEMORY_MODES: readonly OpsMemoryMode[] = ["off", "notes"];
+
+export const MEMORY_EXPLANATION = "With notes on, the agent can save short notes about what it learned and read them in its next runs. A note expires unless the agent confirms it again.";
 
 export const MAX_TURNS_LIMIT = 200;
 
@@ -294,6 +312,10 @@ export interface AgentForm {
   debounceHours: string;
   permissionLevel: OpsPermissionLevel;
   consults: string[];
+  area: string;
+  memoryMode: OpsMemoryMode;
+  memoryMaxNotes: string;
+  memoryTtlDays: string;
   base: OpsAgentConfig | null;
 }
 
@@ -321,6 +343,10 @@ export const emptyAgentForm = (): AgentForm => ({
   debounceHours: DEFAULT_DEBOUNCE_HOURS,
   permissionLevel: "read",
   consults: [],
+  area: "",
+  memoryMode: "off",
+  memoryMaxNotes: DEFAULT_MEMORY.maxNotes,
+  memoryTtlDays: DEFAULT_MEMORY.ttlDays,
   base: null,
 });
 
@@ -417,6 +443,10 @@ export function formFromAgent(agent: OpsAgent): AgentForm {
     debounceHours: config.triggers === undefined ? base.debounceHours : String(config.triggers.debounceHours),
     permissionLevel: config.permissions?.level ?? base.permissionLevel,
     consults: [...(config.permissions?.consults ?? [])],
+    area: config.area ?? "",
+    memoryMode: config.memory?.mode ?? base.memoryMode,
+    memoryMaxNotes: config.memory === undefined ? base.memoryMaxNotes : String(config.memory.maxNotes),
+    memoryTtlDays: config.memory === undefined ? base.memoryTtlDays : String(config.memory.ttlDays),
     base: structuredClone(config),
   };
 }
@@ -451,6 +481,16 @@ const optionalField = (raw: string, label: string): number | null | string => {
   return value !== null && value >= 1 ? value : `${label} must be a whole number above zero, or empty for no limit.`;
 };
 
+function memoryFrom(form: AgentForm): OpsAgentMemory | null | string {
+  const had = form.base?.memory;
+  if (form.memoryMode === "off") return had === undefined ? null : { ...had, mode: "off" };
+  const maxNotes = boundedField(form.memoryMaxNotes, "Max notes", MEMORY_NOTES_MAX);
+  if (typeof maxNotes === "string") return maxNotes;
+  const ttlDays = boundedField(form.memoryTtlDays, "Keep for (days)", MEMORY_TTL_MAX);
+  if (typeof ttlDays === "string") return ttlDays;
+  return { mode: "notes", maxNotes, ttlDays };
+}
+
 export interface AgentPayload {
   name: string;
   config: OpsAgentConfig;
@@ -473,12 +513,18 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
   if (typeof schedule === "string") return schedule;
   const debounce = form.triggerSources.length > 0 ? hoursField(form.debounceHours, "Wait between runs", 0, DEBOUNCE_MAX) : 0;
   if (typeof debounce === "string") return debounce;
+  const area = form.area.trim();
+  if (area.length > AREA_MAX) return `The area can have up to ${AREA_MAX} characters.`;
+  const memory = memoryFrom(form);
+  if (typeof memory === "string") return memory;
   const model = form.model.trim();
   const audience = form.audience.trim();
   const kept: Partial<OpsAgentConfig> = { ...(form.base ?? {}) };
   delete kept.triggers;
   const hadPermissions = form.base?.permissions !== undefined;
   delete kept.permissions;
+  delete kept.area;
+  delete kept.memory;
   return {
     name,
     config: {
@@ -496,6 +542,8 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
       instructions: form.instructions.trim(),
       ...(form.triggerSources.length > 0 ? { triggers: { onSourceChange: form.triggerSources, debounceHours: debounce } } : {}),
       ...(hadPermissions || form.permissionLevel !== "read" || form.consults.length > 0 ? { permissions: { level: form.permissionLevel, consults: form.consults } } : {}),
+      ...(area.length > 0 ? { area } : form.base?.area !== undefined ? { area: null } : {}),
+      ...(memory === null ? {} : { memory }),
     },
   };
 }
@@ -546,6 +594,20 @@ export const emptySourceForm = (kind: OpsSourceKind = "mcp"): SourceForm => ({
   agentAccess: "tools",
   base: null,
 });
+
+export function formFromPreset(preset: OpsSourcePreset): SourceForm {
+  const base: SourceForm = { ...emptySourceForm(preset.kind), name: preset.name, mode: preset.mode };
+  const mcp = preset.kind === "mcp" ? preset.mcp : undefined;
+  if (mcp === undefined) return base;
+  return {
+    ...base,
+    serverName: mcp.serverName,
+    command: mcp.command,
+    args: [...mcp.args],
+    agentAccess: preset.mode === "collect" && mcp.agentAccess === "snapshots" ? "snapshots" : "tools",
+    ...(mcp.collect === undefined ? {} : { collectEveryHours: String(mcp.collect.everyHours), collectLookbackDays: String(mcp.collect.lookbackDays) }),
+  };
+}
 
 const excludesOf = (config: { excludePaths?: string[] }): string[] => (Array.isArray(config.excludePaths) ? [...config.excludePaths] : []);
 

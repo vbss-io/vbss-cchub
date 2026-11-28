@@ -9,7 +9,10 @@ import {
   questionProblem,
   RESOLUTION_MAX,
   resolutionProblem,
+  cutQuestion,
   decisionsWithStatus,
+  duplicateCandidates,
+  raisedLabel,
   reopenPatch,
   resolvePatch,
   snoozePatch,
@@ -53,4 +56,26 @@ test("builds the PATCH bodies for each action", () => {
   expect(snoozeUntil(NOW, 1)).toBe(NOW + 86_400_000);
   expect(resolvePatch("  Kept it  ")).toEqual({ status: "resolved", resolution: "Kept it" });
   expect(resolvePatch("   ")).toEqual({ status: "resolved" });
+});
+
+test("a resolve can carry the chosen option and keeps the note optional", () => {
+  expect(resolvePatch("", "Keep")).toEqual({ status: "resolved", chosenOption: "Keep" });
+  expect(resolvePatch(" Because ", "Keep")).toEqual({ status: "resolved", resolution: "Because", chosenOption: "Keep" });
+});
+
+test("the raised label only shows above one", () => {
+  expect(raisedLabel(undefined)).toBeNull();
+  expect(raisedLabel(1)).toBeNull();
+  expect(raisedLabel(3)).toBe("raised 3 times");
+});
+
+test("duplicate candidates are the other unresolved decisions, newest first", () => {
+  const list = [decision({ id: "a", updatedAt: 1 }), decision({ id: "b", status: "snoozed", updatedAt: 9 }), decision({ id: "c", status: "resolved" }), decision({ id: "d", status: "acknowledged", updatedAt: 5 })];
+  expect(duplicateCandidates(list, "a").map((item) => item.id)).toEqual(["b", "d"]);
+});
+
+test("a long question is cut with an ellipsis", () => {
+  expect(cutQuestion("short")).toBe("short");
+  expect(cutQuestion("x".repeat(100))).toHaveLength(80);
+  expect(cutQuestion("x".repeat(100)).endsWith("…")).toBe(true);
 });
