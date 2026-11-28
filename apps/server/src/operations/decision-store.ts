@@ -181,11 +181,33 @@ export const parseTopic = (value: unknown, path = "topic"): string | null => {
 
 const questionTokens = (question: string): string[] => normalizeQuestion(question).split(" ");
 
-export function significantTokens(question: string): Set<string> {
-  return new Set(questionTokens(question).filter((token) => token.length >= 4 || /\d/.test(token)));
+export function normalizeNumber(raw: string): string {
+  if (/^\d{1,3}([.,]\d{3})+$/.test(raw)) return raw.replace(/[.,]/g, "");
+  const parts = raw.replace(/,/g, ".").split(".");
+  const whole = (parts[0] as string).replace(/^0+(?=\d)/, "");
+  if (parts.length !== 2) return parts.join("").replace(/^0+(?=\d)/, "");
+  const fraction = (parts[1] as string).replace(/0+$/, "");
+  return fraction === "" ? whole : `${whole}.${fraction}`;
 }
 
-export const digitTokens = (question: string): Set<string> => new Set(questionTokens(question).filter((token) => /\d/.test(token)));
+export function digitTokens(question: string): Set<string> {
+  const text = question
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+  const found = new Set<string>();
+  for (const word of text.split(/[^\p{L}\p{N}.,]+/u)) {
+    const clean = word.replace(/^[.,]+|[.,]+$/g, "");
+    if (!/\d/.test(clean)) continue;
+    if (/^\d+(?:[.,]\d+)*$/.test(clean)) found.add(normalizeNumber(clean));
+    else for (const piece of clean.split(/[.,]+/)) if (/\d/.test(piece)) found.add(piece);
+  }
+  return found;
+}
+
+export function significantTokens(question: string): Set<string> {
+  return new Set([...questionTokens(question).filter((token) => token.length >= 4 && !/\d/.test(token)), ...digitTokens(question)]);
+}
 
 export function similarity(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
   if (left.size === 0 || right.size === 0) return 0;
@@ -206,14 +228,35 @@ function mergeOptions(current: readonly string[], extra: readonly string[]): str
   return merged;
 }
 
-function similarTo(pool: readonly DecisionRecord[], input: RaisedDecision): DecisionRecord[] {
+interface PoolEntry {
+  record: DecisionRecord;
+  text: string;
+  projects: readonly string[];
+}
+
+function similarTo(pool: readonly PoolEntry[], input: RaisedDecision): DecisionRecord[] {
   const wanted = significantTokens(input.question);
   const digits = digitTokens(input.question);
-  return pool
-    .map((candidate) => ({ candidate, score: projectsOverlap(candidate.projects, input.projects) && sameSet(digits, digitTokens(candidate.question)) ? similarity(wanted, significantTokens(candidate.question)) : 0 }))
-    .filter((item) => item.score >= SIMILARITY_THRESHOLD)
-    .sort((a, b) => b.score - a.score || b.candidate.updatedAt - a.candidate.updatedAt)
-    .map((item) => item.candidate);
+  const best = new Map<string, { record: DecisionRecord; score: number }>();
+  for (const entry of pool) {
+    if (!projectsOverlap(entry.projects, input.projects) || !sameSet(digits, digitTokens(entry.text))) continue;
+    const score = similarity(wanted, significantTokens(entry.text));
+    if (score >= SIMILARITY_THRESHOLD && score > (best.get(entry.record.id)?.score ?? 0)) best.set(entry.record.id, { record: entry.record, score });
+  }
+  return [...best.values()].sort((a, b) => b.score - a.score || b.record.updatedAt - a.record.updatedAt).map((item) => item.record);
+}
+
+function finalTarget(start: DecisionRecord): DecisionRecord | null {
+  const seen = new Set<string>([start.id]);
+  let current: DecisionRecord = start;
+  while (current.duplicateOf !== null) {
+    if (seen.has(current.duplicateOf)) return null;
+    seen.add(current.duplicateOf);
+    const row = db.prepare(`SELECT ${columns} FROM ops_decisions WHERE id = ?`).get(current.duplicateOf) as DecisionRow | undefined;
+    if (!row) return null;
+    current = toDecision(row);
+  }
+  return current;
 }
 
 function rows(where: string, ...params: (string | number)[]): DecisionRecord[] {
@@ -229,7 +272,7 @@ function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string 
     JSON.stringify(same ? (input.options.length > 0 ? input.options : existing.options) : mergeOptions(existing.options, input.options)),
     same ? (input.owner ?? existing.owner) : (existing.owner ?? input.owner),
     same ? (input.due ?? existing.due) : (existing.due ?? input.due),
-    topic ?? existing.topic,
+    same ? (topic ?? existing.topic) : (existing.topic ?? topic),
     now,
     existing.id,
   );
@@ -249,20 +292,33 @@ export function raiseDecision(input: RaisedDecision): RaiseResult | null {
   if (key === "") return null;
   const now = input.now ?? Date.now();
   const topic = parseTopic(input.topic);
+  const report = input.source === "report";
+  const overridden = !report && input.distinct === true;
+  const updated = (record: DecisionRecord): RaiseResult => {
+    reraise(record, input, topic, now);
+    return { outcome: "updated", decision: getDecision(record.id, now) as DecisionRecord, candidates: [] };
+  };
   return db.transaction((): RaiseResult => {
     revertSnoozed(now);
+    const since = now - RESOLVED_WINDOW_DAYS * DAY_MS;
     const active = rows(`status != 'resolved'`);
     const direct = (input.decisionId ? active.find((item) => item.id === input.decisionId) : undefined) ?? (topic ? active.find((item) => item.topic === topic) : undefined) ?? active.find((item) => normalizeQuestion(item.question) === key);
-    if (direct) {
-      reraise(direct, input, topic, now);
-      return { outcome: "updated", decision: getDecision(direct.id, now) as DecisionRecord, candidates: [] };
-    }
-    const settled = rows(`status = 'resolved' AND duplicate_of IS NULL AND updated_at >= ?`, now - RESOLVED_WINDOW_DAYS * DAY_MS);
+    if (direct) return updated(direct);
+    const merged = rows(`status = 'resolved' AND duplicate_of IS NOT NULL`);
+    const viaMerged = (topic ? merged.find((item) => item.topic === topic) : undefined) ?? merged.find((item) => normalizeQuestion(item.question) === key);
+    const target = viaMerged ? finalTarget(viaMerged) : null;
+    if (target && target.status !== "resolved") return updated(target);
+    if (target && target.updatedAt >= since && projectsOverlap(target.projects, input.projects) && !overridden) return { outcome: "already-resolved", decision: target, candidates: [] };
+    const settled = rows(`status = 'resolved' AND duplicate_of IS NULL AND updated_at >= ?`, since).filter((item) => projectsOverlap(item.projects, input.projects));
     const closed = (topic ? settled.find((item) => item.topic === topic) : undefined) ?? settled.find((item) => normalizeQuestion(item.question) === key);
-    if (closed) return { outcome: "already-resolved", decision: closed, candidates: [] };
-    const similar = similarTo([...active, ...settled], input);
-    const report = input.source === "report";
-    if (!report && similar.length > 0 && input.distinct !== true && !input.decisionId) {
+    if (closed && !overridden) return { outcome: "already-resolved", decision: closed, candidates: [] };
+    const pool: PoolEntry[] = [...active, ...rows(`status = 'resolved' AND duplicate_of IS NULL AND updated_at >= ?`, since)].map((record) => ({ record, text: record.question, projects: record.projects }));
+    for (const item of merged) {
+      const final = finalTarget(item);
+      if (final && (final.status !== "resolved" || final.updatedAt >= since)) pool.push({ record: final, text: item.question, projects: item.projects });
+    }
+    const similar = similarTo(pool, input);
+    if (!report && similar.length > 0 && !overridden) {
       return { outcome: "similar", decision: similar[0] as DecisionRecord, candidates: similar.slice(0, SIMILAR_CANDIDATES_MAX) };
     }
     const id = insertDecision(input, topic, report ? (similar[0]?.id ?? null) : null, now);
@@ -318,9 +374,8 @@ export function updateDecision(id: string, patch: DecisionPatch, now: number = D
   const chosenOption = patch.status === "resolved" ? (patch.chosenOption ?? null) : null;
   if (chosenOption !== null && !current.options.includes(chosenOption)) throw new BadRequestError("chosenOption must be one of the options of the decision");
   db.transaction((): void => {
-    if (current.duplicateOf !== null && patch.status !== "resolved") {
-      db.prepare(`UPDATE ops_decisions SET raised_count = MAX(1, raised_count - ?) WHERE id = ?`).run(current.raisedCount, current.duplicateOf);
-    }
+    const receiver = current.duplicateOf !== null && patch.status !== "resolved" ? finalTarget(current) : null;
+    if (receiver) db.prepare(`UPDATE ops_decisions SET raised_count = MAX(1, raised_count - ?) WHERE id = ?`).run(current.raisedCount, receiver.id);
     db.prepare(`UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END, updated_at = ? WHERE id = ?`).run(
       patch.status,
       snoozedUntil,
