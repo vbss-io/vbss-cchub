@@ -6,7 +6,7 @@ import { BoardDelegateDialog, type BoardDelegateRequest } from "./BoardDelegateD
 
 const task = makeTask("t1", { title: "Ship feature", status: "doing", priority: 1 });
 const template = "Work on {{task}} ({{status}}, {{priority}}) in {{project}}";
-const workspaces = [makeWorkspace("vbss", ["api", "web"]), makeWorkspace("space", ["core"])];
+const workspaces = [makeWorkspace("acme", ["api", "web"]), makeWorkspace("space", ["core"])];
 
 const setup = (props: Partial<Parameters<typeof BoardDelegateDialog>[0]> = {}) => {
   const onCancel = vi.fn();
@@ -14,7 +14,7 @@ const setup = (props: Partial<Parameters<typeof BoardDelegateDialog>[0]> = {}) =
   render(
     <BoardDelegateDialog
       task={task}
-      project={makeProject("p1", { title: "Platform", workspace: "vbss", workspaceSource: "own" })}
+      project={makeProject("p1", { title: "Platform", workspace: "acme", workspaceSource: "own" })}
       template={template}
       workspaces={workspaces}
       notice={null}
@@ -32,8 +32,8 @@ const prompt = () => screen.getByRole("textbox", { name: "Prompt" }) as HTMLText
 
 describe("BoardDelegateDialog", () => {
   it("preselects the workspace named by the project, ignoring case, and explains where it came from", () => {
-    setup({ project: makeProject("p1", { workspace: "VBSS", workspaceSource: "inherited" }) });
-    expect((screen.getByRole("combobox", { name: /^Workspace/ }) as HTMLSelectElement).value).toBe("vbss");
+    setup({ project: makeProject("p1", { workspace: "ACME", workspaceSource: "inherited" }) });
+    expect((screen.getByRole("combobox", { name: /^Workspace/ }) as HTMLSelectElement).value).toBe("acme");
     expect(screen.getByText(/inherited from a parent project/)).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Delegate task" })).toBeTruthy();
     expect(screen.getByText("Ship feature")).toBeTruthy();
@@ -93,7 +93,7 @@ describe("BoardDelegateDialog", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Repository (optional)", hidden: true }), "api");
     await user.selectOptions(screen.getByRole("combobox", { name: "Runner", hidden: true }), "codex");
     await user.click(delegateButton());
-    expect(onSubmit).toHaveBeenCalledWith({ workspace: "vbss", repo: "api", runner: "codex", prompt: "Work on Ship feature (doing, P1) in Platform" });
+    expect(onSubmit).toHaveBeenCalledWith({ workspace: "acme", repo: "api", runner: "codex", prompt: "Work on Ship feature (doing, P1) in Platform" });
   });
 
   it("blocks delegation with an empty prompt", async () => {

@@ -6,6 +6,9 @@ import { agent, agentConfig, agentDetail, collectSource, NOW, operationsState, p
 import { AgentsTab } from "./AgentsTab";
 
 const api = vi.hoisted(() => ({
+  fetchOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
+  deleteOpsAgentNote: vi.fn<(id: string, noteId: string) => Promise<unknown>>(),
+  clearOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
   createOpsAgent: vi.fn<(name: string, config: unknown) => Promise<unknown>>(),
   updateOpsAgent: vi.fn<(id: string, name: string, config: unknown) => Promise<unknown>>(),
   fetchOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
@@ -21,6 +24,7 @@ vi.mock("../../operations-api", () => api);
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsAgentMemory.mockResolvedValue(null);
   api.createOpsAgent.mockResolvedValue(agentDetail({ id: "new1" }));
   api.updateOpsAgent.mockResolvedValue(agentDetail());
   api.fetchOpsAgent.mockResolvedValue(agentDetail());
@@ -39,7 +43,7 @@ const withTriggers = agent({ config: agentConfig({ sources: ["s2"], triggers: { 
 
 const setup = (state: OperationsState, selectedId: string | null = null) => {
   const onSelect = vi.fn();
-  render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} />);
+  render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} onOpenChain={vi.fn()} />);
   return { state, onSelect };
 };
 

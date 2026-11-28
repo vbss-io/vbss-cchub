@@ -6,17 +6,17 @@ import { check, source } from "./test-support/operations-fixtures";
 const TAIL = "at async node:internal/modules/run_main:101:5 Node.js v24.22.1";
 
 const frames = (pkg: string) =>
-  `at loadConfig (file:///C:/Users/vbss/Documentos/Projetos/VBSS/vbss-mcps/packages/${pkg}/src/config.js:11:7) at createServer (file:///C:/Users/vbss/Documentos/Projetos/VBSS/vbss-mcps/packages/${pkg}/src/server.js:7:18) at ModuleJob.run (node:internal/modules/esm/module_job:561:25) ${TAIL}`;
+  `at loadConfig (file:///C:/Users/jane/Documents/Projects/ACME/acme-mcps/packages/${pkg}/src/config.js:11:7) at createServer (file:///C:/Users/jane/Documents/Projects/ACME/acme-mcps/packages/${pkg}/src/server.js:7:18) at ModuleJob.run (node:internal/modules/esm/module_job:561:25) ${TAIL}`;
 
 const crash = (pkg: string, line: number, template: string, message: string) =>
-  `MCP server exited (code 1): file:///C:/Users/vbss/Documentos/Projetos/VBSS/vbss-mcps/packages/${pkg}/src/config.js:${line} throw new Error(${template}); ^ Error: ${message} ${frames(pkg)}`;
+  `MCP server exited (code 1): file:///C:/Users/jane/Documents/Projects/ACME/acme-mcps/packages/${pkg}/src/config.js:${line} throw new Error(${template}); ^ Error: ${message} ${frames(pkg)}`;
 
 const SAMPLES = {
   cloudflare: crash("cloudflare-readonly", 129, '"CLOUDFLARE_API_TOKEN environment variable is required (token with Analytics Read and Zone Read)"', "CLOUDFLARE_API_TOKEN environment variable is required (token with Analytics Read and Zone Read)"),
   github: crash("github-readonly", 34, '"GITHUB_TOKEN environment variable is required (read-only fine-grained token)"', "GITHUB_TOKEN environment variable is required (read-only fine-grained token)"),
   ga4: crash("google-analytics-readonly", 33, 'new Error(`GA4_PROPERTIES entry "${entry}" has an invalid numeric property id`', 'GA4_PROPERTIES entry "<property-id>=xb3f98" has an invalid numeric property id'),
-  instagram: crash("instagram-readonly", 48, "`${account.envName} environment variable is required (long-lived token of account \"${account.key}\")`", 'INSTAGRAM_RETROTRACK_TOKEN environment variable is required (long-lived token of account "retrotrack")'),
-  clarity: crash("clarity-readonly", 65, '`Missing project API token environment variable(s): ${missing.join(", ")}`', "Missing project API token environment variable(s): CLARITY_RETROTRACK_TOKEN, CLARITY_IMAGINARIA_TOKEN"),
+  instagram: crash("instagram-readonly", 48, "`${account.envName} environment variable is required (long-lived token of account \"${account.key}\")`", 'INSTAGRAM_TRACKER_TOKEN environment variable is required (long-lived token of account "tracker")'),
+  clarity: crash("clarity-readonly", 65, '`Missing project API token environment variable(s): ${missing.join(", ")}`', "Missing project API token environment variable(s): CLARITY_TRACKER_TOKEN, CLARITY_ATLAS_TOKEN"),
   searchConsole: crash("search-console-readonly", 30, '`Cannot read the service account file at ${credentialsPath} (${error.code ?? "read error"})`', "Cannot read the service account file at [redacted] (ENOENT)"),
   stripe: crash("stripe-readonly", 67, "`${variable} environment variable is required (restricted read-only key, rk_live_ or rk_test_)`", "STRIPE_SECRET_KEY environment variable is required (restricted read-only key, rk_live_ or rk_test_)"),
   tiktok: crash("tiktok-readonly", 51, "`${name} environment variable is required`", "TIKTOK_CLIENT_KEY environment variable is required"),
@@ -28,8 +28,8 @@ describe("a source that only lacks a setting is a setup problem", () => {
     ["Cloudflare", SAMPLES.cloudflare, "Needs setup: CLOUDFLARE_API_TOKEN"],
     ["GitHub", SAMPLES.github, "Needs setup: GITHUB_TOKEN"],
     ["Google Analytics", SAMPLES.ga4, "Needs setup: invalid setting"],
-    ["Instagram", SAMPLES.instagram, "Needs setup: INSTAGRAM_RETROTRACK_TOKEN"],
-    ["Microsoft Clarity", SAMPLES.clarity, "Needs setup: CLARITY_RETROTRACK_TOKEN, CLARITY_IMAGINARIA_TOKEN"],
+    ["Instagram", SAMPLES.instagram, "Needs setup: INSTAGRAM_TRACKER_TOKEN"],
+    ["Microsoft Clarity", SAMPLES.clarity, "Needs setup: CLARITY_TRACKER_TOKEN, CLARITY_ATLAS_TOKEN"],
     ["Search Console", SAMPLES.searchConsole, "Needs setup: credentials file"],
     ["Stripe", SAMPLES.stripe, "Needs setup: STRIPE_SECRET_KEY"],
     ["TikTok", SAMPLES.tiktok, "Needs setup: TIKTOK_CLIENT_KEY"],

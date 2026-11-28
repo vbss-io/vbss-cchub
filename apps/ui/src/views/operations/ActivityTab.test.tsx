@@ -38,7 +38,7 @@ afterEach(() => {
 const base = (overrides: Parameters<typeof operationsState>[0] = {}) => operationsState({ agents: [agent(), agent({ id: "a2", name: "Usage reader" })], projects: [project()], ...overrides });
 
 const setup = (state: OperationsState = base(), selectedId: string | null = null) => {
-  const handlers = { onSelect: vi.fn(), onOpenReport: vi.fn(), onOpenProposals: vi.fn() };
+  const handlers = { onSelect: vi.fn(), onOpenReport: vi.fn(), onOpenProposals: vi.fn(), onOpenChain: vi.fn() };
   const view = render(<ActivityTab state={state} selectedId={selectedId} {...handlers} />);
   return { state, ...handlers, ...view };
 };
@@ -80,6 +80,23 @@ test("an item without a status or an agent shows neither", async () => {
   const item = row("Run: Something happened");
   expect(item.queryByText("Completed")).toBeNull();
   expect(item.queryByText("Cost watcher")).toBeNull();
+});
+
+test("chain runs show as Chain items, with a label that does not repeat the word and a button to the chain", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsActivity.mockResolvedValue([
+    activityItem({ kind: "chain", id: "cr1", at: NOW - 60_000, agentId: null, title: "Chain Weekly review: manual run started", status: "started", refs: { chainId: "c1", chainRunId: "cr1" } }),
+    activityItem({ kind: "chain", id: "cr1:finished", at: NOW - 30_000, agentId: null, title: "Chain Weekly review: run finished", status: "partial", refs: { chainId: "c1", chainRunId: "cr1" } }),
+    activityItem({ kind: "chain", id: "cr2", at: NOW - 20_000, agentId: null, title: "Chain Odd: run finished", status: null, refs: {} }),
+  ]);
+  const view = setup();
+  const finished = await screen.findByRole("listitem", { name: "Chain Weekly review: run finished" });
+  expect(within(finished).getByText("Chain", { selector: ".tag" })).toBeTruthy();
+  expect(within(finished).getByText("Partial")).toBeTruthy();
+  expect(within(screen.getByRole("listitem", { name: "Chain Weekly review: manual run started" })).getByText("Started")).toBeTruthy();
+  await user.click(within(finished).getByRole("button", { name: "Open chain" }));
+  expect(view.onOpenChain).toHaveBeenCalledWith("c1");
+  expect(within(screen.getByRole("listitem", { name: "Chain Odd: run finished" })).queryByRole("button", { name: "Open chain" })).toBeNull();
 });
 
 test("items open the investigation, the report and the proposals", async () => {
@@ -132,7 +149,7 @@ test("a new version refetches the timeline", async () => {
   const view = setup(state);
   await screen.findByRole("list", { name: "Timeline" });
   expect(api.fetchOpsActivity).toHaveBeenCalledTimes(1);
-  view.rerender(<ActivityTab state={{ ...state, version: 2 }} selectedId={null} onSelect={view.onSelect} onOpenReport={view.onOpenReport} onOpenProposals={view.onOpenProposals} />);
+  view.rerender(<ActivityTab state={{ ...state, version: 2 }} selectedId={null} onSelect={view.onSelect} onOpenReport={view.onOpenReport} onOpenProposals={view.onOpenProposals} onOpenChain={view.onOpenChain} />);
   await waitFor(() => expect(api.fetchOpsActivity).toHaveBeenCalledTimes(2));
 });
 
@@ -176,7 +193,7 @@ test("timeline refresh that fails after a good load keeps the events under a ban
   const view = setup(state);
   await screen.findByRole("list", { name: "Timeline" });
   api.fetchOpsActivity.mockRejectedValue(new Error("blip"));
-  view.rerender(<ActivityTab state={{ ...state, version: 2 }} selectedId={null} onSelect={view.onSelect} onOpenReport={view.onOpenReport} onOpenProposals={view.onOpenProposals} />);
+  view.rerender(<ActivityTab state={{ ...state, version: 2 }} selectedId={null} onSelect={view.onSelect} onOpenReport={view.onOpenReport} onOpenProposals={view.onOpenProposals} onOpenChain={view.onOpenChain} />);
   await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/^Showing data from Today \d\d:\d\d; refresh failed: blip$/));
   expect(screen.getByRole("list", { name: "Timeline" })).toBeTruthy();
 });
@@ -337,7 +354,7 @@ test("a failed refresh keeps the investigation under a banner", async () => {
   const view = setup(state, "inv1");
   await screen.findByRole("heading", { name: "Why did spend grow?" });
   api.fetchOpsInvestigation.mockRejectedValue(new Error("blip"));
-  view.rerender(<ActivityTab state={{ ...state, version: 2 }} selectedId="inv1" onSelect={view.onSelect} onOpenReport={view.onOpenReport} onOpenProposals={view.onOpenProposals} />);
+  view.rerender(<ActivityTab state={{ ...state, version: 2 }} selectedId="inv1" onSelect={view.onSelect} onOpenReport={view.onOpenReport} onOpenProposals={view.onOpenProposals} onOpenChain={view.onOpenChain} />);
   await waitFor(() => expect(screen.getByRole("status").textContent).toMatch(/refresh failed: blip$/));
   expect(screen.getByRole("heading", { name: "Why did spend grow?" })).toBeTruthy();
 });
@@ -357,7 +374,7 @@ test("switching between Timeline and Investigations keeps the agent filter and t
 });
 
 test("the inner Back to activity is hidden when the Back moved to the Operations bar", async () => {
-  render(<ActivityTab state={base()} selectedId="inv1" inlineBack={false} onSelect={vi.fn()} onOpenReport={vi.fn()} onOpenProposals={vi.fn()} />);
+  render(<ActivityTab state={base()} selectedId="inv1" inlineBack={false} onSelect={vi.fn()} onOpenReport={vi.fn()} onOpenProposals={vi.fn()} onOpenChain={vi.fn()} />);
   expect(await screen.findByRole("heading", { name: "Why did spend grow?" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Back to activity" })).toBeNull();
 });

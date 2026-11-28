@@ -68,7 +68,7 @@ test("a tunnel error is shown, with a friendly explanation for ERR_NGROK_314", (
 
 test("the name field saves a changed, non-empty, trimmed value on blur", () => {
   const { onSaveSettings } = setup();
-  const input = screen.getByDisplayValue("Vitor");
+  const input = screen.getByDisplayValue("Alex");
   fireEvent.change(input, { target: { value: "  Ana  " } });
   fireEvent.blur(input);
   expect(onSaveSettings).toHaveBeenCalledWith({ ownerName: "Ana" });
@@ -76,7 +76,7 @@ test("the name field saves a changed, non-empty, trimmed value on blur", () => {
 
 test("an unchanged or empty name is not saved", () => {
   const { onSaveSettings } = setup();
-  const input = screen.getByDisplayValue("Vitor");
+  const input = screen.getByDisplayValue("Alex");
   fireEvent.blur(input);
   fireEvent.change(input, { target: { value: "   " } });
   fireEvent.blur(input);

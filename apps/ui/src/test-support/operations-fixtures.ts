@@ -162,7 +162,7 @@ export const overview = (overrides: Partial<OpsOverview> = {}): OpsOverview => (
   paused: false,
   limits: { maxRunsPerDay: null, maxTokensPerDay: null },
   counts: { agents: 2, activeAgents: 1, sources: 3, readySources: 2, unreadReports: 4 },
-  nextRuns: [{ agentId: "a1", agentName: "Cost watcher", routineId: "rt1", nextFireAt: NOW + 3_600_000 }],
+  nextRuns: [{ kind: "agent", agentId: "a1", agentName: "Cost watcher", routineId: "rt1", nextFireAt: NOW + 3_600_000 }],
   recentReports: [
     { id: "rep1", title: "Weekly cost review", agentId: "a1", createdAt: NOW - 3_600_000, read: false },
     { id: "rep0", title: "Older review", agentId: "a1", createdAt: NOW - 86_400_000, read: true },

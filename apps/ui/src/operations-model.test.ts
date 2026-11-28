@@ -30,6 +30,7 @@ import {
   formatPeriod,
   formatTokens,
   formFromAgent,
+  formFromPreset,
   formFromSource,
   formFromTemplate,
   healthValue,
@@ -190,6 +191,40 @@ describe("agent form", () => {
         instructions: "go",
       },
     });
+  });
+
+  test("area and memory are left out of the payload when they are blank and off", () => {
+    const form = { ...emptyAgentForm(), name: "A", objective: "B" };
+    const built = buildAgentPayload(form);
+    expect(typeof built === "string" ? [] : Object.keys(built.config)).not.toEqual(expect.arrayContaining(["area"]));
+    expect(typeof built === "string" ? [] : Object.keys(built.config)).not.toEqual(expect.arrayContaining(["memory"]));
+  });
+
+  test("area is trimmed and sent, memory sends its mode and bounds", () => {
+    const form = { ...emptyAgentForm(), name: "A", objective: "B", area: " Finance ", memoryMode: "notes" as const, memoryMaxNotes: "10", memoryTtlDays: "90" };
+    expect(buildAgentPayload(form)).toMatchObject({ config: { area: "Finance", memory: { mode: "notes", maxNotes: 10, ttlDays: 90 } } });
+  });
+
+  test("clearing the area of an agent that had one sends null, and turning memory off keeps its numbers", () => {
+    const config = { ...agentConfig(), area: "Finance", memory: { mode: "notes" as const, maxNotes: 12, ttlDays: 45 } };
+    const form = { ...formFromAgent(agent({ config })), area: "", memoryMode: "off" as const };
+    expect(buildAgentPayload(form)).toMatchObject({ config: { area: null, memory: { mode: "off", maxNotes: 12, ttlDays: 45 } } });
+  });
+
+  test("an agent from an older hub has no area and memory off, and an agent with memory fills the form", () => {
+    const plain = formFromAgent(agent());
+    expect([plain.area, plain.memoryMode, plain.memoryMaxNotes, plain.memoryTtlDays]).toEqual(["", "off", "20", "30"]);
+    const withMemory = formFromAgent(agent({ config: { ...agentConfig(), area: "Security", memory: { mode: "notes", maxNotes: 5, ttlDays: 7 } } }));
+    expect([withMemory.area, withMemory.memoryMode, withMemory.memoryMaxNotes, withMemory.memoryTtlDays]).toEqual(["Security", "notes", "5", "7"]);
+  });
+
+  test("area and memory limits are checked", () => {
+    const ok = { ...emptyAgentForm(), name: "A", objective: "B" };
+    expect(buildAgentPayload({ ...ok, area: "x".repeat(41) })).toBe("The area can have up to 40 characters.");
+    expect(buildAgentPayload({ ...ok, memoryMode: "notes", memoryMaxNotes: "0" })).toBe("Max notes must be a whole number from 1 to 50.");
+    expect(buildAgentPayload({ ...ok, memoryMode: "notes", memoryMaxNotes: "51" })).toMatch(/from 1 to 50/);
+    expect(buildAgentPayload({ ...ok, memoryMode: "notes", memoryTtlDays: "366" })).toBe("Keep for (days) must be a whole number from 1 to 365.");
+    expect(buildAgentPayload({ ...ok, memoryMode: "off", memoryMaxNotes: "x" })).not.toBeTypeOf("string");
   });
 
   test("builds each kind of schedule and defaults a blank output format", () => {
@@ -371,7 +406,7 @@ describe("F2 forms", () => {
   });
 
   test("run triggers have friendly labels", () => {
-    expect(TRIGGER_LABEL).toEqual({ manual: "Manual", schedule: "Schedule", "catch-up": "Catch-up", "source-change": "Source change", "follow-up": "Follow-up", ask: "Question", request: "Request", answers: "Answers" });
+    expect(TRIGGER_LABEL).toEqual({ manual: "Manual", schedule: "Schedule", "catch-up": "Catch-up", "source-change": "Source change", "follow-up": "Follow-up", ask: "Question", request: "Request", answers: "Answers", chain: "Chain" });
   });
 
   test("a waiting run reads as queued", () => {
@@ -584,5 +619,46 @@ describe("source view without the sources list", () => {
     expect(sourceViewOf("s9", "paused", []).label).toBe("Paused");
     expect(sourceViewOf("s9", "not-configured", []).label).toBe("Not set up");
     expect(isUnclassified("s9", "paused", [])).toBe(false);
+  });
+});
+
+describe("source presets", () => {
+  const mcpPreset = {
+    id: "web-analytics",
+    name: "Web analytics",
+    description: "Page views.",
+    kind: "mcp" as const,
+    mode: "collect" as const,
+    mcp: { serverName: "web-analytics", command: "npx", args: ["-y", "analytics-mcp"], collect: { everyHours: 6, lookbackDays: 90 }, agentAccess: "snapshots" as const },
+    env: [],
+    steps: [],
+  };
+
+  test("an MCP preset fills the name, mode, server, command, arguments and collection", () => {
+    const form = formFromPreset(mcpPreset);
+    expect(form).toMatchObject({ kind: "mcp", name: "Web analytics", mode: "collect", serverName: "web-analytics", command: "npx", args: ["-y", "analytics-mcp"], collectEveryHours: "6", collectLookbackDays: "90", agentAccess: "snapshots", base: null });
+    expect(form.collectThresholdPct).toBe("10");
+    expect(form.env).toEqual([]);
+    expect(form.envFile).toBe("");
+  });
+
+  test("snapshots-only access is only kept for collect mode, and the arguments are copied", () => {
+    const args = ["-y"];
+    const form = formFromPreset({ ...mcpPreset, mode: "investigation", mcp: { ...mcpPreset.mcp, args } });
+    expect(form.agentAccess).toBe("tools");
+    args.push("later");
+    expect(form.args).toEqual(["-y"]);
+  });
+
+  test("an MCP preset without collection details keeps the default collection numbers", () => {
+    const form = formFromPreset({ ...mcpPreset, mcp: { serverName: "x", command: "y", args: [] } });
+    expect([form.collectEveryHours, form.collectLookbackDays]).toEqual(["24", "35"]);
+  });
+
+  test("a folder or workspace preset only sets the kind, name and mode", () => {
+    const folder = formFromPreset({ id: "folder", name: "Folder of files", description: "d", kind: "path", mode: "investigation", env: [], steps: [] });
+    expect(folder).toMatchObject({ kind: "path", name: "Folder of files", mode: "investigation", path: "", serverName: "" });
+    const mcpWithoutDetails = formFromPreset({ id: "custom-mcp", name: "Custom MCP server", description: "d", kind: "mcp", mode: "investigation", env: [], steps: [] });
+    expect(mcpWithoutDetails).toMatchObject({ kind: "mcp", serverName: "", command: "" });
   });
 });

@@ -16,11 +16,12 @@ interface Props {
   inlineBack?: boolean;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  onOpenChain: (id: string) => void;
 }
 
 type Mode = { kind: "list" } | { kind: "pick" } | { kind: "new"; templateKey: string | null } | { kind: "edit"; agent: OpsAgent };
 
-export function AgentsTab({ state, now, pause, inlineBack = true, selectedId, onSelect }: Props) {
+export function AgentsTab({ state, now, pause, inlineBack = true, selectedId, onSelect, onOpenChain }: Props) {
   const { agents, sources, projects, overview, since, reload, version } = state;
   const agentList = dataOf(agents);
   const sourceList = dataOf(sources) ?? [];
@@ -151,9 +152,15 @@ export function AgentsTab({ state, now, pause, inlineBack = true, selectedId, on
               <ul className="ops__rows">
                 {data.nextRuns.map((next) => (
                   <li key={next.routineId} className="ops__row">
-                    <button type="button" className="act act--ghost ops__link" onClick={() => onSelect(next.agentId)}>
-                      {next.agentName}
-                    </button>
+                    {next.kind === "chain" ? (
+                      <button type="button" className="act act--ghost ops__link" disabled={next.chainId === undefined} onClick={() => next.chainId !== undefined && onOpenChain(next.chainId)}>
+                        Chain · {next.chainName ?? "Unnamed chain"}
+                      </button>
+                    ) : (
+                      <button type="button" className="act act--ghost ops__link" disabled={next.agentId === undefined} onClick={() => next.agentId !== undefined && onSelect(next.agentId)}>
+                        {next.agentName ?? "Agent"}
+                      </button>
+                    )}
                     <span className="spacer" />
                     <span className="muted small">{formatLocalTime(next.nextFireAt, now)}</span>
                   </li>

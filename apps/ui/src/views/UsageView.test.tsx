@@ -277,7 +277,7 @@ describe("UsageView breakdown", () => {
     await setup();
     fireEvent.click(screen.getByRole("tab", { name: /By project/ }));
     expect(rowsOf()[0]?.[0]).toBe("api");
-    expect(screen.getByTitle("C--Users-me-Projetos-api")).toBeTruthy();
+    expect(screen.getByTitle("C--Users-me--workspaces-api")).toBeTruthy();
     expect(rowsOf()[0]?.[5]).toBe("4");
   });
 

@@ -28,7 +28,7 @@ describe("taskOrigin", () => {
   it("labels share, creators and the mcp default", () => {
     expect(taskOrigin(makeTaskRecord("t", { originClient: "share" }), {}).label).toBe("via share");
     expect(taskOrigin(makeTaskRecord("t", { createdBy: "routine:daily" }), {}).label).toBe("via routine");
-    expect(taskOrigin(makeTaskRecord("t", { createdBy: "vitor" }), {}).label).toBe("via vitor");
+    expect(taskOrigin(makeTaskRecord("t", { createdBy: "alex" }), {}).label).toBe("via alex");
     expect(taskOrigin(makeTaskRecord("t", { originClient: "codex" }), {}).label).toBe("via codex");
     expect(taskOrigin(makeTaskRecord("t"), {}).label).toBe("via mcp");
   });
@@ -84,7 +84,7 @@ describe("TaskCard", () => {
     expect(screen.getByText("Ship it")).toBeTruthy();
     expect(screen.getByText("Completed")).toBeTruthy();
     expect(screen.getByText("Claude")).toBeTruthy();
-    expect(screen.getByText("api").title).toContain("vbss / api");
+    expect(screen.getByText("api").title).toContain("acme / api");
     expect(screen.getByText(/50m · 2 runs/)).toBeTruthy();
     expect(screen.getByText("10m ago")).toBeTruthy();
   });

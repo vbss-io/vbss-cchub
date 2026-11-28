@@ -8,9 +8,9 @@ export function makeTaskRecord(id: string, patch: Partial<TaskRecord> = {}): Tas
     id,
     title: `Task ${id}`,
     prompt: "Do the thing",
-    workspace: "vbss",
+    workspace: "acme",
     repo: null,
-    cwd: "/ws/vbss",
+    cwd: "/ws/acme",
     addDirs: [],
     runner: "claude",
     requestedModel: null,
@@ -78,7 +78,7 @@ export function makeDetail(task: TaskRecord, patch: Partial<TaskDetail> = {}): T
 
 export function makeWorktree(patch: Partial<WorktreeInfo> = {}): WorktreeInfo {
   return {
-    path: "/ws/vbss/.worktrees/t1",
+    path: "/ws/acme/.worktrees/t1",
     branch: "task/t1",
     baseBranch: "main",
     exists: true,
@@ -95,7 +95,7 @@ export function makeSession(id: string, patch: Partial<SessionRecord> = {}): Ses
   return {
     sessionId: id,
     status: "idle",
-    cwd: "/ws/vbss",
+    cwd: "/ws/acme",
     source: null,
     hostPid: null,
     title: null,

@@ -1,4 +1,4 @@
-import { averagePeriodLabel, humanPeriod } from "./operations-readable";
+import { averagePeriodLabel, humanPeriod, readMetric } from "./operations-readable";
 import type { OpsMetricDelta, OpsOverviewMetric, OpsOverviewSource, OpsProjectOverview, OpsSourceState } from "./operations-types";
 
 export const CHANGE_LIMIT = 6;
@@ -106,4 +106,14 @@ export function changesOf(overviews: readonly OpsProjectOverview[], limit: numbe
     }
   }
   return rank(items).slice(0, limit);
+}
+
+export const KEY_NUMBER_LIMIT = 4;
+
+export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): OpsOverviewMetric[] {
+  const changed = projectChangesOf(overview).map((item) => item.metric);
+  const rest = overview.metrics.filter((metric) => !changed.includes(metric));
+  const known = rest.filter((metric) => readMetric(metric).value !== null);
+  const unknown = rest.filter((metric) => readMetric(metric).value === null);
+  return [...changed, ...known, ...unknown].slice(0, limit);
 }

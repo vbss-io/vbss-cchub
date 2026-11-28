@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useOperations, usePauseControls, useRemote } from "./operations-hooks";
+import { OPS_ALERTS_EVENT } from "./operations-nav";
+import { useCriticalAlerts, useOperations, usePauseControls, useRemote } from "./operations-hooks";
 import { dataOf, isLoaded } from "./operations-model";
 import { agent, decision, notification, overview, project, projectOverview, proposal, report, source } from "./test-support/operations-fixtures";
 
@@ -17,6 +18,8 @@ const api = vi.hoisted(() => ({
   fetchOpsNotifications: vi.fn<(filter?: { unread?: boolean; limit?: number }) => Promise<unknown>>(),
   pauseOperations: vi.fn<(cancelActive: boolean) => Promise<unknown>>(),
   resumeOperations: vi.fn<() => Promise<unknown>>(),
+  fetchOpsAlerts: vi.fn<() => Promise<unknown>>(),
+  markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
 }));
 
 vi.mock("./operations-api", () => api);
@@ -54,6 +57,8 @@ beforeEach(() => {
   api.fetchOpsNotifications.mockResolvedValue([notification()]);
   api.pauseOperations.mockResolvedValue({ paused: true, cancelled: 0 });
   api.resumeOperations.mockResolvedValue({ paused: false, cancelled: 0 });
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [] });
+  api.markOpsNotificationRead.mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -291,5 +296,83 @@ test("a refused pause or resume keeps the server message, then a fallback, and d
   api.pauseOperations.mockRejectedValueOnce("nope");
   await act(async () => result.current.pause(false));
   expect(result.current.error).toBe("Could not pause Operations.");
+  expect(result.current.busy).toBe(false);
+});
+
+test("critical alerts load once, name their agents and refresh on the operations event", async () => {
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [notification({ id: "n1", severity: "critical" })] });
+  const { result } = renderHook(() => useCriticalAlerts(stable.subscribe, true));
+  await waitFor(() => expect(result.current.alerts).toHaveLength(1));
+  expect(result.current.agentNames).toEqual({ a1: "Cost watcher" });
+  expect(api.fetchOpsAlerts).toHaveBeenCalledTimes(1);
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [] });
+  await act(async () => {
+    stable.emit();
+    stable.emit();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+  expect(api.fetchOpsAlerts).toHaveBeenCalledTimes(2);
+  expect(result.current.alerts).toEqual([]);
+});
+
+test("critical alerts reload at once when something in Operations marks an alert read or changes a decision", async () => {
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [notification({ id: "n1", severity: "critical" })] });
+  const { result, unmount } = renderHook(() => useCriticalAlerts(stable.subscribe, true));
+  await waitFor(() => expect(result.current.alerts).toHaveLength(1));
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [] });
+  await act(async () => {
+    window.dispatchEvent(new Event(OPS_ALERTS_EVENT));
+  });
+  await waitFor(() => expect(result.current.alerts).toEqual([]));
+  const calls = api.fetchOpsAlerts.mock.calls.length;
+  unmount();
+  window.dispatchEvent(new Event(OPS_ALERTS_EVENT));
+  expect(api.fetchOpsAlerts.mock.calls.length).toBe(calls);
+});
+
+test("critical alerts ask for nothing while disabled and clear when switched off", async () => {
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [notification({ severity: "critical" })] });
+  const { result, rerender } = renderHook(({ on }) => useCriticalAlerts(stable.subscribe, on), { initialProps: { on: false } });
+  await act(async () => undefined);
+  expect(api.fetchOpsAlerts).not.toHaveBeenCalled();
+  rerender({ on: true });
+  await waitFor(() => expect(result.current.alerts).toHaveLength(1));
+  rerender({ on: false });
+  await waitFor(() => expect(result.current.alerts).toEqual([]));
+});
+
+test("critical alerts stay quiet when the request fails, the answer is odd or the agents cannot be read", async () => {
+  api.fetchOpsAlerts.mockRejectedValue(new Error("down"));
+  const failing = renderHook(() => useCriticalAlerts(stable.subscribe, true));
+  await act(async () => undefined);
+  expect(failing.result.current.alerts).toEqual([]);
+  failing.unmount();
+  api.fetchOpsAlerts.mockResolvedValue({});
+  const odd = renderHook(() => useCriticalAlerts(stable.subscribe, true));
+  await act(async () => undefined);
+  expect(odd.result.current.alerts).toEqual([]);
+  odd.unmount();
+  api.fetchOpsAlerts.mockResolvedValue({ critical: [notification({ severity: "critical" })] });
+  api.fetchOpsAgents.mockRejectedValue(new Error("agents down"));
+  const nameless = renderHook(() => useCriticalAlerts(stable.subscribe, true));
+  await waitFor(() => expect(nameless.result.current.alerts).toHaveLength(1));
+  expect(nameless.result.current.agentNames).toEqual({});
+});
+
+test("marking an alert read calls the route and reloads, and a failure is reported", async () => {
+  api.fetchOpsAlerts.mockResolvedValueOnce({ critical: [notification({ severity: "critical" })] }).mockResolvedValue({ critical: [] });
+  const { result } = renderHook(() => useCriticalAlerts(stable.subscribe, true));
+  await waitFor(() => expect(result.current.alerts).toHaveLength(1));
+  await act(async () => {
+    await result.current.markRead("n1");
+  });
+  expect(api.markOpsNotificationRead).toHaveBeenCalledWith("n1");
+  expect(result.current.alerts).toEqual([]);
+  expect(result.current.error).toBeNull();
+  api.markOpsNotificationRead.mockRejectedValue(new Error("nope"));
+  await act(async () => {
+    await result.current.markRead("n2");
+  });
+  expect(result.current.error).toBe("nope");
   expect(result.current.busy).toBe(false);
 });

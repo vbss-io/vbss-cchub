@@ -6,7 +6,7 @@ export const fullSettings = (overrides: Partial<DelegationSettings> = {}): Deleg
   editorCommand: "code",
   secondBrainRoot: "D:/vault",
   autonomy: "full",
-  ownerName: "Vitor",
+  ownerName: "Alex",
   runTimeoutMinutes: 60,
   features: { daily: true, trail: true, usage: true, limits: true, tasks: true, flow: true, delegated: true, workspaces: true, reports: true, share: true, widget: true },
   daily: {
@@ -21,7 +21,7 @@ export const fullSettings = (overrides: Partial<DelegationSettings> = {}): Deleg
     focusSource: "scheduled",
   },
   tasks: {
-    root: "projetos",
+    root: "projects",
     section: "Open loops",
     prefixes: { blocked: ["BLOCK"], hold: ["HOLD"], archived: ["ARCHIVED"] },
     separator: " - ",
@@ -94,7 +94,7 @@ export const routineRecord = (overrides: Partial<RoutineRecord> = {}): RoutineRe
   id: "r1",
   name: "Morning triage",
   prompt: "Read the board",
-  workspace: "vbss",
+  workspace: "main",
   repo: null,
   cwd: null,
   runner: "claude",

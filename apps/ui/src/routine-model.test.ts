@@ -35,13 +35,13 @@ const at = (day: number, hour: number, minute = 0): number => new Date(2026, 10,
 
 const noCost: CostTotals = { costUsd: null, tokensIn: null, tokensOut: null, runs: 0, pricedRuns: 0 };
 
-const filled = (patch: Partial<RoutineForm> = {}): RoutineForm => ({ ...emptyRoutineForm("vbss"), name: "Morning triage", prompt: "Check the board", ...patch });
+const filled = (patch: Partial<RoutineForm> = {}): RoutineForm => ({ ...emptyRoutineForm("acme"), name: "Morning triage", prompt: "Check the board", ...patch });
 
 const routine = (patch: Partial<RoutineRecord> = {}): RoutineRecord => ({
   id: "r1",
   name: "Morning triage",
   prompt: "Check the board",
-  workspace: "vbss",
+  workspace: "acme",
   repo: null,
   cwd: null,
   runner: "claude",
@@ -128,7 +128,7 @@ describe("buildPayload", () => {
       runner: "claude",
       schedule: { kind: "daily", time: "09:00" },
       enabled: true,
-      workspace: "vbss",
+      workspace: "acme",
       repo: "vbss-cchub",
     });
   });
@@ -139,7 +139,7 @@ describe("buildPayload", () => {
   });
 
   it("sends cwd alone for a folder target", () => {
-    const payload = buildPayload(filled({ target: "cwd", cwd: " C:\\tmp\\scratch ", workspace: "vbss", runner: "codex", enabled: false }));
+    const payload = buildPayload(filled({ target: "cwd", cwd: " C:\\tmp\\scratch ", workspace: "acme", runner: "codex", enabled: false }));
     assert.deepEqual(payload, {
       name: "Morning triage",
       prompt: "Check the board",
@@ -165,7 +165,7 @@ describe("formFromRoutine", () => {
       runner: "codex",
       schedule: { kind: "weekdays", days: [1, 2, 3], time: "08:15" },
       enabled: false,
-      workspace: "vbss",
+      workspace: "acme",
       repo: "vbss-cchub",
     });
   });
@@ -356,8 +356,8 @@ describe("catch-up choices", () => {
 describe("targetLabel and gateNote", () => {
   it("shows the folder or workspace with repo", () => {
     assert.equal(targetLabel({ workspace: null, repo: null, cwd: "C:\\tmp" }), "C:\\tmp");
-    assert.equal(targetLabel({ workspace: "vbss", repo: "vbss-cchub", cwd: null }), "vbss / vbss-cchub");
-    assert.equal(targetLabel({ workspace: "vbss", repo: null, cwd: null }), "vbss");
+    assert.equal(targetLabel({ workspace: "acme", repo: "vbss-cchub", cwd: null }), "acme / vbss-cchub");
+    assert.equal(targetLabel({ workspace: "acme", repo: null, cwd: null }), "acme");
   });
 
   it("prefers the plugin gate over the scheduler gate", () => {

@@ -23,6 +23,7 @@ import type { OpsAgent, OpsAgentState, OpsProject, OpsSource, OpsStats } from ".
 import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { BackBar, ErrorLine, Figure, LoadableBlock, Section, StateChip } from "./parts";
+import { AgentMemory } from "./AgentMemory";
 import { QuestionBox } from "./QuestionBox";
 
 interface Props {
@@ -201,6 +202,11 @@ export function AgentDetail({ agent, agents, sources, projects, version, onBack,
           {config.triggers.debounceHours > 0 ? `, at most once every ${config.triggers.debounceHours} h.` : ", with no wait between runs."}
         </p>
       )}
+      {config.area !== undefined && config.area !== null && config.area.length > 0 && (
+        <p className="ops__meta">
+          Area: <strong>{config.area}</strong>
+        </p>
+      )}
       <p className="ops__meta">
         Permissions: <strong>{PERMISSION_LABEL[permissions.level]}</strong>
         {permissions.consults.length === 0 ? " · Asks no other agent" : ` · May ask ${permissions.consults.map((id) => agentName(agents, id)).join(", ")}`}
@@ -297,6 +303,8 @@ export function AgentDetail({ agent, agents, sources, projects, version, onBack,
           }
         </LoadableBlock>
       </Section>
+
+      <AgentMemory agent={agent} version={version} />
 
       <Section title="Revisions">
         <LoadableBlock value={detail.value} since={detail.since} loading="Loading the revisions...">

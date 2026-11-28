@@ -139,12 +139,12 @@ test("a list with no matching task renders nothing", () => {
 });
 
 test("frontmatter is hidden, shown as a chip, or left in the text", () => {
-  const text = "---\ntype: diario\nowner: vitor\nempty:\n---\n# Body";
+  const text = "---\ntype: diario\nowner: alex\nempty:\n---\n# Body";
   const hidden = html(Markdown({ text, frontmatter: "hidden" }));
   expect(hidden.querySelector(".md__frontmatter")).toBeNull();
   expect(hidden.querySelector("h1")?.textContent).toBe("Body");
   const chip = html(Markdown({ text, frontmatter: "chip" }));
-  expect(chip.querySelector(".md__frontmatter")?.textContent).toBe("diario · vitor");
+  expect(chip.querySelector(".md__frontmatter")?.textContent).toBe("diario · alex");
   const none = html(Markdown({ text: "plain", frontmatter: "chip" }));
   expect(none.querySelector(".md__frontmatter")).toBeNull();
   expect(none.querySelector("p")?.textContent).toBe("plain");

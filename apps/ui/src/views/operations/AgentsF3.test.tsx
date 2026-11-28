@@ -7,6 +7,9 @@ import { agent, agentConfig, agentDetail, NOW, operationsState, pauseControls, p
 import { AgentsTab } from "./AgentsTab";
 
 const api = vi.hoisted(() => ({
+  fetchOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
+  deleteOpsAgentNote: vi.fn<(id: string, noteId: string) => Promise<unknown>>(),
+  clearOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
   createOpsAgent: vi.fn<(name: string, config: unknown) => Promise<unknown>>(),
   updateOpsAgent: vi.fn<(id: string, name: string, config: unknown) => Promise<unknown>>(),
   fetchOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
@@ -22,6 +25,7 @@ vi.mock("../../operations-api", () => api);
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsAgentMemory.mockResolvedValue(null);
   api.createOpsAgent.mockResolvedValue(agentDetail({ id: "new1" }));
   api.updateOpsAgent.mockResolvedValue(agentDetail());
   api.fetchOpsAgent.mockResolvedValue(agentDetail());
@@ -39,7 +43,7 @@ const others = [agent({ id: "a1", name: "Cost watcher" }), agent({ id: "a2", nam
 
 const setup = (state: OperationsState, selectedId: string | null = null) => {
   const onSelect = vi.fn();
-  const view = render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} />);
+  const view = render(<AgentsTab state={withoutNextRuns(state)} now={NOW} pause={pauseControls()} selectedId={selectedId} onSelect={onSelect} onOpenChain={vi.fn()} />);
   return { state, onSelect, ...view };
 };
 
@@ -217,7 +221,7 @@ test("the talked-with counts are stale when the stats refresh failed", async () 
   const view = setup(state, "a1");
   await screen.findByText("Average cost");
   api.fetchOpsStats.mockRejectedValue(new Error("stats blip"));
-  view.rerender(<AgentsTab state={withoutNextRuns({ ...state, version: 2 })} now={NOW} pause={pauseControls()} selectedId="a1" onSelect={view.onSelect} />);
+  view.rerender(<AgentsTab state={withoutNextRuns({ ...state, version: 2 })} now={NOW} pause={pauseControls()} selectedId="a1" onSelect={view.onSelect} onOpenChain={vi.fn()} />);
   await waitFor(() => expect(within(talkedPanel().getByRole("list", { name: "Talked with" })).getAllByText("stale")).toHaveLength(2));
 });
 

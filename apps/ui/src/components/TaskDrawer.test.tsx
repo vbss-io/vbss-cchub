@@ -103,7 +103,7 @@ describe("TaskDrawer header", () => {
     expect(within(drawer).getByRole("heading", { name: "Ship it" })).toBeTruthy();
     expect(within(drawer).getByText("Completed")).toBeTruthy();
     expect(within(drawer).getByText("Claude")).toBeTruthy();
-    expect(within(drawer).getByText("vbss / api")).toBeTruthy();
+    expect(within(drawer).getByText("acme / api")).toBeTruthy();
     expect(within(drawer).getByText(/started 1h ago · 50m · 3 runs/)).toBeTruthy();
     expect(within(drawer).getByText(/\$1\.50/)).toBeTruthy();
   });
@@ -402,11 +402,11 @@ describe("TaskDrawer tabs", () => {
     await user.click(screen.getByRole("tab", { name: "Details" }));
     const details = document.querySelector("dl.details") as HTMLElement;
     expect(within(details).getByText("t1")).toBeTruthy();
-    expect(within(details).getByText("vbss / api")).toBeTruthy();
+    expect(within(details).getByText("acme / api")).toBeTruthy();
     expect(within(details).getByText("codex · gpt-x · plan")).toBeTruthy();
-    expect(within(details).getByText("/ws/vbss")).toBeTruthy();
+    expect(within(details).getByText("/ws/acme")).toBeTruthy();
     expect(within(details).getByText("/a, /b")).toBeTruthy();
-    expect(within(details).getByText("worktree · task/t1 · /ws/vbss/.worktrees/t1")).toBeTruthy();
+    expect(within(details).getByText("worktree · task/t1 · /ws/acme/.worktrees/t1")).toBeTruthy();
     expect(within(details).getByText("4000–4009")).toBeTruthy();
     await user.click(within(details).getByRole("button", { name: "delegated by Parent" }));
     expect(onOpenSession).toHaveBeenCalledWith("origin-s");

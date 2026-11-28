@@ -1,3 +1,4 @@
+import { parseDue } from "./operations-due";
 import type { Tone } from "./operations-model";
 import type { OpsDecision, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
 
@@ -44,13 +45,61 @@ export const snoozeUntil = (now: number, days: number): number => now + days * D
 export const decisionsWithStatus = (decisions: readonly OpsDecision[], status: OpsDecisionStatus): OpsDecision[] =>
   decisions.filter((decision) => decision.status === status).sort((a, b) => b.updatedAt - a.updatedAt);
 
+export function decisionsByDue(decisions: readonly OpsDecision[]): OpsDecision[] {
+  return [...decisions].sort((a, b) => {
+    const aDue = parseDue(a.due);
+    const bDue = parseDue(b.due);
+    if (aDue !== null && bDue !== null && aDue !== bDue) return aDue - bDue;
+    if (aDue !== null && bDue === null) return -1;
+    if (aDue === null && bDue !== null) return 1;
+    return b.createdAt - a.createdAt;
+  });
+}
+
 export const acknowledgePatch = (): OpsDecisionPatch => ({ status: "acknowledged" });
 
 export const reopenPatch = (): OpsDecisionPatch => ({ status: "open" });
 
 export const snoozePatch = (now: number, days: number): OpsDecisionPatch => ({ status: "snoozed", snoozedUntil: snoozeUntil(now, days) });
 
-export function resolvePatch(resolution: string): OpsDecisionPatch {
+export function resolvePatch(resolution: string, chosenOption?: string): OpsDecisionPatch {
   const text = resolution.trim();
-  return text.length > 0 ? { status: "resolved", resolution: text } : { status: "resolved" };
+  if (chosenOption !== undefined) return { status: "resolved", chosenOption, resolution: choiceNote(chosenOption, text) };
+  return { status: "resolved", ...(text.length > 0 ? { resolution: text } : {}) };
 }
+
+export function resolutionNote(decision: Pick<OpsDecision, "resolution" | "chosenOption">): string | null {
+  const resolution = decision.resolution;
+  const chosen = decision.chosenOption ?? null;
+  if (resolution === null || chosen === null) return resolution;
+  const prefix = choiceNote(chosen, undefined);
+  if (resolution === prefix) return null;
+  return resolution.startsWith(`${prefix}. `) ? resolution.slice(prefix.length + 2) : resolution;
+}
+
+export const MERGE_UNSUPPORTED = "This Hub version cannot merge decisions.";
+
+export const isMissingRoute = (message: string): boolean => /^(not found|cannot (get|post|put|patch|delete) .*)?$/i.test(message.trim());
+
+export const choiceNote = (option: string, note: string | undefined): string => {
+  const text = (note ?? "").trim();
+  return text.length === 0 ? `Chosen: ${option}` : `Chosen: ${option}. ${text}`;
+};
+
+export const raisedLabel = (count: number | undefined): string | null => (count !== undefined && count > 1 ? `raised ${count} times` : null);
+
+export const QUESTION_CUT = 80;
+
+export const cutQuestion = (text: string, max: number = QUESTION_CUT): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
+
+export function similarQuestion(decision: Pick<OpsDecision, "similarTo" | "status">, everyDecision: readonly OpsDecision[]): string | null {
+  const target = decision.similarTo ?? null;
+  if (target === null || decision.status === "resolved") return null;
+  const found = everyDecision.find((item) => item.id === target);
+  return found === undefined || found.status === "resolved" ? null : cutQuestion(found.question);
+}
+
+export const hasSimilar = (decisions: readonly OpsDecision[] | null): boolean => (decisions ?? []).some((item) => (item.similarTo ?? null) !== null && item.status !== "resolved");
+
+export const duplicateCandidates = (decisions: readonly OpsDecision[], selfId: string): OpsDecision[] =>
+  decisions.filter((decision) => decision.id !== selfId && decision.status !== "resolved").sort((a, b) => b.updatedAt - a.updatedAt);

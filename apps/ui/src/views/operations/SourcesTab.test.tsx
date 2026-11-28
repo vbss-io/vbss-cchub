@@ -8,6 +8,8 @@ import { check, collectSource, NOW, operationsState, project, source } from "../
 import { SourcesTab } from "./SourcesTab";
 
 const api = vi.hoisted(() => ({
+  fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
+  createOpsEnvTemplate: vi.fn<(presetId: string, path: string) => Promise<unknown>>(),
   createOpsSource: vi.fn<(input: unknown) => Promise<unknown>>(),
   updateOpsSource: vi.fn<(id: string, input: unknown) => Promise<unknown>>(),
   archiveOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
@@ -24,6 +26,7 @@ const workspaces = [
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.createOpsSource.mockResolvedValue(source());
   api.updateOpsSource.mockResolvedValue(source());
   api.archiveOpsSource.mockResolvedValue(source());

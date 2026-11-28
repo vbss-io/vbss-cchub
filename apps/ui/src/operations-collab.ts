@@ -12,7 +12,7 @@ import type {
   OpsTalkedWith,
 } from "./operations-types";
 
-export const ACTIVITY_KINDS: readonly OpsActivityKind[] = ["run", "collection", "message", "decision", "notification", "proposal"];
+export const ACTIVITY_KINDS: readonly OpsActivityKind[] = ["run", "collection", "message", "decision", "notification", "proposal", "chain"];
 
 export const ACTIVITY_KIND_LABEL: Readonly<Record<OpsActivityKind, string>> = {
   run: "Run",
@@ -21,6 +21,7 @@ export const ACTIVITY_KIND_LABEL: Readonly<Record<OpsActivityKind, string>> = {
   decision: "Decision",
   notification: "Notification",
   proposal: "Proposal",
+  chain: "Chain",
 };
 
 const STATUS_LABEL: Readonly<Record<string, string>> = {

@@ -1,10 +1,13 @@
-import type { OperationsState } from "../../operations-hooks";
+import { fetchOpsProjectGaps } from "../../operations-api";
+import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
 import type { HomeView } from "../../operations-nav";
 import { WhatChanged } from "./changes";
 import { History } from "./History";
+import { HomeStatus } from "./HomeStatus";
 import { NeedsAll, needsHidden, NeedsYou } from "./NeedsYou";
 import { BackBar, StaleBanner } from "./parts";
+import { ProjectsGlance } from "./ProjectsGlance";
 import { ReportDetail } from "./ReportDetail";
 
 interface Props {
@@ -18,11 +21,43 @@ interface Props {
   onOpenAgent: (id: string) => void;
   onOpenProject: (id: string) => void;
   onOpenSources: () => void;
+  onOpenAttention: () => void;
+  onOpenAgents: () => void;
+  onOpenChains: (id: string | null) => void;
+  onOpenFlow: () => void;
   onOpenGaps: () => void;
   inlineBack?: boolean;
 }
 
-export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenReport, onOpenAgent, onOpenProject, onOpenSources, onOpenGaps, inlineBack = true }: Props) {
+interface MainProps {
+  state: OperationsState;
+  now: number;
+  onView: (view: HomeView) => void;
+  onOpenReport: (id: string) => void;
+  onOpenAgent: (id: string) => void;
+  onOpenAgents: () => void;
+  onOpenChains: (id: string | null) => void;
+  onOpenFlow: () => void;
+  onOpenProject: (id: string) => void;
+  onOpenSources: () => void;
+  onOpenAttention: () => void;
+  onOpenGaps: () => void;
+}
+
+function HomeMain({ state, now, onView, onOpenReport, onOpenAgent, onOpenAgents, onOpenChains, onOpenFlow, onOpenProject, onOpenSources, onOpenAttention, onOpenGaps }: MainProps) {
+  const gaps = useRemote(fetchOpsProjectGaps, "gaps", state.version, "Could not load the data gaps.");
+  return (
+    <div className="ops__stack ops__home">
+      <HomeStatus state={state} now={now} onOpenAgents={onOpenAgents} onOpenChains={onOpenChains} onOpenFlow={onOpenFlow} onOpenAttention={onOpenAttention} onOpenSources={onOpenSources} onOpenNeeds={() => onView("needs")} />
+      <NeedsYou state={state} now={now} onSeeAll={() => onView("needs")} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />
+      <ProjectsGlance state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenGaps={onOpenGaps} />
+      <WhatChanged state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenSources={onOpenSources} onOpenGaps={onOpenGaps} />
+      <History state={state} onSeeAll={() => onView("history")} onOpenReport={onOpenReport} onOpenNeeds={needsHidden(state) ? () => onView("needs") : null} />
+    </div>
+  );
+}
+
+export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenReport, onOpenAgent, onOpenProject, onOpenSources, onOpenAttention, onOpenAgents, onOpenChains, onOpenFlow, onOpenGaps, inlineBack = true }: Props) {
   const { reports, since } = state;
 
   if (reportId !== null) {
@@ -59,10 +94,19 @@ export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenRepo
   }
 
   return (
-    <div className="ops__stack">
-      <WhatChanged state={state} onOpenProject={onOpenProject} onOpenSources={onOpenSources} onOpenGaps={onOpenGaps} />
-      <NeedsYou state={state} now={now} onSeeAll={() => onView("needs")} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />
-      <History state={state} onSeeAll={() => onView("history")} onOpenReport={onOpenReport} onOpenNeeds={needsHidden(state) ? () => onView("needs") : null} />
-    </div>
+    <HomeMain
+      state={state}
+      now={now}
+      onView={onView}
+      onOpenReport={onOpenReport}
+      onOpenAgent={onOpenAgent}
+      onOpenAgents={onOpenAgents}
+      onOpenChains={onOpenChains}
+      onOpenFlow={onOpenFlow}
+      onOpenProject={onOpenProject}
+      onOpenSources={onOpenSources}
+      onOpenAttention={onOpenAttention}
+      onOpenGaps={onOpenGaps}
+    />
   );
 }

@@ -341,8 +341,8 @@ test("renderInline leaves snake_case and words joined by underscores alone next 
 });
 
 test("renderInline shows a wikilink without an alias by its note name, not its folder path", () => {
-  assert.equal(inline("[[projects/vbss/Roadmap.md]]"), '<span><span class="md__wikilink">Roadmap</span></span>');
-  assert.equal(inline("[[projects/vbss/roadmap|Plan]]"), '<span><span class="md__wikilink">Plan</span></span>');
+  assert.equal(inline("[[projects/acme/Roadmap.md]]"), '<span><span class="md__wikilink">Roadmap</span></span>');
+  assert.equal(inline("[[projects/acme/roadmap|Plan]]"), '<span><span class="md__wikilink">Plan</span></span>');
 });
 
 test("renderInline combines strike, code and links inside one line", () => {

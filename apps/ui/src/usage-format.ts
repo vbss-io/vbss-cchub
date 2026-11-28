@@ -66,7 +66,7 @@ export function sharePercent(share: number): string {
   return String(Math.round(Math.min(1, share) * 100));
 }
 
-const PROJECT_TAILS: readonly RegExp[] = [/--workspaces-(.+)$/, /-Projetos-(.+)$/, /-Obsidian-(.+)$/];
+const PROJECT_TAILS: readonly RegExp[] = [/--workspaces-(.+)$/];
 
 export function shortProject(project: string, cwd: string | null = null): string {
   if (cwd) {

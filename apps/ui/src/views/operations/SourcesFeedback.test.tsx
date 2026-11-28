@@ -7,6 +7,8 @@ import { check, collectionRun, collectSource, folderSource, NOW, operationsState
 import { SourcesTab } from "./SourcesTab";
 
 const api = vi.hoisted(() => ({
+  fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
+  createOpsEnvTemplate: vi.fn<(presetId: string, path: string) => Promise<unknown>>(),
   testOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
   collectOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsCollections: vi.fn<(id: string, limit: number) => Promise<unknown>>(),
@@ -33,6 +35,7 @@ const snapshot = (overrides: Partial<OpsSnapshotRecord> = {}): OpsSnapshotRecord
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.testOpsSource.mockResolvedValue({ source: source(), check: check() });
   api.collectOpsSource.mockResolvedValue({ sourceId: "s2", status: "running" });
   api.fetchOpsCollections.mockResolvedValue([collectionRun()]);

@@ -356,7 +356,7 @@ h3 {
   padding: 22px 28px 12px;
   flex-wrap: wrap;
   position: sticky;
-  top: 0;
+  top: var(--banner-h, 0px);
   z-index: 20;
   background: var(--bg);
 }
@@ -6029,6 +6029,71 @@ button.board-reason--add:focus-visible {
 
 .offline-banner__error {
   font-weight: 500;
+}
+
+.critical-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  min-width: 0;
+}
+
+.critical-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 28px;
+  background: var(--hold);
+  color: #1b1c24;
+  border-bottom: 3px solid rgba(27, 28, 36, 0.55);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  min-width: 0;
+}
+
+.critical-banner__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.critical-banner__title {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.critical-banner__meta {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.critical-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.critical-banner__btn {
+  background: rgba(27, 28, 36, 0.14);
+  border-color: rgba(27, 28, 36, 0.55);
+  color: #1b1c24;
+  font-weight: 600;
+}
+
+.critical-banner__btn:hover:not(:disabled) {
+  background: rgba(27, 28, 36, 0.28);
+  border-color: #1b1c24;
+  color: #1b1c24;
+}
+
+@media (max-width: 640px) {
+  .critical-banner {
+    padding: 10px 16px;
+  }
 }
 
 .porder {
