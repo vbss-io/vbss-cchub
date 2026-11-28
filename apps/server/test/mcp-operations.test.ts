@@ -61,6 +61,7 @@ interface Seen {
   method: string;
   path: string;
   body: unknown;
+  mask: string | undefined;
 }
 
 interface Canned {
@@ -151,7 +152,7 @@ before(async () => {
     req.on("end", () => {
       const path = req.url ?? "/";
       const raw = Buffer.concat(chunks).toString("utf8");
-      seen.push({ method: req.method ?? "GET", path, body: raw.length > 0 ? JSON.parse(raw) : undefined });
+      seen.push({ method: req.method ?? "GET", path, body: raw.length > 0 ? JSON.parse(raw) : undefined, mask: req.headers["x-cchub-mask-secrets"] as string | undefined });
       if (path === "/delegation/plugins") {
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify([{ id: "operations", name: "Operations", enabled: operationsOn, tools: pluginTools }]));
@@ -234,6 +235,19 @@ describe("operations tools in the listing", () => {
     assert.equal(result.isError, true);
     assert.equal(textOf(result), "The Operations plugin is off in CC Hub (Settings > Plugins)");
     assert.deepEqual(opsRequests(), []);
+  });
+});
+
+describe("secret masking request", () => {
+  it("asks the Hub to mask secrets on every Operations request and never on the other tools", async () => {
+    route("GET", "/projects", { json: [] });
+    await call("ops_list", { what: "projects" });
+    await call("hub_overview");
+    assert.deepEqual(opsRequests().map((entry) => entry.mask), ["1"]);
+    assert.deepEqual(seen.filter((entry) => entry.path === "/delegation/overview").map((entry) => entry.mask), [undefined]);
+    const { MASK_HEADER, MASK_HEADER_VALUE } = await import("../src/operations/source-mask.js");
+    assert.equal(MASK_HEADER, "x-cchub-mask-secrets");
+    assert.equal(MASK_HEADER_VALUE, "1");
   });
 });
 

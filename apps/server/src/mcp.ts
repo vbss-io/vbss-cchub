@@ -79,12 +79,12 @@ interface HubReply {
 
 const isJson = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 
-async function request(method: string, path: string, body?: unknown): Promise<HubReply> {
+async function request(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<HubReply> {
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {
       method,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (err) {
@@ -461,6 +461,7 @@ const HUB_TOOLS: ToolDefinition[] = [
 ];
 
 const OPS = "/delegation/operations";
+const MASK_SECRETS = { "x-cchub-mask-secrets": "1" };
 const VALIDATION_HINT = "Fix the input and call again; ops_setup_guide lists every field rule and limit.";
 const MISSING_ROUTE = "this Hub version does not have";
 const LIST_CAP = 100;
@@ -507,7 +508,7 @@ const without = (value: unknown, key: string): unknown => {
 };
 
 async function ops(method: string, path: string, body?: unknown, feature?: string): Promise<unknown> {
-  const reply = await request(method, `${OPS}${path}`, body);
+  const reply = await request(method, `${OPS}${path}`, body, MASK_SECRETS);
   if (reply.ok && reply.unparsable) throw new Error(NOT_JSON);
   if (reply.ok) return reply.json;
   const message = isJson(reply.json) && typeof reply.json.error === "string" ? reply.json.error : null;
