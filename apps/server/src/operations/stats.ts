@@ -3,6 +3,7 @@ import { READ_TOOLS } from "../share-types.js";
 import { isInside } from "../workspaces.js";
 import { talkedWith, type PairCount } from "./collab-store.js";
 import { toolServerName } from "./profile.js";
+import { sourcesServedToRun } from "./run-sources.js";
 import { getRevision, getSource, listAgentRuns } from "./store.js";
 import { RUN_STATUSES, type AgentRunRecord, type RunStatus } from "./types.js";
 
@@ -49,6 +50,7 @@ export function sourcesUsedByRun(run: AgentRunRecord): string[] {
       for (const entry of matchers.paths) if (isInside(detail, entry.path)) used.add(entry.sourceId);
     }
   }
+  for (const id of sourcesServedToRun(run.id)) used.add(id);
   return [...used].sort();
 }
 

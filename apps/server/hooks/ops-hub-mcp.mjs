@@ -15,7 +15,7 @@ const cursorField = text("nextCursor of the previous call (same filters)");
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const segment = (value) => encodeURIComponent(String(value));
 
-export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series"];
+export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"];
 export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"];
 
 export const TOOLS = [
@@ -39,9 +39,9 @@ export const TOOLS = [
   },
   {
     name: "ops_list_agents",
-    description: "List the Operations agents (id, name, role summary) and which ones this agent may consult.",
-    inputSchema: schema({}),
-    request: () => ({ method: "GET", path: "/agents" }),
+    description: "List the Operations agents (id, name, role summary) and which ones this agent may consult. Paged with limit and cursor.",
+    inputSchema: schema({ limit: count("Agents per page (default 100)", 200), cursor: cursorField }),
+    request: (args) => ({ method: "GET", path: "/agents", query: { limit: args.limit, cursor: args.cursor } }),
   },
   {
     name: "ops_latest_report",
@@ -90,10 +90,14 @@ export const TOOLS = [
   },
   {
     name: "ops_ask",
-    description: "Ask another agent this agent may consult. The request is queued; the answer arrives in a later run of this agent.",
-    inputSchema: schema({ agentId: text("Agent to ask"), question: text("The question"), projectId: text("Optional project id") }, ["agentId", "question"]),
+    description:
+      "Ask another agent this agent may consult. Use when next-run for anything that is not blocking or that needs data that will only exist later: the question is left for the other agent, nothing starts now, and it answers in its next run. when now (the default) starts a full run of the other agent and costs as much as one; the answer arrives in a later run of this agent. At most 3 next-run questions can wait for the same agent.",
+    inputSchema: schema(
+      { agentId: text("Agent to ask"), question: text("The question"), projectId: text("Optional project id"), when: { type: "string", enum: ["now", "next-run"], description: "now (default) starts the other agent immediately; next-run leaves the question for its next run" } },
+      ["agentId", "question"],
+    ),
     ids: ["agentId", "projectId"],
-    request: (args) => ({ method: "POST", path: "/ask", body: { agentId: args.agentId, question: args.question, projectId: args.projectId } }),
+    request: (args) => ({ method: "POST", path: "/ask", body: { agentId: args.agentId, question: args.question, projectId: args.projectId, when: args.when } }),
   },
   {
     name: "ops_unmatched_series",
@@ -104,8 +108,56 @@ export const TOOLS = [
     request: (args) => ({ method: "GET", path: "/unmatched", query: { sourceId: args.sourceId, metric: args.metric, limit: args.limit, cursor: args.cursor } }),
   },
   {
+    name: "ops_files",
+    description:
+      "List or search the files of a folder source (kind path or workspace) of this agent; the Hub leaves out excluded and secret paths and never follows links. list: entries under path (relative to the source root, default the root) down to depth (default 2). search: literal query, case-insensitive, in text files up to 1 MB, optionally filtered by fileGlob (*.ext or part of a name); matches have file, line and the line cut at 200 characters. Paged with cursor. Prefer it over Glob and Grep on sources with excluded paths.",
+    inputSchema: schema(
+      {
+        sourceId: text("Folder source id"),
+        action: { type: "string", enum: ["list", "search"] },
+        path: text("Folder or file relative to the source root (default the root)"),
+        depth: count("list: levels to show (default 2)", 4),
+        query: text("search: literal text to find, case-insensitive"),
+        fileGlob: text("search: simple *.ext or name filter"),
+        cursor: cursorField,
+      },
+      ["sourceId", "action"],
+    ),
+    ids: ["sourceId"],
+    request: (args) => ({ method: "GET", path: "/files", query: { sourceId: args.sourceId, action: args.action, path: args.path, depth: args.depth, query: args.query, fileGlob: args.fileGlob, cursor: args.cursor } }),
+  },
+  {
+    name: "ops_memory",
+    description: "List this agent's active notes from earlier runs (needs memory on). Notes may be outdated: check each against current data.",
+    inputSchema: schema({}),
+    request: () => ({ method: "GET", path: "/memory" }),
+  },
+  {
+    name: "ops_remember",
+    description:
+      "Save a short note (max 600 characters) for this agent's later runs: a durable learning, baseline or caveat. Never raw numbers that will change and never secrets. At most 5 per run; replaces rewrites one of your notes. Needs memory on.",
+    inputSchema: schema({ text: text("The note"), kind: { type: "string", enum: ["learning", "baseline", "caveat"] }, replaces: text("Optional id of one of your notes to rewrite") }, ["text", "kind"]),
+    ids: ["replaces"],
+    request: (args) => ({ method: "POST", path: "/memory", body: { text: args.text, kind: args.kind, replaces: args.replaces } }),
+  },
+  {
+    name: "ops_confirm_note",
+    description: "Confirm that one of your notes is still true after checking it against current data; this keeps it from expiring.",
+    inputSchema: schema({ noteId: text("Note id") }, ["noteId"]),
+    ids: ["noteId"],
+    request: (args) => ({ method: "POST", path: `/memory/${segment(args.noteId)}/confirm`, body: {} }),
+  },
+  {
+    name: "ops_forget",
+    description: "Delete one of your notes that is no longer true.",
+    inputSchema: schema({ noteId: text("Note id") }, ["noteId"]),
+    ids: ["noteId"],
+    request: (args) => ({ method: "DELETE", path: `/memory/${segment(args.noteId)}` }),
+  },
+  {
     name: "ops_create_decision",
-    description: "Record a decision for a human in the Hub (hub-actions agents only).",
+    description:
+      "Record a decision for a human in the Hub (hub-actions agents only). Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), merged (a similar open decision was found and counted again) or already-resolved (a human settled it in the last 30 days; the resolution is returned and nothing is created).",
     inputSchema: schema(
       {
         question: text("The decision to take"),
@@ -113,11 +165,14 @@ export const TOOLS = [
         projects: { type: "array", items: { type: "string" } },
         owner: text("Optional owner"),
         due: text("Optional due date"),
+        topic: text("Optional stable slug for this decision (lowercase letters, digits, hyphens) so the same topic is never opened twice"),
+        decisionId: text("Optional id of an open decision to add evidence to"),
       },
       ["question", "options", "projects"],
     ),
+    ids: ["decisionId"],
     idLists: ["projects"],
-    request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due } }),
+    request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due, topic: args.topic, decisionId: args.decisionId } }),
   },
   {
     name: "ops_notify",
@@ -175,7 +230,7 @@ const TRUNCATED = `\n(truncated at ${MAX_TEXT_CHARS} characters: narrow the call
 
 const asText = (value) => {
   const out = typeof value === "string" ? value : JSON.stringify(value);
-  return out.length > MAX_TEXT_CHARS ? `${out.slice(0, MAX_TEXT_CHARS)}${TRUNCATED}` : out;
+  return out.length > MAX_TEXT_CHARS ? `${out.slice(0, MAX_TEXT_CHARS - TRUNCATED.length)}${TRUNCATED}` : out;
 };
 
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

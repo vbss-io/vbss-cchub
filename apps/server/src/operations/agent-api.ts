@@ -2,19 +2,24 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
 import { getSettings } from "../delegation-store.js";
 import { findRepo, findWorkspace } from "../workspaces.js";
+import { confirmNote, countRunNotes, forgetNote, listActiveNotes, MAX_NOTES_PER_RUN, rememberNote } from "./agent-memory.js";
 import { budgetAfter, clipNotes, compactSeries, composePage, FULL_POINTS_MAX, FULL_SERIES_MAX, fullSeries, headList, pageOf, parseCursor, SERIES_LIMIT_DEFAULT, SERIES_LIMIT_MAX, windowPage } from "./agent-output.js";
 import { countSnapshots, getSnapshot, latestSnapshot, listSnapshotHeaders, type SnapshotRecord } from "./collect-store.js";
-import { CollabRefused, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
-import { listDecisions, parseDecisionStatus } from "./decision-store.js";
+import { CollabRefused, deferHelp, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
+import { listDecisions, parseDecisionStatus, parseTopic } from "./decision-store.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
+import { DEPTH_DEFAULT, DEPTH_MAX, LIST_ENTRIES_MAX, listFolder, searchFolder, SEARCH_MATCHES_MAX, type FolderSource } from "./ops-files.js";
 import { projectGaps, projectOverview, projectsOverview, seriesProjects, type OverviewMetric, type ProjectOverview, type SharedGroup } from "./overview.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { RUN_TOKEN_HEADER, runOfToken } from "./run-token.js";
+import { recordSourceServed } from "./run-sources.js";
 import { ANSWER_BODY_MAX } from "./runner.js";
 import type { SnapshotSeries } from "./source-contract.js";
+import { workspaceRoot } from "./profile.js";
 import { getAgent, getRevision, getSource, listAgents, listProjects, listReports } from "./store.js";
-import { NOTIFY_SEVERITIES, type AgentConfig, type AgentRunRecord, type NotifySeverity } from "./types.js";
-import { object, permissionsOf, requiredText, stringList } from "./validation.js";
+import { NOTIFY_SEVERITIES, type AgentConfig, type AgentMemoryConfig, type AgentRunRecord, type NotifySeverity } from "./types.js";
+import { bad, memoryOf, object, permissionsOf, requiredText, stringList } from "./validation.js";
+import { config as hubConfig } from "../config.js";
 
 export const MAX_RUN_DECISIONS = 5;
 export const MAX_RUN_NOTIFICATIONS = 3;
@@ -38,11 +43,15 @@ const UNMATCHED_LIMIT_DEFAULT = 25;
 const UNMATCHED_LIMIT_MAX = 100;
 const DECISIONS_LIMIT_DEFAULT = 50;
 const DECISIONS_LIMIT_MAX = 200;
+const AGENTS_LIMIT_DEFAULT = 100;
+const AGENTS_LIMIT_MAX = 200;
+const FILES_ACTIONS = ["list", "search"] as const;
 
 interface Caller {
   run: AgentRunRecord;
   config: AgentConfig;
   visible: Set<string>;
+  memory: AgentMemoryConfig;
 }
 
 class AgentApiError extends Error {
@@ -67,7 +76,7 @@ function authenticate(req: Request, res: Response, next: NextFunction): void {
   const permissions = permissionsOf(current.config);
   const level = run.trigger === "request" ? "read" : permissions.level;
   const config: AgentConfig = { ...revision.config, permissions: { level, consults: [...permissions.consults] } };
-  callers.set(req, { run, config, visible: new Set([run.agentId, ...permissions.consults]) });
+  callers.set(req, { run, config, visible: new Set([run.agentId, ...permissions.consults]), memory: memoryOf(current.config) });
   next();
 }
 
@@ -147,6 +156,59 @@ function ownProject(caller: Caller, reference: string): string {
   return id;
 }
 
+function queryDepth(value: unknown): number {
+  const text = queryText(value);
+  if (text === null) return DEPTH_DEFAULT;
+  const parsed = Number(text);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > DEPTH_MAX) throw new BadRequestError(`depth must be an integer between 1 and ${DEPTH_MAX}`);
+  return parsed;
+}
+
+function folderSource(sourceId: string): FolderSource {
+  const source = getSource(sourceId);
+  if (!source || source.archivedAt !== null) throw new NotFoundError("source not found");
+  const sourceConfig = source.config;
+  if (sourceConfig.kind === "mcp") throw new BadRequestError(`ops_files only reads folder sources (kind path or workspace); source "${sourceId}" is an MCP source`);
+  let root: string;
+  try {
+    root = sourceConfig.kind === "path" ? sourceConfig.path : workspaceRoot(sourceConfig.workspace);
+  } catch (err) {
+    throw new NotFoundError(err instanceof Error ? err.message : "the source folder is not available");
+  }
+  return { root, exclude: sourceConfig.excludePaths ?? [], hubDataDir: hubConfig.dataDir };
+}
+
+function filesResponse(req: Request, caller: Caller): unknown {
+  const sourceId = queryText(req.query.sourceId);
+  if (sourceId === null) throw new BadRequestError("sourceId is required");
+  ownSource(caller, sourceId);
+  const action = FILES_ACTIONS.find((item) => item === queryText(req.query.action));
+  if (!action) throw new BadRequestError(`action must be one of: ${FILES_ACTIONS.join(", ")}`);
+  const folder = folderSource(sourceId);
+  const path = queryText(req.query.path);
+  const cursor = parseCursor(req.query.cursor);
+  if (action === "list") {
+    const depth = queryDepth(req.query.depth);
+    const listing = listFolder(folder, path, depth);
+    recordSourceServed(caller.run.id, sourceId);
+    const header = { sourceId, action, path: path ?? "", depth };
+    const page = pageOf(listing.entries, { limit: LIST_ENTRIES_MAX, cursor, budget: budgetAfter(header) });
+    return composePage(page, cursor, (items, meta) => ({ ...meta, ...header, ...(listing.capped ? { listingNote: "The folder is larger than the Hub walks in one call; narrow path or depth." } : {}), entries: items }));
+  }
+  const query = queryText(req.query.query);
+  if (query === null) throw new BadRequestError("query is required for a search");
+  const found = searchFolder(folder, path, query, queryText(req.query.fileGlob));
+  recordSourceServed(caller.run.id, sourceId);
+  const header = { sourceId, action, path: path ?? "", query };
+  const page = pageOf(found.matches, { limit: SEARCH_MATCHES_MAX, cursor, budget: budgetAfter(header) });
+  const notes = [
+    found.skippedLarge > 0 ? `${found.skippedLarge} file(s) over 1 MB were skipped.` : null,
+    found.scanLimitReached ? "The search stopped after scanning the maximum number of files; narrow path or fileGlob." : null,
+    found.capped ? "More matches exist than the Hub collects in one call; narrow the query, path or fileGlob." : null,
+  ].filter((note) => note !== null);
+  return composePage(page, cursor, (items, meta) => ({ ...meta, ...header, ...(notes.length > 0 ? { searchNote: notes.join(" ") } : {}), matches: items }));
+}
+
 function ownSource(caller: Caller, sourceId: string | null): void {
   if (sourceId !== null && !caller.config.sources.includes(sourceId)) forbid(`source "${sourceId}" is not one of this agent's sources`);
 }
@@ -184,6 +246,31 @@ function snapshotEntries(caller: Caller, filter: SnapshotFilter): SnapshotEntry[
   return entries;
 }
 
+const REACH_SOURCES_MAX = 5;
+
+function emptyReach(caller: Caller, filter: SnapshotFilter): string {
+  const projects = listProjects();
+  const known = new Set(projects.map((project) => project.id));
+  const ids = filter.pinned !== null ? [filter.pinned.sourceId] : filter.sourceId !== null ? [filter.sourceId] : caller.config.sources;
+  const parts: string[] = [];
+  for (const id of ids.slice(0, REACH_SOURCES_MAX)) {
+    const source = getSource(id);
+    const snapshot = filter.pinned ?? latestSnapshot(id);
+    if (!source) continue;
+    if (!snapshot) {
+      parts.push(`Source ${id} has no snapshot yet.`);
+      continue;
+    }
+    const owners = snapshot.series.map((series) => seriesProjects(series, source, projects).filter((owner) => known.has(owner)));
+    const unmatched = owners.filter((list) => list.length === 0).length;
+    const projectList = [...new Set(owners.flat())];
+    parts.push(`Source ${id} has ${snapshot.series.length} series in the snapshot read: ${unmatched} belong to no project, the others belong to ${projectList.length > 0 ? `project(s) ${projectList.join(", ")}` : "no known project"}.`);
+  }
+  const filters = [filter.projectId !== null ? `project ${filter.projectId}` : null, filter.sourceId !== null ? `source ${filter.sourceId}` : null, filter.metric !== null ? `metric "${filter.metric}"` : null].filter((item) => item !== null);
+  const hint = "Series that belong to no project are only returned when you filter by sourceId without projectId (ops_unmatched_series lists them too); a project only gets the series whose project dimension names it, or the series without a project dimension of a source marked for it.";
+  return [`No series matched ${filters.length > 0 ? filters.join(", ") : "this call"}.`, ...parts, hint].join(" ");
+}
+
 interface SnapshotHeader {
   sourceId: string;
   snapshotId: string;
@@ -205,6 +292,7 @@ function snapshotSources(entries: readonly SnapshotEntry[]): SnapshotHeader[] {
 function historyResponse(req: Request, caller: Caller, sourceId: string | null): unknown {
   if (sourceId === null) throw new BadRequestError("history needs a sourceId");
   ownSource(caller, sourceId);
+  recordSourceServed(caller.run.id, sourceId);
   const cursor = parseCursor(req.query.cursor);
   const limit = queryLimit(req.query.limit, HISTORY_DEFAULT, HISTORY_MAX);
   const rows = listSnapshotHeaders(sourceId, limit, cursor).map((snapshot) => ({
@@ -247,6 +335,7 @@ function snapshotsResponse(req: Request, caller: Caller): unknown {
   const cursor = parseCursor(req.query.cursor);
   const entries = snapshotEntries(caller, { sourceId, projectId, metric: lower(queryText(req.query.metric)), pinned });
   const sources = snapshotSources(entries);
+  const empty = scope === null && entries.length === 0 ? emptyReach(caller, { sourceId, projectId, metric: lower(queryText(req.query.metric)), pinned }) : null;
   const skip = scope?.skip ?? 0;
   const scoped = scope === null ? entries : entries.slice(scope.start, scope.start + scope.count);
   const rows = scoped.map((entry) => (full ? fullSeries(entry.sourceId, entry.projectId, entry.series, skip) : compactSeries(entry.sourceId, entry.projectId, entry.series)));
@@ -254,6 +343,7 @@ function snapshotsResponse(req: Request, caller: Caller): unknown {
   const budget = budgetAfter({ sources: headList(sources).items });
   const page = scope === null ? pageOf(remaining, { limit, cursor, budget }) : pageOf(remaining, { limit: Math.max(remaining.length, 1), cursor: 0, budget });
   const from = scope === null ? cursor : 0;
+  for (const id of new Set(page.items.map((item) => item.sourceId))) recordSourceServed(caller.run.id, id);
   return composePage(page, from, (items, meta) => {
     const shown = new Set(items.map((item) => item.sourceId));
     const listed = headList(sources.filter((source) => shown.has(source.sourceId)));
@@ -261,6 +351,7 @@ function snapshotsResponse(req: Request, caller: Caller): unknown {
     const next = `${scope?.start ?? cursor}.${scope?.count ?? items.length}.${skip + FULL_POINTS_MAX}`;
     return {
       ...meta,
+      ...(empty !== null ? { note: empty } : {}),
       ...(scope === null ? {} : { nextCursor: null, note: "These are the older points of the series of one earlier page; only series that still have older points are listed." }),
       full,
       snapshotId: pinned?.id ?? null,
@@ -312,6 +403,7 @@ function overviewResponse(req: Request, caller: Caller, id: string): unknown {
   };
   const cursor = parseCursor(req.query.cursor);
   const page = pageOf(rows, { limit: queryLimit(req.query.limit, OVERVIEW_LIMIT_DEFAULT, OVERVIEW_LIMIT_MAX), cursor, budget: budgetAfter(header) });
+  for (const id of new Set(page.items.map((row) => row.metric.sourceId))) recordSourceServed(caller.run.id, id);
   return composePage(page, cursor, (items, meta) => {
     const groups = new Map<string, SharedGroup>();
     for (const row of items) {
@@ -365,16 +457,24 @@ function readRouter(router: Router): void {
 
   router.get(
     "/agents",
-    handle((_req, res, caller) => {
+    handle((req, res, caller) => {
       const consults = new Set(permissionsOf(caller.config).consults);
-      res.json(
-        listAgents().map((agent) => {
-          const self = agent.id === caller.run.agentId;
-          const consultable = consults.has(agent.id);
-          if (!self && !consultable) return { id: agent.id, name: agent.name, self, consultable };
-          return { id: agent.id, name: agent.name, state: agent.state, role: clip(agent.config.objective, ROLE_MAX), projects: agent.config.projects, self, consultable };
-        }),
-      );
+      const rows = listAgents().map((agent) => {
+        const self = agent.id === caller.run.agentId;
+        const consultable = consults.has(agent.id);
+        if (!self && !consultable) return { id: agent.id, name: agent.name, self, consultable };
+        return { id: agent.id, name: agent.name, state: agent.state, role: clip(agent.config.objective, ROLE_MAX), projects: agent.config.projects, self, consultable };
+      });
+      const cursor = parseCursor(req.query.cursor);
+      const page = pageOf(rows, { limit: queryLimit(req.query.limit, AGENTS_LIMIT_DEFAULT, AGENTS_LIMIT_MAX), cursor });
+      res.json(composePage(page, cursor, (items, meta) => ({ ...meta, agents: items })));
+    }),
+  );
+
+  router.get(
+    "/files",
+    handle((req, res, caller) => {
+      res.json(filesResponse(req, caller));
     }),
   );
 
@@ -456,12 +556,13 @@ function actionRouter(router: Router): void {
       const body = bodyOf(req);
       const projectId = optionalProject(body.projectId);
       if (projectId !== null) requireProject(caller, projectId);
-      const result = requestHelp(caller.run, caller.config, {
+      const when = body.when === undefined || body.when === null ? "now" : body.when === "now" || body.when === "next-run" ? body.when : bad("when must be now or next-run");
+      const input = {
         agentId: requiredText(body.agentId, "agentId", 200).trim(),
         question: requiredText(body.question, "question", QUESTION_MAX).trim(),
         projectId,
-      });
-      res.status(202).json(result);
+      };
+      res.status(202).json(when === "next-run" ? deferHelp(caller.run, caller.config, input) : requestHelp(caller.run, caller.config, input));
     }),
   );
 
@@ -475,8 +576,10 @@ function actionRouter(router: Router): void {
       if (options.length > OPTIONS_MAX) throw new BadRequestError(`options must have at most ${OPTIONS_MAX} items`);
       const projects = [...new Set(stringList(body.projects, "projects"))];
       for (const project of projects) requireProject(caller, project);
+      const topic = parseTopic(body.topic);
+      const decisionId = nullableField(body.decisionId, "decisionId", 200);
       cap(countRunDecisions(caller.run.id), MAX_RUN_DECISIONS, "decisions");
-      const decision = createAgentDecision({
+      const result = createAgentDecision({
         agentId: caller.run.agentId,
         runId: caller.run.id,
         question,
@@ -484,10 +587,13 @@ function actionRouter(router: Router): void {
         projects,
         owner: nullableField(body.owner, "owner", TITLE_MAX),
         due: nullableField(body.due, "due", TITLE_MAX),
+        topic,
+        decisionId,
       });
-      if (!decision) throw new BadRequestError("question must contain letters or digits");
-      recordRunMessage(caller.run, "decision-request", question, { decisionId: decision.id });
-      res.status(201).json(decision);
+      if (!result) throw new BadRequestError("question must contain letters or digits");
+      const settled = result.outcome === "already-resolved";
+      if (!settled) recordRunMessage(caller.run, "decision-request", question, { decisionId: result.decision.id });
+      res.status(result.outcome === "created" ? 201 : 200).json({ id: result.decision.id, outcome: result.outcome, ...(settled ? { resolution: result.decision.resolution } : {}) });
     }),
   );
 
@@ -542,10 +648,57 @@ function actionRouter(router: Router): void {
   );
 }
 
+function requireMemory(caller: Caller): AgentMemoryConfig {
+  if (caller.memory.mode !== "notes") forbid("memory is off for this agent; a human can turn it on in the agent settings");
+  return caller.memory;
+}
+
+function optionalId(value: unknown, path: string): string | null {
+  if (value === undefined || value === null) return null;
+  return requiredText(value, path, 200).trim();
+}
+
+function memoryRouter(router: Router): void {
+  router.get(
+    "/memory",
+    handle((_req, res, caller) => {
+      const memory = requireMemory(caller);
+      res.json({ maxNotes: memory.maxNotes, ttlDays: memory.ttlDays, notes: listActiveNotes(caller.run.agentId, memory) });
+    }),
+  );
+
+  router.post(
+    "/memory",
+    handle((req, res, caller) => {
+      const memory = requireMemory(caller);
+      const body = bodyOf(req);
+      cap(countRunNotes(caller.run.id), MAX_NOTES_PER_RUN, "notes");
+      res.json(rememberNote(caller.run.agentId, caller.run.id, { text: body.text, kind: body.kind, replaces: optionalId(body.replaces, "replaces") }, memory));
+    }),
+  );
+
+  router.post(
+    "/memory/:noteId/confirm",
+    handle((req, res, caller) => {
+      res.json(confirmNote(caller.run.agentId, String(req.params.noteId), requireMemory(caller)));
+    }),
+  );
+
+  router.delete(
+    "/memory/:noteId",
+    handle((req, res, caller) => {
+      requireMemory(caller);
+      forgetNote(caller.run.agentId, String(req.params.noteId));
+      res.json({ forgotten: String(req.params.noteId) });
+    }),
+  );
+}
+
 export function agentApiRouter(): Router {
   const router = Router();
   router.use(authenticate);
   readRouter(router);
+  memoryRouter(router);
   actionRouter(router);
   router.use((_req, res) => void res.status(404).json({ error: "unknown agent api endpoint" }));
   return router;
