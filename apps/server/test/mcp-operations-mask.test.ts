@@ -187,17 +187,15 @@ describe("text echoed by a source's server", () => {
     assert.equal(scoped.text, "fast and EMPTY");
   });
 
-  it("redacts anything the credential detectors flag, in any text field", () => {
-    const answer = mask.maskSecrets({
+  it("never rewrites text by pattern: only exact env values of the source are replaced", () => {
+    const text = {
+      sourceId,
       reason: `connection failed: Server=db;Password=${DB_PASSWORD};Port=1`,
-      log: `started with --db-password=Pw1234abcd and --region eu-1\nsecond line has ghp_abcdefghijklmnopqrstuvwxyz0123`,
+      log: "started with --db-password=Pw1234abcd and --key value, utm_keyword=abc author=me password=\nghp_abcdefghijklmnopqrstuvwxyz0123",
       short: "ok",
-    }) as { reason: string; log: string; short: string };
-    assert.equal(answer.reason.includes(DB_PASSWORD), false);
-    assert.equal(answer.log.includes("Pw1234abcd"), false);
-    assert.equal(answer.log.includes("ghp_"), false);
-    assert.ok(answer.log.includes("--region eu-1"));
-    assert.equal(answer.short, "ok");
+    };
+    assert.deepEqual(mask.maskSecrets(text), text);
+    assert.deepEqual(mask.maskSecrets({ ...text, sourceId: undefined }), { ...text, sourceId: undefined });
   });
 
   it("is applied by the Hub only when asked, and only to Operations answers", async () => {
@@ -212,6 +210,68 @@ describe("text echoed by a source's server", () => {
     assert.equal((guide.json as { markdown: string }).markdown.includes("[set]"), true);
     const status = await tool("ops_status", {});
     assert.equal(status.text.includes(ECHO) || status.text.includes(TOKEN), false);
+  });
+});
+
+describe("free text of everything that is not a source passes through untouched", () => {
+  const OBJECTIVE = "Compare utm_keyword=abc with author=me sessions; sort with --key value; check password= handling and --api-key abc";
+  const INSTRUCTIONS = "Use token=xyz in examples, never real ones; flag -p 8080 as the port\nsecond line: Server=db;Password=notreal;";
+  let agentId: string;
+  let chainId: string;
+  let reportId: string;
+  let decisionId: string;
+
+  before(async () => {
+    const validation = await import("../src/operations/validation.js");
+    const chains = await import("../src/operations/chain-store.js");
+    const decisions = await import("../src/operations/decision-store.js");
+    agentId = store.createAgent("Texty", validation.parseAgentConfig({ objective: OBJECTIVE, instructions: INSTRUCTIONS })).id;
+    const other = store.createAgent("Second", validation.parseAgentConfig({ objective: "second" })).id;
+    chainId = chains.createChain("Texty chain", { description: OBJECTIVE, stages: [{ agents: [agentId] }, { agents: [other] }], schedule: null, onFailure: "continue" }).id;
+    reportId = store.createReport({ agentId, title: "Report utm_keyword=abc", body: `${OBJECTIVE}\n${INSTRUCTIONS}` }).id;
+    const raised = decisions.raiseDecision({ reportId, agentId, projects: [], question: `Keep --key value and password= as is? utm_keyword=abc`, options: ["yes", "author=me"], owner: null, due: null });
+    decisionId = raised?.decision.id ?? "";
+  });
+
+  it("returns the same bytes with and without the mask header", async () => {
+    for (const path of ["/agents", `/agents/${agentId}`, "/chains", `/chains/${chainId}`, "/reports", `/reports/${reportId}`, "/decisions", `/decisions/${decisionId}`, "/projects", "/overview", "/activity"]) {
+      const plain = await hub.http("GET", `${BASE}${path}`);
+      const masked = await hub.http("GET", `${BASE}${path}`, undefined, ASK);
+      assert.equal(plain.status, 200, path);
+      assert.equal(masked.text, plain.text, path);
+    }
+    const guide = await hub.http("GET", `${BASE}/setup-guide`);
+    assert.equal((await hub.http("GET", `${BASE}/setup-guide`, undefined, ASK)).text, guide.text);
+    const presets = await hub.http("GET", `${BASE}/presets`);
+    assert.equal((await hub.http("GET", `${BASE}/presets`, undefined, ASK)).text, presets.text);
+  });
+
+  it("keeps the texts of an agent byte-identical through ops_get then ops_save_agent", async () => {
+    const got = JSON.parse((await tool("ops_get", { what: "agents", id: agentId })).text) as { name: string; config: { objective: string; instructions: string } };
+    assert.equal(got.config.objective, OBJECTIVE);
+    const saved = await tool("ops_save_agent", { id: agentId, name: got.name, config: got.config });
+    assert.equal(saved.isError, false, saved.text);
+    const after = store.getAgent(agentId)?.config;
+    assert.equal(after?.objective, OBJECTIVE);
+    assert.equal(after?.instructions, INSTRUCTIONS);
+  });
+
+  it("keeps the texts of a chain byte-identical through ops_get then ops_save_chain", async () => {
+    const chains = await import("../src/operations/chain-store.js");
+    const got = JSON.parse((await tool("ops_get", { what: "chains", id: chainId })).text) as { name: string; config: { description: string } };
+    assert.equal(got.config.description, OBJECTIVE);
+    const saved = await tool("ops_save_chain", { id: chainId, name: got.name, config: got.config });
+    assert.equal(saved.isError, false, saved.text);
+    assert.equal(chains.getChain(chainId)?.config.description, OBJECTIVE);
+  });
+
+  it("returns reports and decisions to the model as they are stored", async () => {
+    const report = JSON.parse((await tool("ops_get", { what: "reports", id: reportId })).text) as { title: string; body: string };
+    assert.equal(report.title, "Report utm_keyword=abc");
+    assert.equal(report.body, `${OBJECTIVE}\n${INSTRUCTIONS}`);
+    const decision = JSON.parse((await tool("ops_get", { what: "decisions", id: decisionId })).text) as { question: string; options: string[] };
+    assert.equal(decision.question, "Keep --key value and password= as is? utm_keyword=abc");
+    assert.deepEqual(decision.options, ["yes", "author=me"]);
   });
 });
 

@@ -10,7 +10,6 @@ export const UNMASK_REFUSAL = "replace [set] with the real value, or keep secret
 
 const MIN_ENV_SECRET = 6;
 const MIN_SUBSTRING = 3;
-const MAX_SCAN_CHARS = 4000;
 const SECRET_NAME = /(key|token|secret|pass|pwd|auth|credential|bearer|cookie|cert)/i;
 const SHORT_SECRET_FLAGS = new Set(["p", "k"]);
 const ASSIGNMENT_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
@@ -128,21 +127,14 @@ function scopeSecrets(node: Record<string, unknown>): string[] {
   ];
 }
 
-function redactLine(line: string, scope: readonly string[]): string {
-  if (line.length < MIN_SUBSTRING) return line;
-  let out = line;
+function redactExact(text: string, scope: readonly string[]): string {
+  let out = text;
   for (const value of [...new Set(scope)].sort((a, b) => b.length - a.length)) out = out.split(value).join(REDACTED);
-  const pieces: string[] = [];
-  for (let at = 0; at < out.length; at += MAX_SCAN_CHARS) pieces.push(out.slice(at, at + MAX_SCAN_CHARS));
-  return pieces.map((piece) => maskCommand(piece, [])).join("");
-}
-
-export function redactText(text: string, scope: readonly string[] = []): string {
-  return text.length < MIN_SUBSTRING ? text : text.split("\n").map((line) => redactLine(line, scope)).join("\n");
+  return out;
 }
 
 export function maskSecrets(value: unknown, inherited: readonly string[] = []): unknown {
-  if (typeof value === "string") return redactText(value, inherited);
+  if (typeof value === "string") return inherited.length === 0 ? value : redactExact(value, inherited);
   if (Array.isArray(value)) return value.map((item) => maskSecrets(item, inherited));
   if (!isObject(value)) return value;
   const scope = [...inherited, ...scopeSecrets(value)];
