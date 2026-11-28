@@ -50,7 +50,16 @@ export const reopenPatch = (): OpsDecisionPatch => ({ status: "open" });
 
 export const snoozePatch = (now: number, days: number): OpsDecisionPatch => ({ status: "snoozed", snoozedUntil: snoozeUntil(now, days) });
 
-export function resolvePatch(resolution: string): OpsDecisionPatch {
+export function resolvePatch(resolution: string, chosenOption?: string): OpsDecisionPatch {
   const text = resolution.trim();
-  return text.length > 0 ? { status: "resolved", resolution: text } : { status: "resolved" };
+  return { status: "resolved", ...(text.length > 0 ? { resolution: text } : {}), ...(chosenOption === undefined ? {} : { chosenOption }) };
 }
+
+export const raisedLabel = (count: number | undefined): string | null => (count !== undefined && count > 1 ? `raised ${count} times` : null);
+
+export const QUESTION_CUT = 80;
+
+export const cutQuestion = (text: string, max: number = QUESTION_CUT): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
+
+export const duplicateCandidates = (decisions: readonly OpsDecision[], selfId: string): OpsDecision[] =>
+  decisions.filter((decision) => decision.id !== selfId && decision.status !== "resolved").sort((a, b) => b.updatedAt - a.updatedAt);
