@@ -133,14 +133,21 @@ describe("tool catalogue", () => {
     assert.deepEqual(req("ops_list_projects"), { method: "GET", path: "/projects", query: { limit: undefined, cursor: undefined } });
     assert.deepEqual(req("ops_unmatched_series", { sourceId: "s", limit: 5 }), { method: "GET", path: "/unmatched", query: { sourceId: "s", metric: undefined, limit: 5, cursor: undefined } });
     assert.deepEqual(req("ops_project_overview", { projectId: "a/../b" }), { method: "GET", path: "/projects/a%2F..%2Fb/overview", query: { sourceId: undefined, metric: undefined, limit: undefined, cursor: undefined } });
-    assert.deepEqual(req("ops_list_agents"), { method: "GET", path: "/agents" });
+    assert.deepEqual(req("ops_list_agents"), { method: "GET", path: "/agents", query: { limit: undefined, cursor: undefined } });
     assert.equal(req("ops_latest_report", { agentId: "x" })?.path, "/reports/latest");
     assert.equal(req("ops_snapshots", { sourceId: "s" })?.path, "/snapshots");
     assert.deepEqual(req("ops_decisions", { status: "open" })?.query, { status: "open", limit: undefined, cursor: undefined });
     assert.deepEqual(req("ops_snapshots", { projectId: "alpha", metric: "visits", limit: 20, cursor: "20", full: true })?.query, { projectId: "alpha", sourceId: undefined, snapshotId: undefined, metric: "visits", limit: 20, cursor: "20", full: "true", pointsCursor: undefined, history: undefined });
     assert.equal(req("ops_snapshots", { full: false })?.query?.full, undefined);
     assert.deepEqual(req("ops_snapshots", { sourceId: "s", history: true, snapshotId: "snap-1", pointsCursor: "120" })?.query, { projectId: undefined, sourceId: "s", snapshotId: "snap-1", metric: undefined, limit: undefined, cursor: undefined, full: undefined, pointsCursor: "120", history: "true" });
-    assert.deepEqual(req("ops_ask", { agentId: "b", question: "q" })?.body, { agentId: "b", question: "q", projectId: undefined });
+    assert.deepEqual(req("ops_ask", { agentId: "b", question: "q" })?.body, { agentId: "b", question: "q", projectId: undefined, when: undefined });
+    assert.equal(req("ops_ask", { agentId: "b", question: "q", when: "next-run" })?.body?.when, "next-run");
+    assert.deepEqual(req("ops_create_decision", { question: "q", options: [], projects: [], topic: "renewal", decisionId: "d1" })?.body, { question: "q", options: [], projects: [], owner: undefined, due: undefined, topic: "renewal", decisionId: "d1" });
+    assert.deepEqual(req("ops_files", { sourceId: "s", action: "search", query: "x", fileGlob: "*.md", depth: 3 }), { method: "GET", path: "/files", query: { sourceId: "s", action: "search", path: undefined, depth: 3, query: "x", fileGlob: "*.md", cursor: undefined } });
+    assert.deepEqual(req("ops_memory"), { method: "GET", path: "/memory" });
+    assert.deepEqual(req("ops_remember", { text: "t", kind: "caveat", replaces: "n1" }), { method: "POST", path: "/memory", body: { text: "t", kind: "caveat", replaces: "n1" } });
+    assert.deepEqual(req("ops_confirm_note", { noteId: "a/b" }), { method: "POST", path: "/memory/a%2Fb/confirm", body: {} });
+    assert.deepEqual(req("ops_forget", { noteId: "n1" }), { method: "DELETE", path: "/memory/n1" });
     assert.equal(req("ops_create_decision", { question: "q", options: [], projects: [] })?.path, "/decisions");
     assert.equal(req("ops_notify", { title: "t", body: "b" })?.path, "/notify");
     assert.equal(req("ops_open_investigation", { question: "q", agents: [] })?.path, "/investigations");
@@ -302,7 +309,7 @@ describe("JSON-RPC handling", () => {
     await hub.createOpsHubServer(cfg).handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ops_list_agents" } });
     const text = (out[0]?.result as { content: { text: string }[] }).content[0]?.text ?? "";
     assert.match(text, /\(truncated at 45000 characters: narrow the call with projectId, sourceId or metric, or page with cursor\)$/);
-    assert.ok(text.length < hub.MAX_TEXT_CHARS + 200);
+    assert.equal(text.length, hub.MAX_TEXT_CHARS);
   });
 
   it("serves line-delimited JSON on a stream, reports parse errors and finishes after the input ends", async () => {
@@ -341,7 +348,7 @@ describe("stdio server against a running Hub", () => {
     const client = await launch(token.issueRunToken(run.id), "read");
     try {
       assert.deepEqual((await client.listTools()).map((tool) => tool.name), [...hubTools.READ_HUB_TOOLS]);
-      const agents = JSON.parse(await client.callTool("ops_list_agents")) as { id: string; consultable: boolean }[];
+      const agents = (JSON.parse(await client.callTool("ops_list_agents")) as { agents: { id: string; consultable: boolean }[] }).agents;
       assert.deepEqual(agents.find((item) => item.id === helper.id)?.consultable, true);
       const projects = JSON.parse(await client.callTool("ops_list_projects")) as { total: number; nextCursor: string | null; projects: { id: string; slug: string; name: string; sourceIds: string[] }[] };
       assert.deepEqual(projects.projects, [{ id: "alpha", slug: "alpha", name: "Alpha", sourceIds: [] }]);
@@ -362,8 +369,9 @@ describe("stdio server against a running Hub", () => {
     const client = await launch(token.issueRunToken(run.id), "hub-actions");
     try {
       assert.deepEqual((await client.listTools()).map((tool) => tool.name), hubTools.hubToolsFor("hub-actions"));
-      const decision = JSON.parse(await client.callTool("ops_create_decision", { question: "Renew the plan?", options: ["yes", "no"], projects: ["alpha"] })) as { status: string };
-      assert.equal(decision.status, "open");
+      const decision = JSON.parse(await client.callTool("ops_create_decision", { question: "Renew the plan?", options: ["yes", "no"], projects: ["alpha"] })) as { id: string; outcome: string };
+      assert.equal(decision.outcome, "created");
+      assert.equal((await import("../src/operations/decision-store.js")).getDecision(decision.id)?.status, "open");
       store.updateAgentRun(run.id, { status: "completed" });
       await assert.rejects(client.callTool("ops_list_agents"), /refused the call \(401\)/);
     } finally {
