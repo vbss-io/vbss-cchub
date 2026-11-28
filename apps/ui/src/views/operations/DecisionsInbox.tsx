@@ -16,6 +16,7 @@ import {
   raisedLabel,
   reopenPatch,
   resolutionProblem,
+  noteLimit,
   resolutionNote,
   resolvePatch,
   similarQuestion as similarQuestionOf,
@@ -111,7 +112,8 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const [snoozeKey, setSnoozeKey] = useState(DEFAULT_SNOOZE_KEY);
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
-  const noteProblem = resolutionProblem(note);
+  const noteProblem = resolutionProblem(note, decision.options);
+  const limit = noteLimit(decision.options);
   const projectsLabel = projectsSummary(decision.projects.map((id) => projectName(projects, id)));
   const raised = raisedLabel(decision.raisedCount);
   const settled = status === "resolved";
@@ -189,6 +191,9 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
             <span>Resolution note (optional)</span>
             <textarea className="in area" value={note} onChange={(event) => setNote(event.target.value)} />
           </label>
+          <small className="hint">
+            {note.trim().length} of {limit} characters{decision.options.length > 0 ? ", counting the option you pick" : ""}
+          </small>
           {decision.options.length > 0 && <small className="hint">Pick an option above to resolve with it, or confirm to resolve without one.</small>}
           <ErrorLine text={noteProblem} />
           <div className="actions">
