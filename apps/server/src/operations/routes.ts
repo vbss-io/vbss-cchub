@@ -4,10 +4,11 @@ import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { agentApiRouter } from "./agent-api.js";
-import { collabRouter } from "./collab-routes.js";
+import { alertsRouter, collabRouter } from "./collab-routes.js";
 import { collectRouter } from "./collect-routes.js";
 import { ensureCoordinator } from "./coordinator.js";
 import { decisionRouter } from "./decision-routes.js";
+import { memoryRouter } from "./memory-routes.js";
 import { exportPack, importPack } from "./pack.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { runRouter } from "./run-routes.js";
@@ -308,12 +309,14 @@ function noRunTokens(req: Request, res: Response, next: NextFunction): void {
 export function operationsRouter(): Router {
   ensureCoordinator();
   const router = Router();
+  router.use(alertsRouter());
   router.use(featureGate);
   router.use("/agent-api", agentApiRouter());
   router.use(noRunTokens);
   router.use(projectsRouter());
   router.use(sourcesRouter());
   router.use(agentsRouter());
+  router.use(memoryRouter());
   router.use(reportsRouter());
   router.use(settingsRouter());
   router.use(packRouter());

@@ -1,8 +1,10 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { NotFoundError } from "../delegation-launch.js";
+import { getSettings } from "../delegation-store.js";
 import { asString, sendError } from "../route-helpers.js";
 import { ACTIVITY_LIMIT_MAX, listActivity } from "./activity.js";
 import { getInvestigation, listInvestigations, listMessages } from "./collab-store.js";
+import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { approveProposal, getProposal, listNotifications, listProposals, markNotificationRead, OpsConflictError, rejectProposal } from "./hub-actions.js";
 import { INVESTIGATION_STATUSES, PROPOSAL_STATUSES, type InvestigationStatus, type ProposalStatus } from "./types.js";
 import { bad, object } from "./validation.js";
@@ -108,6 +110,25 @@ export function collabRouter(): Router {
     "/notifications/:id/read",
     handle((req, res) => {
       res.json(markNotificationRead(String(req.params.id)));
+    }),
+  );
+
+  return router;
+}
+
+const ALERTS_MAX = 20;
+
+export function alertsRouter(): Router {
+  const router = Router();
+
+  router.get(
+    "/alerts",
+    handle((req, res) => {
+      if (req.header(RUN_TOKEN_HEADER) !== undefined) {
+        res.status(403).json({ error: "operations run tokens are only accepted by the agent api" });
+        return;
+      }
+      res.json({ critical: getSettings().features.operations ? listNotifications({ unread: true, severity: "critical", limit: ALERTS_MAX }) : [] });
     }),
   );
 
