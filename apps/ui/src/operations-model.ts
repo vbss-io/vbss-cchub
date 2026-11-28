@@ -275,6 +275,30 @@ export function summarizeSources(sources: readonly OpsSource[]): SourceSummary {
   return summary;
 }
 
+export interface SourcesHealth {
+  ready: number;
+  total: number;
+  needing: number;
+  attention: number;
+  paused: number;
+}
+
+export function sourcesHealth(sources: readonly OpsSource[]): SourcesHealth {
+  const health: SourcesHealth = { ready: 0, total: 0, needing: 0, attention: 0, paused: 0 };
+  for (const source of sources) {
+    if (source.archivedAt !== null) continue;
+    health.total += 1;
+    const bucket = sourceBucket(source);
+    if (bucket === "ready") health.ready += 1;
+    else if (source.state === "paused") health.paused += 1;
+    else {
+      health.needing += 1;
+      if (bucket === "attention") health.attention += 1;
+    }
+  }
+  return health;
+}
+
 export const filterSources = (sources: readonly OpsSource[], filter: SourceFilter | null): OpsSource[] => (filter === null ? [...sources] : sources.filter((source) => sourceBucket(source) === filter));
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;

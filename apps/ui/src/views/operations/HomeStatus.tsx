@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { statusLabel, statusTone } from "../../operations-collab";
 import { decisionsWithStatus } from "../../operations-decisions";
 import { useRemote, type OperationsState } from "../../operations-hooks";
-import { dataOf, isStale, summarizeSources } from "../../operations-model";
+import { dataOf, isStale, sourcesHealth } from "../../operations-model";
 import { loadPulse, nextRunOf } from "../../operations-pulse";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
@@ -52,7 +52,7 @@ export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow,
   const sources = dataOf(state.sources);
   const decisions = dataOf(state.decisions);
   const next = overview === null ? null : nextRunOf(overview.nextRuns);
-  const attention = sources === null ? null : summarizeSources(sources).attention;
+  const health = sources === null ? null : sourcesHealth(sources);
   const open = decisions === null ? null : decisionsWithStatus(decisions, "open").length;
   const running = pulseData?.running ?? null;
   const last = pulseData?.lastChain ?? null;
@@ -77,8 +77,9 @@ export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow,
         />
         <Tile
           label="Sources"
-          value={attention === null ? "unknown" : sources !== null && sources.length === 0 ? "None yet" : attention === 0 ? "All good" : plural(attention, "needs attention", "need attention")}
-          onOpen={attention !== null && attention > 0 ? onOpenAttention : onOpenSources}
+          value={health === null ? "unknown" : health.total === 0 ? "None yet" : health.needing === 0 ? "All good" : `${health.ready} of ${health.total} ready`}
+          detail={health === null || health.total === 0 ? undefined : health.needing > 0 ? plural(health.needing, "needs attention", "need attention") : health.paused > 0 ? `${health.paused} paused` : undefined}
+          onOpen={health !== null && health.attention > 0 ? onOpenAttention : onOpenSources}
         />
         <Tile label="Decisions" value={open === null ? "unknown" : open === 0 ? "None open" : plural(open, "open decision", "open decisions")} onOpen={onOpenNeeds} />
         {last !== null && (

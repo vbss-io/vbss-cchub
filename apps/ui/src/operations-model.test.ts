@@ -37,6 +37,7 @@ import {
   limitField,
   filterSources,
   SOURCE_BUCKET,
+  sourcesHealth,
   summarizeSources,
   parseLimitField,
   parsePackText,
@@ -54,6 +55,7 @@ import {
   validateSlug,
 } from "./operations-model";
 import { agent, agentConfig, check, collectSource, source } from "./test-support/operations-fixtures";
+import type { OpsSource } from "./operations-types";
 
 describe("labels", () => {
   test("source states use friendly wording", () => {
@@ -660,5 +662,17 @@ describe("source presets", () => {
     expect(folder).toMatchObject({ kind: "path", name: "Folder of files", mode: "investigation", path: "", serverName: "" });
     const mcpWithoutDetails = formFromPreset({ id: "custom-mcp", name: "Custom MCP server", description: "d", kind: "mcp", mode: "investigation", env: [], steps: [] });
     expect(mcpWithoutDetails).toMatchObject({ kind: "mcp", serverName: "", command: "" });
+  });
+});
+
+describe("sourcesHealth", () => {
+  const s = (id: string, state: OpsSource["state"], archivedAt: number | null = null) => source({ id, state, archivedAt });
+
+  test("counts ready ones, and everything that is not ready and not paused as needing attention", () => {
+    expect(sourcesHealth([s("a", "ready"), s("b", "not-configured"), s("c", "waiting-file"), s("d", "degraded"), s("e", "credential-expired"), s("f", "paused"), s("g", "ready", 1)])).toEqual({ ready: 1, total: 6, needing: 4, attention: 2, paused: 1 });
+  });
+
+  test("an empty list has nothing", () => {
+    expect(sourcesHealth([])).toEqual({ ready: 0, total: 0, needing: 0, attention: 0, paused: 0 });
   });
 });
