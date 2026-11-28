@@ -83,7 +83,7 @@ test("the map shows the columns, the agents with their facts and the chain lane"
   expect(text.getByText("Finance · Active · reads only")).toBeTruthy();
   expect(text.getByText("Engineering · Active · can act")).toBeTruthy();
   expect(text.getByText("Last: completed 1h ago · Next: Today 13:00")).toBeTruthy();
-  expect(text.getByText("Never ran · Not scheduled")).toBeTruthy();
+  expect(text.getByText("Never ran · Next: Today 14:00 (chain)")).toBeTruthy();
   expect(node(/^Cost watcher\..*2 notes remembered\.$/)).toBeTruthy();
   expect(node("Repo folder. Folder · Investigation · Needs attention")).toBeTruthy();
   expect(text.getByText("3 decisions to make")).toBeTruthy();
@@ -206,7 +206,7 @@ test("clicking an agent opens its details with the buttons, and Run now starts a
   expect(panel.getByText("Repo folder")).toBeTruthy();
   expect(panel.getByText("Cost watcher")).toBeTruthy();
   expect(panel.getByText("Weekly review, stage 2")).toBeTruthy();
-  expect(panel.getByText("Not scheduled")).toBeTruthy();
+  expect(panel.getByText("Next: Today 14:00 (chain)")).toBeTruthy();
   expect(panel.getByText("Has not run yet")).toBeTruthy();
   await user.click(panel.getByRole("button", { name: "Open agent" }));
   expect(view.onOpenAgent).toHaveBeenCalledWith("a2");
@@ -534,6 +534,35 @@ test("long names are cut so that no text runs past its box", async () => {
     const wide = text.startsWith("Stage ") ? 188 : 280 + 16;
     expect(text.length * FLOW_TEXT_PX.frame).toBeLessThanOrEqual(wide - 24);
   }
+});
+
+test("an agent with no schedule of its own shows the earliest next run of its chains, marked as chain, and Not scheduled only when there is none", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(
+    flowFixture({
+      agents: [flowAgent({ id: "a1", name: "Chained" }), flowAgent({ id: "a2", name: "Own schedule", nextRunAt: NOW + 10_800_000, schedule: { kind: "daily", time: "15:00" } }), flowAgent({ id: "a3", name: "Alone" })],
+      chains: [
+        flowChain({ id: "c1", name: "Late", stages: [{ agents: ["a1", "a2"] }], nextRunAt: NOW + 7_200_000 }),
+        flowChain({ id: "c2", name: "Early", stages: [{ agents: ["a1"] }], nextRunAt: NOW + 3_600_000 }),
+        flowChain({ id: "c3", name: "Gone", state: "archived", stages: [{ agents: ["a3"] }], nextRunAt: NOW + 1_800_000 }),
+      ],
+    }),
+  );
+  setup();
+  const svg = await map();
+  const text = within(svg as unknown as HTMLElement);
+  expect(text.getByText("Never ran · Next: Today 13:00 (chain)")).toBeTruthy();
+  expect(text.getByText("Never ran · Next: Today 15:00")).toBeTruthy();
+  expect(text.getByText("Never ran · Not scheduled")).toBeTruthy();
+  await user.click(node(/^Chained\./));
+  expect(within(screen.getByRole("complementary", { name: "Agent details" })).getByText("Next: Today 13:00 (chain)")).toBeTruthy();
+});
+
+test("a paused agent stays Paused even when its chain has a next run", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent({ id: "a1", state: "paused" })], chains: [flowChain({ id: "c1", stages: [{ agents: ["a1"] }], nextRunAt: NOW + 3_600_000 })] }));
+  setup();
+  const svg = await map();
+  expect(within(svg as unknown as HTMLElement).getByText("Never ran · Paused")).toBeTruthy();
 });
 
 test("a conversation each way between two agents keeps its two labels apart", async () => {
