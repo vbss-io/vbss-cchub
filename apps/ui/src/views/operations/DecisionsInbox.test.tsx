@@ -198,7 +198,7 @@ test("a resolution note over 2000 characters is refused before sending, 2000 is 
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d2", { status: "resolved", resolution: "x".repeat(2000) }));
 });
 
-test("with options the limit counts the Chosen prefix of the longest option, so the combined text never passes 2000", async () => {
+test("with options the note is checked per option, so the combined text never passes 2000", async () => {
   const user = userEvent.setup();
   await setup();
   const first = card("Keep the item?");
@@ -206,18 +206,52 @@ test("with options the limit counts the Chosen prefix of the longest option, so 
   const note = first.getByLabelText("Resolution note (optional)");
   await user.click(note);
   await user.paste("x".repeat(1985));
-  expect(first.getByRole("alert").textContent).toBe("The resolution note can have up to 1984 characters. It has 1985.");
-  expect(first.getByText("1985 of 1984 characters, counting the option you pick")).toBeTruthy();
-  expect((first.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((first.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(true);
-  await user.type(note, "{Backspace}");
   expect(first.queryByRole("alert")).toBeNull();
+  expect(first.getByText("1985 of 2000 characters")).toBeTruthy();
+  expect((first.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(false);
+  expect((first.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(first.getByText(/too long to go with: Remove/)).toBeTruthy();
+  await user.type(note, "{Backspace}");
+  expect((first.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(false);
   await user.click(first.getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledTimes(1));
   const sent = api.updateOpsDecision.mock.calls[0]![1] as { resolution: string; chosenOption: string };
   expect(sent.chosenOption).toBe("Remove");
   expect(sent.resolution).toBe(`Chosen: Remove. ${"x".repeat(1984)}`);
   expect(sent.resolution.length).toBe(2000);
+});
+
+test("a very long option never disables every button: it is sent whole as chosenOption and cut with an ellipsis in the note", async () => {
+  const user = userEvent.setup();
+  const huge = "y".repeat(1995);
+  all.push(decision({ id: "d30", question: "Pick one?", options: ["Keep", huge] }));
+  await setup();
+  const item = card("Pick one?");
+  const buttons = () => item.getAllByRole("button").filter((button) => button.closest("[aria-label='Resolve with an option']") !== null) as HTMLButtonElement[];
+  expect(buttons().map((button) => button.disabled)).toEqual([false, false]);
+  await user.click(item.getByRole("button", { name: "Resolve" }));
+  await user.click(item.getByLabelText("Resolution note (optional)"));
+  await user.paste("a short reason");
+  expect(buttons().map((button) => button.disabled)).toEqual([false, true]);
+  expect(item.getByText(/too long to go with/)).toBeTruthy();
+  await user.click(buttons()[0]!);
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d30", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. a short reason" }));
+  all.pop();
+});
+
+test("a very long option with no note resolves with the option cut so the text is exactly 2000", async () => {
+  const user = userEvent.setup();
+  const huge = "y".repeat(2500);
+  all.push(decision({ id: "d31", question: "Pick big?", options: [huge] }));
+  await setup();
+  await user.click(card("Pick big?").getByRole("button", { name: new RegExp(`^y{20}`) }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledTimes(1));
+  const sent = api.updateOpsDecision.mock.calls[0]![1] as { resolution: string; chosenOption: string };
+  expect(sent.chosenOption).toBe(huge);
+  expect(sent.resolution.length).toBe(2000);
+  expect(sent.resolution.startsWith("Chosen: yyy")).toBe(true);
+  expect(sent.resolution.endsWith("…")).toBe(true);
+  all.pop();
 });
 
 test("Resolve without a note sends no resolution, and Cancel backs out", async () => {

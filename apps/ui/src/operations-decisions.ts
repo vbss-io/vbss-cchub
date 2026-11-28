@@ -34,9 +34,11 @@ export const lengthProblem = (text: string, label: string, max: number): string 
 
 export const questionProblem = (text: string): string | null => lengthProblem(text.trim(), "The question", QUESTION_MAX);
 
-export const noteLimit = (options: readonly string[]): number => RESOLUTION_MAX - options.reduce((longest, option) => Math.max(longest, choiceNote(option, undefined).length + 2), 0);
+export const optionNoteLimit = (option: string): number => Math.max(0, RESOLUTION_MAX - choiceNote(option, undefined).length - 2);
 
-export const resolutionProblem = (text: string, options: readonly string[] = []): string | null => lengthProblem(text.trim(), "The resolution note", noteLimit(options));
+export const noteFitsOption = (note: string, option: string): boolean => note.trim().length <= optionNoteLimit(option);
+
+export const resolutionProblem = (text: string): string | null => lengthProblem(text.trim(), "The resolution note", RESOLUTION_MAX);
 
 export const DEFAULT_SNOOZE_KEY = "1";
 
@@ -83,9 +85,17 @@ export const MERGE_UNSUPPORTED = "This Hub version cannot merge decisions.";
 
 export const isMissingRoute = (message: string): boolean => /^(not found|cannot (get|post|put|patch|delete) .*)?$/i.test(message.trim());
 
+const CHOSEN = "Chosen: ";
+
+const choiceHead = (option: string): string => {
+  const head = `${CHOSEN}${option}`;
+  return head.length <= RESOLUTION_MAX ? head : `${head.slice(0, RESOLUTION_MAX - 1).trimEnd()}…`;
+};
+
 export const choiceNote = (option: string, note: string | undefined): string => {
   const text = (note ?? "").trim();
-  return text.length === 0 ? `Chosen: ${option}` : `Chosen: ${option}. ${text}`;
+  const head = choiceHead(option);
+  return text.length === 0 ? head : `${head}. ${text}`;
 };
 
 export const raisedLabel = (count: number | undefined): string | null => (count !== undefined && count > 1 ? `raised ${count} times` : null);
