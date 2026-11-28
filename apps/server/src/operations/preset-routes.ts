@@ -4,6 +4,7 @@ import { getSetting, setSetting } from "../delegation-store.js";
 import { sendError } from "../route-helpers.js";
 import { loadPresets, parsePresetDirs, writeEnvTemplate } from "./presets.js";
 import { SETUP_GUIDE_VERSION, setupGuideMarkdown } from "./setup-guide.js";
+import { MASK_HEADER, MASK_HEADER_VALUE, maskSecrets } from "./source-mask.js";
 import { isObject, object } from "./validation.js";
 
 const PRESET_DIRS_KEY = "operations.presetDirs";
@@ -50,8 +51,20 @@ function withPresetDirs(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
+function maskWhenAsked(req: Request, res: Response, next: NextFunction): void {
+  if (req.header(MASK_HEADER) !== MASK_HEADER_VALUE) {
+    next();
+    return;
+  }
+  const send = res.json.bind(res);
+  res.json = ((body: unknown): Response => send(maskSecrets(body))) as Response["json"];
+  next();
+}
+
 export function presetRouter(): Router {
   const router = Router();
+
+  router.use(maskWhenAsked);
 
   router.route("/settings").get(withPresetDirs).put(withPresetDirs);
 
