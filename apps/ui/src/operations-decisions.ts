@@ -1,3 +1,4 @@
+import { parseDue } from "./operations-due";
 import type { Tone } from "./operations-model";
 import type { OpsDecision, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
 
@@ -43,6 +44,17 @@ export const snoozeUntil = (now: number, days: number): number => now + days * D
 
 export const decisionsWithStatus = (decisions: readonly OpsDecision[], status: OpsDecisionStatus): OpsDecision[] =>
   decisions.filter((decision) => decision.status === status).sort((a, b) => b.updatedAt - a.updatedAt);
+
+export function decisionsByDue(decisions: readonly OpsDecision[]): OpsDecision[] {
+  return [...decisions].sort((a, b) => {
+    const aDue = parseDue(a.due);
+    const bDue = parseDue(b.due);
+    if (aDue !== null && bDue !== null && aDue !== bDue) return aDue - bDue;
+    if (aDue !== null && bDue === null) return -1;
+    if (aDue === null && bDue !== null) return 1;
+    return b.createdAt - a.createdAt;
+  });
+}
 
 export const acknowledgePatch = (): OpsDecisionPatch => ({ status: "acknowledged" });
 

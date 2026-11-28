@@ -1,5 +1,6 @@
 import { pendingProposals, unreadNotifications } from "./operations-collab";
 import { decisionsWithStatus } from "./operations-decisions";
+import { parseDue } from "./operations-due";
 import type { OpsDecision, OpsNotification, OpsProposal } from "./operations-types";
 
 export const NEEDS_PREVIEW = 3;
@@ -13,14 +14,14 @@ const isCritical = (item: NeedsItem): boolean => item.kind === "notification" &&
 
 const rankOf = (item: NeedsItem): number => (isCritical(item) ? 0 : item.kind === "decision" ? 1 : 2);
 
-const dueOf = (item: NeedsItem): string | null => (item.kind === "decision" && item.decision.due !== null && item.decision.due.length > 0 ? item.decision.due : null);
+const dueOf = (item: NeedsItem): number | null => (item.kind === "decision" ? parseDue(item.decision.due) : null);
 
 function compareNeeds(a: NeedsItem, b: NeedsItem): number {
   const rank = rankOf(a) - rankOf(b);
   if (rank !== 0) return rank;
   const aDue = dueOf(a);
   const bDue = dueOf(b);
-  if (aDue !== null && bDue !== null && aDue !== bDue) return aDue < bDue ? -1 : 1;
+  if (aDue !== null && bDue !== null && aDue !== bDue) return aDue - bDue;
   if (aDue !== null && bDue === null) return -1;
   if (aDue === null && bDue !== null) return 1;
   return b.at - a.at;
