@@ -741,8 +741,71 @@ export interface OpsChainRun {
   finishedAt: number | null;
 }
 
+export interface OpsFlowRunning {
+  runId: string;
+  status: "waiting" | "analyzing";
+  trigger: string;
+  startedAt: number;
+}
+
+export interface OpsFlowAgent {
+  id: string;
+  name: string;
+  area: string | null;
+  state: string;
+  level: OpsPermissionLevel;
+  consults: string[];
+  sources: string[];
+  projects: string[];
+  schedule: RoutineSchedule | null;
+  nextRunAt: number | null;
+  running: OpsFlowRunning | null;
+  lastRun: { status: string; finishedAt: number | null; trigger: string } | null;
+  memoryNotes: number;
+}
+
+export interface OpsFlowSource {
+  id: string;
+  name: string;
+  kind: string;
+  mode: string;
+  state: string;
+}
+
+export interface OpsFlowChain {
+  id: string;
+  name: string;
+  state: string;
+  stages: { agents: string[] }[];
+  schedule: RoutineSchedule | null;
+  nextRunAt: number | null;
+  activeRun: OpsChainRun | null;
+}
+
+export type OpsConversationKind = "asking" | "answering" | "deferred";
+
+export interface OpsFlowConversation {
+  from: string;
+  to: string;
+  kind: OpsConversationKind;
+  since: number;
+}
+
+export interface OpsFlow {
+  agents: OpsFlowAgent[];
+  sources: OpsFlowSource[];
+  chains: OpsFlowChain[];
+  conversations: OpsFlowConversation[];
+  attention: { openDecisions: number; criticalAlerts: number; pendingProposals: number };
+}
+
 export interface OpsFlowSummary {
-  agents: { id: string; running: { runId: string; status: "waiting" | "analyzing"; trigger: string; startedAt: number } | null }[];
+  agents: Pick<OpsFlowAgent, "id" | "running">[];
+}
+
+export interface OpsChainInput {
+  name: string;
+  config: OpsChain["config"];
 }
 
 export type OpsSubscribe = (listener: () => void) => () => void;
