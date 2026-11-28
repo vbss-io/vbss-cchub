@@ -62,14 +62,14 @@ export interface Rect {
 
 export const MARGIN = 40;
 export const HEADER_H = 64;
-export const SOURCE_SIZE = { w: 196, h: 52 } as const;
-export const AGENT_SIZE = { w: 248, h: 124 } as const;
+export const SOURCE_SIZE = { w: 196, h: 28 } as const;
+export const AGENT_SIZE = { w: 248, h: 108 } as const;
 export const YOU_SIZE = { w: 208, h: 124 } as const;
 export const CHAIN_SIZE = { w: 236, h: 92 } as const;
 export const CHIP_SIZE = { w: 168, h: 44 } as const;
 
 const COLUMN_GAP = 128;
-const SOURCE_GAP = 14;
+const SOURCE_GAP = 8;
 const AGENT_GAP = 18;
 const GROUP_PAD = 12;
 const GROUP_LABEL_H = 28;

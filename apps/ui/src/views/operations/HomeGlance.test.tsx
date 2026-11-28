@@ -57,8 +57,32 @@ test("the summary row has the next run, the sources and the decisions, each with
   setup(operationsState({ projectOverviews: [], decisions: [decision(), decision({ id: "d2" })], sources: [source(), source({ id: "s9", state: "degraded" })] }));
   expect(tile("Next run").getByText("Cost watcher")).toBeTruthy();
   expect(tile("Next run").getByText("Today 13:00")).toBeTruthy();
+  expect(tile("Sources").getByText("1 of 2 ready")).toBeTruthy();
   expect(tile("Sources").getByText("1 needs attention")).toBeTruthy();
   expect(tile("Decisions").getByText("2 open decisions")).toBeTruthy();
+});
+
+test("the Sources tile agrees with the status line: sources not set up or waiting are not All good", async () => {
+  const user = userEvent.setup();
+  const waiting = Array.from({ length: 18 }, (_, index) => source({ id: `s${index}`, state: index % 2 === 0 ? "not-configured" : "waiting-file" }));
+  const { onOpenSources, onOpenAttention } = setup(operationsState({ projectOverviews: [], sources: waiting }));
+  expect(tile("Sources").getByText("0 of 18 ready")).toBeTruthy();
+  expect(tile("Sources").getByText("18 need attention")).toBeTruthy();
+  expect(tile("Sources").queryByText("All good")).toBeNull();
+  await user.click(tile("Sources").getByRole("button"));
+  expect(onOpenSources).toHaveBeenCalledTimes(1);
+  expect(onOpenAttention).not.toHaveBeenCalled();
+});
+
+test("paused sources do not break All good, and are mentioned", () => {
+  setup(operationsState({ projectOverviews: [], sources: [source(), source({ id: "s2", state: "paused" })] }));
+  expect(tile("Sources").getByText("All good")).toBeTruthy();
+  expect(tile("Sources").getByText("1 paused")).toBeTruthy();
+});
+
+test("an archived source is not counted in the Sources tile", () => {
+  setup(operationsState({ projectOverviews: [], sources: [source(), source({ id: "s2", state: "degraded", archivedAt: NOW })] }));
+  expect(tile("Sources").getByText("All good")).toBeTruthy();
 });
 
 test("a quiet operation reads plainly: nothing scheduled, all good, none open", () => {
@@ -200,6 +224,25 @@ test("a project with no data says No data yet and links to the data gaps", async
   expect(row.getByText(/No data yet\./)).toBeTruthy();
   await user.click(row.getByRole("button", { name: "See data gaps" }));
   expect(onOpenGaps).toHaveBeenCalledTimes(1);
+});
+
+test("a project with no data is one compact line with its chips, and projects with data come first", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsProjectGaps.mockResolvedValue({ unmatched: [], missingSources: [{ id: "s1", name: "Billing server", state: "not-configured", reason: "Not set up", projectIds: ["p1"] }] });
+  const empty = projectOverview({ project: { id: "p1", name: "Empty one", slug: "empty" }, metrics: [], shared: [], openDecisions: 1 });
+  const full = projectOverview({ project: { id: "p2", name: "Full one", slug: "full" }, openDecisions: 0 });
+  const { onOpenProject } = setup(operationsState({ projectOverviews: [empty, full] }));
+  const rows = within(glance().getByRole("list", { name: "Projects" })).getAllByRole("listitem", { name: /one$/ });
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Full one", "Empty one"]);
+  const compact = within(rows[1] as HTMLElement);
+  expect(rows[1]!.className).toContain("ops__glancerow--empty");
+  expect(rows[0]!.className).not.toContain("ops__glancerow--empty");
+  expect(compact.getByText("No data yet.")).toBeTruthy();
+  expect(compact.getByText("1 open decision")).toBeTruthy();
+  expect(await compact.findByText("1 data gap")).toBeTruthy();
+  expect(compact.queryByRole("list")).toBeNull();
+  await user.click(compact.getByRole("button", { name: "Open Empty one" }));
+  expect(onOpenProject).toHaveBeenCalledWith("p1");
 });
 
 test("a project with only shared numbers points at the project instead of claiming no data", () => {
