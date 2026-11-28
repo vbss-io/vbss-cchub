@@ -223,24 +223,46 @@ function excludedFolder(glob) {
   return segments.length === 0 || segments.some((segment) => GLOB_CHARS.test(segment)) ? null : segments;
 }
 
+function excludedPath(match, rel, glob) {
+  const matcher = excludeMatcher(glob);
+  const segments = rel === "" ? [] : rel.split("/");
+  for (let length = 0; length <= segments.length; length += 1) {
+    const prefix = segments.slice(0, length).join("/");
+    if ((prefix !== "" && matcher.test(prefix)) || matcher.test(prefix === "" ? LISTING_PROBE : `${prefix}/${LISTING_PROBE}`)) return join(match.base, ...segments.slice(0, length));
+  }
+  return match.base;
+}
+
+const excludedVerdict = (match, rel, glob, label) => ({ refusal: `excluded by the source (${label})`, override: excludedPath(match, rel, glob) });
+
+function settle(matches, verdicts) {
+  const refused = verdicts.filter((verdict) => verdict !== null);
+  if (refused.length === 0) return null;
+  const hard = refused.find((verdict) => verdict.override === null);
+  if (hard) return hard.refusal;
+  const granted = matches.some((match, index) => verdicts[index] === null && refused.every((verdict) => within(match.base, verdict.override)));
+  return granted ? null : (refused[0]?.refusal ?? null);
+}
+
 function handedOver(policy, match, glob, depth) {
   const segments = excludedFolder(glob);
   if (segments === null || depth >= MAX_HAND_OVER) return false;
   const folder = join(match.base, ...segments);
-  return checkTarget(policy, folder, folder, true, depth + 1, match.root) === null;
+  return checkTarget(policy, folder, folder, true, depth + 1, folder) === null;
 }
 
 function targetVerdict(policy, match, candidate, target, contentSearch, depth) {
   if (match.root.file) return null;
   const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
-  if (rel !== "" && match.root.exclude.some((glob) => excludeMatcher(glob).test(rel))) return `excluded by the source (${target})`;
+  const hit = rel === "" ? undefined : match.root.exclude.find((glob) => excludeMatcher(glob).test(rel));
+  if (hit !== undefined) return excludedVerdict(match, rel, hit, target);
   if (contentSearch && isDir(candidate) && match.root.exclude.some((glob) => mayContain(rel, glob) && !handedOver(policy, match, glob, depth))) {
-    return `the search covers a folder excluded by the source; search a narrower folder or read files directly (${target})`;
+    return { refusal: `the search covers a folder excluded by the source; search a narrower folder or read files directly (${target})`, override: null };
   }
   return null;
 }
 
-function checkTarget(policy, target, cwd, contentSearch, depth = 0, except = null) {
+function checkTarget(policy, target, cwd, contentSearch, depth = 0, lowestBase = null) {
   for (const candidate of variants(resolve(cwd, target))) {
     const secret = secretKind(candidate);
     if (secret) return `${secret} (${target})`;
@@ -248,19 +270,10 @@ function checkTarget(policy, target, cwd, contentSearch, depth = 0, except = nul
       if (within(candidate, blocked)) return `the hub data folder and the run configuration are off limits (${target})`;
       if (contentSearch && within(blocked, candidate)) return `the search would cover the hub data folder (${target})`;
     }
-    const matches = matchRoots(policy, candidate).filter((match) => match.root !== except);
+    const matches = matchRoots(policy, candidate).filter((match) => lowestBase === null || within(match.base, lowestBase));
     if (matches.length === 0) return `outside the sources of this run (${target})`;
-    let refusal = null;
-    let granted = false;
-    for (const match of matches) {
-      const verdict = targetVerdict(policy, match, candidate, target, contentSearch, depth);
-      if (verdict === null) {
-        granted = true;
-        break;
-      }
-      refusal ??= verdict;
-    }
-    if (!granted) return refusal;
+    const refusal = settle(matches, matches.map((match) => targetVerdict(policy, match, candidate, target, contentSearch, depth)));
+    if (refusal !== null) return refusal;
   }
   return null;
 }
@@ -439,14 +452,16 @@ function listingVerdict(policy, match, candidate, rest, label) {
   const globstar = pattern.includes(GLOBSTAR);
   const rel = relative(fold(match.base), fold(candidate)).split(sep).join("/");
   const inside = rel === "" ? LISTING_PROBE : `${rel}/${LISTING_PROBE}`;
-  if (match.root.exclude.some((glob) => excludeMatcher(glob).test(inside))) return `excluded by the source (${label})`;
+  const hit = match.root.exclude.find((glob) => excludeMatcher(glob).test(inside));
+  if (hit !== undefined) return excludedVerdict(match, rel, hit, label);
   const listed = [...(rel === "" ? [] : rel.split("/")).map((part) => ({ literal: part })), ...pattern];
   for (const glob of match.root.exclude) {
     const { name, reach } = excludedContent(glob);
     if (!intersects(listed, reach)) continue;
     if (globstar && name !== null && !holdsFolderNamed(candidate, name)) continue;
     if (handedOver(policy, match, glob, 0)) continue;
-    return globstar ? `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})` : `excluded by the source (${label})`;
+    const refusal = globstar ? `the ** pattern would list names inside a folder excluded by the source; list a narrower folder (${label})` : `excluded by the source (${label})`;
+    return { refusal, override: null };
   }
   return null;
 }
@@ -459,17 +474,8 @@ function checkListing(policy, dir, rest, label) {
     }
     const matches = matchRoots(policy, candidate);
     if (matches.length === 0 || matches.some((match) => match.root.file)) continue;
-    let refusal = null;
-    let granted = false;
-    for (const match of matches) {
-      const verdict = listingVerdict(policy, match, candidate, rest, label);
-      if (verdict === null) {
-        granted = true;
-        break;
-      }
-      refusal ??= verdict;
-    }
-    if (!granted) return refusal;
+    const refusal = settle(matches, matches.map((match) => listingVerdict(policy, match, candidate, rest, label)));
+    if (refusal !== null) return refusal;
   }
   return null;
 }

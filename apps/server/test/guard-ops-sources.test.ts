@@ -13,8 +13,8 @@ const finance = join(ws, "ops", "financas");
 const sibling = join(tmp, "other");
 const data = join(tmp, "data");
 
-for (const dir of [join(ws, "src"), join(ws, "ops", "notes"), join(finance, "private"), join(finance, "2026"), join(sibling, "secret"), data]) mkdirSync(dir, { recursive: true });
-for (const file of [join(ws, "src", "a.ts"), join(ws, "ops", "notes", "n.md"), join(finance, "report.md"), join(finance, "private", "p.md"), join(finance, "2026", "q.md"), join(sibling, "secret", "s.md"), join(sibling, "ok.md"), join(finance, ".env"), join(data, "hub.db")]) {
+for (const dir of [join(ws, "src"), join(ws, "ops", "notes"), join(ws, "ops", "env", "deep"), join(finance, "private"), join(finance, "2026"), join(sibling, "secret"), data]) mkdirSync(dir, { recursive: true });
+for (const file of [join(ws, "src", "a.ts"), join(ws, "ops", "notes", "n.md"), join(finance, "report.md"), join(finance, "private", "p.md"), join(finance, "2026", "q.md"), join(sibling, "secret", "s.md"), join(sibling, "ok.md"), join(finance, ".env"), join(data, "hub.db"), join(ws, "ops", "env", "a.md"), join(ws, "ops", "env", "deep", "b.md")]) {
   writeFileSync(file, "x");
 }
 
@@ -50,7 +50,33 @@ const nestedSources = policyOf(dirRoot(ws, ["/ops/financas/**"]), dirRoot(financ
 const SEARCH_COVERS = /search covers a folder excluded/;
 const GLOB_LISTS = /\*\* pattern would list names inside a folder excluded/;
 
+const parentGrant = policyOf(dirRoot(ws, ["/ops/env/**"]), dirRoot(join(ws, "ops")));
+
 describe("operations guard exclusions are per source", () => {
+  it("never lets a source that grants a parent of the excluded path expose it", () => {
+    assert.match(decide("Read", { file_path: join(ws, "ops", "env", "a.md") }, parentGrant) ?? "", /excluded by the source/);
+    assert.match(decide("Read", { file_path: join(ws, "ops", "env", "deep", "b.md") }, parentGrant) ?? "", /excluded by the source/);
+    assert.match(decide("Grep", { pattern: "x", path: join(ws, "ops") }, parentGrant) ?? "", SEARCH_COVERS);
+    assert.match(decide("Grep", { pattern: "x", path: join(ws, "ops", "env") }, parentGrant) ?? "", /excluded by the source|search covers/);
+    assert.match(decide("Glob", { pattern: "**/*.md", path: join(ws, "ops") }, parentGrant) ?? "", GLOB_LISTS);
+    assert.match(decide("Glob", { pattern: "env/*.md", path: join(ws, "ops") }, parentGrant) ?? "", /excluded by the source/);
+    assert.match(decide("Glob", { pattern: "*.md", path: join(ws, "ops", "env") }, parentGrant) ?? "", /excluded by the source/);
+    assert.equal(decide("Read", { file_path: join(ws, "ops", "notes", "n.md") }, parentGrant), null);
+    const reversed = policyOf(dirRoot(join(ws, "ops")), dirRoot(ws, ["/ops/env/**"]));
+    assert.match(decide("Read", { file_path: join(ws, "ops", "env", "a.md") }, reversed) ?? "", /excluded by the source/);
+  });
+
+  it("lets a source rooted at or below the excluded folder grant what is inside its own root", () => {
+    const atFolder = policyOf(dirRoot(ws, ["/ops/env/**"]), dirRoot(join(ws, "ops", "env")));
+    assert.equal(decide("Read", { file_path: join(ws, "ops", "env", "a.md") }, atFolder), null);
+    assert.equal(decide("Read", { file_path: join(ws, "ops", "env", "deep", "b.md") }, atFolder), null);
+    assert.equal(decide("Grep", { pattern: "x", path: join(ws, "ops") }, atFolder), null);
+    const below = policyOf(dirRoot(ws, ["/ops/env/**"]), dirRoot(join(ws, "ops", "env", "deep")));
+    assert.equal(decide("Read", { file_path: join(ws, "ops", "env", "deep", "b.md") }, below), null);
+    assert.match(decide("Read", { file_path: join(ws, "ops", "env", "a.md") }, below) ?? "", /excluded by the source/);
+    assert.match(decide("Grep", { pattern: "x", path: join(ws, "ops") }, below) ?? "", SEARCH_COVERS);
+  });
+
   it("lets a nested source grant a folder the enclosing source excludes (the reproduced finance case)", () => {
     assert.equal(decide("Read", { file_path: join(finance, "report.md") }, nestedSources), null);
     assert.equal(decide("Read", { file_path: join(finance, "2026", "q.md") }, nestedSources), null);
@@ -76,7 +102,7 @@ describe("operations guard exclusions are per source", () => {
     assert.equal(decide("Read", { file_path: join(finance, "report.md") }, reversed), null);
     assert.match(decide("Read", { file_path: join(finance, "private", "p.md") }, reversed) ?? "", /excluded by the source/);
     const open = policyOf(dirRoot(ws), dirRoot(finance, ["/private/**"]));
-    assert.equal(decide("Read", { file_path: join(finance, "private", "p.md") }, open), null);
+    assert.match(decide("Read", { file_path: join(finance, "private", "p.md") }, open) ?? "", /excluded by the source/);
     assert.equal(decide("Read", { file_path: join(finance, "report.md") }, open), null);
   });
 
@@ -91,7 +117,9 @@ describe("operations guard exclusions are per source", () => {
     const both = policyOf(dirRoot(ws, ["/ops/notes/**"]), dirRoot(join(ws, "ops"), ["/notes/**"]));
     assert.match(decide("Read", { file_path: join(ws, "ops", "notes", "n.md") }, both) ?? "", /excluded by the source/);
     const oneSided = policyOf(dirRoot(ws, ["/ops/notes/**"]), dirRoot(join(ws, "ops"), ["/other/**"]));
-    assert.equal(decide("Read", { file_path: join(ws, "ops", "notes", "n.md") }, oneSided), null);
+    assert.match(decide("Read", { file_path: join(ws, "ops", "notes", "n.md") }, oneSided) ?? "", /excluded by the source/);
+    const lower = policyOf(dirRoot(ws, ["/ops/notes/**"]), dirRoot(join(ws, "ops", "notes"), ["/other/**"]));
+    assert.equal(decide("Read", { file_path: join(ws, "ops", "notes", "n.md") }, lower), null);
   });
 
   it("lets a search from the enclosing folder cover a folder only another source grants", () => {
