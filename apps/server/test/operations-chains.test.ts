@@ -828,3 +828,97 @@ describe("collaboration, busy agents and stuck runs", () => {
     assert.match(done.steps[0]?.note ?? "", /did not finish within 17 minutes/);
   });
 });
+
+describe("chain lifecycle", () => {
+  it("returns nextRunAt with every chain record", async () => {
+    const a = mkAgent("Alpha");
+    const created = await post("/chains", { name: "Nightly", config: { stages: [{ agents: [a.id] }], schedule: DAILY } });
+    assert.equal(created.status, 201, created.text);
+    const chain = created.json as ChainRecord & { nextRunAt: number | null };
+    assert.equal(chain.nextRunAt, null, "a paused chain has no next run");
+    const listed = async () => ((await get("/chains")).json as (ChainRecord & { nextRunAt: number | null })[]).find((item) => item.id === chain.id);
+    assert.equal((await listed())?.nextRunAt, null);
+
+    const active = await post(`/chains/${chain.id}/state`, { state: "active" });
+    const expected = routineOfChain(chain.id).nextFireAt;
+    assert.ok(typeof expected === "number");
+    assert.equal((active.json as { nextRunAt: number }).nextRunAt, expected);
+    assert.equal((await listed())?.nextRunAt, expected);
+    assert.equal(((await get(`/chains/${chain.id}`)).json as { nextRunAt: number }).nextRunAt, expected);
+
+    const unscheduled = await hub.http("PUT", `${API}/chains/${chain.id}`, { config: { schedule: null } });
+    assert.equal((unscheduled.json as { nextRunAt: number | null }).nextRunAt, null);
+    assert.equal((await listed())?.nextRunAt, null);
+  });
+
+  for (const state of ["paused", "archived"] as const) {
+    it(`cancels the active chain run when the chain is ${state}`, async () => {
+      const a = mkAgent("Alpha");
+      const b = mkAgent("Beta");
+      const attached = manualRun(a.id, "analyzing");
+      const chain = mkChain("Switched", [[a.id], [b.id]]);
+      const run = chainRunner.startChainRun(chain.id, { trigger: "manual" });
+      const keep = await post(`/chains/${chain.id}/state`, { state: "active" });
+      assert.equal(keep.status, 200);
+      assert.equal(chainStore.getChainRun(run.id)?.status, "running");
+      const changed = await post(`/chains/${chain.id}/state`, { state });
+      assert.equal(changed.status, 200, changed.text);
+      const closed = chainStore.getChainRun(run.id) as ChainRunRecord;
+      assert.equal(closed.status, "cancelled");
+      assert.deepEqual(closed.steps.map((item) => item.status), ["cancelled", "skipped"]);
+      assert.equal(closed.steps[1]?.note, `the chain was ${state}`);
+      assert.equal(store.getAgentRun(attached.id)?.status, "analyzing");
+      settle(attached.id, "completed");
+      assert.equal(store.listAgentRuns(b.id).length, 0);
+    });
+  }
+
+  it("refuses to archive an agent that belongs to a live chain and allows it once the agent is removed", async () => {
+    const a = mkAgent("Alpha");
+    const b = mkAgent("Beta");
+    mkChain("Weekly", [[a.id], [b.id]]);
+    mkChain("Monthly", [[a.id]], {}, "paused");
+    mkChain("Retired", [[b.id]], {}, "archived");
+    const refused = await post(`/agents/${a.id}/state`, { state: "archived" });
+    assert.equal(refused.status, 409);
+    assert.deepEqual(refused.json, { error: "this agent is part of chain Monthly, Weekly; remove it from the chain first", code: "in-chain" });
+    assert.equal(store.getAgent(a.id)?.state, "draft");
+    assert.equal((await post(`/agents/${a.id}/state`, { state: "paused" })).status, 200);
+
+    assert.equal((await post(`/agents/${b.id}/state`, { state: "archived" })).status, 409);
+    const chains = chainStore.listChains();
+    for (const chain of chains) chainStore.updateChain(chain.id, { state: "archived" });
+    assert.equal((await post(`/agents/${a.id}/state`, { state: "archived" })).status, 200);
+    assert.equal((await post(`/agents/${b.id}/state`, { state: "archived" })).status, 200);
+  });
+
+  it("merges a partial config over the stored one and refuses unknown keys", async () => {
+    const a = mkAgent("Alpha");
+    const b = mkAgent("Beta");
+    const created = await post("/chains", { name: "Merged", config: { description: "Keep me", stages: [{ agents: [a.id] }], schedule: DAILY, onFailure: "stop" } });
+    const id = (created.json as ChainRecord).id;
+    const put = (config: unknown) => hub.http("PUT", `${API}/chains/${id}`, { config });
+    const configOf = async (): Promise<ChainConfig> => ((await get(`/chains/${id}`)).json as ChainRecord).config;
+
+    assert.equal((await put({ description: "New text" })).status, 200);
+    assert.deepEqual(await configOf(), { description: "New text", stages: [{ agents: [a.id] }], schedule: DAILY, onFailure: "stop" });
+    assert.equal((await put({ stages: [{ agents: [a.id] }, { agents: [b.id] }] })).status, 200);
+    assert.deepEqual(await configOf(), { description: "New text", stages: [{ agents: [a.id] }, { agents: [b.id] }], schedule: DAILY, onFailure: "stop" });
+    assert.equal((await put({ onFailure: "continue" })).status, 200);
+    assert.equal((await configOf()).onFailure, "continue");
+    assert.equal((await put({ schedule: null, description: null })).status, 200);
+    assert.deepEqual(await configOf(), { description: null, stages: [{ agents: [a.id] }, { agents: [b.id] }], schedule: null, onFailure: "continue" });
+    assert.equal((await put({})).status, 200);
+    assert.equal((await configOf()).onFailure, "continue");
+
+    const unknown = await put({ onfailure: "stop" });
+    assert.equal(unknown.status, 400);
+    assert.match(errorOf(unknown.json), /config\.onfailure is not a known field/);
+    assert.equal((await configOf()).onFailure, "continue");
+    const invalid = await put({ stages: [{ agents: ["ghost"] }] });
+    assert.equal(invalid.status, 400);
+    const create = await post("/chains", { name: "Extra", config: { stages: [{ agents: [a.id] }], color: "red" } });
+    assert.equal(create.status, 400);
+    assert.match(errorOf(create.json), /config\.color is not a known field/);
+  });
+});

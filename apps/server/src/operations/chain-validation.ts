@@ -40,8 +40,13 @@ function parseStages(value: unknown): ChainStage[] {
   });
 }
 
+const CONFIG_KEYS = ["description", "stages", "schedule", "onFailure"];
+
 export function parseChainConfig(value: unknown): ChainConfig {
   const source = object(value, "config");
+  for (const key of Object.keys(source)) {
+    if (!CONFIG_KEYS.includes(key)) bad(`config.${key} is not a known field; the fields of a chain config are: ${CONFIG_KEYS.join(", ")}`);
+  }
   let schedule: ChainConfig["schedule"] = null;
   if (source.schedule !== undefined && source.schedule !== null) {
     const parsed = parseSchedule(source.schedule);
@@ -57,6 +62,10 @@ export function parseChainConfig(value: unknown): ChainConfig {
   const onFailure =
     source.onFailure === undefined ? DEFAULT_CHAIN_FAILURE_MODE : (CHAIN_FAILURE_MODES.find((mode) => mode === source.onFailure) ?? bad(`config.onFailure must be one of: ${CHAIN_FAILURE_MODES.join(", ")}`));
   return { description, stages: parseStages(source.stages), schedule, onFailure };
+}
+
+export function parseChainConfigPatch(value: unknown, current: ChainConfig): ChainConfig {
+  return parseChainConfig({ ...current, ...object(value, "config") });
 }
 
 export const chainAgentIds = (config: ChainConfig): string[] => config.stages.flatMap((stage) => stage.agents);

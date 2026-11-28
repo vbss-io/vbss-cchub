@@ -215,11 +215,11 @@ export function startChainRun(chainId: string, options: StartChainOptions): Chai
   return getChainRun(run.id) as ChainRunRecord;
 }
 
-export function cancelChainRun(id: string): ChainRunRecord {
+export function cancelChainRun(id: string, reason: string = "the chain was cancelled"): ChainRunRecord {
   const run = getChainRun(id);
   if (!run) throw new NotFoundError("chain run not found");
   if (run.status !== "running") throw new OpsConflictError("this chain run is not running");
-  return finalize(run, "cancelled", closeSteps(run.steps, observeRun, "the chain was cancelled"), run.stage);
+  return finalize(run, "cancelled", closeSteps(run.steps, observeRun, reason), run.stage);
 }
 
 function recoverChainRuns(): void {
@@ -252,6 +252,23 @@ export function syncChainRoutine(chainId: string, now: number = Date.now()): str
     broadcast("routines", { changedAt: now });
   }
   return existing.id;
+}
+
+export function reconcileChain(chainId: string, now: number = Date.now()): void {
+  const chain = getChain(chainId);
+  if (!chain) return;
+  const active = chain.state === "active" ? null : activeChainRun(chain.id);
+  if (active) cancelChainRun(active.id, `the chain was ${chain.state}`);
+  syncChainRoutine(chain.id, now);
+}
+
+export interface ChainView extends ChainRecord {
+  nextRunAt: number | null;
+}
+
+export function chainView(chain: ChainRecord): ChainView {
+  const routine = getRoutineByChain(chain.id);
+  return { ...chain, nextRunAt: routine && routine.enabled ? routine.nextFireAt : null };
 }
 
 export function syncChainRoutines(now: number = Date.now()): void {

@@ -2,8 +2,8 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { NotFoundError } from "../delegation-launch.js";
 import { sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
-import { assertChainAgents, parseChainConfig, parseChainName, parseChainState } from "./chain-validation.js";
-import { cancelChainRun, chainRunView, startChainRun, syncChainRoutine } from "./chain-runner.js";
+import { assertChainAgents, parseChainConfig, parseChainConfigPatch, parseChainName, parseChainState } from "./chain-validation.js";
+import { cancelChainRun, chainRunView, chainView, reconcileChain, startChainRun } from "./chain-runner.js";
 import { createChain, getChain, listChainRuns, listChains, updateChain } from "./chain-store.js";
 import { OpsConflictError } from "./hub-actions.js";
 import { OpsRunRefused } from "./runner.js";
@@ -55,7 +55,7 @@ function limitOf(value: unknown): number {
 export function chainRouter(): Router {
   const router = Router();
 
-  router.get("/chains", handle((req, res) => void res.json(listChains({ includeArchived: req.query.archived === "1" }))));
+  router.get("/chains", handle((req, res) => void res.json(listChains({ includeArchived: req.query.archived === "1" }).map(chainView))));
 
   router.post(
     "/chains",
@@ -65,25 +65,25 @@ export function chainRouter(): Router {
       const config = parseChainConfig(body.config);
       assertChainAgents(config, usableAgent);
       const chain = createChain(name, config);
-      syncChainRoutine(chain.id);
+      reconcileChain(chain.id);
       notifyChanged();
-      res.status(201).json(chain);
+      res.status(201).json(chainView(chain));
     }),
   );
 
-  router.get("/chains/:id", handle((req, res) => void res.json(existingChain(req))));
+  router.get("/chains/:id", handle((req, res) => void res.json(chainView(existingChain(req)))));
 
   router.put(
     "/chains/:id",
     handle((req, res) => {
       const current = existingChain(req);
       const body = bodyOf(req);
-      const config = body.config === undefined ? undefined : parseChainConfig(body.config);
+      const config = body.config === undefined ? undefined : parseChainConfigPatch(body.config, current.config);
       if (config) assertChainAgents(config, usableAgent);
       const chain = updateChain(current.id, { name: body.name === undefined ? undefined : parseChainName(body.name), config });
-      syncChainRoutine(chain.id);
+      reconcileChain(chain.id);
       notifyChanged();
-      res.json(chain);
+      res.json(chainView(chain));
     }),
   );
 
@@ -92,9 +92,9 @@ export function chainRouter(): Router {
     handle((req, res) => {
       const current = existingChain(req);
       const chain = updateChain(current.id, { state: parseChainState(bodyOf(req).state) });
-      syncChainRoutine(chain.id);
+      reconcileChain(chain.id);
       notifyChanged();
-      res.json(chain);
+      res.json(chainView(chain));
     }),
   );
 
