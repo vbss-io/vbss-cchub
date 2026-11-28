@@ -67,6 +67,7 @@ export interface ExecutorResult {
   tokensOut: number | null;
   countedTokens?: number | null;
   stopReason?: ExecutorStopReason | null;
+  deniedTools?: string[];
 }
 
 type Json = Record<string, unknown>;
@@ -712,6 +713,7 @@ function execute(spec: ProcessSpec, req: RunRequest): Promise<ExecutorResult> {
         tokensOut: telemetry.tokensOut,
         countedTokens: countedTokensOf(state),
         stopReason: tokenLimited ? "token-limit" : state.subtype === "error_max_turns" ? "turn-limit" : null,
+        deniedTools: [...state.deniedTools],
       });
     };
 

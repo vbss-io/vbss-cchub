@@ -58,7 +58,7 @@ const text = mode === "plain" ? body : body + "\n" + fence + "ops-report\n" + JS
 for (const piece of text.match(/[\s\S]{1,7}/g) ?? []) emit({ type: "stream_event", session_id: session, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: piece } } });
 emit({ type: "assistant", session_id: session, message: { id: "final", model, content: [{ type: "text", text }] } });
 const cost = process.env.FAKE_OPS_COST ? { total_cost_usd: Number(process.env.FAKE_OPS_COST) } : {};
-emit({ type: "result", subtype: "success", is_error: false, session_id: session, result: text, permission_denials: [], ...cost, usage: { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000, output_tokens: 120 } });
+emit({ type: "result", subtype: "success", is_error: false, session_id: session, result: text, permission_denials: mode === "denied" ? [{ tool_name: "Read" }, { tool_name: "Glob" }, { tool_name: "Read" }] : [], ...cost, usage: { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 1000, output_tokens: 120 } });
 `;
 
 const seed = makeSandbox("cch-ops-runner-fake-");
@@ -255,6 +255,39 @@ describe("isolated operations runs", () => {
     assert.equal(values(seen.argv, "--permission-mode")[0], "dontAsk");
     assert.ok(seen.prompt.includes(`- ${payments} ("Payments", mcp, collect): ${runner.SNAPSHOT_ONLY_REACH}`));
     assert.doesNotMatch(seen.prompt, /mcp__payments__/);
+  });
+
+  it("finishes an operations task as completed and records the tools the guard denied", async () => {
+    setMode("denied");
+    const agent = store.createAgent("Guarded", config({ sources: [pathSourceId] }));
+    const { run, task } = runner.runAgent(agent.id, { trigger: "manual" });
+    const done = await finalRun(run.id);
+    assert.equal(done.status, "completed", done.error ?? "");
+    assert.deepEqual(done.deniedTools, ["Read", "Glob"]);
+    assert.equal(done.error, null);
+    assert.notEqual(done.reportId, null);
+    const stored = delegation.getTask(task.id);
+    assert.equal(stored?.status, "completed");
+    assert.equal(stored?.lastError, null);
+    assert.deepEqual(store.getAgentRun(run.id)?.deniedTools, ["Read", "Glob"]);
+  });
+
+  it("keeps an empty denied list for an operations run without denials", async () => {
+    const agent = store.createAgent("Clean", config());
+    const done = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
+    assert.deepEqual(done.deniedTools, []);
+  });
+
+  it("keeps the attention status for a task that is not an operations run", async () => {
+    setMode("denied");
+    const task = launch.createInternalTask({ title: "plain task", prompt: "x", workspace: "pilot", cwd: box.contextDir, addDirs: [], runner: "claude", createdBy: "tester" });
+    launch.startRun(task, "launch", "x", null, null);
+    const stored = await s2Until(() => {
+      const current = delegation.getTask(task.id);
+      return current && current.status !== "pending" && current.status !== "running" && !launch.isTaskActive(task.id) ? current : null;
+    }, 15_000);
+    assert.equal(stored.status, "attention");
+    assert.equal(stored.lastError, "permission denied for: Read, Glob");
   });
 
   it("stores an unstructured report and marks the run partial when the block is missing", async () => {
