@@ -96,10 +96,23 @@ test("each tile links to its place, and the ones with nothing to open do not", a
   expect(onView).toHaveBeenCalledWith("needs");
 });
 
-test("a tile with nothing to open is not a button", () => {
-  setup(operationsState({ projectOverviews: [], decisions: [], sources: [source()] }));
-  expect(tile("Sources").queryByRole("button")).toBeNull();
-  expect(tile("Decisions").queryByRole("button")).toBeNull();
+test("tiles stay links at zero: healthy sources open Setup, no decisions open Needs you", async () => {
+  const user = userEvent.setup();
+  const { onOpenSources, onView, onOpenAttention } = setup(operationsState({ projectOverviews: [], decisions: [], sources: [source()] }));
+  expect(tile("Sources").getByText("All good")).toBeTruthy();
+  await user.click(tile("Sources").getByRole("button"));
+  expect(onOpenSources).toHaveBeenCalledTimes(1);
+  expect(onOpenAttention).not.toHaveBeenCalled();
+  await user.click(tile("Decisions").getByRole("button"));
+  expect(onView).toHaveBeenCalledWith("needs");
+});
+
+test("with no sources at all the Sources tile says None yet and opens Setup > Sources", async () => {
+  const user = userEvent.setup();
+  const { onOpenSources } = setup(operationsState({ projectOverviews: [], sources: [] }));
+  expect(tile("Sources").getByText("None yet")).toBeTruthy();
+  await user.click(tile("Sources").getByRole("button"));
+  expect(onOpenSources).toHaveBeenCalledTimes(1);
 });
 
 test("Running now and Last chain run show only when the hub can tell, and never as a zero otherwise", async () => {
