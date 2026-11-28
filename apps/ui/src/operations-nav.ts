@@ -3,6 +3,8 @@ import { truncateLabel } from "./operations-readable";
 
 export const OPS_NEEDS_EVENT = "cchub:operations-needs";
 
+export const OPS_ALERTS_EVENT = "cchub:operations-alerts-changed";
+
 export type Area = "home" | "projects" | "flow" | "setup";
 
 export type SetupTab = "sources" | "agents" | "chains" | "activity" | "gaps" | "settings";

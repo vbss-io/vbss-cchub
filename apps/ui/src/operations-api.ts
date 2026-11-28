@@ -1,4 +1,5 @@
 import { HubRequestError, hubRequest } from "./hub-request";
+import { OPS_ALERTS_EVENT } from "./operations-nav";
 import type {
   OpsActivityFilter,
   OpsActivityItem,
@@ -137,9 +138,15 @@ export function fetchOpsDecisions(filter: { status?: OpsDecisionStatus; projectI
   return hubRequest("GET", `${root}/decisions${text.length > 0 ? `?${text}` : ""}`);
 }
 
-export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => hubRequest("PATCH", `${root}/decisions/${enc(id)}`, patch);
+async function alertsMayHaveChanged<T>(change: Promise<T>): Promise<T> {
+  const done = await change;
+  window.dispatchEvent(new Event(OPS_ALERTS_EVENT));
+  return done;
+}
 
-export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> => hubRequest("POST", `${root}/decisions/${enc(id)}/merge`, { into });
+export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch));
+
+export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/merge`, { into }));
 
 export const fetchOpsAlerts = (): Promise<OpsAlerts> => orMissing(() => hubRequest<OpsAlerts>("GET", `${root}/alerts`), { critical: [] });
 
@@ -208,4 +215,4 @@ export const rejectOpsProposal = (id: string): Promise<OpsProposal> => hubReques
 export const fetchOpsNotifications = (filter: { unread?: boolean; limit?: number } = {}): Promise<OpsNotification[]> =>
   hubRequest("GET", `${root}/notifications${queryOf({ unread: filter.unread === true ? 1 : undefined, limit: filter.limit })}`);
 
-export const markOpsNotificationRead = (id: string): Promise<OpsNotification> => hubRequest("POST", `${root}/notifications/${enc(id)}/read`);
+export const markOpsNotificationRead = (id: string): Promise<OpsNotification> => alertsMayHaveChanged(hubRequest<OpsNotification>("POST", `${root}/notifications/${enc(id)}/read`));

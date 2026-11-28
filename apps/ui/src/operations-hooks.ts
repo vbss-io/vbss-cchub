@@ -17,6 +17,7 @@ import {
   pauseOperations,
   resumeOperations,
 } from "./operations-api";
+import { OPS_ALERTS_EVENT } from "./operations-nav";
 import { dataOf, failedOf, LOADING, loadedOf, settle } from "./operations-model";
 import type { Loadable, OpsAgent, OpsCollectionRun, OpsDecision, OpsNotification, OpsOverview, OpsProject, OpsProjectOverview, OpsProposal, OpsReport, OpsSettings, OpsSource, OpsSubscribe } from "./operations-types";
 
@@ -279,9 +280,11 @@ export function useCriticalAlerts(subscribe: OpsSubscribe, enabled: boolean): Cr
         void reload();
       }, COALESCE_MS);
     });
+    window.addEventListener(OPS_ALERTS_EVENT, reload);
     return () => {
       if (timer !== null) clearTimeout(timer);
       unsubscribe();
+      window.removeEventListener(OPS_ALERTS_EVENT, reload);
     };
   }, [enabled, subscribe, reload]);
 
