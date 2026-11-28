@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { fetchOpsFlow } from "../../operations-api";
 import { layoutOpsFlow } from "../../operations-flow-layout";
 import { FLOW_POLL_MS, FLOW_TICK_MS, isRunningNow } from "../../operations-flow-model";
@@ -6,7 +6,7 @@ import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf, errorOf } from "../../operations-model";
 import type { OpsFlow } from "../../operations-types";
 import { FlowDetails, type FlowActions } from "./FlowDetails";
-import { FlowMap } from "./FlowMap";
+import { FlowMap, type FlowMapHandle } from "./FlowMap";
 import { ErrorLine, StaleBanner } from "./parts";
 
 interface Props {
@@ -25,10 +25,22 @@ export function flowSummary(flow: OpsFlow): string {
   return `${plural(flow.agents.length, "agent", "agents")}, ${plural(flow.sources.length, "source", "sources")}, ${plural(flow.chains.length, "chain", "chains")}. ${running}.`;
 }
 
+export const CANVAS_MIN_HEIGHT = 520;
+
+export const CANVAS_BOTTOM_GAP = 48;
+
+export function canvasHeight(top: number, viewport: number): number {
+  return Math.max(CANVAS_MIN_HEIGHT, Math.floor(viewport - top - CANVAS_BOTTOM_GAP));
+}
+
 export function FlowTab({ state, actions, onOpenSetup }: Props) {
   const [tick, setTick] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [picked, setPicked] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [height, setHeight] = useState<number | null>(null);
+  const mapRef = useRef<FlowMapHandle>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const flow = useRemote(fetchOpsFlow, "flow", `${state.version}:${tick}`, "Could not load the flow.");
   const data = dataOf(flow.value);
   const running = isRunningNow(data);
@@ -49,6 +61,18 @@ export function FlowTab({ state, actions, onOpenSetup }: Props) {
   }, [data]);
 
   const layout = useMemo(() => (data === null ? null : layoutOpsFlow(data)), [data]);
+  const hasMap = layout !== null && layout.boxes.length > 0;
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const canvas = canvasRef.current;
+      if (canvas === null) return;
+      setHeight(canvasHeight(canvas.getBoundingClientRect().top + window.scrollY, window.innerHeight));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [hasMap, helpOpen, flow.value.status]);
   const selected = picked !== null && layout !== null && (layout.boxes.some((box) => box.id === picked)) ? picked : null;
 
   if (flow.value.status === "loading") return <p className="hint">Loading the flow...</p>;
@@ -62,37 +86,55 @@ export function FlowTab({ state, actions, onOpenSetup }: Props) {
 
   return (
     <div className="ops__stack ops-flow-tab">
-      <div className="ops__cardhead">
-        <h2 className="ops__title">Flow</h2>
-        <span className="spacer" />
-        {running && <span className="muted small">Updating live</span>}
-      </div>
       {flow.value.status === "failed" && <StaleBanner since={flow.since} error={flow.value.error} what="the map" />}
       {layout === null || layout.boxes.length === 0 ? (
-        <div className="ops-flow__empty">
-          <p className="empty">No agents yet. An agent reads your sources and leaves a report; once you add some, this map shows who reads what, who can ask whom, and what is running.</p>
-          <button type="button" className="act act--focus" onClick={onOpenSetup}>
-            Go to Setup
-          </button>
-        </div>
+        <>
+          <div className="ops__cardhead">
+            <h2 className="ops__title">Flow</h2>
+          </div>
+          <div className="ops-flow__empty">
+            <p className="empty">No agents yet. An agent reads your sources and leaves a report; once you add some, this map shows who reads what, who can ask whom, and what is running.</p>
+            <button type="button" className="act act--focus" onClick={onOpenSetup}>
+              Go to Setup
+            </button>
+          </div>
+        </>
       ) : (
         <>
-          <p className="hint" role="status">
-            {flowSummary(data)}
-          </p>
-          <details className="ops-flow__legend">
-            <summary>How to read this map</summary>
-            <ul className="ops__plain">
-              <li>Sources are on the left. A line from a source to an agent means the agent reads it.</li>
-              <li>An arrow from one agent to another means the first can ask the second for help.</li>
-              <li>A glowing outline means it is running now. Queued agents wait their turn.</li>
-              <li>Numbered circles show an agent&apos;s stage in a chain. The lanes below the map show the order each chain runs in.</li>
-              <li>The last column is you: decisions, alerts and proposals waiting for you.</li>
-            </ul>
-          </details>
-          <div className={`ops-flow__layout ${selected !== null ? "ops-flow__layout--panel" : ""}`}>
-            <div className="ops-flow__canvas">
-              <FlowMap flow={data} layout={layout} now={now} selected={selected} onSelect={setPicked} />
+          <div className="ops-flow__toolbar">
+            <h2 className="ops__title">Flow</h2>
+            <p className="hint ops-flow__summary" role="status">
+              {flowSummary(data)}
+            </p>
+            <span className="spacer" />
+            {running && <span className="muted small">Updating live</span>}
+            <button type="button" className="act" onClick={() => mapRef.current?.fit()}>
+              Fit
+            </button>
+            <button type="button" className="act act--icon" aria-label="Zoom out" onClick={() => mapRef.current?.zoom(0.89)}>
+              −
+            </button>
+            <button type="button" className="act act--icon" aria-label="Zoom in" onClick={() => mapRef.current?.zoom(1.12)}>
+              +
+            </button>
+            <button type="button" className={`act act--icon ${helpOpen ? "act--focus" : ""}`} aria-label="How to read this map" aria-expanded={helpOpen} onClick={() => setHelpOpen(!helpOpen)}>
+              ?
+            </button>
+          </div>
+          {helpOpen && (
+            <div className="ops-flow__legend" role="note">
+              <ul className="ops__plain">
+                <li>Sources are on the left. A line from a source to an agent means the agent reads it.</li>
+                <li>An arrow from one agent to another means the first can ask the second for help.</li>
+                <li>A glowing outline means it is running now. Queued agents wait their turn.</li>
+                <li>Numbered circles show an agent&apos;s stage in a chain. The lanes below the map show the order each chain runs in.</li>
+                <li>The last column is you: decisions, alerts and proposals waiting for you.</li>
+              </ul>
+            </div>
+          )}
+          <div className={`ops-flow__layout ${selected !== null ? "ops-flow__layout--panel" : ""}`} style={height === null ? undefined : ({ "--flow-height": `${height}px` } as CSSProperties)}>
+            <div className="ops-flow__canvas" ref={canvasRef}>
+              <FlowMap ref={mapRef} flow={data} layout={layout} now={now} selected={selected} onSelect={setPicked} />
             </div>
             {selected !== null && <FlowDetails flow={data} selected={selected} now={now} onClose={() => setPicked(null)} onChanged={() => setTick((current) => current + 1)} {...actions} />}
           </div>

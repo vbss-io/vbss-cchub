@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from "react";
 import {
   agentBoxId,
   neighbours,
@@ -8,8 +8,9 @@ import {
   type FlowLayout,
   type FlowLink,
   type TalkLink,
+  wrapTitle,
 } from "../../operations-flow-layout";
-import { agentView, attentionLines, chainNext, LEVEL_LABEL, memberships, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, waitingForAnswers, type Membership } from "../../operations-flow-model";
+import { agentLines, agentView, attentionLines, chainNext, memberships, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, waitingForAnswers, type Membership } from "../../operations-flow-model";
 import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowSource } from "../../operations-types";
 
 interface Props {
@@ -18,6 +19,12 @@ interface Props {
   now: number;
   selected: string | null;
   onSelect: (id: string | null) => void;
+  ref?: Ref<FlowMapHandle>;
+}
+
+export interface FlowMapHandle {
+  fit: () => void;
+  zoom: (factor: number) => void;
 }
 
 interface View {
@@ -26,7 +33,7 @@ interface View {
   k: number;
 }
 
-export const FLOW_TEXT_PX = { title: 8.6, sub: 7, chip: 8.6, frame: 8.8, tag: 7.2 } as const;
+export const FLOW_TEXT_PX = { title: 7.6, sub: 6, chip: 7.6, frame: 8.4, tag: 7.2 } as const;
 const TITLE_PX = FLOW_TEXT_PX.title;
 const SUB_PX = FLOW_TEXT_PX.sub;
 const MIN_ZOOM = 0.2;
@@ -38,6 +45,14 @@ export function clampPan(view: View, size: { w: number; h: number }, layout: { w
   return { ...view, x: Math.min(START_VIEW.x, Math.max(minX, view.x)), y: Math.min(START_VIEW.y, Math.max(minY, view.y)) };
 }
 const MAX_ZOOM = 2.5;
+
+export const FIT_MIN_ZOOM = 0.8;
+
+export function startViewFor(size: { w: number; h: number } | null, layout: { width: number; height: number }): View {
+  if (size === null || size.w === 0 || size.h === 0 || layout.width === 0 || layout.height === 0) return { ...START_VIEW };
+  const wanted = Math.min((size.w - START_VIEW.x * 2) / layout.width, (size.h - START_VIEW.y * 2) / layout.height);
+  return { x: START_VIEW.x, y: START_VIEW.y, k: wanted >= 1 ? 1 : wanted >= FIT_MIN_ZOOM ? wanted : 1 };
+}
 
 const clip = (text: string, room: number, px: number): string => {
   const chars = Math.max(4, Math.floor(room / px));
@@ -83,50 +98,33 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, children }
   );
 }
 
-function LevelIcon({ level, x, y }: { level: OpsFlowAgent["level"]; x: number; y: number }) {
-  return (
-    <g className={`ops-flow__level ops-flow__level--${level}`} transform={`translate(${x} ${y})`}>
-      <title>{LEVEL_LABEL[level]}</title>
-      {level === "read" ? (
-        <>
-          <path d="M1 7 C3 3 11 3 13 7 C11 11 3 11 1 7 Z" />
-          <circle cx={7} cy={7} r={2} />
-        </>
-      ) : (
-        <path d="M8 1 L3 8 H7 L6 13 L11 5 H7 Z" />
-      )}
-    </g>
-  );
-}
-
 function AgentNode({ box, agent, now, chains, waiting, ...rest }: { box: FlowBox; agent: OpsFlowAgent; now: number; chains: readonly Membership[]; waiting: boolean } & Pick<NodeShell, "dim" | "selected" | "onPick" | "onKey">) {
   const view = agentView(agent, now, waiting);
-  const room = box.w - 32;
-  const label = `${agent.name}. ${view.headline}. ${LEVEL_LABEL[agent.level]}. ${view.status}. ${view.next}`;
+  const lines = agentLines(agent, now, waiting);
+  const title = wrapTitle(agent.name);
+  const room = box.w - 24;
+  const secondY = title.length > 1 ? 54 : 38;
+  const badges = chains.slice(0, 3);
+  const label = `${agent.name}. ${lines.second}. ${lines.third}.${agent.memoryNotes > 0 ? ` ${agent.memoryNotes} ${agent.memoryNotes === 1 ? "note" : "notes"} remembered.` : ""}`;
   const live = view.live === null ? "" : `ops-flow__node--${view.live}`;
   return (
     <Shell box={box} label={label} className={`ops-flow__node--agent ops-flow__node--${view.tone} ${live}`} {...rest}>
-      <text className="ops-flow__title" x={16} y={22}>
-        {clip(agent.name, room - 44, TITLE_PX)}
+      <text className="ops-flow__title" x={16} y={20}>
+        {title.map((line, index) => (
+          <tspan key={index} x={16} dy={index === 0 ? 0 : 16}>
+            {line}
+          </tspan>
+        ))}
       </text>
-      <LevelIcon level={agent.level} x={box.w - 52} y={9} />
-      {view.live !== null ? <circle className="ops-flow__live" cx={box.w - 20} cy={16} r={5} /> : null}
-      <text className="ops-flow__sub" x={16} y={42}>
-        {clip(view.headline, room, SUB_PX)}
+      {view.live !== null ? <circle className="ops-flow__live" cx={box.w - 10} cy={10} r={4} /> : null}
+      <text className="ops-flow__sub" x={16} y={secondY}>
+        {clip(lines.second, room - badges.length * 22 - (chains.length > 3 ? 20 : 0), SUB_PX)}
       </text>
-      <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={16} y={60}>
-        {clip(view.status, room, SUB_PX)}
+      <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={16} y={secondY + 18}>
+        {clip(lines.third, room, SUB_PX)}
       </text>
-      <text className="ops-flow__sub" x={16} y={78}>
-        {clip(view.next, room, SUB_PX)}
-      </text>
-      {view.notes !== null && (
-        <text className="ops-flow__sub" x={16} y={96}>
-          {clip(view.notes, box.w - 100, SUB_PX)}
-        </text>
-      )}
-      {chains.slice(0, 3).map((item, index) => (
-        <g key={item.chainId} className={`ops-flow__badge ops-flow__chain--c${item.color}`} transform={`translate(${box.w - 20 - index * 22} ${box.h - 16})`}>
+      {badges.map((item, index) => (
+        <g key={item.chainId} className={`ops-flow__badge ops-flow__chain--c${item.color}`} transform={`translate(${box.w - 20 - index * 22} ${secondY - 4})`}>
           <title>{`${item.chainName}, stage ${item.stage}`}</title>
           <circle r={9} />
           <text textAnchor="middle" y={4}>
@@ -135,7 +133,7 @@ function AgentNode({ box, agent, now, chains, waiting, ...rest }: { box: FlowBox
         </g>
       ))}
       {chains.length > 3 && (
-        <text className="ops-flow__sub" x={box.w - 20 - 3 * 22 + 8} y={box.h - 12} textAnchor="end">
+        <text className="ops-flow__sub" x={box.w - 20 - 3 * 22 + 8} y={secondY} textAnchor="end">
           +{chains.length - 3}
         </text>
       )}
@@ -239,7 +237,7 @@ const LINK_MARKER: Readonly<Record<FlowLink["kind"], string | undefined>> = {
   order: "url(#ops-flow-arrow)",
 };
 
-export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
+export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
   const [view, setView] = useState<View>({ ...START_VIEW });
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(null);
@@ -254,7 +252,10 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
   const talks = useMemo(() => talkLinks(layout, flow.conversations), [layout, flow.conversations]);
   const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
 
-  const startView = useCallback(() => setView({ x: START_VIEW.x, y: START_VIEW.y, k: START_VIEW.k }), []);
+  const startView = useCallback(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    setView(startViewFor(rect === undefined ? null : { w: rect.width, h: rect.height }, layout));
+  }, [layout]);
 
   const fitAll = useCallback(() => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -265,7 +266,17 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
 
   useEffect(() => {
     if (!touched.current) startView();
-  }, [startView, layout.width, layout.height]);
+  }, [startView]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (svg === null || typeof ResizeObserver === "undefined") return;
+    const watcher = new ResizeObserver(() => {
+      if (!touched.current) startView();
+    });
+    watcher.observe(svg);
+    return () => watcher.disconnect();
+  }, [startView]);
 
   const zoomAt = (clientX: number, clientY: number, factor: number) => {
     touched.current = true;
@@ -282,6 +293,18 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
     const rect = svgRef.current?.getBoundingClientRect();
     zoomAt((rect?.left ?? 0) + (rect?.width ?? 0) / 2, (rect?.top ?? 0) + (rect?.height ?? 0) / 2, factor);
   };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      fit: () => {
+        touched.current = true;
+        fitAll();
+      },
+      zoom: zoomCenter,
+    }),
+    [fitAll],
+  );
 
   const zoomRef = useRef(zoomAt);
   zoomRef.current = zoomAt;
@@ -365,20 +388,6 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
 
   return (
     <div className="ops-flow">
-      <div className="ops-flow__controls">
-        <button type="button" className="act" onClick={() => {
-            touched.current = true;
-            fitAll();
-          }}>
-          Fit
-        </button>
-        <button type="button" className="act act--icon" aria-label="Zoom out" onClick={() => zoomCenter(0.89)}>
-          −
-        </button>
-        <button type="button" className="act act--icon" aria-label="Zoom in" onClick={() => zoomCenter(1.12)}>
-          +
-        </button>
-      </div>
       <svg
         ref={svgRef}
         className="ops-flow__svg"
@@ -420,9 +429,18 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
           {layout.frames.map((frame) => (
             <g key={frame.id} className={frameClass(frame)}>
               <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx={12} />
-              <text className="ops-flow__framelabel" x={frame.x + 12} y={frame.y + 19}>
-                {frame.kind === "stage" ? `Stage ${frame.label}` : clip(frame.label, frame.w - 24, FLOW_TEXT_PX.frame)}
-              </text>
+              {frame.kind === "stage" ? (
+                <text className="ops-flow__framelabel" x={frame.x + 12} y={frame.y + 19}>
+                  {`Stage ${frame.label}`}
+                </text>
+              ) : (
+                <>
+                  <rect className="ops-flow__framemask" x={frame.x + 10} y={frame.y - 8} width={Math.min(frame.w - 20, clip(frame.label, frame.w - 40, FLOW_TEXT_PX.frame).length * FLOW_TEXT_PX.frame + 12)} height={16} />
+                  <text className="ops-flow__framelabel" x={frame.x + 16} y={frame.y + 4}>
+                    {clip(frame.label, frame.w - 40, FLOW_TEXT_PX.frame)}
+                  </text>
+                </>
+              )}
             </g>
           ))}
           {layout.links.map((link) => (
