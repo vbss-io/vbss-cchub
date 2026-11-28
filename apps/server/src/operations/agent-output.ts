@@ -68,16 +68,58 @@ function noteOf(shown: number, start: number, total: number, cut: boolean): stri
   return `${cut ? "Output cut to stay within the tool output limit: " : ""}${shown} of ${total - start} remaining shown (${total} in total). Call again with cursor "${start + shown}" and the same filters for the next page, or narrow with projectId, sourceId or metric.`;
 }
 
+const PROTECTED_KEYS = new Set(["total", "returned", "nextCursor", "note", "nextPointsCursor", "pointsNote"]);
+const SHRINK_LEVELS = [
+  { text: 2_000, list: 200 },
+  { text: 500, list: 60 },
+  { text: 150, list: 20 },
+  { text: 60, list: 5 },
+];
+
+function shrinkValue(value: unknown, level: { text: number; list: number }): unknown {
+  if (typeof value === "string") return value.length > level.text ? `${value.slice(0, level.text)}...[truncated ${value.length - level.text} characters]` : value;
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, level.list).map((item) => shrinkValue(item, level));
+    return value.length > level.list ? [...kept, `...[${value.length - level.list} more items truncated]`] : kept;
+  }
+  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shrinkValue(item, level)]));
+  return value;
+}
+
+const SHORTENED_NOTE = 'Long fields were shortened (marked "...[truncated n characters]") to fit the tool output limit.';
+
+function shrunk<B extends object>(body: B, level: { text: number; list: number }): B {
+  const entries = Object.entries(body).map(([key, value]) => [key, PROTECTED_KEYS.has(key) ? value : shrinkValue(value, level)] as const);
+  const result = Object.fromEntries(entries) as Record<string, unknown>;
+  result.note = typeof result.note === "string" ? `${result.note} ${SHORTENED_NOTE}` : SHORTENED_NOTE;
+  return result as B;
+}
+
+const sizeOf = (body: unknown): number => JSON.stringify(body).length;
+
 export function composePage<T, B extends object>(page: Page<T>, start: number, compose: (items: T[], meta: PageMeta) => B): B {
   let items = page.items;
   let meta = metaOf(page);
   let body = compose(items, meta);
-  while (items.length > 1 && JSON.stringify(body).length > OUTPUT_CAP_CHARS) {
+  while (items.length > 1 && sizeOf(body) > OUTPUT_CAP_CHARS) {
     items = items.slice(0, -1);
     meta = { total: page.total, returned: items.length, nextCursor: String(start + items.length), note: noteOf(items.length, start, page.total, true) };
     body = compose(items, meta);
   }
-  return body;
+  if (sizeOf(body) <= OUTPUT_CAP_CHARS) return body;
+  for (const level of SHRINK_LEVELS) {
+    const candidate = shrunk(body, level);
+    if (sizeOf(candidate) <= OUTPUT_CAP_CHARS) return candidate;
+  }
+  const fallback = { total: page.total, returned: 0, nextCursor: String(start + items.length), note: `The ${items.length} item(s) of this page are too large to return even when shortened; they were skipped. Narrow the call with projectId, sourceId or metric.` };
+  return fallback as unknown as B;
+}
+
+export function windowPage<T>(rows: readonly T[], options: { offset: number; total: number; limit: number; budget?: number }): Page<T> {
+  const inner = pageOf(rows, { limit: options.limit, cursor: 0, budget: options.budget });
+  const end = options.offset + inner.items.length;
+  const cut = end < options.total && inner.items.length < Math.min(options.limit, rows.length);
+  return { items: inner.items, total: options.total, nextCursor: end < options.total ? String(end) : null, note: noteOf(inner.items.length, options.offset, options.total, cut) };
 }
 
 export const headList = <T>(list: readonly T[]): { items: T[]; omitted: number } => ({ items: list.slice(0, HEADER_ITEMS_MAX), omitted: Math.max(list.length - HEADER_ITEMS_MAX, 0) });

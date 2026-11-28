@@ -2,8 +2,8 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
 import { getSettings } from "../delegation-store.js";
 import { findRepo, findWorkspace } from "../workspaces.js";
-import { budgetAfter, clipNotes, compactSeries, composePage, FULL_POINTS_MAX, FULL_SERIES_MAX, fullSeries, headList, pageOf, parseCursor, SERIES_LIMIT_DEFAULT, SERIES_LIMIT_MAX } from "./agent-output.js";
-import { getSnapshot, latestSnapshot, listSnapshots, type SnapshotRecord } from "./collect-store.js";
+import { budgetAfter, clipNotes, compactSeries, composePage, FULL_POINTS_MAX, FULL_SERIES_MAX, fullSeries, headList, pageOf, parseCursor, SERIES_LIMIT_DEFAULT, SERIES_LIMIT_MAX, windowPage } from "./agent-output.js";
+import { countSnapshots, getSnapshot, latestSnapshot, listSnapshotHeaders, type SnapshotRecord } from "./collect-store.js";
 import { CollabRefused, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
 import { listDecisions, parseDecisionStatus } from "./decision-store.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
@@ -29,6 +29,7 @@ const OPTIONS_MAX = 10;
 const REPORTS_MAX = 5;
 const HISTORY_DEFAULT = 20;
 const HISTORY_MAX = 200;
+const POINTS_CURSOR_RE = /^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$/;
 const OVERVIEW_LIMIT_DEFAULT = 25;
 const OVERVIEW_LIMIT_MAX = 100;
 const PROJECTS_LIMIT_DEFAULT = 100;
@@ -205,16 +206,17 @@ function historyResponse(req: Request, caller: Caller, sourceId: string | null):
   if (sourceId === null) throw new BadRequestError("history needs a sourceId");
   ownSource(caller, sourceId);
   const cursor = parseCursor(req.query.cursor);
-  const rows = listSnapshots({ sourceId, limit: HISTORY_MAX }).map((snapshot) => ({
+  const limit = queryLimit(req.query.limit, HISTORY_DEFAULT, HISTORY_MAX);
+  const rows = listSnapshotHeaders(sourceId, limit, cursor).map((snapshot) => ({
     snapshotId: snapshot.id,
     collectedAt: snapshot.collectedAt,
     periodFrom: snapshot.periodFrom,
     periodTo: snapshot.periodTo,
     revision: snapshot.revision,
-    seriesCount: snapshot.series.length,
+    seriesCount: snapshot.seriesCount,
     notes: clipNotes(snapshot.notes),
   }));
-  const page = pageOf(rows, { limit: queryLimit(req.query.limit, HISTORY_DEFAULT, HISTORY_MAX), cursor });
+  const page = windowPage(rows, { offset: cursor, total: countSnapshots(sourceId), limit });
   return composePage(page, cursor, (items, meta) => ({ ...meta, history: true, sourceId, snapshots: items }));
 }
 
@@ -239,29 +241,43 @@ function snapshotsResponse(req: Request, caller: Caller): unknown {
   ownSource(caller, sourceId);
   const pinned = pinnedSnapshot(caller, snapshotId, sourceId);
   const projectId = projectRef === null ? null : ownProject(caller, projectRef);
-  const pointsCursor = parseCursor(req.query.pointsCursor);
-  if (pointsCursor > 0 && !full) throw new BadRequestError("pointsCursor needs full");
+  const scope = pointsScope(queryText(req.query.pointsCursor));
+  if (scope !== null && !full) throw new BadRequestError("pointsCursor needs full");
   const limit = queryLimit(req.query.limit, full ? FULL_SERIES_MAX : SERIES_LIMIT_DEFAULT, full ? FULL_SERIES_MAX : SERIES_LIMIT_MAX);
   const cursor = parseCursor(req.query.cursor);
   const entries = snapshotEntries(caller, { sourceId, projectId, metric: lower(queryText(req.query.metric)), pinned });
   const sources = snapshotSources(entries);
-  const rows = entries.map((entry) => (full ? fullSeries(entry.sourceId, entry.projectId, entry.series, pointsCursor) : compactSeries(entry.sourceId, entry.projectId, entry.series)));
-  const page = pageOf(rows, { limit, cursor, budget: budgetAfter({ sources: headList(sources).items }) });
-  return composePage(page, cursor, (items, meta) => {
+  const skip = scope?.skip ?? 0;
+  const scoped = scope === null ? entries : entries.slice(scope.start, scope.start + scope.count);
+  const rows = scoped.map((entry) => (full ? fullSeries(entry.sourceId, entry.projectId, entry.series, skip) : compactSeries(entry.sourceId, entry.projectId, entry.series)));
+  const remaining = scope === null ? rows : rows.filter((row) => "points" in row && row.points.length > 0);
+  const budget = budgetAfter({ sources: headList(sources).items });
+  const page = scope === null ? pageOf(remaining, { limit, cursor, budget }) : pageOf(remaining, { limit: Math.max(remaining.length, 1), cursor: 0, budget });
+  const from = scope === null ? cursor : 0;
+  return composePage(page, from, (items, meta) => {
     const shown = new Set(items.map((item) => item.sourceId));
     const listed = headList(sources.filter((source) => shown.has(source.sourceId)));
     const older = full && items.some((item) => "pointsOlder" in item && item.pointsOlder > 0);
+    const next = `${scope?.start ?? cursor}.${scope?.count ?? items.length}.${skip + FULL_POINTS_MAX}`;
     return {
       ...meta,
+      ...(scope === null ? {} : { nextCursor: null, note: "These are the older points of the series of one earlier page; only series that still have older points are listed." }),
       full,
       snapshotId: pinned?.id ?? null,
       sources: listed.items,
       ...(listed.omitted > 0 ? { sourcesOmitted: listed.omitted } : {}),
-      ...(full ? { nextPointsCursor: older ? String(pointsCursor + FULL_POINTS_MAX) : null } : {}),
-      ...(older ? { pointsNote: `Older points exist: repeat this call with the same cursor and pointsCursor "${pointsCursor + FULL_POINTS_MAX}" to read the next ${FULL_POINTS_MAX} older points of these series.` } : {}),
+      ...(full ? { nextPointsCursor: older ? next : null } : {}),
+      ...(older ? { pointsNote: `Older points exist for ${items.filter((item) => "pointsOlder" in item && item.pointsOlder > 0).length} of these series: repeat the call with the same filters and pointsCursor "${next}" to read the next ${FULL_POINTS_MAX} older points of those series only.` } : {}),
       series: items,
     };
   });
+}
+
+function pointsScope(value: string | null): { start: number; count: number; skip: number } | null {
+  if (value === null) return null;
+  const match = POINTS_CURSOR_RE.exec(value);
+  if (!match) throw new BadRequestError("pointsCursor must be the nextPointsCursor value of a previous call");
+  return { start: Number(match[1]), count: Number(match[2]), skip: Number(match[3]) };
 }
 
 interface OverviewRow {
