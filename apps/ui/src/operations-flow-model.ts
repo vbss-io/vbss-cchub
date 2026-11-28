@@ -74,6 +74,18 @@ export function agentView(agent: OpsFlowAgent, now: number, waiting = false): Ag
   return { tone, live: null, headline, status: finishedText(agent), next, notes };
 }
 
+export const LEVEL_SHORT: Readonly<Record<OpsPermissionLevel, string>> = { read: "reads only", "hub-actions": "can act" };
+
+export function agentLines(agent: OpsFlowAgent, now: number, waiting = false): { second: string; third: string } {
+  const area = (agent.area ?? "").trim();
+  const second = [...(area.length > 0 ? [area] : []), agentStateLabel(agent.state), LEVEL_SHORT[agent.level]].join(" · ");
+  const view = agentView(agent, now, waiting);
+  if (view.live !== null || waiting) return { second, third: view.status };
+  const last = agent.lastRun === null ? "Never ran" : `Last: ${statusLabel(agent.lastRun.status).toLowerCase()}${agent.lastRun.finishedAt === null ? "" : ` ${relativeTime(agent.lastRun.finishedAt)}`}`;
+  const next = agent.state === "paused" ? "Paused" : agent.state === "draft" ? "Draft" : agent.nextRunAt === null ? "Not scheduled" : `Next: ${formatLocalTime(agent.nextRunAt, now)}`;
+  return { second, third: `${last} · ${next}` };
+}
+
 export function sourceView(source: OpsFlowSource): { tone: Tone; subtitle: string; state: string; kind: string; mode: string } {
   const kind = source.kind in SOURCE_KIND_LABEL ? SOURCE_KIND_LABEL[source.kind as keyof typeof SOURCE_KIND_LABEL] : source.kind;
   const mode = source.mode in SOURCE_MODE_LABEL ? SOURCE_MODE_LABEL[source.mode as keyof typeof SOURCE_MODE_LABEL] : source.mode;

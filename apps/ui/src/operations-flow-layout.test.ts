@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
+  AGENT_SIZE,
+  AGENT_TALL_H,
   agentBoxId,
   chainBoxId,
   CHAIN_SIZE,
@@ -11,6 +13,7 @@ import {
   NO_AREA,
   sourceBoxId,
   talkLinks,
+  wrapTitle,
   YOU_BOX_ID,
   type FlowBox,
   type FlowFrame,
@@ -120,6 +123,69 @@ describe("layoutOpsFlow with 20 sources, 12 agents in 4 areas and 2 chains", () 
 
   test("it is deterministic", () => {
     expect(layoutOpsFlow(bigFlow())).toEqual(layout);
+  });
+});
+
+describe("wrapTitle", () => {
+  test("a title that fits stays on one line, up to about 32 characters", () => {
+    expect(wrapTitle("Acessos e aquisição (observador)")).toEqual(["Acessos e aquisição (observador)"]);
+    expect(wrapTitle("  Cost watcher ")).toEqual(["Cost watcher"]);
+  });
+
+  test("a longer title wraps at a space onto a second line instead of being cut", () => {
+    expect(wrapTitle("Acessos e aquisição (observador) do portal")).toEqual(["Acessos e aquisição (observador)", "do portal"]);
+  });
+
+  test("a very long title is cut with an ellipsis on the second line only", () => {
+    const lines = wrapTitle(`${"word ".repeat(30)}end`);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!.endsWith("…")).toBe(true);
+    expect(lines.every((line) => line.length <= 32)).toBe(true);
+  });
+
+  test("a single long word is cut hard at the line width", () => {
+    expect(wrapTitle("x".repeat(40))).toEqual(["x".repeat(32), "x".repeat(8)]);
+  });
+});
+
+describe("agent heights, area frames and column tops", () => {
+  const flow = flowFixture({
+    agents: [
+      flowAgent({ id: "a1", name: "Short one", area: "Finance", sources: ["s3", "s1"] }),
+      flowAgent({ id: "a2", name: "A much longer agent name that has to wrap around", area: "Finance", sources: ["s2", "s3"] }),
+      flowAgent({ id: "a3", name: "Asker", area: "Growth", consults: ["a1"] }),
+    ],
+    sources: [flowSource({ id: "s1", name: "B one" }), flowSource({ id: "s2", name: "C two" }), flowSource({ id: "s3", name: "A three" }), flowSource({ id: "s4", name: "D unused" })],
+  });
+  const layout = layoutOpsFlow(flow);
+  const at = (id: string) => layout.boxes.find((item) => item.id === id)!;
+
+  test("an agent is about 70px tall and a wrapped title makes it 86px", () => {
+    expect(AGENT_SIZE.h).toBe(70);
+    expect(at("agent:a1").h).toBe(70);
+    expect(at("agent:a2").h).toBe(AGENT_TALL_H);
+    expect(at("agent:a3").h).toBe(70);
+  });
+
+  test("agents in a column are 12px apart and the area frame has 8px padding", () => {
+    const first = at("agent:a2");
+    const second = at("agent:a1");
+    expect(second.y - (first.y + first.h)).toBe(12);
+    const frame = layout.frames.find((item) => item.label === "Finance")!;
+    expect(first.x - frame.x).toBe(8);
+    expect(frame.x + frame.w - (first.x + first.w)).toBe(8);
+    expect(frame.y + frame.h - (second.y + second.h)).toBe(8);
+  });
+
+  test("the sources, the asking column and You start level with the first agent", () => {
+    const top = at("agent:a2").y;
+    expect(Math.min(...layout.boxes.filter((item) => item.kind === "source").map((item) => item.y))).toBe(top);
+    expect(at("agent:a3").y).toBe(top);
+    expect(at("you").y).toBe(top);
+  });
+
+  test("sources that feed the same agent sit together, those nobody reads come last", () => {
+    expect(layout.boxes.filter((item) => item.kind === "source").map((item) => item.refId)).toEqual(["s2", "s3", "s1", "s4"]);
   });
 });
 

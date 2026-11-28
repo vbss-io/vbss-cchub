@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  agentLines,
   agentStateLabel,
   agentView,
   attentionLines,
@@ -85,6 +86,27 @@ describe("agentView", () => {
   test("an unknown state is shown as written", () => {
     expect(agentStateLabel("active")).toBe("Active");
     expect(agentStateLabel("on-hold")).toBe("On hold");
+  });
+});
+
+describe("agentLines", () => {
+  test("line 2 is area, state and what the agent can do", () => {
+    expect(agentLines(flowAgent(), NOW).second).toBe("Finance · Active · reads only");
+    expect(agentLines(flowAgent({ area: null, level: "hub-actions", state: "paused" }), NOW).second).toBe("Paused · can act");
+    expect(agentLines(flowAgent({ area: "  " }), NOW).second).toBe("Active · reads only");
+  });
+
+  test("line 3 is last and next, or says it never ran and is not scheduled", () => {
+    expect(agentLines(flowAgent(), NOW).third).toBe("Never ran · Not scheduled");
+    expect(agentLines(flowAgent({ lastRun: { status: "completed", finishedAt: NOW - 3_600_000, trigger: "schedule" }, nextRunAt: NOW + 3_600_000 }), NOW).third).toBe("Last: completed 1h ago · Next: Today 13:00");
+    expect(agentLines(flowAgent({ lastRun: { status: "failed", finishedAt: null, trigger: "manual" } }), NOW).third).toBe("Last: failed · Not scheduled");
+    expect(agentLines(flowAgent({ state: "paused" }), NOW).third).toBe("Never ran · Paused");
+    expect(agentLines(flowAgent({ state: "draft" }), NOW).third).toBe("Never ran · Draft");
+  });
+
+  test("a running or waiting agent shows that instead", () => {
+    expect(agentLines(flowAgent({ running: { runId: "r", status: "analyzing", trigger: "manual", startedAt: NOW - 65_000 } }), NOW).third).toBe("Analyzing · 1m 05s");
+    expect(agentLines(flowAgent(), NOW, true).third).toBe("Waiting for answers");
   });
 });
 
