@@ -10,9 +10,12 @@ import {
   memberships,
   sourceView,
   stageSummary,
+  stepLabel,
   stepOf,
   stepTone,
   talkLabel,
+  waitingForAnswers,
+  WAITING_FOR_ANSWERS,
 } from "./operations-flow-model";
 import { chainRunFixture, flowAgent, flowChain, flowFixture, flowSource } from "./test-support/operations-flow-fixtures";
 import { NOW } from "./test-support/operations-fixtures";
@@ -141,6 +144,41 @@ describe("chain steps", () => {
     expect(chainNext(flowChain({ state: "paused" }), NOW)).toBe("Paused");
     expect(chainNext(flowChain(), NOW)).toBe("Not scheduled");
     expect(chainNext(flowChain({ nextRunAt: NOW + 3_600_000 }), NOW)).toBe("Next: Today 13:00");
+  });
+});
+
+describe("waiting for answers", () => {
+  const run = chainRunFixture({ steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "running", note: null }, { stage: 1, agentId: "a2", runId: null, status: "pending", note: null }] });
+  const flow = (overrides: Parameters<typeof flowFixture>[0] = {}) =>
+    flowFixture({
+      agents: [flowAgent({ id: "a1" }), flowAgent({ id: "a2", name: "Other" })],
+      chains: [flowChain({ stages: [{ agents: ["a1"] }, { agents: ["a2"] }], activeRun: run })],
+      conversations: [{ from: "a1", to: "a2", kind: "asking", since: NOW }],
+      ...overrides,
+    });
+
+  test("an agent whose step is still running, that has no run of its own and has asked another agent, is waiting", () => {
+    expect([...waitingForAnswers(flow())]).toEqual(["a1"]);
+    expect([...waitingForAnswers(flow({ conversations: [{ from: "a1", to: "a2", kind: "answering", since: NOW }] }))]).toEqual(["a1"]);
+  });
+
+  test("it is not waiting while its own run is going, without a conversation, for a deferred question, or once the step is over", () => {
+    expect(waitingForAnswers(flow({ agents: [flowAgent({ id: "a1", running: { runId: "r", status: "analyzing", trigger: "chain", startedAt: NOW } })] })).size).toBe(0);
+    expect(waitingForAnswers(flow({ conversations: [] })).size).toBe(0);
+    expect(waitingForAnswers(flow({ conversations: [{ from: "a1", to: "a2", kind: "deferred", since: NOW }] })).size).toBe(0);
+    expect(waitingForAnswers(flow({ conversations: [{ from: "a2", to: "a1", kind: "asking", since: NOW }] })).size).toBe(0);
+    expect(waitingForAnswers(flow({ chains: [flowChain({ activeRun: chainRunFixture({ steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "completed", note: null }] }) })] })).size).toBe(0);
+    expect(waitingForAnswers(flow({ chains: [flowChain({ activeRun: chainRunFixture({ status: "completed", steps: [{ stage: 0, agentId: "a1", runId: "r1", status: "running", note: null }] }) })] })).size).toBe(0);
+    expect(waitingForAnswers(flow({ chains: [flowChain({ activeRun: null })] })).size).toBe(0);
+  });
+
+  test("only a running step is relabelled, and the agent reads as waiting instead of idle", () => {
+    expect(stepLabel("running", true)).toBe(WAITING_FOR_ANSWERS);
+    expect(stepLabel("running", false)).toBe("Running");
+    expect(stepLabel("completed", true)).toBe("Done");
+    const idle = flowAgent({ lastRun: { status: "completed", finishedAt: NOW - 60_000, trigger: "chain" } });
+    expect(agentView(idle, NOW, true)).toMatchObject({ tone: "pend", live: null, status: WAITING_FOR_ANSWERS });
+    expect(agentView(idle, NOW).status).toBe("Last run: completed 1m ago");
   });
 });
 
