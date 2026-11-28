@@ -652,3 +652,16 @@
   color: var(--muted);
   font-size: 12px;
 }
+
+.ops__optionbtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ops__optionbtns .act {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
