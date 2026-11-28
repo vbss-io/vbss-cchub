@@ -53,16 +53,28 @@ const mixed = () =>
     notifications: [notification({ id: "n1", title: "Newest note", createdAt: NOW - 1_000 }), notification({ id: "n2", title: "Second note", createdAt: NOW - 3_000 })],
   });
 
-test("merges decisions, proposals and notifications, newest first", () => {
+test("merges decisions, proposals and notifications, decisions first and the rest newest first", () => {
   setup(mixed());
-  expect(titles()).toEqual(["Newest note", "Second note", "Middle proposal"]);
+  expect(titles()).toEqual(["Oldest decision?", "Newest note", "Second note"]);
+});
+
+test("a critical notification leads, then decisions by due date with the overdue first", () => {
+  setup(
+    operationsState({
+      projects: [project()],
+      decisions: [decision({ id: "d1", question: "Later one?", due: "2026-12-30" }), decision({ id: "d2", question: "Overdue one?", due: "2026-11-01" })],
+      proposals: [proposal({ id: "pr1", title: "A proposal" })],
+      notifications: [notification({ id: "n1", title: "Quiet note" }), notification({ id: "n2", title: "Server down", severity: "critical" })],
+    }),
+  );
+  expect(titles()).toEqual(["Server down", "Overdue one?", "Later one?"]);
 });
 
 test("shows at most three items and See all (N) counts the whole list", async () => {
   const user = userEvent.setup();
   const { onSeeAll } = setup(mixed());
-  expect(titles()).toEqual(["Newest note", "Second note", "Middle proposal"]);
-  expect(screen.queryByText("Oldest decision?")).toBeNull();
+  expect(titles()).toEqual(["Oldest decision?", "Newest note", "Second note"]);
+  expect(screen.queryByText("Middle proposal")).toBeNull();
   await user.click(section().getByRole("button", { name: "See all (4)" }));
   expect(onSeeAll).toHaveBeenCalledTimes(1);
 });

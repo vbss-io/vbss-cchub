@@ -1,14 +1,17 @@
 import { useState } from "react";
 import { errorText } from "../../hub-request";
-import { fetchOpsDecisions, updateOpsDecision } from "../../operations-api";
+import { fetchOpsDecisions, mergeOpsDecision, updateOpsDecision } from "../../operations-api";
 import { useRemote } from "../../operations-hooks";
 import {
   acknowledgePatch,
+  cutQuestion,
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
   DECISION_STATUSES,
   decisionsWithStatus,
   DEFAULT_SNOOZE_KEY,
+  duplicateCandidates,
+  raisedLabel,
   reopenPatch,
   resolutionProblem,
   resolvePatch,
@@ -38,6 +41,7 @@ interface InboxProps extends Shared {
 interface ListProps extends Shared {
   items: OpsDecision[];
   shown: OpsDecisionStatus;
+  everyDecision: OpsDecision[];
 }
 
 export interface DecisionCardProps {
@@ -46,36 +50,96 @@ export interface DecisionCardProps {
   projects: OpsProject[];
   now: number;
   busy: boolean;
+  duplicateOfQuestion?: string | null;
   onPatch: (patch: OpsDecisionPatch) => void;
+  onMerge: (into: string) => void;
   onOpenReport: (id: string) => void;
 }
 
-export function DecisionCard({ decision, agents, projects, now, busy, onPatch, onOpenReport }: DecisionCardProps) {
+interface PickerProps {
+  selfId: string;
+  busy: boolean;
+  onMerge: (into: string) => void;
+  onCancel: () => void;
+}
+
+function DuplicatePicker({ selfId, busy, onMerge, onCancel }: PickerProps) {
+  const [target, setTarget] = useState("");
+  const { value } = useRemote(() => fetchOpsDecisions(), "duplicate-candidates", selfId, "Could not load the decisions.");
+  const candidates = duplicateCandidates(dataOf(value) ?? [], selfId);
+  return (
+    <div className="ops__ask" role="group" aria-label="Duplicate of">
+      {value.status === "loading" && <p className="hint">Loading the other decisions...</p>}
+      <ErrorLine text={value.status === "failed" && value.last === null ? value.error : null} />
+      {value.status === "loaded" && candidates.length === 0 && <p className="hint">There is no other open decision to merge into.</p>}
+      {candidates.length > 0 && (
+        <label className="field">
+          <span>This is a duplicate of</span>
+          <select className="select" value={target} onChange={(event) => setTarget(event.target.value)}>
+            <option value="">Pick a decision</option>
+            {candidates.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {cutQuestion(candidate.question)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="actions">
+        <button type="button" className="act act--ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="act act--focus" disabled={busy || target === ""} onClick={() => onMerge(target)}>
+          Mark as duplicate
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, onPatch, onMerge, onOpenReport }: DecisionCardProps) {
   const [resolving, setResolving] = useState(false);
+  const [merging, setMerging] = useState(false);
   const [note, setNote] = useState("");
   const [snoozeKey, setSnoozeKey] = useState(DEFAULT_SNOOZE_KEY);
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
   const noteProblem = resolutionProblem(note);
   const projectsLabel = projectsSummary(decision.projects.map((id) => projectName(projects, id)));
+  const raised = raisedLabel(decision.raisedCount);
+  const settled = status === "resolved";
+  const topic = decision.topic ?? null;
+  const chosen = decision.chosenOption ?? null;
 
   return (
     <li className="ops__card" aria-label={decision.question}>
       <div className="ops__cardhead">
         <strong className="ops__name">{decision.question}</strong>
         <StateChip label={DECISION_STATUS_LABEL[status]} tone={DECISION_STATUS_TONE[status]} />
+        {topic !== null && topic.length > 0 && <span className="chip">{topic}</span>}
+        {raised !== null && <span className="chip">{raised}</span>}
         <span className="spacer" />
         <button type="button" className="act act--ghost" onClick={() => onOpenReport(decision.reportId)}>
           Open report
         </button>
       </div>
-      {decision.options.length > 0 && (
-        <ul className="ops__plain">
-          {decision.options.map((option) => (
-            <li key={option}>{option}</li>
-          ))}
-        </ul>
-      )}
+      {decision.duplicateOf !== undefined && decision.duplicateOf !== null && <p className="ops__meta">Duplicate of {duplicateOfQuestion ?? "another decision"}</p>}
+      {decision.options.length > 0 &&
+        (settled ? (
+          <ul className="ops__plain">
+            {decision.options.map((option) => (
+              <li key={option}>{option}</li>
+            ))}
+          </ul>
+        ) : (
+          <div className="ops__optionbtns" role="group" aria-label="Resolve with an option">
+            {decision.options.map((option) => (
+              <button key={option} type="button" className="act" disabled={busy || noteProblem !== null} onClick={() => onPatch(resolvePatch(note, option))}>
+                {option}
+              </button>
+            ))}
+          </div>
+        ))}
       <p className="ops__meta">
         {agentName(agents, decision.agentId)}
         {decision.projects.length > 0 &&
@@ -90,7 +154,12 @@ export function DecisionCard({ decision, agents, projects, now, busy, onPatch, o
         · Owner: {decision.owner ?? "not set"} · Due: {decision.due ?? "not set"} · Asked {relativeTime(decision.createdAt)}
       </p>
       {status === "snoozed" && <p className="ops__meta">{decision.snoozedUntil === null ? "Snoozed until unknown" : `Snoozed until ${formatLocalTime(decision.snoozedUntil, now)}`}</p>}
-      {status === "resolved" && <p className="ops__text">{decision.resolution ?? "No resolution note."}</p>}
+      {settled && chosen !== null && (
+        <p className="ops__meta">
+          Chosen: <strong>{chosen}</strong>
+        </p>
+      )}
+      {settled && <p className="ops__text">{decision.resolution ?? "No resolution note."}</p>}
 
       {resolving ? (
         <div className="ops__ask">
@@ -98,6 +167,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, onPatch, o
             <span>Resolution note (optional)</span>
             <textarea className="in area" value={note} onChange={(event) => setNote(event.target.value)} />
           </label>
+          {decision.options.length > 0 && <small className="hint">Pick an option above to resolve with it, or confirm to resolve without one.</small>}
           <ErrorLine text={noteProblem} />
           <div className="actions">
             <button type="button" className="act act--ghost" onClick={() => setResolving(false)}>
@@ -129,9 +199,14 @@ export function DecisionCard({ decision, agents, projects, now, busy, onPatch, o
               </button>
             </>
           )}
-          {status !== "resolved" && (
+          {!settled && (
             <button type="button" className="act act--focus" disabled={busy} onClick={() => setResolving(true)}>
               Resolve
+            </button>
+          )}
+          {!settled && (
+            <button type="button" className="act" disabled={busy} aria-pressed={merging} onClick={() => setMerging(!merging)}>
+              Duplicate of...
             </button>
           )}
           {status !== "open" && (
@@ -141,20 +216,28 @@ export function DecisionCard({ decision, agents, projects, now, busy, onPatch, o
           )}
         </div>
       )}
+      {merging && !resolving && !settled && <DuplicatePicker selfId={decision.id} busy={busy} onMerge={onMerge} onCancel={() => setMerging(false)} />}
     </li>
   );
 }
 
-function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenReport }: ListProps) {
+export const duplicateQuestion = (decision: OpsDecision, everyDecision: readonly OpsDecision[]): string | null => {
+  const target = decision.duplicateOf ?? null;
+  if (target === null) return null;
+  const found = everyDecision.find((item) => item.id === target);
+  return found === undefined ? null : cutQuestion(found.question);
+};
+
+function DecisionList({ items, shown, everyDecision, agents, projects, now, onChanged, onOpenReport }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const visible = decisionsWithStatus(items, shown);
 
-  const patch = async (decision: OpsDecision, change: OpsDecisionPatch) => {
+  const run = async (decision: OpsDecision, action: () => Promise<unknown>) => {
     setBusy(decision.id);
     setError(null);
     try {
-      await updateOpsDecision(decision.id, change);
+      await action();
       await onChanged();
     } catch (err) {
       setError(errorText(err, "Could not update the decision."));
@@ -171,7 +254,18 @@ function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenRe
       ) : (
         <ul className="ops__cards" aria-label={`${DECISION_STATUS_LABEL[shown]} decisions`}>
           {visible.map((decision) => (
-            <DecisionCard key={decision.id} decision={decision} agents={agents} projects={projects} now={now} busy={busy !== null} onPatch={(change) => void patch(decision, change)} onOpenReport={onOpenReport} />
+            <DecisionCard
+              key={decision.id}
+              decision={decision}
+              agents={agents}
+              projects={projects}
+              now={now}
+              busy={busy !== null}
+              duplicateOfQuestion={duplicateQuestion(decision, everyDecision)}
+              onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))}
+              onMerge={(into) => void run(decision, () => mergeOpsDecision(decision.id, into))}
+              onOpenReport={onOpenReport}
+            />
           ))}
         </ul>
       )}
@@ -179,11 +273,15 @@ function DecisionList({ items, shown, agents, projects, now, onChanged, onOpenRe
   );
 }
 
+const mergedAway = (items: readonly OpsDecision[] | null): boolean => (items ?? []).some((item) => item.duplicateOf !== undefined && item.duplicateOf !== null);
+
 export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
   const [status, setStatus] = useState<OpsDecisionStatus>("open");
   const key = `${status}|${projectId ?? ""}`;
   const { value, since } = useRemote(() => fetchOpsDecisions({ status, ...(projectId === undefined ? {} : { projectId }) }), key, version, "Could not load the decisions.");
   const items = dataOf(value);
+  const needTargets = status === "resolved" && mergedAway(items);
+  const targets = useRemote(() => (needTargets ? fetchOpsDecisions(projectId === undefined ? {} : { projectId }) : Promise.resolve([])), `targets|${needTargets}|${projectId ?? ""}`, version, "Could not load the decisions.");
 
   return (
     <div className="ops__stack">
@@ -200,7 +298,7 @@ export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
         ))}
       </div>
       <LoadableBlock value={value} since={since} loading="Loading decisions...">
-        {(list) => <DecisionList items={list} shown={status} {...shared} />}
+        {(list) => <DecisionList items={list} shown={status} everyDecision={dataOf(targets.value) ?? []} {...shared} />}
       </LoadableBlock>
     </div>
   );

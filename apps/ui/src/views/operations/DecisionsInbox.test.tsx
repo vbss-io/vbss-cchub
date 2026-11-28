@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { OpsDecision, OpsDecisionStatus } from "../../operations-types";
@@ -9,6 +9,7 @@ type Filter = { status?: OpsDecisionStatus; projectId?: string };
 
 const api = vi.hoisted(() => ({
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
+  mergeOpsDecision: vi.fn<(id: string, into: string) => Promise<unknown>>(),
   fetchOpsDecisions: vi.fn<(filter?: Filter) => Promise<OpsDecision[]>>(),
 }));
 
@@ -27,6 +28,7 @@ const all: OpsDecision[] = [
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   api.updateOpsDecision.mockReset().mockResolvedValue(decision());
+  api.mergeOpsDecision.mockReset().mockResolvedValue(decision());
   api.fetchOpsDecisions.mockReset().mockImplementation(async (filter = {}) => all.filter((item) => (filter.status === undefined || item.status === filter.status) && (filter.projectId === undefined || item.projects.includes(filter.projectId))));
 });
 
@@ -329,4 +331,112 @@ test("a decision that lists exactly three projects names them all", async () => 
   api.fetchOpsDecisions.mockResolvedValue([decision({ projects: ids })]);
   await setup({ projects: ids.map((id) => project({ id, name: `Project ${id}`, slug: id })) });
   expect(await screen.findByText(/Project a, Project b, Project c · Owner/)).toBeTruthy();
+});
+
+test("each option is a button that resolves the decision with that option", async () => {
+  const user = userEvent.setup();
+  const { onChanged } = await setup();
+  const options = within(card("Keep the item?").getByRole("group", { name: "Resolve with an option" }));
+  expect(options.getAllByRole("button").map((button) => button.textContent)).toEqual(["Keep", "Remove"]);
+  await user.click(options.getByRole("button", { name: "Remove" }));
+  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Remove" });
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+});
+
+test("the optional note goes along with the chosen option, trimmed", async () => {
+  const user = userEvent.setup();
+  await setup();
+  const item = card("Keep the item?");
+  await user.click(item.getByRole("button", { name: "Resolve" }));
+  await user.type(item.getByLabelText("Resolution note (optional)"), "  Cheaper this way  ");
+  await user.click(item.getByRole("button", { name: "Keep" }));
+  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Cheaper this way", chosenOption: "Keep" });
+});
+
+test("a note over the limit also blocks the option buttons", async () => {
+  const user = userEvent.setup();
+  await setup();
+  const item = card("Keep the item?");
+  await user.click(item.getByRole("button", { name: "Resolve" }));
+  fireEvent.change(item.getByLabelText("Resolution note (optional)"), { target: { value: "x".repeat(2001) } });
+  expect((item.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("a decision without options has no option buttons", async () => {
+  await setup();
+  expect(within(card("Raise the limit?").getByRole("button", { name: "Resolve" }).closest("li") as HTMLElement).queryByRole("group", { name: "Resolve with an option" })).toBeNull();
+});
+
+test("a resolved decision lists its options as text and shows the chosen one", async () => {
+  const user = userEvent.setup();
+  all.push(decision({ id: "d8", question: "Pick a plan?", status: "resolved", options: ["Basic", "Pro"], chosenOption: "Pro", resolution: "Needs the API" }));
+  await setup();
+  await openTab(user, /^Resolved/, "Resolved decisions");
+  const item = card("Pick a plan?");
+  expect(item.queryByRole("group", { name: "Resolve with an option" })).toBeNull();
+  expect(item.getByText("Pro", { selector: "strong" })).toBeTruthy();
+  expect(item.getByText("Chosen:")).toBeTruthy();
+  all.pop();
+});
+
+test("the topic and how many times it was raised show on the card, once above one", async () => {
+  all.push(decision({ id: "d9", question: "Renew the plan?", topic: "renewal", raisedCount: 3 }), decision({ id: "d10", question: "Rotate the keys?", topic: null, raisedCount: 1 }));
+  await setup();
+  const raised = card("Renew the plan?");
+  expect(raised.getByText("renewal")).toBeTruthy();
+  expect(raised.getByText("raised 3 times")).toBeTruthy();
+  const once = card("Rotate the keys?");
+  expect(once.queryByText(/raised/)).toBeNull();
+  all.splice(-2);
+});
+
+test("Duplicate of... lists the other unresolved decisions and merges into the one picked", async () => {
+  const user = userEvent.setup();
+  const { onChanged } = await setup();
+  const item = card("Keep the item?");
+  await user.click(item.getByRole("button", { name: "Duplicate of..." }));
+  const picker = within(await item.findByRole("group", { name: "Duplicate of" }));
+  const select = await picker.findByRole("combobox");
+  const labels = within(select).getAllByRole("option").map((option) => option.textContent);
+  expect(labels).toEqual(["Pick a decision", "Raise the limit?", "Switch vendor?", "Pause the campaign?", "Wake me later?"]);
+  expect((picker.getByRole("button", { name: "Mark as duplicate" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.selectOptions(select, "d3");
+  await user.click(picker.getByRole("button", { name: "Mark as duplicate" }));
+  expect(api.mergeOpsDecision).toHaveBeenCalledWith("d1", "d3");
+  expect(api.updateOpsDecision).not.toHaveBeenCalled();
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+});
+
+test("the duplicate picker says so when there is nothing to merge into and can be cancelled", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsDecisions.mockImplementation(async (filter = {}) => (filter.status === "open" ? [all[0] as OpsDecision] : [all[0] as OpsDecision, all[4] as OpsDecision]));
+  await setup();
+  const item = card("Keep the item?");
+  await user.click(item.getByRole("button", { name: "Duplicate of..." }));
+  expect(await item.findByText("There is no other open decision to merge into.")).toBeTruthy();
+  await user.click(item.getByRole("button", { name: "Cancel" }));
+  expect(item.queryByRole("group", { name: "Duplicate of" })).toBeNull();
+});
+
+test("a merge that fails shows the error and keeps the card", async () => {
+  const user = userEvent.setup();
+  api.mergeOpsDecision.mockRejectedValue(new Error("The target is already resolved."));
+  await setup();
+  const item = card("Keep the item?");
+  await user.click(item.getByRole("button", { name: "Duplicate of..." }));
+  const picker = within(await item.findByRole("group", { name: "Duplicate of" }));
+  await user.selectOptions(await picker.findByRole("combobox"), "d3");
+  await user.click(picker.getByRole("button", { name: "Mark as duplicate" }));
+  expect(await screen.findByText("The target is already resolved.")).toBeTruthy();
+  expect(screen.getByRole("listitem", { name: "Keep the item?" })).toBeTruthy();
+});
+
+test("a merged decision reads Duplicate of the question it went into", async () => {
+  const user = userEvent.setup();
+  all.push(decision({ id: "d11", question: "Keep that item?", status: "resolved", resolution: "Duplicate of d1", duplicateOf: "d1" }), decision({ id: "d12", question: "Lost target?", status: "resolved", resolution: "Duplicate of gone", duplicateOf: "gone" }));
+  await setup();
+  await openTab(user, /^Resolved/, "Resolved decisions");
+  await waitFor(() => expect(card("Keep that item?").getByText("Duplicate of Keep the item?")).toBeTruthy());
+  expect(card("Lost target?").getByText("Duplicate of another decision")).toBeTruthy();
+  all.splice(-2);
 });

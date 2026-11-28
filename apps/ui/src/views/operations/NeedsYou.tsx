@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { approveOpsProposal, markOpsNotificationRead, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
+import { approveOpsProposal, markOpsNotificationRead, mergeOpsDecision, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
 import { pastProposals, pendingProposals, promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE, unreadNotifications } from "../../operations-collab";
 import type { OperationsState } from "../../operations-hooks";
 import { NEEDS_PREVIEW, needsYouItems, type NeedsItem } from "../../operations-needs";
@@ -51,6 +51,7 @@ function useNeedsActions(reload: () => Promise<void>) {
     confirming,
     ask: setConfirming,
     patchDecision: (decision: OpsDecision, change: OpsDecisionPatch) => void act(`decision:${decision.id}`, () => updateOpsDecision(decision.id, change), "Could not update the decision."),
+    mergeDecision: (decision: OpsDecision, into: string) => void act(`decision:${decision.id}`, () => mergeOpsDecision(decision.id, into), "Could not merge the decision."),
     markRead: (notification: OpsNotification) => void act(`notification:${notification.id}`, () => markOpsNotificationRead(notification.id), "Could not mark the notification as read."),
     approve: (proposal: OpsProposal) => void act(`proposal:${proposal.id}`, () => approveOpsProposal(proposal.id), "Could not approve the proposal."),
     reject: (proposal: OpsProposal) => void act(`proposal:${proposal.id}`, () => rejectOpsProposal(proposal.id), "Could not reject the proposal."),
@@ -112,7 +113,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
-      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
+      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "proposal") {
       const proposal = item.proposal;
