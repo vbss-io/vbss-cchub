@@ -51,7 +51,7 @@ if (mode === "turns") {
 }
 for (const name of servers) emit({ type: "assistant", session_id: session, message: { id: "tool_" + name, model, content: [{ type: "tool_use", id: "t_" + name, name: "mcp__" + name + "__source_snapshot", input: { query: "token " + secret } }] } });
 emit({ type: "assistant", session_id: session, message: { id: "read_1", model, content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: process.env.FAKE_OPS_READ ?? "/nowhere/file.txt" } }] } });
-const payload = { title: "Weekly costs", period: { from: "2026-11-01", to: "2026-11-07" }, summary: "Stable.", facts: [{ text: "Spend 10", source: "demo", period: "2026-11-01/2026-11-07" }], gaps: [], hypotheses: [{ text: "steady", confidence: "medium" }], recommendations: ["keep"], decisions: [{ question: "Renew?", options: ["yes", "no"], owner: null, due: null }], sourcesUsed: [{ sourceId: "demo", freshness: null }] };
+const payload = { title: "Weekly costs", period: { from: "2026-11-01", to: "2026-11-07" }, summary: "Stable.", facts: [{ text: "Spend 10", source: "demo", period: "2026-11-01/2026-11-07" }], gaps: [], hypotheses: [{ text: "steady", confidence: "medium" }], recommendations: ["keep"], decisions: [{ question: "Renew?", options: ["yes", "no"], owner: null, due: null, projects: ["acme"] }], sourcesUsed: [{ sourceId: "demo", freshness: null }] };
 const body = "# Weekly\n\nThe source said " + secret + " in passing.\n";
 const fence = String.fromCharCode(96).repeat(3);
 const text = mode === "plain" ? body : body + "\n" + fence + "ops-report\n" + JSON.stringify(payload) + "\n" + fence + "\n";
@@ -711,6 +711,7 @@ describe("decisions, follow-up and ask runs", () => {
     (res.json as { run: { id: string; trigger: string; parentReportId: string | null; question: string | null } }).run;
 
   it("stores the decisions of a structured report with the agent projects and merges the repeated question", async () => {
+    store.upsertProject("acme", "Acme");
     const agent = store.createAgent("Decider", config());
     const first = await finalRun(runner.runAgent(agent.id, { trigger: "manual" }).run.id);
     const listed = decisions.listDecisions();

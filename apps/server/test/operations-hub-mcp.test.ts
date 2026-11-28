@@ -281,7 +281,6 @@ describe("JSON-RPC handling", () => {
       ["ops_project_overview", { projectId: "" }, /projectId is required/],
       ["ops_project_overview", { projectId: 7 }, /projectId must match/],
       ["ops_ask", { question: "q" }, /agentId is required/],
-      ["ops_create_decision", { question: "q", options: [] }, /projects is required/],
       ["ops_open_investigation", { question: "q" }, /agents is required/],
     ];
     for (const [index, [name, args]] of missing.entries()) await server.handle({ jsonrpc: "2.0", id: index + 1, method: "tools/call", params: { name, arguments: args } });

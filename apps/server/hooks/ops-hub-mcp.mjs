@@ -157,19 +157,19 @@ export const TOOLS = [
   {
     name: "ops_create_decision",
     description:
-      "Record a decision for a human in the Hub (hub-actions agents only). Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), already-resolved (same topic or question settled by a human in the last 30 days; the resolution is returned and nothing is created) or similar (nothing is created; candidates lists up to 3 similar decisions with their status: if the candidate is the same decision and it is open, call again with its decisionId; if it is the same decision and already resolved, there is nothing to do; if it is a different decision, call again with distinct true).",
+      "Record a decision for a human in the Hub (hub-actions agents only). Tie it only to the projects it is really about; with none it is a general decision. Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), already-resolved (same topic or question settled by a human in the last 30 days; the resolution is returned and nothing is created) or similar (nothing is created; candidates lists up to 3 similar decisions with their status: if the candidate is the same decision and it is open, call again with its decisionId; if it is the same decision and already resolved, there is nothing to do; if it is a different decision, call again with distinct true).",
     inputSchema: schema(
       {
         question: text("The decision to take"),
         options: { type: "array", items: { type: "string" } },
-        projects: { type: "array", items: { type: "string" } },
+        projects: { type: "array", items: { type: "string" }, description: "Only the projects (ids or slugs) this decision is really about; omit or leave empty when it is about the whole operation" },
         owner: text("Optional owner"),
         due: text("Optional due date"),
         topic: text("Optional stable slug for this decision (lowercase letters, digits, hyphens) so the same topic is never opened twice"),
         decisionId: text("Optional id of an open decision to add evidence to"),
         distinct: { type: "boolean", description: "true when a similar decision is a different decision" },
       },
-      ["question", "options", "projects"],
+      ["question", "options"],
     ),
     ids: ["decisionId"],
     idLists: ["projects"],

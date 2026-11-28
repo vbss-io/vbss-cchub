@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
+import { resolveProjectRef } from "./project-slug.js";
+import { listProjects } from "./store.js";
 import { bad } from "./validation.js";
 import { DECISION_STATUSES, type DecisionRecord, type DecisionStatus, type OpsReportPayload } from "./types.js";
 
@@ -343,6 +345,24 @@ export function raiseDecision(input: RaisedDecision): RaiseResult | null {
   })();
 }
 
+export function resolveDecisionProjects(references: readonly string[], allowed: readonly string[] | null): string[] {
+  const projects = listProjects();
+  const found: string[] = [];
+  for (const reference of references) {
+    const id = resolveProjectRef(reference.trim(), projects);
+    if (!projects.some((project) => project.id === id)) continue;
+    if (allowed !== null && !allowed.includes(id)) continue;
+    if (!found.includes(id)) found.push(id);
+  }
+  return found;
+}
+
+export function updateDecisionProjects(id: string, projects: readonly string[], now: number = Date.now()): DecisionRecord {
+  if (!getDecision(id, now)) throw new NotFoundError("decision not found");
+  db.prepare(`UPDATE ops_decisions SET projects = ?, updated_at = ? WHERE id = ?`).run(JSON.stringify(projects), now, id);
+  return getDecision(id, now) as DecisionRecord;
+}
+
 export function recordDecisions(source: DecisionSource): DecisionRecord[] {
   const now = source.now ?? Date.now();
   const stored: DecisionRecord[] = [];
@@ -350,7 +370,7 @@ export function recordDecisions(source: DecisionSource): DecisionRecord[] {
     const result = raiseDecision({
       reportId: source.reportId,
       agentId: source.agentId,
-      projects: source.projects,
+      projects: resolveDecisionProjects(item.projects ?? [], source.projects),
       question: item.question,
       options: item.options,
       owner: item.owner,

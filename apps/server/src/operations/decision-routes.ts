@@ -2,7 +2,9 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
-import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, type DecisionPatch } from "./decision-store.js";
+import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, updateDecisionProjects, type DecisionPatch } from "./decision-store.js";
+import { resolveProjectRef } from "./project-slug.js";
+import { listProjects } from "./store.js";
 import { bad, object } from "./validation.js";
 
 const handle =
@@ -30,6 +32,18 @@ function parsePatch(body: Record<string, unknown>): DecisionPatch {
   return { status, snoozedUntil: snoozedUntil as number | null | undefined, resolution: resolution as string | null | undefined, chosenOption: chosenOption as string | null | undefined };
 }
 
+function parseProjects(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.trim() !== "")) return bad("projects must be an array of project ids or slugs");
+  const projects = listProjects();
+  const found: string[] = [];
+  for (const reference of value as string[]) {
+    const id = resolveProjectRef(reference.trim(), projects);
+    if (!projects.some((project) => project.id === id)) bad(`unknown project "${reference}"`);
+    if (!found.includes(id)) found.push(id);
+  }
+  return found;
+}
+
 export function decisionRouter(): Router {
   const router = Router();
 
@@ -53,7 +67,11 @@ export function decisionRouter(): Router {
   router.patch(
     "/decisions/:id",
     handle((req, res) => {
-      const decision = updateDecision(String(req.params.id), parsePatch(object(req.body ?? {}, "body")));
+      const body = object(req.body ?? {}, "body");
+      const id = String(req.params.id);
+      const projects = body.projects === undefined ? null : parseProjects(body.projects);
+      let decision = body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
+      if (projects !== null) decision = updateDecisionProjects(id, projects);
       broadcast("operations", { changedAt: Date.now() });
       res.json(decision);
     }),

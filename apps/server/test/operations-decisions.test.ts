@@ -58,7 +58,7 @@ const agentConfig = (projects: string[]) => ({
   instructions: "",
 });
 
-const payload = (items: { question: string; options?: string[]; owner?: string | null; due?: string | null }[]): OpsReportPayload => ({
+const payload = (items: { question: string; options?: string[]; owner?: string | null; due?: string | null }[], projects: string[] = []): OpsReportPayload => ({
   title: "Report",
   period: { from: null, to: null },
   summary: "s",
@@ -66,13 +66,13 @@ const payload = (items: { question: string; options?: string[]; owner?: string |
   gaps: [],
   hypotheses: [],
   recommendations: [],
-  decisions: items.map((item) => ({ question: item.question, options: item.options ?? ["yes", "no"], owner: item.owner ?? null, due: item.due ?? null })),
+  decisions: items.map((item) => ({ question: item.question, options: item.options ?? ["yes", "no"], owner: item.owner ?? null, due: item.due ?? null, projects })),
   sourcesUsed: [],
 });
 
 function record(agentId: string, items: Parameters<typeof payload>[0], projects: string[] = ["alpha"], now = NOW): DecisionRecord[] {
   const report = store.createReport({ agentId, title: "Report", body: "b", structured: payload(items) });
-  return decisions.recordDecisions({ reportId: report.id, agentId, projects, payload: payload(items), now });
+  return decisions.recordDecisions({ reportId: report.id, agentId, projects, payload: payload(items, projects), now });
 }
 
 const getJson = async <T>(path: string): Promise<{ status: number; json: T }> => {
