@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "./hub-request";
 import {
   fetchOpsAgents,
+  fetchOpsAlerts,
   fetchOpsCollections,
   fetchOpsDecisions,
   fetchOpsNotifications,
@@ -12,6 +13,7 @@ import {
   fetchOpsReports,
   fetchOpsSettings,
   fetchOpsSources,
+  markOpsNotificationRead,
   pauseOperations,
   resumeOperations,
 } from "./operations-api";
@@ -228,6 +230,78 @@ export function usePauseControls(paused: boolean | null, reload: () => Promise<v
     },
     resume: () => run(() => resumeOperations(), "Could not resume Operations."),
   };
+}
+
+export interface CriticalAlerts {
+  alerts: OpsNotification[];
+  agentNames: Readonly<Record<string, string>>;
+  busy: boolean;
+  error: string | null;
+  markRead: (id: string) => Promise<void>;
+}
+
+const nameMap = (agents: readonly OpsAgent[]): Record<string, string> => Object.fromEntries(agents.map((agent) => [agent.id, agent.name]));
+
+export function useCriticalAlerts(subscribe: OpsSubscribe, enabled: boolean): CriticalAlerts {
+  const [alerts, setAlerts] = useState<OpsNotification[]>([]);
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+
+  const reload = useCallback(async () => {
+    const mine = (seq.current += 1);
+    try {
+      const answer = await fetchOpsAlerts();
+      const found = Array.isArray(answer?.critical) ? answer.critical : [];
+      if (mine !== seq.current) return;
+      setAlerts(found);
+      if (found.length === 0) return;
+      const agents = await fetchOpsAgents(true).catch(() => null);
+      if (mine === seq.current && agents !== null) setAgentNames(nameMap(agents));
+    } catch {
+      return;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      seq.current += 1;
+      setAlerts([]);
+      return;
+    }
+    void reload();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribe(() => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void reload();
+      }, COALESCE_MS);
+    });
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [enabled, subscribe, reload]);
+
+  const markRead = useCallback(
+    async (id: string) => {
+      setBusy(true);
+      setError(null);
+      try {
+        await markOpsNotificationRead(id);
+        await reload();
+      } catch (err) {
+        setError(errorText(err, "Could not mark the alert as read."));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [reload],
+  );
+
+  return { alerts, agentNames, busy, error, markRead };
 }
 
 export const COLLECT_POLL_MS = 3000;

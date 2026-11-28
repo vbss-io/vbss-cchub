@@ -89,8 +89,14 @@ const notifications = vi.hoisted(() => ({ notifyEvent: vi.fn(), setNotifConfig: 
 const routines = vi.hoisted(() => ({ unread: 0, enabled: [] as boolean[] }));
 const clipboard = vi.hoisted(() => ({ copyText: vi.fn(async () => true) }));
 const audio = vi.hoisted(() => ({ unlockAudio: vi.fn() }));
+const opsApi = vi.hoisted(() => ({
+  fetchOpsAlerts: vi.fn<() => Promise<unknown>>(),
+  fetchOpsAgents: vi.fn<() => Promise<unknown>>(),
+  markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
+}));
 
 vi.mock("./api", () => api);
+vi.mock("./operations-api", () => opsApi);
 vi.mock("./delegation", async (importOriginal) => ({ ...(await importOriginal<typeof import("./delegation")>()), ...delegation }));
 vi.mock("./notifications", async (importOriginal) => ({ ...(await importOriginal<typeof import("./notifications")>()), ...notifications }));
 vi.mock("./notify", async (importOriginal) => ({ ...(await importOriginal<typeof import("./notify")>()), ...audio }));
@@ -121,6 +127,7 @@ vi.mock("./components/TaskDrawer", async () => ({ TaskDrawer: (await import("./t
 vi.mock("./components/SessionsModeSwitch", async () => ({ SessionsModeSwitch: (await import("./test-support/u3-stubs")).stub("SessionsModeSwitch") }));
 
 import { App } from "./App";
+import { OPS_NEEDS_EVENT } from "./operations-nav";
 
 type Props<T> = T extends (props: infer P) => unknown ? P : never;
 
@@ -213,6 +220,9 @@ beforeEach(() => {
   notifications.setNotifConfig.mockClear();
   clipboard.copyText.mockClear();
   audio.unlockAudio.mockClear();
+  opsApi.fetchOpsAlerts.mockReset().mockResolvedValue({ critical: [] });
+  opsApi.fetchOpsAgents.mockReset().mockResolvedValue([]);
+  opsApi.markOpsNotificationRead.mockReset().mockResolvedValue({});
   api.getHooks.mockResolvedValue({ installed: true, events: [] });
   api.setHooks.mockResolvedValue({ installed: false, events: [] });
   api.fetchRuntimes.mockResolvedValue(runtimeSnapshot());
@@ -435,6 +445,75 @@ test("the Operations view is gated by its feature flag and refreshes on operatio
   await run(() => handlers().onOperations?.());
   await run(() => handlers().onRoutines?.());
   expect(listener).toHaveBeenCalledTimes(2);
+});
+
+const alertOf = (overrides: Record<string, unknown> = {}) => ({ id: "n1", agentId: "a1", runId: null, title: "Backups stopped", body: "", severity: "critical", desktop: "sent", desktopReason: null, createdAt: Date.now() - 5 * 60_000, readAt: null, ...overrides });
+
+test("a critical alert shows a banner above every view with the newest alert, the agent and how many more", async () => {
+  opsApi.fetchOpsAlerts.mockResolvedValue({ critical: [alertOf({ id: "n2", title: "Older alert", createdAt: Date.now() - 3_600_000 }), alertOf(), alertOf({ id: "n3", title: "Oldest alert", createdAt: Date.now() - 7_200_000 })] });
+  opsApi.fetchOpsAgents.mockResolvedValue([{ id: "a1", name: "Cost watcher" }]);
+  await boot({ hash: "#/sessions", features: { operations: true } });
+  const banner = screen.getByRole("alert");
+  expect(banner.textContent).toContain("Backups stopped");
+  expect(banner.textContent).toContain("Cost watcher");
+  expect(banner.textContent).toContain("5m ago");
+  expect(banner.textContent).toContain("+2 more");
+  const main = document.querySelector(".main") as HTMLElement;
+  expect(main.firstElementChild).toBe(banner);
+  await goto("#/settings");
+  expect(screen.getByRole("alert").textContent).toContain("Backups stopped");
+});
+
+test("no banner without alerts, and none (nor any request) when the Operations plugin is off", async () => {
+  await boot({ hash: "#/sessions", features: { operations: true } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  cleanup();
+  opsApi.fetchOpsAlerts.mockClear();
+  opsApi.fetchOpsAlerts.mockResolvedValue({ critical: [alertOf()] });
+  await boot({ hash: "#/sessions", features: { operations: false } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(opsApi.fetchOpsAlerts).not.toHaveBeenCalled();
+});
+
+test("Mark as read marks the shown alert and the banner follows the next answer", async () => {
+  opsApi.fetchOpsAlerts.mockResolvedValueOnce({ critical: [alertOf()] }).mockResolvedValue({ critical: [] });
+  await boot({ hash: "#/sessions", features: { operations: true } });
+  await run(() => screen.getByRole("button", { name: "Mark as read" }).click());
+  expect(opsApi.markOpsNotificationRead).toHaveBeenCalledWith("n1");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("the banner refreshes on the operations event", async () => {
+  await boot({ hash: "#/sessions", features: { operations: true } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  opsApi.fetchOpsAlerts.mockResolvedValue({ critical: [alertOf({ title: "Disk is full" })] });
+  await run(() => handlers().onOperations?.());
+  await advance(300);
+  await flush();
+  expect(screen.getByRole("alert").textContent).toContain("Disk is full");
+});
+
+test("Open Needs you goes to Operations and tells it to show Home > Needs you", async () => {
+  opsApi.fetchOpsAlerts.mockResolvedValue({ critical: [alertOf()] });
+  const heard = vi.fn();
+  window.addEventListener(OPS_NEEDS_EVENT, heard);
+  await boot({ hash: "#/sessions", features: { operations: true } });
+  await run(() => screen.getByRole("button", { name: "Open Needs you" }).click());
+  await run(() => {
+    window.dispatchEvent(new Event("hashchange"));
+  });
+  expect(heading()).toBe("Operations");
+  expect(heard).toHaveBeenCalledTimes(1);
+  await run(() => screen.getByRole("button", { name: "Open Needs you" }).click());
+  expect(heard).toHaveBeenCalledTimes(2);
+  window.removeEventListener(OPS_NEEDS_EVENT, heard);
+});
+
+test("an older hub or a failing alerts request never breaks the shell", async () => {
+  opsApi.fetchOpsAlerts.mockRejectedValue(new Error("down"));
+  await boot({ hash: "#/sessions", features: { operations: true } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(heading()).toBe("Sessions");
 });
 
 test("stream events reach the subscribers registered by the views", async () => {
