@@ -2,7 +2,7 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { NotFoundError } from "../delegation-launch.js";
 import { sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
-import { assertChainAgents, parseChainConfig, parseChainConfigPatch, parseChainName, parseChainState } from "./chain-validation.js";
+import { assertChainAgents, chainAgentIds, parseChainConfig, parseChainConfigPatch, parseChainName, parseChainState } from "./chain-validation.js";
 import { cancelChainRun, chainRunView, chainView, reconcileChain, startChainRun } from "./chain-runner.js";
 import { createChain, getChain, listChainRuns, listChains, updateChain } from "./chain-store.js";
 import { OpsConflictError } from "./hub-actions.js";
@@ -91,8 +91,19 @@ export function chainRouter(): Router {
     "/chains/:id/state",
     handle((req, res) => {
       const current = existingChain(req);
-      const chain = updateChain(current.id, { state: parseChainState(bodyOf(req).state) });
-      reconcileChain(chain.id);
+      const state = parseChainState(bodyOf(req).state);
+      if (current.state === "archived" && state !== "archived") {
+        const unusable = chainAgentIds(current.config).flatMap((id) => {
+          const agent = getAgent(id);
+          return agent === null ? [id] : agent.state === "archived" ? [agent.name] : [];
+        });
+        if (unusable.length > 0) {
+          res.status(409).json({ error: `chain has archived or missing agents: ${unusable.join(", ")}`, code: "invalid-agents" });
+          return;
+        }
+      }
+      const chain = updateChain(current.id, { state });
+      reconcileChain(chain.id, current.state);
       notifyChanged();
       res.json(chainView(chain));
     }),
