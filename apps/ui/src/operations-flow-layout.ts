@@ -81,6 +81,7 @@ const STAGE_GAP = 56;
 const LANE_GAP = 40;
 const LANES_TITLE_H = 64;
 const LOOP_OFFSET = 60;
+const TALK_NUDGE = 15;
 
 export const NO_AREA = "No area";
 
@@ -328,7 +329,9 @@ export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowCon
     const first = list[0]!;
     const curve = curveBetween(rects.get(first.from)!, rects.get(first.to)!);
     const live = list.some((item) => item.kind === "answering") ? "answering" : list.some((item) => item.kind === "asking") ? "asking" : null;
-    return { id: `talk:${key}`, from: first.from, to: first.to, path: curve.d, mx: curve.mx, my: curve.my, live, deferred: list.filter((item) => item.kind === "deferred").length };
+    const both = pairs.has(`${first.to}>${first.from}`);
+    const nudge = both ? (first.from < first.to ? -TALK_NUDGE : TALK_NUDGE) : 0;
+    return { id: `talk:${key}`, from: first.from, to: first.to, path: curve.d, mx: curve.mx, my: curve.my + nudge, live, deferred: list.filter((item) => item.kind === "deferred").length };
   });
 }
 

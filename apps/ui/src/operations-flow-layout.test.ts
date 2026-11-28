@@ -213,6 +213,24 @@ describe("talkLinks", () => {
     ]);
   });
 
+  test("two conversations between the same pair get their labels apart, one above and one below the line", () => {
+    const links = talkLinks(layout, [
+      { from: "a2", to: "a1", kind: "asking", since: 1 },
+      { from: "a1", to: "a2", kind: "answering", since: 2 },
+    ]);
+    const asking = links.find((item) => item.id === "talk:a2>a1")!;
+    const answering = links.find((item) => item.id === "talk:a1>a2")!;
+    expect(asking.mx).toBe(answering.mx);
+    expect(Math.abs(asking.my - answering.my)).toBe(30);
+    expect(asking.my).toBeGreaterThan(answering.my);
+  });
+
+  test("a single direction keeps its label on the line", () => {
+    const [only] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "asking", since: 1 }]);
+    const [pair] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "asking", since: 1 }, { from: "a1", to: "a2", kind: "asking", since: 1 }]);
+    expect(Math.abs(only!.my - pair!.my)).toBe(15);
+  });
+
   test("no conversations, no links", () => {
     expect(talkLinks(layout, [])).toEqual([]);
   });

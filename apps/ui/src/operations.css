@@ -1029,9 +1029,21 @@
   stroke-width: 1;
 }
 
-.ops-flow__node:hover .ops-flow__body,
+.ops-flow__node:hover .ops-flow__body {
+  stroke: var(--brand);
+}
+
 .ops-flow__node:focus-visible .ops-flow__body {
   stroke: var(--brand);
+  stroke-width: 3;
+}
+
+.ops-flow__node:focus-visible .ops-flow__halo {
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-dasharray: none;
+  opacity: 1;
+  animation: none;
 }
 
 .ops-flow__node--sel .ops-flow__body {
