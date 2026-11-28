@@ -25,7 +25,11 @@ export const MAX_PRESETS = 200;
 export const MAX_PRESET_DIRS = 20;
 export const PRESET_ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export const PRESET_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-export const ENV_TEMPLATE_NAME_RE = /(?:^|\.)env(?:\.[A-Za-z0-9_-]+)?$/;
+export const ENV_TEMPLATE_NAME_RE = /^(?:\.env|[^\x00-\x1f\\/:*?"<>|]+\.env)$/i;
+export const MAX_FILES_PER_DIR = 500;
+export const MAX_PROBLEMS = 50;
+const MAX_REASON = 200;
+const MAX_COMMENT = 200;
 
 const MAX_NAME = 80;
 const MAX_DESCRIPTION = 500;
@@ -227,19 +231,45 @@ export function parsePreset(value: unknown): SourcePreset {
   };
 }
 
-const messageOf = (err: unknown): string => (err instanceof Error ? err.message : "invalid preset");
+const BOM = 0xfeff;
+
+const messageOf = (err: unknown): string => {
+  const message = err instanceof Error ? err.message : "invalid preset";
+  return message.length > MAX_REASON ? `${message.slice(0, MAX_REASON)}...` : message;
+};
 
 function readPresetFile(file: string): SourcePreset {
-  const stats = statSync(file);
+  const stats = lstatSync(file);
+  if (stats.isSymbolicLink()) return fail("file", "is a symbolic link; links are not followed");
   if (!stats.isFile()) return fail("file", "is not a regular file");
   if (stats.size > MAX_PRESET_BYTES) return fail("file", `is larger than ${MAX_PRESET_BYTES / 1024} KB`);
   let json: unknown;
   try {
-    json = JSON.parse(readFileSync(file, "utf8"));
+    const raw = readFileSync(file, "utf8");
+    json = JSON.parse(raw.charCodeAt(0) === BOM ? raw.slice(1) : raw);
   } catch {
     return fail("file", "is not valid JSON");
   }
   return parsePreset(json);
+}
+
+function presetFileNames(dir: string, problems: PresetProblem[]): string[] {
+  let names: string[];
+  try {
+    if (lstatSync(dir).isSymbolicLink()) {
+      problems.push({ file: dir, reason: "the preset folder is a symbolic link; links are not followed" });
+      return [];
+    }
+    names = readdirSync(dir);
+  } catch {
+    problems.push({ file: dir, reason: "the preset folder cannot be read" });
+    return [];
+  }
+  const matching = names.filter((name) => name.endsWith(PRESET_FILE_SUFFIX)).sort();
+  if (matching.length > MAX_FILES_PER_DIR) {
+    problems.push({ file: dir, reason: `more than ${MAX_FILES_PER_DIR} preset files in this folder; the rest were not examined` });
+  }
+  return matching.slice(0, MAX_FILES_PER_DIR);
 }
 
 export function loadPresets(dirs: readonly string[]): PresetCatalog {
@@ -248,14 +278,7 @@ export function loadPresets(dirs: readonly string[]): PresetCatalog {
   const origin = new Map<string, string>(BUILT_IN_PRESETS.map((preset) => [preset.id, "built-in"]));
   let loaded = 0;
   for (const dir of dirs) {
-    let names: string[];
-    try {
-      names = readdirSync(dir).filter((name) => name.endsWith(PRESET_FILE_SUFFIX)).sort();
-    } catch {
-      problems.push({ file: dir, reason: "the preset folder cannot be read" });
-      continue;
-    }
-    for (const name of names) {
+    for (const name of presetFileNames(dir, problems)) {
       const file = join(dir, name);
       if (loaded >= MAX_PRESETS) {
         problems.push({ file, reason: `more than ${MAX_PRESETS} presets; this file was ignored` });
@@ -273,7 +296,18 @@ export function loadPresets(dirs: readonly string[]): PresetCatalog {
       }
     }
   }
-  return { presets, problems };
+  if (problems.length <= MAX_PROBLEMS) return { presets, problems };
+  return { presets, problems: [...problems.slice(0, MAX_PROBLEMS), { file: "", reason: `and ${problems.length - MAX_PROBLEMS} more` }] };
+}
+
+const NETWORK_OR_DEVICE_PREFIX = /^[\\/]{2}/;
+const DRIVE_LETTER = /^[A-Za-z]:/;
+
+export function windowsPathProblem(path: string): string | null {
+  if (NETWORK_OR_DEVICE_PREFIX.test(path)) return "network (UNC), device and extended-length paths are not allowed";
+  const afterDrive = DRIVE_LETTER.test(path) ? path.slice(2) : path;
+  if (afterDrive.includes(":")) return 'a ":" is only allowed right after the drive letter (alternate data streams are not allowed)';
+  return null;
 }
 
 export function parsePresetDirs(value: unknown): string[] {
@@ -283,20 +317,26 @@ export function parsePresetDirs(value: unknown): string[] {
     if (typeof entry !== "string" || entry.trim().length === 0 || entry.length > MAX_DIR || entry.includes("\0")) {
       return bad(`presetDirs[${index}] must be a non-empty path of at most ${MAX_DIR} characters`);
     }
+    const problem = windowsPathProblem(entry);
+    if (problem) return bad(`presetDirs[${index}]: ${problem}`);
     return isAbsolute(entry) ? resolve(entry) : bad(`presetDirs[${index}] must be an absolute path`);
   });
   return [...new Set(dirs)];
 }
 
+const CONTROL_RUNS = /[\p{C}\p{Zl}\p{Zp}]+/gu;
+
+const comment = (value: string): string => value.replace(CONTROL_RUNS, " ").trim().slice(0, MAX_COMMENT);
+
 export function renderEnvTemplate(preset: SourcePreset): string {
   const lines = [
-    `# ${preset.name} - environment variables`,
+    `# ${comment(preset.name)} - environment variables`,
     "# Fill in the values yourself and keep this file private. CC Hub never writes values into it.",
     "",
   ];
   for (const entry of preset.env) {
-    lines.push(`# ${entry.description} (${entry.required ? "required" : "optional"}${entry.secret ? ", secret" : ""})`);
-    if (entry.example !== undefined) lines.push(`# Example: ${entry.example}`);
+    lines.push(`# ${comment(entry.description)} (${entry.required ? "required" : "optional"}${entry.secret ? ", secret" : ""})`);
+    if (entry.example !== undefined) lines.push(`# example: ${comment(entry.example)}`);
     lines.push(`${entry.key}=`, "");
   }
   return lines.join("\n");
@@ -321,11 +361,13 @@ function isDirectory(path: string): boolean {
 
 export function writeEnvTemplate(preset: SourcePreset, target: unknown): string {
   if (typeof target !== "string" || target.trim().length === 0 || target.includes("\0")) return bad("path must be a non-empty absolute file path");
+  const windows = windowsPathProblem(target);
+  if (windows) return bad(`path: ${windows}`);
   if (!isAbsolute(target)) return bad("path must be absolute");
   if (target.split(/[\\/]/).includes("..")) return bad('path cannot contain ".." segments');
   if (preset.env.length === 0) return bad(`preset "${preset.id}" has no environment variables`);
   const full = resolve(target);
-  if (!ENV_TEMPLATE_NAME_RE.test(basename(full))) return bad("path must name an env file, for example .env, source.env or .env.local");
+  if (!ENV_TEMPLATE_NAME_RE.test(basename(full))) return bad("path must name an env file: exactly .env or <name>.env, with nothing after .env");
   if (!isDirectory(resolve(full, ".."))) return bad("the folder of the path does not exist");
   if (exists(full)) return bad("path already exists; the Hub never overwrites a file");
   try {

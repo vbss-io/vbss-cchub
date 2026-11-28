@@ -192,6 +192,89 @@ describe("loading preset folders", () => {
   });
 });
 
+describe("loading edge cases", () => {
+  const canLink = (target: string, link: string, type: "file" | "dir"): boolean => {
+    try {
+      symlinkSync(target, link, type === "dir" ? "junction" : "file");
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it("reads a file that starts with a UTF-8 BOM", () => {
+    const dir = folder("bom");
+    writeFileSync(join(dir, "bom.preset.json"), `${String.fromCharCode(0xfeff)}${JSON.stringify(mcpPreset({ id: "with-bom" }))}`);
+    const catalog = presets.loadPresets([dir]);
+    assert.ok(catalog.presets.some((preset) => preset.id === "with-bom"));
+    assert.deepEqual(catalog.problems, []);
+  });
+
+  it("skips symlinked files and folders without reading them or echoing their content", (t) => {
+    const dir = folder("links");
+    const outside = folder("links-outside");
+    const secret = writePreset(outside, "target.preset.json", mcpPreset({ id: "linked", description: "TOP-SECRET-CONTENT", extra: 1 }));
+    if (!canLink(secret, join(dir, "link.preset.json"), "file")) return t.skip("symlinks are not available here");
+    const realDir = folder("links-real");
+    writePreset(realDir, "inside.preset.json", mcpPreset({ id: "inside-link" }));
+    const dirLink = join(work, "links-dir-link");
+    assert.ok(canLink(realDir, dirLink, "dir"));
+    const catalog = presets.loadPresets([dir, dirLink]);
+    assert.equal(catalog.presets.some((preset) => preset.id === "linked" || preset.id === "inside-link"), false);
+    assert.deepEqual(catalog.problems.map((problem) => problem.file), [join(dir, "link.preset.json"), dirLink]);
+    assert.match(catalog.problems[0]?.reason ?? "", /symbolic link; links are not followed/);
+    assert.match(catalog.problems[1]?.reason ?? "", /preset folder is a symbolic link/);
+    assert.doesNotMatch(JSON.stringify(catalog.problems), /TOP-SECRET-CONTENT|unknown field/);
+  });
+
+  it("cuts long reasons", () => {
+    const dir = folder("long-reason");
+    writePreset(dir, "long.preset.json", { [`field-${"k".repeat(400)}`]: 1 });
+    const reason = presets.loadPresets([dir]).problems[0]?.reason ?? "";
+    assert.ok(reason.length <= 203, `${reason.length}`);
+    assert.ok(reason.endsWith("..."));
+  });
+
+  it("examines at most 500 files per folder and reports at most 50 problems plus a count", () => {
+    const dir = folder("flood");
+    for (let index = 0; index < presets.MAX_FILES_PER_DIR + 5; index += 1) writePreset(dir, `f${String(index).padStart(4, "0")}.preset.json`, "{");
+    const catalog = presets.loadPresets([dir]);
+    assert.equal(catalog.problems.length, presets.MAX_PROBLEMS + 1);
+    assert.match(catalog.problems[0]?.reason ?? "", /more than 500 preset files in this folder/);
+    assert.deepEqual(catalog.problems.at(-1), { file: "", reason: `and ${1 + presets.MAX_FILES_PER_DIR - presets.MAX_PROBLEMS} more` });
+    assert.equal(catalog.problems.some((problem) => problem.file.endsWith("f0504.preset.json")), false);
+  });
+});
+
+describe("windows path forms", () => {
+  const forms: [string, string][] = [
+    ["a UNC path", String.raw`\\host\share\a.env`],
+    ["a UNC path with forward slashes", "//host/share/a.env"],
+    ["an extended-length path", String.raw`\\?\C:\work\a.env`],
+    ["a device path", String.raw`\\.\C:\work\a.env`],
+    ["an alternate data stream", String.raw`C:\work\a.env:x.env`],
+    ["a colon after the drive position", String.raw`C:\work\sub:dir\a.env`],
+    ["a colon in a posix path", "/work/a.env:stream"],
+    ["a colon that is not a drive letter", String.raw`1:\work\a.env`],
+  ];
+
+  for (const [label, path] of forms) {
+    it(`refuses ${label} for an env template`, () => {
+      const preset = presets.parsePreset(mcpPreset());
+      assert.throws(() => presets.writeEnvTemplate(preset, path), /path: /);
+    });
+
+    it(`refuses ${label} as a preset folder`, () => {
+      assert.throws(() => presets.parsePresetDirs([path]), /presetDirs\[0\]: /);
+    });
+  }
+
+  it("still accepts a plain drive path in the helper", () => {
+    assert.equal(presets.windowsPathProblem(String.raw`C:\work\a.env`), null);
+    assert.equal(presets.windowsPathProblem("/work/a.env"), null);
+  });
+});
+
 describe("preset folders setting values", () => {
   it("normalizes and deduplicates absolute folders", () => {
     const dir = folder("settings-ok");
@@ -224,7 +307,7 @@ describe("env template", () => {
         "EXAMPLE_API_TOKEN=",
         "",
         "# Site identifier. (optional)",
-        "# Example: site-123",
+        "# example: site-123",
         "EXAMPLE_SITE_ID=",
         "",
       ].join("\n"),
@@ -238,9 +321,37 @@ describe("env template", () => {
     assert.equal(written, presets.renderEnvTemplate(preset()));
     for (const line of written.split("\n").filter((entry) => !entry.startsWith("#") && entry.trim() !== "")) assert.match(line, /^[A-Z_]+=$/);
     assert.equal(presets.ENV_TEMPLATE_NAME_RE.test(".env"), true);
-    assert.equal(presets.ENV_TEMPLATE_NAME_RE.test(".env.local"), true);
-    assert.equal(presets.ENV_TEMPLATE_NAME_RE.test("prod.env.example"), true);
     assert.equal(presets.ENV_TEMPLATE_NAME_RE.test("environment.txt"), false);
+  });
+
+  it("accepts only .env or <name>.env as the file name", () => {
+    for (const name of [".env", "x.env", "my.source.env", "X.ENV"]) assert.equal(presets.ENV_TEMPLATE_NAME_RE.test(name), true, name);
+    for (const name of ["env.bat", "x.env.cmd", "x.env.ps1", ".env.local", "prod.env.example", "env", "x.env ", "x.env.", "a:b.env", "a*b.env", "", `a${String.fromCharCode(1)}.env`]) {
+      assert.equal(presets.ENV_TEMPLATE_NAME_RE.test(name), false, name);
+    }
+    const dir = folder("env-executable");
+    for (const name of ["env.bat", "x.env.cmd", "x.env.ps1", ".env.local"]) {
+      assert.throws(() => presets.writeEnvTemplate(preset(), join(dir, name)), /exactly \.env or <name>\.env/, name);
+      assert.equal(existsSync(join(dir, name)), false, name);
+    }
+  });
+
+  it("writes only comment lines and KEY= lines with empty values, whatever the preset text holds", () => {
+    const hostile = {
+      ...preset(),
+      name: "Hostile\r\nEVIL=1",
+      env: [
+        { key: "SITE_ID", description: `line one\r\nINJECTED=yes${String.fromCharCode(0x2028)}MORE=1\u0007${"x".repeat(400)}`, required: true, secret: false, example: "value\nEXTRA=2" },
+        { key: "API_TOKEN", description: "token", required: true, secret: true },
+      ],
+    };
+    const text = presets.renderEnvTemplate(hostile);
+    for (const line of text.split("\n")) assert.match(line, /^(# .*|[A-Z_]+=|)$/, line);
+    assert.equal(text.split("\n").filter((line) => !line.startsWith("#") && line !== "").join(","), "SITE_ID=,API_TOKEN=");
+    assert.ok(text.split("\n").every((line) => line.length <= 260));
+    assert.match(text, /# example: value EXTRA=2$/m);
+    assert.equal(text.includes(String.fromCharCode(0x2028)) || text.includes(String.fromCharCode(7)) || text.includes(String.fromCharCode(13)), false);
+    assert.equal(text.includes("site-123"), false);
   });
 
   it("never overwrites an existing file, even through a link", () => {
@@ -270,11 +381,6 @@ describe("env template", () => {
     assert.throws(() => presets.writeEnvTemplate(presets.BUILT_IN_PRESETS[0] as ReturnType<Presets["parsePreset"]>, join(dir, "x.env")), /has no environment variables/);
     assert.equal(existsSync(join(dir, "escape.env")), false);
     assert.equal(existsSync(join(dir, "x.env")), false);
-  });
-
-  it("reports a file that cannot be created", { skip: process.platform !== "win32" }, () => {
-    const dir = folder("env-invalid-name");
-    assert.throws(() => presets.writeEnvTemplate(preset(), join(dir, "bad*.env")), /could not create the file/);
   });
 });
 
