@@ -8,6 +8,7 @@ import { presetDirsProblem, SettingsTab } from "./SettingsTab";
 
 const api = vi.hoisted(() => ({
   saveOpsLimits: vi.fn<(limits: unknown) => Promise<unknown>>(),
+  fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
   saveOpsPresetDirs: vi.fn<(limits: unknown, dirs: string[]) => Promise<unknown>>(),
 }));
 
@@ -18,6 +19,7 @@ const limits = { maxRunsPerDay: 10, maxTokensPerDay: null };
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.saveOpsPresetDirs.mockResolvedValue({ paused: false, limits });
 });
 
@@ -107,4 +109,21 @@ test("absolute paths are recognised on every system", () => {
   expect(presetDirsProblem(["/ok", "presets"])).toBe('"presets" is not an absolute folder path.');
   expect(presetDirsProblem(["./presets"])).toMatch(/not an absolute/);
   expect(presetDirsProblem([])).toBeNull();
+});
+
+test("preset files the hub could not load are listed with the file and the reason", async () => {
+  api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [{ file: "/presets/team/broken.preset.json", reason: "env is not a list" }] });
+  render(<SettingsTab state={stateWith(["/presets/team"])} />);
+  const notice = await screen.findByRole("status", { name: "Preset problems" });
+  expect(within(notice).getByText("1 preset file could not be loaded")).toBeTruthy();
+  expect(within(notice).getByText("/presets/team/broken.preset.json")).toBeTruthy();
+  expect(within(notice).getByText(/env is not a list/)).toBeTruthy();
+});
+
+test("no problems means no notice, and a failing presets request does not break the section", async () => {
+  api.fetchOpsPresets.mockRejectedValue(new Error("down"));
+  render(<SettingsTab state={stateWith(["/presets/team"])} />);
+  await waitFor(() => expect(api.fetchOpsPresets).toHaveBeenCalled());
+  expect(screen.queryByRole("status", { name: "Preset problems" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Preset folders" })).toBeTruthy();
 });
