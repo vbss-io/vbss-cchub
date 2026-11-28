@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { errorText } from "../../hub-request";
 import { createOpsChain, fetchOpsChainsIfAvailable, updateOpsChain } from "../../operations-api";
-import { chainAgentCount, CHAIN_EXPLANATION, CHAIN_STATE_LABEL, CHAIN_STATE_TONE, emptyChainForm, formFromChain, sortChains } from "../../operations-chains";
+import { chainAgentCount, chainNextAt, CHAIN_EXPLANATION, CHAIN_STATE_LABEL, CHAIN_STATE_TONE, emptyChainForm, formFromChain, sortChains } from "../../operations-chains";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
 import type { OpsChain, OpsChainInput } from "../../operations-types";
@@ -78,13 +78,13 @@ export function ChainsTab({ state, now, selectedId, inlineBack = true, onSelect,
 
   const selected = selectedId === null ? null : ((found ?? []).find((chain) => chain.id === selectedId) ?? null);
   if (selected !== null) {
-    const nextRun = overview?.nextRuns.find((item) => item.kind === "chain" && item.chainId === selected.id) ?? null;
+    const nextAt = chainNextAt(selected, overview?.nextRuns);
     return (
       <ChainDetail
         chain={selected}
         agents={agents}
         now={now}
-        nextRun={nextRun}
+        nextAt={nextAt}
         version={state.version}
         onBack={inlineBack ? () => onSelect(null) : null}
         onEdit={() => setMode({ kind: "edit", chain: selected })}
@@ -118,7 +118,7 @@ export function ChainsTab({ state, now, selectedId, inlineBack = true, onSelect,
           ) : (
             <ul className="ops__cards">
               {visible.map((chain) => {
-                const next = overview?.nextRuns.find((item) => item.kind === "chain" && item.chainId === chain.id);
+                const nextAt = chainNextAt(chain, overview?.nextRuns);
                 return (
                   <li key={chain.id} className="ops__card">
                     <div className="ops__cardhead">
@@ -133,7 +133,7 @@ export function ChainsTab({ state, now, selectedId, inlineBack = true, onSelect,
                     <p className="ops__meta">
                       {chain.config.stages.length} {chain.config.stages.length === 1 ? "stage" : "stages"} · {chainAgentCount(chain)} {chainAgentCount(chain) === 1 ? "agent" : "agents"} ·{" "}
                       {chain.config.schedule === null ? "No schedule" : describeSchedule(chain.config.schedule)}
-                      {next !== undefined && chain.state === "active" && ` · Next ${formatLocalTime(next.nextFireAt, now)}`}
+                      {nextAt !== null && chain.state === "active" && ` · Next ${formatLocalTime(nextAt, now)}`}
                     </p>
                   </li>
                 );
