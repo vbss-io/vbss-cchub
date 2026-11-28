@@ -868,6 +868,26 @@
   min-width: 0;
 }
 
+.ops-flow__show {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ops-flow__show select {
+  min-width: 0;
+  max-width: 260px;
+  padding: 4px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
 .ops-flow__summary {
   margin: 0;
   min-width: 0;
@@ -1028,6 +1048,7 @@
 
 .ops-flow__tag {
   fill: var(--panel-3);
+  fill-opacity: 1;
   stroke: var(--pend);
 }
 

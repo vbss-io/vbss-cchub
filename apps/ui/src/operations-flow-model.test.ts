@@ -160,9 +160,9 @@ describe("memberships", () => {
 
 describe("talkLabel", () => {
   test("combines what is live with what is waiting", () => {
-    expect(talkLabel("asking", 0)).toBe("asking");
-    expect(talkLabel("answering", 2)).toBe("answering · 2 waiting");
-    expect(talkLabel(null, 1)).toBe("1 waiting");
+    expect(talkLabel("asking", 0)).toBe("asking now");
+    expect(talkLabel("answering", 2)).toBe("answering now \u00b7 2 questions for next run");
+    expect(talkLabel(null, 1)).toBe("1 question for next run");
   });
 });
 

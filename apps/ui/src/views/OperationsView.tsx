@@ -30,6 +30,7 @@ import { RemoteProvider, RemoteStore } from "../operations-remote";
 import type { OpsSubscribe } from "../operations-types";
 import { HomeTab } from "./operations/HomeTab";
 import { BackBar, ErrorLine, Figure } from "./operations/parts";
+import { EVERYTHING } from "../operations-flow-model";
 import { FlowTab } from "./operations/FlowTab";
 import { ProjectsTab } from "./operations/ProjectsTab";
 import { SetupArea } from "./operations/SetupArea";
@@ -56,6 +57,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
   const [trail, setTrail] = useState<readonly Step[]>([]);
   const [crossed, setCrossed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [flowView, setFlowView] = useState<string>(EVERYTHING);
   const remotes = useMemo(() => new RemoteStore(), []);
 
   useEffect(() => {
@@ -161,6 +163,8 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
               onOpenChain: (id) => go(chainsAt(place, id)),
             }}
             onOpenSetup={() => go(sourcesAt(place, null))}
+            view={flowView}
+            onViewChange={setFlowView}
           />
         )}
         {place.area === "setup" && (

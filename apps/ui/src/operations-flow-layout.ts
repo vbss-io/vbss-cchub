@@ -1,4 +1,5 @@
-import type { OpsFlow, OpsFlowAgent, OpsFlowConversation, OpsFlowSource } from "./operations-types";
+import { talkLines } from "./operations-flow-model";
+import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowConversation, OpsFlowSource } from "./operations-types";
 
 export type FlowBoxKind = "source" | "agent" | "you" | "chain" | "chip";
 
@@ -88,7 +89,14 @@ const STAGE_GAP = 56;
 const LANE_GAP = 40;
 const LANES_TITLE_H = 64;
 const LOOP_OFFSET = 60;
-const TALK_NUDGE = 15;
+export const TAG_PX = 7.2;
+export const TAG_PAD = 16;
+export const TAG_LINE_H = 14;
+export const TAG_V_PAD = 8;
+export const LABEL_CLEARANCE = 12;
+export const TALK_GUTTER = 232;
+const SAMPLE_STEPS = 40;
+const SCAN_STEP = 6;
 
 export const NO_AREA = "No area";
 
@@ -108,11 +116,31 @@ const compareAgents = (a: OpsFlowAgent, b: OpsFlowAgent): number => {
   return byText(a.name, b.name) || byText(a.id, b.id);
 };
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
 export interface Curve {
   d: string;
   mx: number;
   my: number;
+  points: [Point, Point, Point, Point];
 }
+
+const cubic = (points: Curve["points"], t: number): Point => {
+  const u = 1 - t;
+  const [p0, c1, c2, p3] = points;
+  return {
+    x: u * u * u * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p3.x,
+    y: u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p3.y,
+  };
+};
+
+const curveOf = (points: Curve["points"], mx: number, my: number): Curve => {
+  const [p0, c1, c2, p3] = points;
+  return { d: `M ${p0.x} ${p0.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p3.x} ${p3.y}`, mx, my, points };
+};
 
 export function curveBetween(from: Rect, to: Rect): Curve {
   const fromMid = from.y + from.h / 2;
@@ -121,18 +149,18 @@ export function curveBetween(from: Rect, to: Rect): Curve {
     const x1 = from.x + from.w;
     const x2 = to.x;
     const dx = Math.max(30, (x2 - x1) / 2);
-    return { d: `M ${x1} ${fromMid} C ${x1 + dx} ${fromMid}, ${x2 - dx} ${toMid}, ${x2} ${toMid}`, mx: (x1 + x2) / 2, my: (fromMid + toMid) / 2 };
+    return curveOf([{ x: x1, y: fromMid }, { x: x1 + dx, y: fromMid }, { x: x2 - dx, y: toMid }, { x: x2, y: toMid }], (x1 + x2) / 2, (fromMid + toMid) / 2);
   }
   if (to.x + to.w <= from.x) {
     const x1 = from.x;
     const x2 = to.x + to.w;
     const dx = Math.max(30, (x1 - x2) / 2);
-    return { d: `M ${x1} ${fromMid} C ${x1 - dx} ${fromMid}, ${x2 + dx} ${toMid}, ${x2} ${toMid}`, mx: (x1 + x2) / 2, my: (fromMid + toMid) / 2 };
+    return curveOf([{ x: x1, y: fromMid }, { x: x1 - dx, y: fromMid }, { x: x2 + dx, y: toMid }, { x: x2, y: toMid }], (x1 + x2) / 2, (fromMid + toMid) / 2);
   }
   const x1 = from.x;
   const x2 = to.x;
   const bulge = Math.min(x1, x2) - LOOP_OFFSET;
-  return { d: `M ${x1} ${fromMid} C ${bulge} ${fromMid}, ${bulge} ${toMid}, ${x2} ${toMid}`, mx: (x1 + x2) / 2 - (LOOP_OFFSET * 3) / 4, my: (fromMid + toMid) / 2 };
+  return curveOf([{ x: x1, y: fromMid }, { x: bulge, y: fromMid }, { x: bulge, y: toMid }, { x: x2, y: toMid }], (x1 + x2) / 2 - (LOOP_OFFSET * 3) / 4, (fromMid + toMid) / 2);
 }
 
 export function wrapTitle(name: string, room: number = TITLE_ROOM, px: number = TITLE_CHAR_PX): string[] {
@@ -214,9 +242,53 @@ export const YOU_BOX_ID = "you";
 
 export const chainBoxId = (id: string): string => `chain:${id}`;
 
+function routeAgentLinks(
+  flow: OpsFlow,
+  boxes: readonly FlowBox[],
+  columnBottom: (index: number) => number,
+  consultsOf: (agent: OpsFlowAgent) => string[],
+  detourConsults: boolean,
+): { links: FlowLink[]; detourBottom: number } {
+  const boxOf = new Map(boxes.map((item) => [item.id, item]));
+  const links: FlowLink[] = [];
+  let lane = 0;
+  let detourBottom = 0;
+  const addLink = (kind: FlowLinkKind, from: string, to: string): void => {
+    const a = boxOf.get(from);
+    const b = boxOf.get(to);
+    if (a === undefined || b === undefined) return;
+    const span = a.column !== null && b.column !== null ? b.column - a.column : 0;
+    const rightwards = span >= 2 && (kind === "reads" || kind === "raises" || (detourConsults && kind === "consults"));
+    const leftwards = detourConsults && kind === "consults" && span <= -2;
+    if (!rightwards && !leftwards) {
+      links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: curveBetween(a, b).d });
+      return;
+    }
+    const slot = lane % DETOUR_LANES;
+    lane += 1;
+    const first = Math.min(a.column!, b.column!);
+    const under = Math.max(...Array.from({ length: Math.abs(span) - 1 }, (_, at) => columnBottom(first + 1 + at)));
+    const sink = under + 14 + slot * 5;
+    detourBottom = Math.max(detourBottom, sink);
+    const sign = rightwards ? 1 : -1;
+    const x1 = rightwards ? a.x + a.w : a.x;
+    const x2 = rightwards ? b.x : b.x + b.w;
+    const near = x1 + sign * (12 + slot * 4);
+    const far = x2 - sign * (12 + slot * 4);
+    links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: `M ${x1} ${a.y + a.h / 2} H ${near} V ${sink} H ${far} V ${b.y + b.h / 2} H ${x2}` });
+  };
+  for (const agent of flow.agents) {
+    for (const id of new Set(agent.sources)) addLink("reads", sourceBoxId(id), agentBoxId(agent.id));
+    for (const id of consultsOf(agent)) addLink("consults", agentBoxId(agent.id), agentBoxId(id));
+    if (agent.level === "hub-actions") addLink("raises", agentBoxId(agent.id), YOU_BOX_ID);
+  }
+  return { links, detourBottom };
+}
+
 const layouts = new WeakMap<OpsFlow, FlowLayout>();
 
-export function layoutOf(flow: OpsFlow): FlowLayout {
+export function layoutOf(flow: OpsFlow, chainId: string | null = null): FlowLayout {
+  if (chainId !== null) return layoutOpsFlow(flow, chainId);
   let found = layouts.get(flow);
   if (found === undefined) {
     found = layoutOpsFlow(flow);
@@ -225,8 +297,10 @@ export function layoutOf(flow: OpsFlow): FlowLayout {
   return found;
 }
 
-export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
+export function layoutOpsFlow(flow: OpsFlow, chainId: string | null = null): FlowLayout {
   if (flow.agents.length === 0) return EMPTY_LAYOUT;
+  const chain = chainId === null ? undefined : flow.chains.find((item) => item.id === chainId);
+  if (chain !== undefined) return layoutChainView(flow, chain);
   const known = new Set(flow.agents.map((agent) => agent.id));
   const consultsOf = (agent: OpsFlowAgent): string[] => [...new Set(agent.consults)].filter((id) => known.has(id) && id !== agent.id);
   const sorted = [...flow.agents].sort(compareAgents);
@@ -287,45 +361,19 @@ export function layoutOpsFlow(flow: OpsFlow): FlowLayout {
     } else {
       place(box(YOU_BOX_ID, "you", YOU_BOX_ID, x, y, YOU_SIZE, index));
     }
-    cursor += column.w + COLUMN_GAP;
+    cursor += column.w + (columns[index + 1]?.key === "askers" ? TALK_GUTTER : COLUMN_GAP);
   });
 
-  const boxOf = new Map(boxes.map((item) => [item.id, item]));
   const aloneIndex = columns.findIndex((column) => column.key === "alone");
   const columnBottom = (index: number): number => {
     const own = boxes.filter((item) => item.column === index).map((item) => item.y + item.h);
     const framed = index === aloneIndex ? frames.filter((item) => item.kind === "area").map((item) => item.y + item.h) : [];
     return Math.max(top, ...own, ...framed);
   };
-  let lane = 0;
-  let detourBottom = 0;
-  const addLink = (kind: FlowLinkKind, from: string, to: string): void => {
-    const a = boxOf.get(from);
-    const b = boxOf.get(to);
-    if (a === undefined || b === undefined) return;
-    const skipped = a.column !== null && b.column !== null && b.column - a.column >= 2 && (kind === "reads" || kind === "raises");
-    if (!skipped) {
-      links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: curveBetween(a, b).d });
-      return;
-    }
-    const slot = lane % DETOUR_LANES;
-    lane += 1;
-    const under = Math.max(...Array.from({ length: b.column! - a.column! - 1 }, (_, at) => columnBottom(a.column! + 1 + at)));
-    const sink = under + 14 + slot * 5;
-    detourBottom = Math.max(detourBottom, sink);
-    const x1 = a.x + a.w;
-    const x2 = b.x;
-    const near = x1 + 12 + slot * 4;
-    const far = x2 - 12 - slot * 4;
-    links.push({ id: `${kind}:${from}>${to}`, kind, from, to, path: `M ${x1} ${a.y + a.h / 2} H ${near} V ${sink} H ${far} V ${b.y + b.h / 2} H ${x2}` });
-  };
-  for (const agent of flow.agents) {
-    for (const id of new Set(agent.sources)) addLink("reads", sourceBoxId(id), agentBoxId(agent.id));
-    for (const id of consultsOf(agent)) addLink("consults", agentBoxId(agent.id), agentBoxId(id));
-    if (agent.level === "hub-actions") addLink("raises", agentBoxId(agent.id), YOU_BOX_ID);
-  }
+  const routed = routeAgentLinks(flow, boxes, columnBottom, consultsOf, false);
+  links.push(...routed.links);
 
-  let bottom = Math.max(top + mainHeight, detourBottom + 12);
+  let bottom = Math.max(top + mainHeight, routed.detourBottom + 12);
   let right = cursor - COLUMN_GAP;
 
   if (flow.chains.length > 0) {
@@ -380,8 +428,28 @@ export interface TalkLink {
   path: string;
   mx: number;
   my: number;
+  w: number;
+  h: number;
+  lines: string[];
   live: "asking" | "answering" | null;
   deferred: number;
+}
+
+const inflate = (rect: Rect, by: number): Rect => ({ x: rect.x - by, y: rect.y - by, w: rect.w + by * 2, h: rect.h + by * 2 });
+
+const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+export const tagSize = (lines: readonly string[]): { w: number; h: number } => ({
+  w: Math.ceil(Math.max(...lines.map((line) => line.length)) * TAG_PX + TAG_PAD),
+  h: lines.length * TAG_LINE_H + TAG_V_PAD,
+});
+
+function gutterCenter(from: Rect, to: Rect, boxes: readonly FlowBox[]): number {
+  if (to.x >= from.x + from.w) return (from.x + from.w + to.x) / 2;
+  if (to.x + to.w <= from.x) return (to.x + to.w + from.x) / 2;
+  const left = Math.min(from.x, to.x);
+  const near = Math.max(left - TALK_GUTTER, ...boxes.filter((item) => item.x + item.w <= left).map((item) => item.x + item.w));
+  return (near + left) / 2;
 }
 
 export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowConversation[]): TalkLink[] {
@@ -392,13 +460,38 @@ export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowCon
     const key = `${conversation.from}>${conversation.to}`;
     pairs.set(key, [...(pairs.get(key) ?? []), conversation]);
   }
+  const placed: Rect[] = [];
+  const free = (rect: Rect): boolean => !layout.boxes.some((item) => intersects(inflate(item, LABEL_CLEARANCE), rect)) && !placed.some((item) => intersects(inflate(item, LABEL_CLEARANCE), rect));
   return [...pairs.entries()].map(([key, list]) => {
     const first = list[0]!;
-    const curve = curveBetween(rects.get(first.from)!, rects.get(first.to)!);
+    const from = rects.get(first.from)!;
+    const to = rects.get(first.to)!;
+    const curve = curveBetween(from, to);
     const live = list.some((item) => item.kind === "answering") ? "answering" : list.some((item) => item.kind === "asking") ? "asking" : null;
-    const both = pairs.has(`${first.to}>${first.from}`);
-    const nudge = both ? (first.from < first.to ? -TALK_NUDGE : TALK_NUDGE) : 0;
-    return { id: `talk:${key}`, from: first.from, to: first.to, path: curve.d, mx: curve.mx, my: curve.my + nudge, live, deferred: list.filter((item) => item.kind === "deferred").length };
+    const deferred = list.filter((item) => item.kind === "deferred").length;
+    const lines = talkLines(live, deferred);
+    const size = tagSize(lines);
+    const around = (cx: number, cy: number): Rect => ({ x: cx - size.w / 2, y: cy - size.h / 2, w: size.w, h: size.h });
+    let center: Point | null = null;
+    for (let step = 1; step < SAMPLE_STEPS - 1 && center === null; step += 1) {
+      const at = cubic(curve.points, 1 - step / SAMPLE_STEPS);
+      if (free(around(at.x, at.y))) center = at;
+    }
+    if (center === null) {
+      const x = gutterCenter(from, to, layout.boxes);
+      for (let offset = 0; offset <= layout.height && center === null; offset += SCAN_STEP) {
+        for (const sign of offset === 0 ? [1] : [1, -1]) {
+          const y = curve.my + sign * offset;
+          if (free(around(x, y))) {
+            center = { x, y };
+            break;
+          }
+        }
+      }
+      center ??= { x, y: curve.my };
+    }
+    placed.push(around(center.x, center.y));
+    return { id: `talk:${key}`, from: first.from, to: first.to, path: curve.d, mx: center.x, my: center.y, w: size.w, h: size.h, lines, live, deferred };
   });
 }
 
@@ -422,4 +515,75 @@ export function neighbours(layout: FlowLayout, selected: string): ReadonlySet<st
     }
   }
   return keep;
+}
+
+function layoutChainView(flow: OpsFlow, chain: OpsFlowChain): FlowLayout {
+  const known = new Map(flow.agents.map((agent) => [agent.id, agent]));
+  const stages = chain.stages.map((stage) => [...new Set(stage.agents)].flatMap((id) => known.get(id) ?? []));
+  const members = new Set(stages.flat().map((agent) => agent.id));
+  const consulted = flow.agents.filter((agent) => !members.has(agent.id)).sort(compareAgents);
+  const consultsOf = (agent: OpsFlowAgent): string[] => [...new Set(agent.consults)].filter((id) => known.has(id) && id !== agent.id);
+  const agentOrder = new Map([...stages.flat(), ...consulted].map((agent, index) => [agent.id, index]));
+  const sources = sourceOrder(flow.sources, agentOrder, flow.agents);
+  const stageHeight = (agents: readonly OpsFlowAgent[]): number => STAGE_LABEL_H + agentsHeight(agents) + STAGE_PAD;
+
+  type Column = { key: string; w: number; h: number; stage: number | null };
+  const columns: Column[] = [];
+  if (sources.length > 0) columns.push({ key: "sources", w: SOURCE_SIZE.w, h: GROUP_LABEL_H + stackHeight(sources.length, SOURCE_SIZE.h, SOURCE_GAP), stage: null });
+  stages.forEach((agents, index) => columns.push({ key: `stage:${index}`, w: AGENT_SIZE.w, h: stageHeight(agents), stage: index }));
+  if (consulted.length > 0) columns.push({ key: "consulted", w: AGENT_SIZE.w, h: GROUP_LABEL_H + agentsHeight(consulted), stage: null });
+  columns.push({ key: "you", w: YOU_SIZE.w, h: GROUP_LABEL_H + YOU_SIZE.h, stage: null });
+
+  const top = SUBTITLE_BOTTOM + HEADER_CLEARANCE + LABEL_OVERHANG;
+  const boxes: FlowBox[] = [];
+  const frames: FlowFrame[] = [];
+  const headers: FlowHeader[] = [];
+  const text: Record<string, { label: string; hint: string }> = {
+    sources: { label: "Sources", hint: "What the chain's agents read" },
+    consulted: { label: "Asked for help", hint: "Not in the chain, asked by its agents" },
+    you: { label: "You", hint: "What needs your attention" },
+  };
+  let cursor = MARGIN + GROUP_PAD + STAGE_PAD;
+  columns.forEach((column, index) => {
+    const x = cursor;
+    const y = top + GROUP_LABEL_H;
+    if (column.stage !== null) {
+      const agents = stages[column.stage] ?? [];
+      frames.push({ id: `stage:${chain.id}:${column.stage}`, kind: "stage", label: `${column.stage + 1}`, x: x - STAGE_PAD, y: top, w: AGENT_SIZE.w + STAGE_PAD * 2, h: column.h, chainId: chain.id });
+      let agentTop = top + STAGE_LABEL_H;
+      for (const agent of agents) {
+        boxes.push({ id: agentBoxId(agent.id), kind: "agent", refId: agent.id, x, y: agentTop, w: AGENT_SIZE.w, h: agentHeight(agent), column: index, chainId: null, stage: null });
+        agentTop += agentHeight(agent) + AGENT_GAP;
+      }
+    } else {
+      headers.push({ id: `header:${column.key}`, x, y: HEADER_Y, label: text[column.key]!.label, hint: text[column.key]!.hint });
+      if (column.key === "sources") {
+        sources.forEach((source, at) => boxes.push(box(sourceBoxId(source.id), "source", source.id, x, y + at * (SOURCE_SIZE.h + SOURCE_GAP), SOURCE_SIZE, index)));
+      } else if (column.key === "consulted") {
+        let agentTop = y;
+        for (const agent of consulted) {
+          boxes.push(box(agentBoxId(agent.id), "agent", agent.id, x, agentTop, { w: AGENT_SIZE.w, h: agentHeight(agent) }, index));
+          agentTop += agentHeight(agent) + AGENT_GAP;
+        }
+      } else {
+        boxes.push(box(YOU_BOX_ID, "you", YOU_BOX_ID, x, y, YOU_SIZE, index));
+      }
+    }
+    cursor += column.w + (column.stage !== null ? STAGE_PAD * 2 : 0) + COLUMN_GAP;
+  });
+
+  const columnBottom = (index: number): number => {
+    const column = columns[index];
+    const own = boxes.filter((item) => item.column === index).map((item) => item.y + item.h);
+    const framed = column?.stage === null || column === undefined ? [] : frames.filter((item) => item.id === `stage:${chain.id}:${column.stage}`).map((item) => item.y + item.h);
+    return Math.max(top, ...own, ...framed);
+  };
+  const routed = routeAgentLinks(flow, boxes, columnBottom, consultsOf, true);
+  const links = [...routed.links];
+  frames.forEach((frame, index) => {
+    const before = frames[index - 1];
+    if (before !== undefined) links.push({ id: `order:${chain.id}:${index}`, kind: "order", from: before.id, to: frame.id, path: curveBetween(before, frame).d });
+  });
+  const mainBottom = top + Math.max(...columns.map((column) => column.h));
+  return { boxes, frames, headers, links, width: cursor - COLUMN_GAP + MARGIN, height: Math.max(mainBottom, routed.detourBottom + 12) + MARGIN };
 }
