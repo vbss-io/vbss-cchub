@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({ previewSchedule: vi.fn<(schedule: unknown) => Pr
 vi.mock("../routines-api", () => ({ previewSchedule: api.previewSchedule }));
 
 const workspaces = [
-  { name: "vbss", file: "vbss.code-workspace", contextPath: null, repos: [{ name: "cchub", path: "C:/cchub" }, { name: "ui", path: "C:/ui" }], error: null },
+  { name: "acme", file: "acme.code-workspace", contextPath: null, repos: [{ name: "cchub", path: "C:/cchub" }, { name: "ui", path: "C:/ui" }], error: null },
   { name: "space", file: "space.code-workspace", contextPath: null, repos: [], error: null },
 ] as WorkspaceRecord[];
 
@@ -38,7 +38,7 @@ const fillBasics = async (): Promise<void> => {
 test("a new routine starts empty on the first workspace and asks for a name first", () => {
   setup();
   expect(screen.getByRole("region", { name: "New routine" })).toBeTruthy();
-  expect(select("Workspace").value).toBe("vbss");
+  expect(select("Workspace").value).toBe("acme");
   expect(create().disabled).toBe(true);
   expect(screen.getByText("Give the routine a name.")).toBeTruthy();
 });
@@ -65,7 +65,7 @@ test("Create sends the payload of a workspace routine with the chosen repo and a
     runner: "codex",
     schedule: { kind: "daily", time: "09:00" },
     enabled: false,
-    workspace: "vbss",
+    workspace: "acme",
     repo: "ui",
   });
 });
@@ -76,7 +76,7 @@ test("changing the workspace resets the repo and lists that workspace's repos", 
   await userEvent.selectOptions(select("Workspace"), "space");
   expect(select("Repo").value).toBe("");
   expect([...select("Repo").options].map((option) => option.value)).toEqual([""]);
-  await userEvent.selectOptions(select("Workspace"), "vbss");
+  await userEvent.selectOptions(select("Workspace"), "acme");
   expect([...select("Repo").options].map((option) => option.value)).toEqual(["", "cchub", "ui"]);
 });
 
@@ -115,7 +115,7 @@ test("editing starts from the routine, shows the edit labels and keeps a workspa
 });
 
 test("chosen days toggle and an empty selection blocks the form", async () => {
-  setup({ initial: { ...emptyRoutineForm("vbss"), name: "n", prompt: "p", scheduleKind: "weekdays" } });
+  setup({ initial: { ...emptyRoutineForm("acme"), name: "n", prompt: "p", scheduleKind: "weekdays" } });
   const days = within(screen.getByRole("group", { name: "Days" }));
   expect(days.getAllByRole("button").map((button) => button.textContent)).toEqual(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
   expect(days.getByRole("button", { name: "Mon" }).getAttribute("aria-pressed")).toBe("true");
@@ -128,7 +128,7 @@ test("chosen days toggle and an empty selection blocks the form", async () => {
 });
 
 test("an interval schedule shows the hours input with its hint and validates the range", async () => {
-  const { onSubmit } = setup({ initial: { ...emptyRoutineForm("vbss"), name: "n", prompt: "p", scheduleKind: "interval" } });
+  const { onSubmit } = setup({ initial: { ...emptyRoutineForm("acme"), name: "n", prompt: "p", scheduleKind: "interval" } });
   expect(screen.queryByText("Time")).toBeNull();
   const hours = screen.getByText("Every (hours)").closest("label")?.querySelector("input") as HTMLInputElement;
   expect(hours.value).toBe("6");
@@ -152,7 +152,7 @@ test("switching the schedule kind and the time updates the payload", async () =>
 });
 
 test("an unfinished time blocks the form with a hint", () => {
-  setup({ initial: { ...emptyRoutineForm("vbss"), name: "n", prompt: "p" } });
+  setup({ initial: { ...emptyRoutineForm("acme"), name: "n", prompt: "p" } });
   fireEvent.change(screen.getByText("Time").closest("label")?.querySelector("input") as HTMLInputElement, { target: { value: "" } });
   expect(screen.getByText("Pick a time of day.")).toBeTruthy();
   expect(create().disabled).toBe(true);
@@ -176,7 +176,7 @@ test("a failing preview leaves no next-run line and an invalid schedule is not p
   expect(screen.queryByText(/^Next: /)).toBeNull();
   first.unmount();
   api.previewSchedule.mockClear();
-  setup({ initial: { ...emptyRoutineForm("vbss"), scheduleKind: "interval", everyHours: "0" } });
+  setup({ initial: { ...emptyRoutineForm("acme"), scheduleKind: "interval", everyHours: "0" } });
   await new Promise((done) => setTimeout(done, 350));
   expect(api.previewSchedule).not.toHaveBeenCalled();
 });
@@ -201,7 +201,7 @@ test("a preview answer that arrives after unmount or after the schedule changed 
 });
 
 test("Cancel reports back and a busy form cannot be submitted", async () => {
-  const { onCancel, onSubmit } = setup({ initial: { ...emptyRoutineForm("vbss"), name: "n", prompt: "p" }, busy: true });
+  const { onCancel, onSubmit } = setup({ initial: { ...emptyRoutineForm("acme"), name: "n", prompt: "p" }, busy: true });
   expect(create().disabled).toBe(true);
   await userEvent.click(create());
   expect(onSubmit).not.toHaveBeenCalled();

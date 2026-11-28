@@ -36,8 +36,8 @@ const report = (overrides: Partial<ReportRecord> = {}): ReportRecord => ({
 });
 
 const reports = (): ReportRecord[] => [
-  report({ id: "a", kind: "result", workspace: "vbss", text: "Shipped the export", taskId: "task12345678", source: "claude-code", sessionId: "sess12345678" }),
-  report({ id: "b", kind: "blocked", workspace: "vbss", text: "Waiting on credentials" }),
+  report({ id: "a", kind: "result", workspace: "acme", text: "Shipped the export", taskId: "task12345678", source: "claude-code", sessionId: "sess12345678" }),
+  report({ id: "b", kind: "blocked", workspace: "acme", text: "Waiting on credentials" }),
   report({ id: "c", kind: "progress", workspace: "space", text: "Halfway there", createdAt: NOW - 3 * 3_600_000 }),
   report({ id: "d", kind: "note", workspace: null, text: "Loose note" }),
 ];
@@ -55,7 +55,7 @@ test("lists every report as a card with its kind, workspace, relative time and s
   expect(cards()).toEqual(["Shipped the export", "Waiting on credentials", "Halfway there", "Loose note"]);
   const first = document.querySelector(".rep-card") as HTMLElement;
   expect(within(first).getByText("result").className).toContain("tag--go");
-  expect(within(first).getByText("vbss")).toBeTruthy();
+  expect(within(first).getByText("acme")).toBeTruthy();
   expect(within(first).getByText("5m ago")).toBeTruthy();
   expect(within(first).getByText("claude-code · session sess1234")).toBeTruthy();
   expect(screen.getByText("3h ago")).toBeTruthy();
@@ -76,8 +76,8 @@ test("kind chips filter the list and show their counts", async () => {
 test("the workspace picker filters, counts and includes the no-workspace bucket", async () => {
   setup();
   const picker = screen.getByRole("combobox", { name: "Workspace" }) as HTMLSelectElement;
-  expect([...picker.options].map((option) => option.textContent)).toEqual(["All workspaces (4)", "space (1)", "vbss (2)", "No workspace (1)"]);
-  await userEvent.selectOptions(picker, "vbss");
+  expect([...picker.options].map((option) => option.textContent)).toEqual(["All workspaces (4)", "acme (2)", "space (1)", "No workspace (1)"]);
+  await userEvent.selectOptions(picker, "acme");
   expect(cards()).toEqual(["Shipped the export", "Waiting on credentials"]);
   const kinds = within(screen.getByRole("group", { name: "Report kind" }));
   expect(kinds.getByRole("button", { name: /^progress/ }).textContent).toContain("0");
@@ -154,13 +154,13 @@ test("ReportRow shows kind, source, workspace, task button, session and time", a
   const onOpenTask = vi.fn();
   render(
     <ul>
-      <ReportRow report={report({ kind: "progress", source: "codex", workspace: "vbss", taskId: "abcdef123456", sessionId: "zyxwvuts9999" })} onOpenTask={onOpenTask} />
+      <ReportRow report={report({ kind: "progress", source: "codex", workspace: "acme", taskId: "abcdef123456", sessionId: "zyxwvuts9999" })} onOpenTask={onOpenTask} />
     </ul>,
   );
   const row = document.querySelector(".report") as HTMLElement;
   expect(within(row).getByText("progress").className).toContain("tag--pend");
   expect(within(row).getByText("codex")).toBeTruthy();
-  expect(within(row).getByText("vbss").className).toContain("chip--ws");
+  expect(within(row).getByText("acme").className).toContain("chip--ws");
   expect(within(row).getByText("session zyxwvuts")).toBeTruthy();
   expect(within(row).getByText("5m ago")).toBeTruthy();
   await userEvent.click(within(row).getByRole("button", { name: "task abcdef12" }));
