@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkspaceRecord } from "../delegation";
 import { activityItem, agent, agentDetail, decision, investigation, investigationDetail, metric, notification, NOW, overview, project, projectDetail, projectOverview, proposal, report, source, stats } from "../test-support/operations-fixtures";
 import { OPS_NEEDS_EVENT } from "../operations-nav";
+import { chainFixture } from "../test-support/operations-flow-fixtures";
+import { flowAgent, flowChain, flowFixture, flowSource } from "../test-support/operations-flow-fixtures";
 import { OperationsView } from "./OperationsView";
 
 const api = vi.hoisted(() => ({
@@ -34,6 +36,9 @@ const api = vi.hoisted(() => ({
   fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
   fetchOpsFlowSummary: vi.fn<() => Promise<unknown>>(),
   fetchOpsChains: vi.fn<() => Promise<unknown>>(),
+  fetchOpsChainsIfAvailable: vi.fn<() => Promise<unknown>>(),
+  fetchOpsFlow: vi.fn<() => Promise<unknown>>(),
+  runOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsChainRuns: vi.fn<(id: string, limit?: number) => Promise<unknown>>(),
 }));
 
@@ -77,6 +82,8 @@ beforeEach(() => {
   api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.fetchOpsFlowSummary.mockResolvedValue(null);
   api.fetchOpsChains.mockResolvedValue([]);
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([]);
+  api.fetchOpsFlow.mockResolvedValue(null);
   api.fetchOpsChainRuns.mockResolvedValue([]);
 });
 
@@ -110,10 +117,10 @@ test("when the hub is not running or in sample mode the view says so", () => {
   expect(api.fetchOpsOverview).not.toHaveBeenCalled();
 });
 
-test("renders three areas, Home first, with What changed on it", async () => {
+test("renders four areas, Home first, with What changed on it", async () => {
   setup();
   const tabs = within(screen.getByRole("tablist", { name: "Operations sections" })).getAllByRole("tab");
-  expect(tabs.map((tab) => tab.textContent?.replace(/(\d+|unknown)$/, ""))).toEqual(["Home", "Projects", "Setup"]);
+  expect(tabs.map((tab) => tab.textContent?.replace(/(\d+|unknown)$/, ""))).toEqual(["Home", "Projects", "Flow", "Setup"]);
   expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
   expect(await loaded()).toBeTruthy();
   expect(screen.queryByRole("tab", { name: "Reports" })).toBeNull();
@@ -155,7 +162,7 @@ test("Setup has its own sub navigation and Sources comes first", async () => {
   await loaded();
   await user.click(screen.getByRole("tab", { name: "Setup" }));
   const sub = within(screen.getByRole("tablist", { name: "Setup sections" })).getAllByRole("tab");
-  expect(sub.map((tab) => tab.textContent)).toEqual(["Sources", "Agents", "Activity", "Data gaps", "Settings"]);
+  expect(sub.map((tab) => tab.textContent)).toEqual(["Sources", "Agents", "Chains", "Activity", "Data gaps", "Settings"]);
   expect(sub[0]?.getAttribute("aria-selected")).toBe("true");
   expect(screen.getByRole("button", { name: "New source" })).toBeTruthy();
 });
@@ -746,4 +753,59 @@ test("Setup offers a Set up with Claude box on every tab", async () => {
   expect(screen.getByText("Set up with Claude")).toBeTruthy();
   await user.click(screen.getByRole("tab", { name: "Agents" }));
   expect(screen.getByText("Set up with Claude")).toBeTruthy();
+});
+
+const flowWithOneAgent = () =>
+  flowFixture({
+    agents: [flowAgent({ id: "a1", name: "Cost watcher", sources: ["s1"] })],
+    sources: [flowSource({ id: "s1", name: "Billing server" })],
+    chains: [flowChain({ id: "c1", name: "Weekly review", stages: [{ agents: ["a1"] }] })],
+  });
+
+test("Flow is its own area, and the agent buttons in it lead to the right places", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(flowWithOneAgent());
+  setup();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Flow" }));
+  expect(screen.getByRole("tab", { name: "Flow" }).getAttribute("aria-selected")).toBe("true");
+  await user.click(await screen.findByRole("button", { name: /^Cost watcher\./ }));
+  await user.click(screen.getByRole("button", { name: "Open agent" }));
+  expect(screen.getByRole("tab", { name: "Agents" }).getAttribute("aria-selected")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Back to Flow" }));
+  await user.click(await screen.findByRole("button", { name: /^Billing server\./ }));
+  await user.click(screen.getByRole("button", { name: "Open sources" }));
+  expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Back to Flow" }));
+  await user.click(await screen.findByRole("button", { name: /^Chain Weekly review/ }));
+  await user.click(screen.getByRole("button", { name: "Open chain" }));
+  expect(screen.getByRole("tab", { name: "Chains" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("the Flow area with no agents sends you to Setup", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(flowFixture());
+  setup();
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Flow" }));
+  await user.click(await screen.findByRole("button", { name: "Go to Setup" }));
+  expect(screen.getByRole("tab", { name: "Sources" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("the Home Running now tile opens Flow and the chain tiles open the chains", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlowSummary.mockResolvedValue({ agents: [{ id: "a1", running: { runId: "r1", status: "analyzing", trigger: "manual", startedAt: NOW } }] });
+  api.fetchOpsFlow.mockResolvedValue(flowWithOneAgent());
+  api.fetchOpsChains.mockResolvedValue([chainFixture()]);
+  api.fetchOpsChainRuns.mockResolvedValue([{ id: "cr1", chainId: "c1", trigger: "manual", status: "completed", stage: 0, steps: [], startedAt: NOW - 7_200_000, finishedAt: NOW - 3_600_000 }]);
+  api.fetchOpsChainsIfAvailable.mockResolvedValue([chainFixture()]);
+  setup();
+  await loaded();
+  const summary = within(screen.getByRole("region", { name: "Operation summary" }));
+  await user.click((await summary.findByText("Running now")).closest("button") as HTMLElement);
+  expect(screen.getByRole("tab", { name: "Flow" }).getAttribute("aria-selected")).toBe("true");
+  await user.click(screen.getByRole("button", { name: "Back to Home" }));
+  await user.click((await within(screen.getByRole("region", { name: "Operation summary" })).findByText("Last chain run")).closest("button") as HTMLElement);
+  expect(screen.getByRole("tab", { name: "Chains" }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByRole("heading", { name: "Weekly review" })).toBeTruthy();
 });

@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 const setup = (state: OperationsState = operationsState({ projectOverviews: [projectOverview()] })) => {
-  const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenAttention: vi.fn(), onOpenAgents: vi.fn(), onOpenGaps: vi.fn() };
+  const handlers = { onView: vi.fn(), onBack: vi.fn(), onOpenReport: vi.fn(), onOpenAgent: vi.fn(), onOpenProject: vi.fn(), onOpenSources: vi.fn(), onOpenAttention: vi.fn(), onOpenAgents: vi.fn(), onOpenChains: vi.fn(), onOpenFlow: vi.fn(), onOpenGaps: vi.fn() };
   const rendered = render(<HomeTab state={state} now={NOW} view="main" reportId={null} {...handlers} />);
   return { state, ...handlers, ...rendered };
 };
@@ -111,14 +111,30 @@ test("Running now and Last chain run show only when the hub can tell, and never 
   api.fetchOpsFlowSummary.mockResolvedValue({ agents: [{ id: "a1", running: { runId: "r1", status: "analyzing", trigger: "manual", startedAt: NOW } }, { id: "a2", running: { runId: "r2", status: "waiting", trigger: "schedule", startedAt: NOW } }] });
   api.fetchOpsChains.mockResolvedValue([chain()]);
   api.fetchOpsChainRuns.mockResolvedValue([chainRun({ status: "partial" })]);
-  const { onOpenAgents } = setup(operationsState({ projectOverviews: [] }));
+  const { onOpenFlow, onOpenChains } = setup(operationsState({ projectOverviews: [] }));
   expect(await summary().findByText("1 agent analyzing")).toBeTruthy();
   expect(tile("Running now").getByText("1 queued")).toBeTruthy();
   expect(tile("Last chain run").getByText("Weekly review")).toBeTruthy();
   expect(tile("Last chain run").getByText("Partial")).toBeTruthy();
   expect(tile("Last chain run").getByText(/1h ago/)).toBeTruthy();
-  await userEvent.setup().click(tile("Running now").getByRole("button"));
-  expect(onOpenAgents).toHaveBeenCalledTimes(1);
+  const user = userEvent.setup();
+  await user.click(tile("Running now").getByRole("button"));
+  expect(onOpenFlow).toHaveBeenCalledTimes(1);
+  await user.click(tile("Last chain run").getByRole("button"));
+  expect(onOpenChains).toHaveBeenCalledWith("c1");
+});
+
+test("the Next run tile opens the chains screen for a chain and the agents for an agent", async () => {
+  const user = userEvent.setup();
+  const asChain = setup(operationsState({ projectOverviews: [], overview: overview({ nextRuns: [{ agentId: "a1", agentName: "Cost watcher", routineId: "rt1", nextFireAt: NOW + 3_600_000, kind: "chain", chainId: "c1", chainName: "Weekly review" }] }) }));
+  await user.click(tile("Next run").getByRole("button"));
+  expect(asChain.onOpenChains).toHaveBeenCalledWith("c1");
+  expect(asChain.onOpenAgents).not.toHaveBeenCalled();
+  asChain.unmount();
+  const asAgent = setup(operationsState({ projectOverviews: [] }));
+  await user.click(tile("Next run").getByRole("button"));
+  expect(asAgent.onOpenAgents).toHaveBeenCalledTimes(1);
+  expect(asAgent.onOpenChains).not.toHaveBeenCalled();
 });
 
 test("with the hub idle Running now says nothing is running", async () => {

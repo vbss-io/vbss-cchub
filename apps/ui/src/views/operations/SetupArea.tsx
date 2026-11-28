@@ -5,6 +5,7 @@ import type { SourceFilter } from "../../operations-model";
 import { SETUP_TABS, type SetupTab } from "../../operations-nav";
 import { ActivityTab } from "./ActivityTab";
 import { AgentsTab } from "./AgentsTab";
+import { ChainsTab } from "./ChainsTab";
 import { GapsTab } from "./GapsTab";
 import { SettingsTab } from "./SettingsTab";
 import { SetupWithClaude } from "./SetupWithClaude";
@@ -19,17 +20,20 @@ interface Props {
   inlineBack: boolean;
   sourceFilter: SourceFilter | null;
   agentId: string | null;
+  chainId: string | null;
   investigationId: string | null;
   onTab: (tab: SetupTab) => void;
   onShowAllSources: () => void;
   onSelectAgent: (id: string | null) => void;
+  onSelectChain: (id: string | null) => void;
+  onOpenFlow: () => void;
   onSelectInvestigation: (id: string | null) => void;
   onOpenReport: (id: string) => void;
   onOpenProposals: () => void;
   back?: ReactNode;
 }
 
-export function SetupArea({ state, workspaces, now, pause, tab, inlineBack, sourceFilter, agentId, investigationId, onTab, onShowAllSources, onSelectAgent, onSelectInvestigation, onOpenReport, onOpenProposals, back }: Props) {
+export function SetupArea({ state, workspaces, now, pause, tab, inlineBack, sourceFilter, agentId, chainId, investigationId, onTab, onShowAllSources, onSelectAgent, onSelectChain, onOpenFlow, onSelectInvestigation, onOpenReport, onOpenProposals, back }: Props) {
   return (
     <div className="ops__stack">
       <div className="ops__subbar">
@@ -46,6 +50,7 @@ export function SetupArea({ state, workspaces, now, pause, tab, inlineBack, sour
       <div id="ops-setup-panel" role="tabpanel" aria-labelledby={`ops-setup-tab-${tab}`} className="ops__panel">
         {tab === "sources" && <SourcesTab state={state} workspaces={workspaces} filter={sourceFilter} onShowAll={onShowAllSources} />}
         {tab === "agents" && <AgentsTab state={state} now={now} pause={pause} inlineBack={inlineBack} selectedId={agentId} onSelect={onSelectAgent} />}
+        {tab === "chains" && <ChainsTab state={state} now={now} selectedId={chainId} inlineBack={inlineBack} onSelect={onSelectChain} onOpenFlow={onOpenFlow} />}
         {tab === "activity" && <ActivityTab state={state} selectedId={investigationId} onSelect={onSelectInvestigation} onOpenReport={onOpenReport} onOpenProposals={onOpenProposals} inlineBack={inlineBack} />}
         {tab === "gaps" && <GapsTab state={state} />}
         {tab === "settings" && <SettingsTab state={state} />}
