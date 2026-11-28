@@ -6,6 +6,7 @@ import type { OperationsState } from "../../operations-hooks";
 import type { OpsFlow } from "../../operations-types";
 import { NOW, operationsState } from "../../test-support/operations-fixtures";
 import { bigFlow, chainRunFixture, flowAgent, flowChain, flowFixture, flowSource } from "../../test-support/operations-flow-fixtures";
+import { FLOW_TEXT_PX } from "./FlowMap";
 import { FlowTab } from "./FlowTab";
 
 const api = vi.hoisted(() => ({
@@ -444,6 +445,77 @@ test("the map fits to the space it has", async () => {
   } finally {
     SVGElement.prototype.getBoundingClientRect = original;
   }
+});
+
+test("long names are cut so that no text runs past its box", async () => {
+  api.fetchOpsFlow.mockResolvedValue(
+    flowFixture({
+      ...bigFlow(),
+      agents: bigFlow().agents.map((agent, index) => ({ ...agent, name: `${agent.name} and then some more words`, area: index === 0 ? "An area name that goes on and on and on forever" : agent.area, memoryNotes: 12 })),
+    }),
+  );
+  setup();
+  const svg = await map();
+  const room: Record<string, number> = { agent: 248, source: 196, chip: 168, chain: 236, you: 208 };
+  for (const node of Array.from(svg.querySelectorAll<SVGGElement>(".ops-flow__node"))) {
+    const kind = Object.keys(room).find((key) => node.classList.contains(`ops-flow__node--${key}`)) as string;
+    for (const text of Array.from(node.querySelectorAll("text:not(.ops-flow__badge text)"))) {
+      const px = text.classList.contains("ops-flow__title") ? (kind === "chip" ? FLOW_TEXT_PX.chip : FLOW_TEXT_PX.title) : FLOW_TEXT_PX.sub;
+      expect((text.textContent ?? "").length * px, `${kind}: ${text.textContent}`).toBeLessThanOrEqual(room[kind]! - 16);
+    }
+  }
+  for (const label of Array.from(svg.querySelectorAll(".ops-flow__framelabel"))) {
+    const text = label.textContent ?? "";
+    const wide = text.startsWith("Stage ") ? 188 : 248 + 24;
+    expect(text.length * FLOW_TEXT_PX.frame).toBeLessThanOrEqual(wide - 24);
+  }
+});
+
+test("a conversation each way between two agents keeps its two labels apart", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), conversations: [{ from: "a2", to: "a1", kind: "asking", since: NOW }, { from: "a1", to: "a2", kind: "answering", since: NOW }] }));
+  setup();
+  const svg = await map();
+  const tags = Array.from(svg.querySelectorAll(".ops-flow__tag")).map((tag) => tag.parentElement?.getAttribute("transform"));
+  expect(tags).toHaveLength(2);
+  expect(tags[0]).not.toBe(tags[1]);
+});
+
+const withRect = async (width: number, height: number, run: () => Promise<void>) => {
+  const original = SVGElement.prototype.getBoundingClientRect;
+  SVGElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) });
+  try {
+    await run();
+  } finally {
+    SVGElement.prototype.getBoundingClientRect = original;
+  }
+};
+
+const viewOf = (svg: HTMLElement): { x: number; y: number; k: number } => {
+  const match = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec((svg.querySelector("svg > g:not(defs)") as unknown as SVGGElement).getAttribute("transform") ?? "");
+  return { x: Number(match?.[1]), y: Number(match?.[2]), k: Number(match?.[3]) };
+};
+
+test("a map bigger than the space starts at 0.6 anchored top-left and Fit shows all of it", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsFlow.mockResolvedValue(bigFlow());
+  await withRect(1000, 600, async () => {
+    setup();
+    const svg = await map();
+    await waitFor(() => expect(viewOf(svg).k).toBe(0.6));
+    expect(viewOf(svg)).toMatchObject({ x: 16, y: 8, k: 0.6 });
+    await user.click(screen.getByRole("button", { name: "Fit" }));
+    expect(viewOf(svg).k).toBeLessThan(0.6);
+  });
+});
+
+test("a map that fits starts centred at or above 0.6", async () => {
+  api.fetchOpsFlow.mockResolvedValue(flowFixture({ agents: [flowAgent()] }));
+  await withRect(1400, 700, async () => {
+    setup();
+    const svg = await map();
+    await waitFor(() => expect(viewOf(svg).k).toBeGreaterThanOrEqual(0.6));
+    expect(viewOf(svg).x).toBeGreaterThan(16);
+  });
 });
 
 test("20 sources, 12 agents and 2 chains still render as separate readable nodes", async () => {

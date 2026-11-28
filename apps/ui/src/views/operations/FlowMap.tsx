@@ -26,9 +26,11 @@ interface View {
   k: number;
 }
 
-const TITLE_PX = 7.4;
-const SUB_PX = 6.2;
+export const FLOW_TEXT_PX = { title: 8.6, sub: 7, chip: 7.8, frame: 8.8, tag: 7.2 } as const;
+const TITLE_PX = FLOW_TEXT_PX.title;
+const SUB_PX = FLOW_TEXT_PX.sub;
 const MIN_ZOOM = 0.2;
+const START_ZOOM_FLOOR = 0.6;
 const MAX_ZOOM = 2.5;
 
 const clip = (text: string, room: number, px: number): string => {
@@ -67,7 +69,7 @@ function Shell({ box, label, dim, selected, className, onPick, onKey, children }
       onKeyDown={onKey}
     >
       <title>{label}</title>
-      <rect className="ops-flow__halo" width={box.w} height={box.h} rx={12} />
+      <rect className="ops-flow__halo" x={-4} y={-4} width={box.w + 8} height={box.h + 8} rx={14} />
       <rect className="ops-flow__body" width={box.w} height={box.h} rx={10} />
       <rect className="ops-flow__stripe" width={4} height={box.h} rx={2} />
       {children}
@@ -100,7 +102,7 @@ function AgentNode({ box, agent, now, chains, ...rest }: { box: FlowBox; agent: 
       </text>
       {view.notes !== null && (
         <text className="ops-flow__sub" x={16} y={box.h - 8}>
-          {view.notes}
+          {clip(view.notes, box.w - 100, SUB_PX)}
         </text>
       )}
       {chains.slice(0, 3).map((item, index) => (
@@ -145,7 +147,7 @@ function YouNode({ box, flow, ...rest }: { box: FlowBox; flow: OpsFlow } & Pick<
       </text>
       {lines.map((line, index) => (
         <text key={line.label} className={line.count > 0 ? "ops-flow__status ops-flow__status--pend" : "ops-flow__sub"} x={16} y={48 + index * 20}>
-          {line.count} {line.label}
+          {clip(`${line.count} ${line.label}`, box.w - 32, SUB_PX)}
         </text>
       ))}
     </Shell>
@@ -162,14 +164,14 @@ function ChainNode({ box, chain, color, now, ...rest }: { box: FlowBox; chain: O
         {clip(chain.name, box.w - 44, TITLE_PX)}
       </text>
       <text className="ops-flow__sub" x={16} y={44}>
-        {`${state} · ${chain.stages.length} ${chain.stages.length === 1 ? "stage" : "stages"}`}
+        {clip(`${state} · ${chain.stages.length} ${chain.stages.length === 1 ? "stage" : "stages"}`, box.w - 28, SUB_PX)}
       </text>
       <text className="ops-flow__sub" x={16} y={62}>
         {clip(chainNext(chain, now), box.w - 28, SUB_PX)}
       </text>
       {stage !== null && (
         <text className="ops-flow__status ops-flow__status--pend" x={16} y={80}>
-          {`Running · ${stage} of ${chain.stages.length}`}
+          {clip(`Running · ${stage} of ${chain.stages.length}`, box.w - 28, SUB_PX)}
         </text>
       )}
     </Shell>
@@ -184,7 +186,7 @@ function ChipNode({ box, agent, chain, ...rest }: { box: FlowBox; agent: OpsFlow
   return (
     <Shell box={box} label={`${name}, stage ${(box.stage ?? 0) + 1} of ${chain.name}${stepLabel === null ? "" : `, ${stepLabel.toLowerCase()}`}`} className={`ops-flow__node--chip ops-flow__node--${tone} ${step?.status === "running" ? "ops-flow__node--analyzing" : ""}`} {...rest}>
       <text className="ops-flow__title ops-flow__title--chip" x={14} y={stepLabel === null ? 27 : 19}>
-        {clip(name, box.w - 28, 6.6)}
+        {clip(name, box.w - 28, FLOW_TEXT_PX.chip)}
       </text>
       {stepLabel !== null && (
         <text className={`ops-flow__status ops-flow__status--${tone}`} x={14} y={35}>
@@ -197,7 +199,7 @@ function ChipNode({ box, agent, chain, ...rest }: { box: FlowBox; agent: OpsFlow
 
 function Talk({ link, dim }: { link: TalkLink; dim: boolean }) {
   const text = talkLabel(link.live, link.deferred);
-  const width = text.length * 6.2 + 16;
+  const width = text.length * FLOW_TEXT_PX.tag + 16;
   return (
     <g className={`ops-flow__talk ${link.live === null ? "ops-flow__talk--deferred" : `ops-flow__talk--${link.live}`} ${dim ? "ops-flow__link--dim" : ""}`}>
       <path className="ops-flow__talkline" d={link.path} markerEnd="url(#ops-flow-arrow-live)" />
@@ -232,15 +234,19 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
   const talks = useMemo(() => talkLinks(layout, flow.conversations), [layout, flow.conversations]);
   const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
 
-  const fit = useCallback(() => {
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (rect === undefined || rect.width === 0 || layout.width === 0) return;
-    const k = Math.min(1.2, Math.max(MIN_ZOOM, Math.min(rect.width / layout.width, rect.height / layout.height) * 0.94));
-    setView({ x: Math.max(8, (rect.width - layout.width * k) / 2), y: 8, k });
-  }, [layout.width, layout.height]);
+  const fit = useCallback(
+    (floor: number) => {
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (rect === undefined || rect.width === 0 || layout.width === 0) return;
+      const wanted = Math.min(rect.width / layout.width, rect.height / layout.height) * 0.94;
+      const k = Math.min(1.2, Math.max(floor, wanted));
+      setView({ x: wanted < floor ? 16 : Math.max(8, (rect.width - layout.width * k) / 2), y: 8, k });
+    },
+    [layout.width, layout.height],
+  );
 
   useEffect(() => {
-    if (!touched.current) fit();
+    if (!touched.current) fit(START_ZOOM_FLOOR);
   }, [fit]);
 
   const zoomAt = (clientX: number, clientY: number, factor: number) => {
@@ -327,7 +333,10 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
   return (
     <div className="ops-flow">
       <div className="ops-flow__controls">
-        <button type="button" className="act" onClick={() => { touched.current = false; fit(); }}>
+        <button type="button" className="act" onClick={() => {
+            touched.current = false;
+            fit(MIN_ZOOM);
+          }}>
           Fit
         </button>
         <button type="button" className="act act--icon" aria-label="Zoom out" onClick={() => zoomCenter(0.89)}>
@@ -379,7 +388,7 @@ export function FlowMap({ flow, layout, now, selected, onSelect }: Props) {
             <g key={frame.id} className={frameClass(frame)}>
               <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} rx={12} />
               <text className="ops-flow__framelabel" x={frame.x + 12} y={frame.y + 19}>
-                {frame.kind === "stage" ? `Stage ${frame.label}` : clip(frame.label, frame.w - 24, SUB_PX)}
+                {frame.kind === "stage" ? `Stage ${frame.label}` : clip(frame.label, frame.w - 24, FLOW_TEXT_PX.frame)}
               </text>
             </g>
           ))}
