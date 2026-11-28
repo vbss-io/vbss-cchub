@@ -44,7 +44,7 @@ describe("settings", () => {
     assert.deepEqual(store.getSettings(), { workspacesRoot: null, editorCommand: "code", secondBrainRoot: null, autonomy: "full", ownerName: userInfo().username, runTimeoutMinutes: 60, ...dailyDefaults });
     const updated = store.updateSettings({ workspacesRoot: dataDir, editorCommand: "cursor", secondBrainRoot: dataDir });
     assert.deepEqual(updated, { workspacesRoot: dataDir, editorCommand: "cursor", secondBrainRoot: dataDir, autonomy: "full", ownerName: userInfo().username, runTimeoutMinutes: 60, ...dailyDefaults });
-    assert.equal(store.updateSettings({ ownerName: "Vitor" }).ownerName, "Vitor");
+    assert.equal(store.updateSettings({ ownerName: "Sam" }).ownerName, "Sam");
     assert.equal(store.updateSettings({ autonomy: "safe" }).autonomy, "safe");
     store.updateSettings({ autonomy: "full" });
     assert.equal(store.updateSettings({ workspacesRoot: null }).workspacesRoot, null);
