@@ -2,16 +2,17 @@ import { Fragment, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { WorkspaceRecord } from "../../delegation";
 import { errorText } from "../../hub-request";
-import { archiveOpsSource, collectOpsSource, createOpsSource, fetchOpsCollections, testOpsSource, updateOpsSource } from "../../operations-api";
+import { archiveOpsSource, collectOpsSource, createOpsSource, fetchOpsCollections, fetchOpsPresets, testOpsSource, updateOpsSource } from "../../operations-api";
 import { COLLECTION_STATUS_LABEL, isCollectSource } from "../../operations-format";
 import { useCollecting, useRemote, type OperationsState } from "../../operations-hooks";
-import { CREDENTIAL_LABEL, checkProblem, dataOf, emptySourceForm, filterSources, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, sourceProblem, sourceStateView, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, type SourceFilter } from "../../operations-model";
+import { CREDENTIAL_LABEL, checkProblem, dataOf, emptySourceForm, filterSources, formFromPreset, formFromSource, healthValue, isSnapshotsOnly, loadNote, projectName, sourceProblem, sourceStateView, staleInfo, SOURCE_KIND_LABEL, SOURCE_MODE_LABEL, type SourceFilter } from "../../operations-model";
 import { checkVerdict, failureReason, NOT_VERIFIED_LABEL } from "../../operations-problems";
-import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsUploadResult } from "../../operations-types";
+import type { OpsSource, OpsSourceCheck, OpsSourceInput, OpsSourcePreset, OpsUploadResult } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { CollectionHistory } from "./CollectionHistory";
 import { StaleBadge } from "./metrics";
 import { ErrorLine, LoadableBlock, RawProblems, SourceProblemView, StateChip } from "./parts";
+import { PresetPicker } from "./PresetPicker";
 import { SourceForm } from "./SourceForm";
 import { SourceUpload } from "./SourceUpload";
 
@@ -27,7 +28,7 @@ const FILTER_TEXT: Readonly<Record<SourceFilter, string>> = {
   waiting: "Showing the sources that are waiting.",
 };
 
-type Mode = { kind: "list" } | { kind: "new" } | { kind: "edit"; source: OpsSource };
+type Mode = { kind: "list" } | { kind: "pick" } | { kind: "new"; preset: OpsSourcePreset | null } | { kind: "edit"; source: OpsSource };
 
 async function newestRunId(sourceId: string): Promise<string | null> {
   try {
@@ -109,6 +110,8 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
   const { sources, projects, since, reload, version } = state;
   const { collecting, gaveUp, start: startCollecting } = useCollecting(reload);
   const projectList = dataOf(projects) ?? [];
+  const presets = useRemote(fetchOpsPresets, "presets", version, "Could not load the presets.");
+  const presetData = dataOf(presets.value);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -193,11 +196,17 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
     }
   };
 
-  if (mode.kind !== "list") {
+  if (mode.kind === "pick" && presetData !== null) {
+    return <PresetPicker presets={presetData} onPick={(preset) => setMode({ kind: "new", preset })} onScratch={() => setMode({ kind: "new", preset: null })} onCancel={close} />;
+  }
+
+  if (mode.kind === "new" || mode.kind === "edit") {
+    const preset = mode.kind === "new" ? mode.preset : null;
     return (
       <SourceForm
-        key={mode.kind === "edit" ? mode.source.id : "new"}
-        initial={mode.kind === "edit" ? formFromSource(mode.source) : emptySourceForm()}
+        key={mode.kind === "edit" ? mode.source.id : `new:${preset?.id ?? ""}`}
+        initial={mode.kind === "edit" ? formFromSource(mode.source) : preset === null ? emptySourceForm() : formFromPreset(preset)}
+        preset={preset}
         editing={mode.kind === "edit"}
         projects={projectList}
         projectsNote={loadNote(projects, "projects")}
@@ -216,7 +225,7 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
       <div className="ops__cardhead">
         <h2 className="ops__title">Sources</h2>
         <span className="spacer" />
-        <button type="button" className="act act--focus" onClick={() => setMode({ kind: "new" })}>
+        <button type="button" className="act act--focus" onClick={() => setMode(presetData !== null && presetData.presets.length > 0 ? { kind: "pick" } : { kind: "new", preset: null })}>
           New source
         </button>
       </div>

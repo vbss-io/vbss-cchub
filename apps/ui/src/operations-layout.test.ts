@@ -42,6 +42,27 @@ describe("the Home blocks never push into each other", () => {
   });
 });
 
+describe("the preset and Claude setup blocks keep their distance", () => {
+  test("the preset guide is a bordered column with a gap and a margin before the form", () => {
+    const guide = rule(operations, ".ops__preset");
+    expect(guide).toMatch(/flex-direction: column/);
+    expect(guide).toMatch(/gap: 12px/);
+    expect(guide).toMatch(/margin-bottom: 16px/);
+    expect(guide).toMatch(/min-width: 0/);
+  });
+
+  test("an env key description wraps beside the key and breaks long words", () => {
+    expect(rule(operations, ".ops__envdesc")).toMatch(/flex: 1 1 200px/);
+    expect(rule(operations, ".ops__envdesc")).toMatch(/overflow-wrap: anywhere/);
+  });
+
+  test("the Claude box is its own bordered block that can shrink", () => {
+    const box = rule(operations, ".ops__claude");
+    expect(box).toMatch(/border: 1px solid/);
+    expect(box).toMatch(/min-width: 0/);
+  });
+});
+
 describe("the new decision, memory and banner blocks wrap instead of overflowing", () => {
   test("option buttons wrap onto lines and let long labels break", () => {
     expect(rule(operations, ".ops__optionbtns")).toMatch(/flex-wrap: wrap/);
