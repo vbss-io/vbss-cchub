@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
 import { getSettings } from "../delegation-store.js";
 import { findRepo, findWorkspace } from "../workspaces.js";
-import { confirmNote, countRunNotes, forgetNote, listActiveNotes, MAX_NOTES_PER_RUN, rememberNote } from "./agent-memory.js";
+import { confirmNote, countRunNoteWrites, forgetNote, listActiveNotes, MAX_NOTES_PER_RUN, rememberNote } from "./agent-memory.js";
 import { budgetAfter, clipNotes, compactSeries, composePage, FULL_POINTS_MAX, FULL_SERIES_MAX, fullSeries, headList, pageOf, parseCursor, SERIES_LIMIT_DEFAULT, SERIES_LIMIT_MAX, windowPage } from "./agent-output.js";
 import { countSnapshots, getSnapshot, latestSnapshot, listSnapshotHeaders, type SnapshotRecord } from "./collect-store.js";
 import { CollabRefused, deferHelp, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
@@ -672,7 +672,7 @@ function memoryRouter(router: Router): void {
     handle((req, res, caller) => {
       const memory = requireMemory(caller);
       const body = bodyOf(req);
-      cap(countRunNotes(caller.run.id), MAX_NOTES_PER_RUN, "notes");
+      cap(countRunNoteWrites(caller.run.id), MAX_NOTES_PER_RUN, "notes");
       res.json(rememberNote(caller.run.agentId, caller.run.id, { text: body.text, kind: body.kind, replaces: optionalId(body.replaces, "replaces") }, memory));
     }),
   );

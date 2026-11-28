@@ -16,6 +16,10 @@ db.exec(`
     run_id       TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_ops_agent_notes_agent ON ops_agent_notes(agent_id, confirmed_at);
+  CREATE TABLE IF NOT EXISTS ops_note_writes (
+    run_id TEXT PRIMARY KEY,
+    writes INTEGER NOT NULL
+  );
 `);
 
 export const NOTE_TEXT_MAX = 600;
@@ -84,8 +88,13 @@ function ownRow(agentId: string, noteId: string): NoteRow {
   return row;
 }
 
-export function countRunNotes(runId: string): number {
-  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_agent_notes WHERE run_id = ?`).get(runId) as { total: number }).total;
+export function countRunNoteWrites(runId: string): number {
+  const row = db.prepare(`SELECT writes FROM ops_note_writes WHERE run_id = ?`).get(runId) as { writes: number } | undefined;
+  return row?.writes ?? 0;
+}
+
+function countWrite(runId: string): void {
+  db.prepare(`INSERT INTO ops_note_writes (run_id, writes) VALUES (?, 1) ON CONFLICT(run_id) DO UPDATE SET writes = writes + 1`).run(runId);
 }
 
 export interface NewNote {
@@ -109,15 +118,18 @@ export function rememberNote(agentId: string, runId: string, input: NewNote, set
     expire(agentId, settings, now);
     if (input.replaces) {
       const target = ownRow(agentId, input.replaces);
+      countWrite(runId);
       db.prepare(`UPDATE ops_agent_notes SET kind = ?, text = ?, confirmed_at = ?, expires_at = ?, run_id = ? WHERE id = ?`).run(kind, text, now, now + settings.ttlDays * DAY_MS, runId, target.id);
       return target.id;
     }
     const existing = (db.prepare(`SELECT ${columns} FROM ops_agent_notes WHERE agent_id = ?`).all(agentId) as NoteRow[]).find((row) => sameText(row.text, text));
     if (existing) {
+      countWrite(runId);
       db.prepare(`UPDATE ops_agent_notes SET kind = ?, confirmed_at = ?, expires_at = ?, run_id = ? WHERE id = ?`).run(kind, now, now + settings.ttlDays * DAY_MS, runId, existing.id);
       return existing.id;
     }
     const id = randomUUID();
+    countWrite(runId);
     db.prepare(`INSERT INTO ops_agent_notes (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, agentId, kind, text, now, now, now + settings.ttlDays * DAY_MS, runId);
     trim(agentId, settings, runId);
     return id;
