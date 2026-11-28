@@ -317,6 +317,35 @@ describe("dedupe matrix", () => {
     assert.deepEqual([settled.outcome, settled.decision.id], ["already-resolved", c.decision.id]);
   });
 
+  it("resolves a given decisionId first: a merged duplicate lands on its own target even when the wording or topic matches another open decision", () => {
+    const a = raise({ question: "Pick the vendor for the warehouse robots", topic: "robots" });
+    const b = raise({ question: "Order new shelving for the loading dock" });
+    const c = raise({ question: "Schedule the annual fire safety inspection", topic: "inspection" });
+    decisions.mergeDecision(a.decision.id, b.decision.id, NOW + HOUR);
+    const before = JSON.stringify(decisions.getDecision(c.decision.id, NOW + HOUR));
+    const byQuestion = raise({ question: "Schedule the annual fire safety inspection", decisionId: a.decision.id, now: NOW + 2 * HOUR });
+    assert.deepEqual([byQuestion.outcome, byQuestion.decision.id], ["updated", b.decision.id]);
+    const byTopic = raise({ question: "Some other wording", topic: "inspection", decisionId: a.decision.id, now: NOW + 3 * HOUR });
+    assert.deepEqual([byTopic.outcome, byTopic.decision.id], ["updated", b.decision.id]);
+    assert.equal(JSON.stringify(decisions.getDecision(c.decision.id, NOW + 3 * HOUR)), before);
+    const own = raise({ question: "Schedule the annual fire safety inspection", decisionId: b.decision.id, now: NOW + 4 * HOUR });
+    assert.equal(own.decision.id, b.decision.id);
+    decisions.updateDecision(b.decision.id, { status: "resolved", resolution: "Done" }, NOW + 5 * HOUR);
+    const settled = raise({ question: "Schedule the annual fire safety inspection", decisionId: a.decision.id, now: NOW + 6 * HOUR });
+    assert.deepEqual([settled.outcome, settled.decision.id], ["already-resolved", b.decision.id]);
+    const late = raise({ question: "Schedule the annual fire safety inspection", decisionId: a.decision.id, now: NOW + 60 * DAY });
+    assert.equal(late.outcome, "similar");
+    assert.equal(JSON.stringify(decisions.getDecision(c.decision.id, NOW + 60 * DAY)).includes('"raisedCount":1'), true);
+  });
+
+  it("ignores the id of a resolved decision that is not a duplicate and runs the normal checks", () => {
+    const resolved = raise({ question: "Renew the plan?" });
+    decisions.updateDecision(resolved.decision.id, { status: "resolved", resolution: "done" }, NOW);
+    const open = raise({ question: "Schedule the annual fire safety inspection", topic: "inspection", now: NOW + HOUR });
+    const result = raise({ question: "Schedule the annual fire safety inspection", decisionId: resolved.decision.id, now: NOW + 2 * HOUR });
+    assert.deepEqual([result.outcome, result.decision.id], ["updated", open.decision.id]);
+  });
+
   it("never overwrites the question of a merge target, even for the same agent", () => {
     const target = raise({ question: "Pick the vendor for the warehouse robots", topic: "robots" });
     const dup = raise({ question: "Which supplier should we use for the new robots?", topic: "supplier", distinct: true });
@@ -366,9 +395,17 @@ describe("dedupe matrix", () => {
           decisions.updateDecision((duplicates[next(duplicates.length)] as DecisionRecord).id, { status: "open" }, now);
         } else {
           const text = questions[next(questions.length)] as string;
-          const result = raise({ question: text, now });
+          const dup = duplicates.length > 0 && next(2) === 0 ? (duplicates[next(duplicates.length)] as DecisionRecord) : null;
+          const before = new Map(all.map((item) => [item.id, JSON.stringify(item)]));
+          const result = raise({ question: text, decisionId: dup?.id, now });
           assert.equal(result.outcome, "updated");
           raises += 1;
+          if (dup) {
+            let final: DecisionRecord = dup;
+            while (final.duplicateOf !== null) final = all.find((item) => item.id === final.duplicateOf) as DecisionRecord;
+            assert.equal(result.decision.id, final.id, `seed ${seed} step ${step}`);
+            for (const item of decisions.listDecisions({ now, limit: 1000 })) if (item.id !== final.id) assert.equal(JSON.stringify(item), before.get(item.id), `seed ${seed} step ${step} touched ${item.id}`);
+          }
         }
         const sum = decisions.listDecisions({ now, limit: 1000 }).filter((item) => item.duplicateOf === null).reduce((total, item) => total + item.raisedCount, 0);
         assert.equal(sum, raises, `seed ${seed} step ${step}`);
