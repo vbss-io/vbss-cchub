@@ -850,7 +850,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "List Operations items",
     annotations: READ_ONLY,
     description:
-      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved) and followUp \"due\" (resolved decisions whose follow-up date has passed and that have no outcome yet; every decision shows followUpAt, outcome and outcomeAt); reports accepts agentId and limit. At most 100 items are returned; total says how many exist.",
+      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved) and followUp \"due\" (resolved decisions whose follow-up date has passed and that have no outcome yet; every decision shows followUpAt, outcome and outcomeAt); reports accepts agentId and limit. At most 100 items are returned; total says how many exist. A decision shows its actions (what the Hub can start for an option: kind investigate or delegate, the prompt cut at 300 characters in this list, truncated true when cut) and actionRun (the state of the one that was started). Only a person starts an action, from the Hub app: no tool does.",
     inputSchema: objectSchema(
       {
         what: { type: "string", enum: [...WHAT] },
@@ -869,7 +869,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Get an Operations item",
     annotations: READ_ONLY,
     description:
-      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a long report comes in parts: structured items are paged with partsCursor (partsNextCursor of the answer) and the body with cursor (nextCursor of the answer).",
+      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a long report comes in parts: structured items are paged with partsCursor (partsNextCursor of the answer) and the body with cursor (nextCursor of the answer). A decision comes with its actions in full text (the exact prompt or question that would run when a person picks that option) and its actionRun; no tool can run or change them.",
     inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" }, cursor: { type: "string", description: "Reports only: nextCursor of the previous part" }, partsCursor: { type: "string", description: "Reports only: partsNextCursor of the previous part" } }, ["what", "id"]),
     call: (args) => getWhat(whatArg(args), idArg(args), args),
   },

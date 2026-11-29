@@ -4,7 +4,8 @@ import { MAX_AGENT_NOTIFICATIONS_PER_DAY, MAX_RUN_DECISIONS, MAX_RUN_NOTIFICATIO
 import { MAX_NOTES_PER_RUN, NOTE_TEXT_MAX } from "./agent-memory.js";
 import { NO_DATA_ERROR } from "./collector.js";
 import { MAX_DEPTH, MAX_REQUESTS, PAUSED_REASON } from "./coordinator.js";
-import { DECISION_OPTIONS_MAX, FOLLOW_UP_DAYS_MAX, MAX_OUTCOME, RESOLVED_WINDOW_DAYS, SIMILAR_CANDIDATES_MAX, SIMILARITY_THRESHOLD, TOPIC_RE } from "./decision-store.js";
+import { ACTION_LIST_CUT, ACTION_PROMPT_MAX, ACTION_QUESTION_MAX, ACTION_TITLE_MAX, DECISION_ACTIONS_MAX } from "./decision-action-parse.js";
+import { DECISION_OPTIONS_MAX, FOLLOW_UP_DAYS_MAX, OPTION_SIMILARITY, MAX_OUTCOME, RESOLVED_WINDOW_DAYS, SIMILAR_CANDIDATES_MAX, SIMILARITY_THRESHOLD, TOPIC_RE } from "./decision-store.js";
 import { DIGEST_CHANGES_MAX, DIGEST_EXPIRING_MAX, DIGEST_LIMIT_DEFAULT, DIGEST_LIMIT_MAX, DIGEST_OUTLIERS_MAX, DIGEST_SOURCE_CHARS, EXPIRY_WITHIN_DAYS, OUTLIER_MIN_POINTS, OUTLIER_WINDOW } from "./digest.js";
 import { DEFERRED_PER_PAIR, DEFERRED_TTL_DAYS } from "./deferred-store.js";
 import { ACTION_HUB_TOOLS, READ_HUB_TOOLS } from "./hub-tools.js";
@@ -126,6 +127,12 @@ export const GUIDE_LIMITS = {
   similarityThreshold: SIMILARITY_THRESHOLD,
   similarCandidatesMax: SIMILAR_CANDIDATES_MAX,
   decisionOptionsMax: DECISION_OPTIONS_MAX,
+  optionSimilarity: OPTION_SIMILARITY,
+  decisionActionsMax: DECISION_ACTIONS_MAX,
+  actionQuestionMax: ACTION_QUESTION_MAX,
+  actionTitleMax: ACTION_TITLE_MAX,
+  actionPromptMax: ACTION_PROMPT_MAX,
+  actionListCut: ACTION_LIST_CUT,
   filesDepthMax: DEPTH_MAX,
   filesListMax: LIST_ENTRIES_MAX,
   filesSearchMax: SEARCH_MATCHES_MAX,
@@ -371,6 +378,24 @@ const decisionFollowUp = (): GuideSection =>
     ),
   );
 
+const decisionActions = (): GuideSection =>
+  section(
+    "decision-actions",
+    "Actions on decision options",
+    list(
+      `A decision option can carry one action the Hub starts when a person chooses that option: \`investigate\` (runs an Operations agent with a question; read-only) or \`delegate\` (starts a delegated task in a workspace). At most one action per option and ${GUIDE_LIMITS.decisionActionsMax} per decision; \`option\` must equal one of the options exactly.`,
+      `Attach an action only when choosing the option means work the Hub can start. \`investigate\`: the next step is to look deeper; give \`agentId\` (the author itself or an agent it may consult, not archived) and the exact \`question\` (1-${GUIDE_LIMITS.actionQuestionMax} characters). \`delegate\`: a change someone must carry out; give \`workspace\`, optionally \`repo\` (the task then runs in a worktree), \`title\` (up to ${GUIDE_LIMITS.actionTitleMax} characters) and a precise, self-contained \`prompt\` (up to ${GUIDE_LIMITS.actionPromptMax} characters) that states what will be changed and where and what to report back; the author needs the \`hub-actions\` level. Options that mean waiting, accepting or doing nothing carry no action.`,
+      "Never put a credential in a question, title or prompt: text that looks like a token, a JWT, an authorization header or a URL with a password is refused.",
+      "Creation: ops_create_decision takes `actions`; an invalid action is a 400 there. In the report block of a run an invalid action is dropped, the decision is still created and the drop is noted on the run. Nothing ever runs when a decision is created or raised again.",
+      "Raising your own decision again with options replaces its options and its actions; another agent raising it may add options (a near duplicate of an existing option is not added) but never adds or changes actions.",
+      "Running: only a person can start an action, from the Hub app, by resolving the decision with the option and asking to run it. No tool of this Hub starts or marks an action: the agent API and the MCP tools refuse it. The person reads the full text first, and the Hub runs exactly the text stored for that option.",
+      "The Hub runs it through the code that already exists: `investigate` is a question asked to that agent (a report, costing one run); `delegate` is a delegated task started from the decision with its log, worktree, continue and cancel, prefixed with a fixed preamble that tells the task to do exactly what is described and to stop and report the manual steps when it lacks access.",
+      "The Hub refuses to start when Operations is paused (`paused`), the agent is archived, paused or busy (`agent-unavailable`), a daily limit is reached (`run-limit`), the workspace or repo is gone (`workspace-missing`) or an action already ran (`already-ran`); the decision then stays open.",
+      "`actionRun` shows the state: `running`, `completed`, `failed` or `cancelled`, with `reportId` or `taskId` and the error. When it finishes the decision becomes a follow-up due with the result attached. Reopening a decision keeps `actionRun` as history; a new run is allowed only when the previous one finished.",
+      `ops_list and ops_get show \`actions\` and \`actionRun\`; in lists the prompt or question is cut at ${GUIDE_LIMITS.actionListCut} characters (\`truncated\` true), ops_get returns it in full.`,
+    ),
+  );
+
 const digestSection = (): GuideSection =>
   section(
     "reading-with-the-digest",
@@ -490,7 +515,7 @@ export function buildSetupGuide(): SetupGuide {
   return {
     version: SETUP_GUIDE_VERSION,
     title: "CC Hub Operations setup guide",
-    sections: [overview(), working(), concepts(), sourceContract(), secrets(), presets(), agents(), features(), goalsAndLimits(), decisionFollowUp(), digestSection(), order(), limits(), errors(), session(), examples()],
+    sections: [overview(), working(), concepts(), sourceContract(), secrets(), presets(), agents(), features(), goalsAndLimits(), decisionFollowUp(), decisionActions(), digestSection(), order(), limits(), errors(), session(), examples()],
   };
 }
 

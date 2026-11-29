@@ -15,6 +15,17 @@ const cursorField = text("nextCursor of the previous call (same filters)");
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const segment = (value) => encodeURIComponent(String(value));
 
+const ACTION_FIELDS = {
+  option: text("The option this action belongs to, written exactly as in options"),
+  kind: { type: "string", enum: ["investigate", "delegate"] },
+  agentId: text("investigate: the Operations agent that runs the question (yourself or one you may consult)"),
+  question: text("investigate: the exact question, 1-1000 characters"),
+  workspace: text("delegate: workspace name"),
+  repo: text("delegate: optional repo of the workspace"),
+  title: text("delegate: task title, at most 120 characters"),
+  prompt: text("delegate: a precise, self-contained prompt that states what will be changed and where, and what to report back (at most 20,000 characters)"),
+};
+
 export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"];
 export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"];
 
@@ -165,7 +176,7 @@ export const TOOLS = [
   {
     name: "ops_create_decision",
     description:
-      "Record a decision for a human in the Hub (hub-actions agents only). Tie it only to the projects it is really about; with none it is a general decision. Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), already-resolved (same topic or question settled by a human in the last 30 days; the resolution is returned and nothing is created) or similar (nothing is created; candidates lists up to 3 similar decisions with their status: if the candidate is the same decision and it is open, call again with its decisionId; if it is the same decision and already resolved, there is nothing to do; if it is a different decision, call again with distinct true).",
+      "Record a decision for a human in the Hub (hub-actions agents only). Tie it only to the projects it is really about; with none it is a general decision. Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), already-resolved (same topic or question settled by a human in the last 30 days; the resolution is returned and nothing is created) or similar (nothing is created; candidates lists up to 3 similar decisions with their status: if the candidate is the same decision and it is open, call again with its decisionId; if it is the same decision and already resolved, there is nothing to do; if it is a different decision, call again with distinct true). Actions: attach an action to an option only when choosing that option means work the Hub can start. investigate when the next step is to look deeper (name the agent and the exact question); delegate when it is a change someone must carry out (a precise, self-contained prompt that states what will be changed and where, and what to report back; hub-actions level). Options that mean waiting, accepting or doing nothing carry no action. Never put a credential in a question or prompt (it is refused). The person reads the full text before anything runs and only a person can start an action: no tool does. A decision you raise again with your own options replaces its options and actions; another agent raising it never changes the actions.",
     inputSchema: schema(
       {
         question: text("The decision to take"),
@@ -176,12 +187,13 @@ export const TOOLS = [
         topic: text("Optional stable slug for this decision (lowercase letters, digits, hyphens) so the same topic is never opened twice"),
         decisionId: text("Optional id of an open decision to add evidence to"),
         distinct: { type: "boolean", description: "true when a similar decision is a different decision" },
+        actions: { type: "array", maxItems: 5, items: { type: "object", properties: ACTION_FIELDS, required: ["option", "kind"], additionalProperties: false }, description: "Optional actions the Hub can start when a person chooses an option, at most one per option" },
       },
       ["question", "options"],
     ),
     ids: ["decisionId"],
     idLists: ["projects"],
-    request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due, topic: args.topic, decisionId: args.decisionId, distinct: args.distinct } }),
+    request: (args) => ({ method: "POST", path: "/decisions", body: { question: args.question, options: args.options, projects: args.projects, owner: args.owner, due: args.due, topic: args.topic, decisionId: args.decisionId, distinct: args.distinct, actions: args.actions } }),
   },
   {
     name: "ops_notify",

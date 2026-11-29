@@ -27,6 +27,7 @@ import { getChain, getChainRun, routineRunIdOfChainRun } from "./operations/chai
 import { runCollectionTick } from "./operations/collector.js";
 import { parseOpsCreatedBy } from "./operations/profile.js";
 import type { ChainRunRecord } from "./operations/types.js";
+import { ensureDecisionActions } from "./operations/decision-actions.js";
 import { ensureOperationsListener, opsRunSummary, OpsRunRefused, recoverOperationsRuns, runAgent, syncAgentRoutines } from "./operations/runner.js";
 
 export const ROUTINE_SOURCE_PREFIX = "routine:";
@@ -306,6 +307,7 @@ let chainUnsubscribe: (() => void) | null = null;
 
 export function ensureRoutineListener(): void {
   ensureOperationsListener();
+  ensureDecisionActions();
   chainUnsubscribe ??= addChainHooks({ finished: (run) => void settleChainRoutineRun(run) });
   if (unsubscribe) return;
   unsubscribe = onRunFinished((info) => {

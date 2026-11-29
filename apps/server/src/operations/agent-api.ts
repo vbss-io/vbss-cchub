@@ -6,6 +6,7 @@ import { confirmNote, countRunNoteWrites, forgetNote, listActiveNotes, MAX_NOTES
 import { budgetAfter, clipNotes, compactSeries, composePage, FULL_POINTS_MAX, FULL_SERIES_MAX, fullSeries, headList, pageOf, parseCursor, SERIES_LIMIT_DEFAULT, SERIES_LIMIT_MAX, windowPage } from "./agent-output.js";
 import { countSnapshots, getSnapshot, latestSnapshot, listSnapshotHeaders, type SnapshotRecord } from "./collect-store.js";
 import { CollabRefused, deferHelp, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
+import { parseDecisionActions } from "./decision-action-parse.js";
 import { listDecisions, parseDecisionStatus, parseTopic } from "./decision-store.js";
 import { digestResponse } from "./digest.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
@@ -47,6 +48,7 @@ const DECISIONS_LIMIT_MAX = 200;
 const AGENTS_LIMIT_DEFAULT = 100;
 const AGENTS_LIMIT_MAX = 200;
 const FILES_ACTIONS = ["list", "search"] as const;
+const HUMAN_ONLY_DECISION_FIELDS = ["runAction", "actionOption", "actionRun", "expectedUpdatedAt"] as const;
 
 interface Caller {
   run: AgentRunRecord;
@@ -549,9 +551,9 @@ function readRouter(router: Router): void {
     handle((req, res, caller) => {
       const status = queryText(req.query.status);
       const projects = new Set(caller.config.projects);
-      const rows = listDecisions({ status: status === null ? null : parseDecisionStatus(status) }).filter(
-        (decision) => caller.visible.has(decision.agentId) || decision.projects.some((project) => projects.has(project)),
-      );
+      const rows = listDecisions({ status: status === null ? null : parseDecisionStatus(status) })
+        .filter((decision) => caller.visible.has(decision.agentId) || decision.projects.some((project) => projects.has(project)))
+        .map(({ actions, actionRun: _hidden, ...decision }) => ({ ...decision, actions: actions.map(({ option, kind }) => ({ option, kind })) }));
       const cursor = parseCursor(req.query.cursor);
       const page = pageOf(rows, { limit: queryLimit(req.query.limit, DECISIONS_LIMIT_DEFAULT, DECISIONS_LIMIT_MAX), cursor });
       res.json(composePage(page, cursor, (items, meta) => ({ ...meta, decisions: items })));
@@ -599,11 +601,14 @@ function actionRouter(router: Router): void {
   router.post(
     "/decisions",
     handle((req, res, caller) => {
-      requireActions(caller);
       const body = bodyOf(req);
+      if (HUMAN_ONLY_DECISION_FIELDS.some((field) => body[field] !== undefined)) forbid("an agent cannot start or mark an action of a decision; only a person can run it from the Hub app");
+      requireActions(caller);
       const question = requiredText(body.question, "question", QUESTION_MAX).trim();
       const options = stringList(body.options, "options");
       if (options.length > OPTIONS_MAX) throw new BadRequestError(`options must have at most ${OPTIONS_MAX} items`);
+      const parsedActions = parseDecisionActions(body.actions, options, { id: caller.run.agentId, config: caller.config, trigger: caller.run.trigger });
+      if (parsedActions.problems.length > 0) throw new BadRequestError(parsedActions.problems.join("; "));
       const projects = [...new Set(stringList(body.projects, "projects").map((reference) => ownProject(caller, reference)))];
       const topic = parseTopic(body.topic);
       const decisionId = nullableField(body.decisionId, "decisionId", 200);
@@ -619,6 +624,7 @@ function actionRouter(router: Router): void {
         due: nullableField(body.due, "due", TITLE_MAX),
         topic,
         decisionId,
+        actions: parsedActions.actions,
         distinct: body.distinct === true,
       });
       if (!result) throw new BadRequestError("question must contain letters or digits");
