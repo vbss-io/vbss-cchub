@@ -140,6 +140,7 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
         {talking.length > 0 && <Row label="Talking">{names(talking)}</Row>}
         <Row label="In chains">{names(chains.map((item) => `${item.chainName}, stage ${item.stage}`))}</Row>
         <Row label="Memory">{agent.memoryNotes === 0 ? "No notes" : `${agent.memoryNotes} ${agent.memoryNotes === 1 ? "note" : "notes"}`}</Row>
+        {agent.onBreach === true && <Row label="Limits">Runs when a pinned number crosses a limit</Row>}
       </>,
       <>
         <button type="button" className="act act--focus" onClick={() => onOpenAgent(agent.id)}>
