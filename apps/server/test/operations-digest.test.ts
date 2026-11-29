@@ -92,6 +92,8 @@ describe("digest of one source", () => {
     series("license_days_to_expiry", [3], {}, "days"),
     series("avg_wait_days", [2], {}, "days"),
     series("remaining_days", [5], {}, "days"),
+    series("license_renew_days", [6], {}, "days"),
+    series("growing", [1, 2, 3, 4, 5, 6, 7, 8], {}, "ms"),
   ];
 
   it("summarises pins, changes, outliers, expiring series and notes with the contract fields", () => {
@@ -105,7 +107,7 @@ describe("digest of one source", () => {
     assert.equal(result.sourceName, "Source s1");
     assert.equal(result.collectedAt, NOW - 3_600_000);
     assert.deepEqual(result.period, { from: "2026-01-01", to: "2026-12-31" });
-    assert.equal(result.seriesTotal, 15);
+    assert.equal(result.seriesTotal, 17);
     assert.equal(result.unknownSeries, 1);
     assert.deepEqual(result.pins, [{ project: "alpha", label: "Revenue", value: 165, state: "warning", period: { from: "2026-03-01", to: "2026-03-31" } }]);
     assert.equal(result.notes.length, 5);
@@ -118,7 +120,7 @@ describe("digest of one source", () => {
     const source = store.getSource("s1") as NonNullable<ReturnType<typeof store.getSource>>;
     const result = digest.digestSource(source, collectStore.latestSnapshot("s1"), store.listProjects(), null, NOW);
     const names = result.changes.map((change) => `${change.metric}${Object.keys(change.dimensions).length > 0 ? "*" : ""}`);
-    assert.deepEqual(names.slice(0, 5), ["short", "latency", "revenue", "orders", "refunds"]);
+    assert.deepEqual(names.slice(0, 6), ["short", "latency", "revenue", "orders", "growing", "refunds"]);
     const total = result.changes.find((change) => change.metric === "revenue" && Object.keys(change.dimensions).length === 0);
     assert.deepEqual(total, { project: "alpha", metric: "revenue", dimensions: {}, value: 165, previous: 110, deltaPct: 50, period: { from: "2026-03-01", to: "2026-03-31" } });
     const orders = result.changes.find((change) => change.metric === "orders");
@@ -128,7 +130,7 @@ describe("digest of one source", () => {
     const lastTotalIndex = Math.max(...result.changes.map((change, index) => (Object.keys(change.dimensions).length === 0 ? index : -1)));
     const firstBreakdown = result.changes.findIndex((change) => Object.keys(change.dimensions).length > 0);
     assert.ok(firstBreakdown > lastTotalIndex, "breakdowns come after every total");
-    assert.equal(names[5], "revenue*");
+    assert.equal(names[6], "revenue*");
     const refunds = result.changes.find((change) => change.metric === "refunds");
     assert.deepEqual([refunds?.previous, refunds?.value, refunds?.deltaPct], [0, 5, null]);
   });
@@ -154,6 +156,28 @@ describe("digest of one source", () => {
     assert.ok((latency?.typicalLow as number) <= 11);
     assert.deepEqual(latency?.period, { from: "2026-08-01", to: "2026-08-31" });
     assert.equal(result.outliers.some((item) => item.metric === "short"), false);
+    assert.equal(result.outliers.some((item) => item.metric === "growing"), false, "a steady climb is not an outlier");
+  });
+
+  it("takes the typical range from the points before the latest one and needs 6 of them", () => {
+    makeSource("s1", [series("six", [10, 11, 10, 12, 11, 100], {}, "ms"), series("seven", [10, 11, 10, 12, 11, 10, 100], {}, "ms"), series("falling", [8, 7, 6, 5, 4, 3, 2, 1], {}, "ms")]);
+    const source = store.getSource("s1") as NonNullable<ReturnType<typeof store.getSource>>;
+    const result = digest.digestSource(source, collectStore.latestSnapshot("s1"), store.listProjects(), null, NOW);
+    assert.deepEqual(result.outliers.map((item) => item.metric), ["seven"]);
+    const [seven] = result.outliers;
+    assert.ok((seven?.typicalHigh as number) < 13, "the 100 itself must not stretch the range");
+  });
+
+  it("counts the omitted field inside the 6,000 characters", () => {
+    for (let notes = 1; notes <= 12; notes += 1) {
+      const huge = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`dimension${index}`, "v".repeat(190 + notes)]));
+      const items = Array.from({ length: 30 }, (_, index) => ({ ...series(`metric${index}`, [10, 11, 10, 12, 11, 10, 11, 100 + index], huge, "ms"), dimensions: { ...huge, id: String(index) } }));
+      db.exec(`DELETE FROM ops_sources; DELETE FROM ops_snapshots;`);
+      makeSource("s1", items, ["alpha"], []);
+      const source = store.getSource("s1") as NonNullable<ReturnType<typeof store.getSource>>;
+      const result = digest.digestSource(source, collectStore.latestSnapshot("s1"), store.listProjects(), null, NOW);
+      assert.ok(JSON.stringify(result).length <= digest.DIGEST_SOURCE_CHARS, `${notes}: ${JSON.stringify(result).length}`);
+    }
   });
 
   it("does not use an open period as the latest value of an outlier", () => {
@@ -176,8 +200,8 @@ describe("digest of one source", () => {
     makeSource("s1", items());
     const source = store.getSource("s1") as NonNullable<ReturnType<typeof store.getSource>>;
     const result = digest.digestSource(source, collectStore.latestSnapshot("s1"), store.listProjects(), null, NOW);
-    assert.deepEqual(result.expiring.map((item) => [item.metric, item.value]), [["license_days_to_expiry", 3], ["remaining_days", 5], ["cert_days_to_expiry", 9]]);
-    assert.deepEqual(result.expiring[2]?.dimensions, { name: "a" });
+    assert.deepEqual(result.expiring.map((item) => [item.metric, item.value]), [["license_days_to_expiry", 3], ["remaining_days", 5], ["license_renew_days", 6], ["cert_days_to_expiry", 9]]);
+    assert.deepEqual(result.expiring[3]?.dimensions, { name: "a" });
   });
 
   it("keeps an already expired series and ignores a series with no known value", () => {

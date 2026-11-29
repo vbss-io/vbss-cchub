@@ -24,7 +24,7 @@ export const OUTLIER_LOW_PERCENTILE = 0.1;
 export const OUTLIER_HIGH_PERCENTILE = 0.9;
 export const EXPIRY_WITHIN_DAYS = 14;
 const EXPIRY_SUFFIX = "_days_to_expiry";
-const EXPIRY_UNIT_HINT = /expir|remain|until|valid|ttl/i;
+const EXPIRY_UNIT_HINT = /expir|remain|until|valid|ttl|renew/i;
 const NAME_CUT = 100;
 
 export interface DigestPin {
@@ -124,12 +124,17 @@ function changeOf(series: SnapshotSeries): { value: number; previous: number; de
   return { value: latest.value, previous: before.value, deltaPct: delta.pct, period: { from: latest.from, to: latest.to }, rank, grade };
 }
 
+const isMonotonic = (values: readonly number[]): boolean => values.every((value, index) => index === 0 || value >= (values[index - 1] as number)) || values.every((value, index) => index === 0 || value <= (values[index - 1] as number));
+
 function outlierOf(series: SnapshotSeries): { value: number; typicalLow: number; typicalHigh: number; period: ReadingPeriod; rank: number } | null {
   const complete = [...series.points].filter((point) => point.completeness === "complete" && point.value !== null).sort(byPeriod).slice(-OUTLIER_WINDOW);
-  if (complete.length < OUTLIER_MIN_POINTS) return null;
   const latest = complete[complete.length - 1];
-  if (latest === undefined || latest.value === null) return null;
-  const sorted = complete.map((point) => point.value as number).sort((a, b) => a - b);
+  if (latest === undefined || latest.value === null || complete.length - 1 < OUTLIER_MIN_POINTS) return null;
+  if (isMonotonic(complete.map((point) => point.value as number))) return null;
+  const sorted = complete
+    .slice(0, -1)
+    .map((point) => point.value as number)
+    .sort((a, b) => a - b);
   const typicalLow = percentile(sorted, OUTLIER_LOW_PERCENTILE);
   const typicalHigh = percentile(sorted, OUTLIER_HIGH_PERCENTILE);
   if (latest.value >= typicalLow && latest.value <= typicalHigh) return null;
@@ -204,7 +209,7 @@ const sizeOf = (value: unknown): number => JSON.stringify(value).length;
 function fitDigest(digest: DigestSource): DigestSource {
   const lists: Record<(typeof SHRINK_ORDER)[number], unknown[]> = { notes: digest.notes, outliers: digest.outliers, expiring: digest.expiring, changes: digest.changes, pins: digest.pins };
   const omitted: Record<string, number> = {};
-  const build = (): DigestSource => ({ ...digest, ...(lists as Pick<DigestSource, "notes" | "outliers" | "expiring" | "changes" | "pins">) });
+  const build = (): DigestSource => ({ ...digest, ...(lists as Pick<DigestSource, "notes" | "outliers" | "expiring" | "changes" | "pins">), ...(Object.keys(omitted).length > 0 ? { omitted } : {}) });
   for (const key of SHRINK_ORDER) {
     while (sizeOf(build()) > DIGEST_SOURCE_CHARS && lists[key].length > 0) {
       lists[key] = lists[key].slice(0, -1);
@@ -212,7 +217,7 @@ function fitDigest(digest: DigestSource): DigestSource {
     }
     if (sizeOf(build()) <= DIGEST_SOURCE_CHARS) break;
   }
-  return Object.keys(omitted).length > 0 ? { ...build(), omitted } : build();
+  return build();
 }
 
 export interface DigestQuery {
