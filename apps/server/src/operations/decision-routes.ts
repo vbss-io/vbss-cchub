@@ -10,7 +10,11 @@ import { listProjects } from "./store.js";
 import type { DecisionRecord } from "./types.js";
 import { bad, object } from "./validation.js";
 
-export const decisionListView = (decision: DecisionRecord): DecisionRecord & { actions: ReturnType<typeof actionViews> } => ({ ...decision, actions: actionViews(decision.actions) });
+type ViewedDecision = Omit<DecisionRecord, "actions"> & { actions: ReturnType<typeof actionViews> };
+
+export const decisionListView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: actionViews(decision.actions) });
+
+export const decisionFullView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: decision.actions.map((action) => ({ ...action, truncated: false })) });
 
 const handle =
   (action: (req: Request, res: Response) => void): RequestHandler =>
@@ -102,7 +106,7 @@ export function decisionRouter(): Router {
     handle((req, res) => {
       const decision = getDecision(String(req.params.id));
       if (!decision) throw new NotFoundError("decision not found");
-      res.json(decision);
+      res.json(decisionFullView(decision));
     }),
   );
 
@@ -115,7 +119,7 @@ export function decisionRouter(): Router {
       if (run !== null) {
         const decision = resolveAndRunAction({ id, patch: parsePatch(body), option: run.option, expectedUpdatedAt: run.expectedUpdatedAt });
         broadcast("operations", { changedAt: Date.now() });
-        res.json(decision);
+        res.json(decisionFullView(decision));
         return;
       }
       const projects = body.projects === undefined ? null : parseProjects(body.projects);
@@ -128,7 +132,7 @@ export function decisionRouter(): Router {
       let decision = followOnly ? updateFollowUp(id, parseFollowUpPatch(body)) : repeatsResolved ? current : body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
       if (projects !== null) decision = updateDecisionProjects(id, projects);
       broadcast("operations", { changedAt: Date.now() });
-      res.json(decision);
+      res.json(decision === null ? decision : decisionFullView(decision));
     }),
   );
 
@@ -139,7 +143,7 @@ export function decisionRouter(): Router {
       if (typeof body.into !== "string" || body.into.trim() === "") bad("into must be the id of the decision to merge into");
       const decision = mergeDecision(String(req.params.id), (body.into as string).trim());
       broadcast("operations", { changedAt: Date.now() });
-      res.json(decision);
+      res.json(decisionFullView(decision));
     }),
   );
 
