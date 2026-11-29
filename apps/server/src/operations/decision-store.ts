@@ -33,8 +33,14 @@ if (!decisionTableColumns.has("chosen_option")) db.exec(`ALTER TABLE ops_decisio
 if (!decisionTableColumns.has("similar_to")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN similar_to TEXT`);
 if (!decisionTableColumns.has("contributed")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN contributed INTEGER NOT NULL DEFAULT 0`);
 if (!decisionTableColumns.has("raised_count")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN raised_count INTEGER NOT NULL DEFAULT 1`);
+if (!decisionTableColumns.has("follow_up_at")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN follow_up_at INTEGER`);
+if (!decisionTableColumns.has("outcome")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN outcome TEXT`);
+if (!decisionTableColumns.has("outcome_at")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN outcome_at INTEGER`);
+if (!decisionTableColumns.has("resolved_at")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN resolved_at INTEGER`);
 
 export const MAX_RESOLUTION = 2000;
+export const MAX_OUTCOME = 2000;
+export const FOLLOW_UP_DAYS_MAX = 365;
 export const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export const DECISION_OPTIONS_MAX = 10;
 export const SIMILARITY_THRESHOLD = 0.5;
@@ -70,12 +76,16 @@ interface DecisionRow {
   chosen_option: string | null;
   raised_count: number;
   similar_to: string | null;
+  follow_up_at: number | null;
+  outcome: string | null;
+  outcome_at: number | null;
+  resolved_at: number | null;
   created_at: number;
   updated_at: number;
 }
 
 const columns = `id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count,
-  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, created_at, updated_at`;
+  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, follow_up_at, outcome, outcome_at, resolved_at, created_at, updated_at`;
 
 const toDecision = (row: DecisionRow): DecisionRecord => ({
   id: row.id,
@@ -94,6 +104,10 @@ const toDecision = (row: DecisionRow): DecisionRecord => ({
   chosenOption: row.chosen_option,
   raisedCount: row.raised_count,
   similarTo: row.similar_to,
+  followUpAt: row.follow_up_at,
+  outcome: row.outcome,
+  outcomeAt: row.outcome_at,
+  resolvedAt: row.resolved_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -122,8 +136,18 @@ export function getDecision(id: string, now: number = Date.now()): DecisionRecor
 export interface DecisionFilter {
   status?: DecisionStatus | null;
   projectId?: string | null;
+  followUpDue?: boolean;
   limit?: number;
   now?: number;
+}
+
+const DUE_CLAUSE = `status = 'resolved' AND follow_up_at IS NOT NULL AND follow_up_at <= ? AND outcome IS NULL`;
+
+export const isFollowUpDue = (decision: DecisionRecord, now: number): boolean =>
+  decision.status === "resolved" && decision.followUpAt !== null && decision.followUpAt <= now && decision.outcome === null;
+
+export function countFollowUpsDue(now: number = Date.now()): number {
+  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_decisions WHERE ${DUE_CLAUSE}`).get(now) as { total: number }).total;
 }
 
 export function listDecisions(filter: DecisionFilter = {}): DecisionRecord[] {
@@ -139,8 +163,12 @@ export function listDecisions(filter: DecisionFilter = {}): DecisionRecord[] {
     where.push(`EXISTS (SELECT 1 FROM json_each(projects) j WHERE j.value = ?)`);
     params.push(filter.projectId);
   }
+  if (filter.followUpDue) {
+    where.push(DUE_CLAUSE);
+    params.push(filter.now ?? Date.now());
+  }
   const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-  const rows = db.prepare(`SELECT ${columns} FROM ops_decisions ${clause} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(...params, limit) as DecisionRow[];
+  const rows = db.prepare(`SELECT ${columns} FROM ops_decisions ${clause} ORDER BY ${filter.followUpDue ? "follow_up_at ASC, " : ""}created_at DESC, rowid DESC LIMIT ?`).all(...params, limit) as DecisionRow[];
   return rows.map(toDecision);
 }
 
@@ -391,6 +419,26 @@ export interface DecisionPatch {
   snoozedUntil?: number | null;
   resolution?: string | null;
   chosenOption?: string | null;
+  followUpInDays?: number | null;
+  followUpAt?: number | null;
+}
+
+export interface FollowUpPatch {
+  followUpInDays?: number | null;
+  followUpAt?: number | null;
+  outcome?: string | null;
+}
+
+export function followUpTime(patch: Pick<FollowUpPatch, "followUpInDays" | "followUpAt">, now: number): number | null {
+  const days = patch.followUpInDays ?? null;
+  const at = patch.followUpAt ?? null;
+  if (days !== null && at !== null) throw new BadRequestError("send followUpInDays or followUpAt, not both");
+  if (days !== null) {
+    if (!Number.isInteger(days) || days < 1 || days > FOLLOW_UP_DAYS_MAX) throw new BadRequestError(`followUpInDays must be an integer between 1 and ${FOLLOW_UP_DAYS_MAX}`);
+    return now + days * DAY_MS;
+  }
+  if (at !== null && (!Number.isInteger(at) || at <= 0)) throw new BadRequestError("followUpAt must be a timestamp in milliseconds");
+  return at;
 }
 
 export function parseDecisionStatus(value: unknown, path = "status"): DecisionStatus {
@@ -408,20 +456,38 @@ export function updateDecision(id: string, patch: DecisionPatch, now: number = D
   if (patch.status !== "resolved" && patch.resolution !== undefined && patch.resolution !== null) throw new BadRequestError("resolution only applies to resolved decisions");
   if (resolution !== null && resolution.length > MAX_RESOLUTION) throw new BadRequestError(`resolution must be at most ${MAX_RESOLUTION} characters`);
   if (patch.status !== "resolved" && patch.chosenOption !== undefined && patch.chosenOption !== null) throw new BadRequestError("chosenOption only applies to resolved decisions");
+  const wantsFollowUp = (patch.followUpInDays ?? null) !== null || (patch.followUpAt ?? null) !== null;
+  if (patch.status !== "resolved" && wantsFollowUp) throw new BadRequestError("a follow-up only applies to resolved decisions");
+  const followUpAt = patch.status === "resolved" ? followUpTime(patch, now) : null;
   const chosenOption = patch.status === "resolved" ? (patch.chosenOption ?? null) : null;
   if (chosenOption !== null && !current.options.includes(chosenOption)) throw new BadRequestError("chosenOption must be one of the options of the decision");
   db.transaction((): void => {
     if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current);
-    db.prepare(`UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END, updated_at = ? WHERE id = ?`).run(
-      patch.status,
-      snoozedUntil,
-      resolution,
-      chosenOption,
-      patch.status,
-      now,
-      id,
-    );
+    db.prepare(
+      `UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END,
+         follow_up_at = ?, outcome = NULL, outcome_at = NULL, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = ? WHERE id = ?`,
+    ).run(patch.status, snoozedUntil, resolution, chosenOption, patch.status, followUpAt, patch.status, now, now, id);
   })();
+  return getDecision(id, now) as DecisionRecord;
+}
+
+export function updateFollowUp(id: string, patch: FollowUpPatch, now: number = Date.now()): DecisionRecord {
+  const current = getDecision(id, now);
+  if (!current) throw new NotFoundError("decision not found");
+  if (current.status !== "resolved") throw new DecisionConflictError("a follow-up or an outcome only applies to a resolved decision");
+  if (current.duplicateOf !== null) throw new DecisionConflictError("a duplicate has no follow-up; use the decision it was merged into");
+  const outcome = patch.outcome ?? null;
+  if (outcome !== null) {
+    const text = outcome.trim();
+    if (text === "" || text.length > MAX_OUTCOME) throw new BadRequestError(`outcome must be a non-empty text of at most ${MAX_OUTCOME} characters`);
+    if (((patch.followUpInDays ?? null) !== null) || ((patch.followUpAt ?? null) !== null)) throw new BadRequestError("record an outcome or move the follow-up, not both");
+    db.prepare(`UPDATE ops_decisions SET outcome = ?, outcome_at = ?, follow_up_at = NULL, updated_at = ? WHERE id = ?`).run(text, now, now, id);
+    return getDecision(id, now) as DecisionRecord;
+  }
+  const next = followUpTime(patch, now);
+  if (next === null) throw new BadRequestError("send an outcome, followUpInDays or followUpAt");
+  if (current.outcome !== null) throw new DecisionConflictError("the outcome is already recorded; there is nothing left to follow up");
+  db.prepare(`UPDATE ops_decisions SET follow_up_at = ?, updated_at = ? WHERE id = ?`).run(next, now, id);
   return getDecision(id, now) as DecisionRecord;
 }
 
@@ -450,7 +516,7 @@ export function mergeDecision(id: string, intoId: string, now: number = Date.now
     if (source.status === "resolved") throw new DecisionConflictError("a resolved decision cannot be merged");
     if (target.status === "resolved") throw new DecisionConflictError("a decision cannot be merged into a resolved decision");
     db.prepare(`UPDATE ops_decisions SET raised_count = raised_count + ?, options = ?, updated_at = ? WHERE id = ?`).run(source.raisedCount, JSON.stringify(mergeOptions(target.options, source.options)), now, target.id);
-    db.prepare(`UPDATE ops_decisions SET status = 'resolved', snoozed_until = NULL, resolution = ?, duplicate_of = ?, chosen_option = NULL, similar_to = NULL, contributed = ?, updated_at = ? WHERE id = ?`).run(`Duplicate of ${target.id}`, target.id, source.raisedCount, now, source.id);
+    db.prepare(`UPDATE ops_decisions SET status = 'resolved', snoozed_until = NULL, resolution = ?, duplicate_of = ?, chosen_option = NULL, similar_to = NULL, contributed = ?, follow_up_at = NULL, outcome = NULL, outcome_at = NULL, resolved_at = ?, updated_at = ? WHERE id = ?`).run(`Duplicate of ${target.id}`, target.id, source.raisedCount, now, now, source.id);
   });
   apply();
   return getDecision(id, now) as DecisionRecord;
