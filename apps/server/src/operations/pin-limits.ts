@@ -1,3 +1,4 @@
+import { formatMetricValue } from "./metric-format.js";
 import type { GoalDirection, PinGoal, PinLimits, PinState } from "./types.js";
 
 export interface PinGoalView {
@@ -23,15 +24,17 @@ export function stateOf(limits: PinLimits | undefined, value: number | null): Pi
   return "ok";
 }
 
-export function crossedLimit(limits: PinLimits | undefined, value: number | null, state: PinState): CrossedLimit | null {
+export function crossedLimit(limits: PinLimits | undefined, value: number | null, state: PinState, unit = ""): CrossedLimit | null {
   if (limits === undefined || value === null) return null;
+  const phrase = (side: "below" | "above", critical: boolean, bound: number): string =>
+    `${side} the ${critical ? "critical " : ""}${side === "below" ? "minimum" : "maximum"} of ${formatMetricValue(bound, unit)}`;
   if (state === "critical") {
-    if (limits.criticalMin !== undefined && value < limits.criticalMin) return { severity: "critical", text: `critical minimum ${formatNumber(limits.criticalMin)}` };
-    if (limits.criticalMax !== undefined && value > limits.criticalMax) return { severity: "critical", text: `critical maximum ${formatNumber(limits.criticalMax)}` };
+    if (limits.criticalMin !== undefined && value < limits.criticalMin) return { severity: "critical", text: phrase("below", true, limits.criticalMin) };
+    if (limits.criticalMax !== undefined && value > limits.criticalMax) return { severity: "critical", text: phrase("above", true, limits.criticalMax) };
   }
   if (state === "warning") {
-    if (limits.min !== undefined && value < limits.min) return { severity: "warning", text: `minimum ${formatNumber(limits.min)}` };
-    if (limits.max !== undefined && value > limits.max) return { severity: "warning", text: `maximum ${formatNumber(limits.max)}` };
+    if (limits.min !== undefined && value < limits.min) return { severity: "warning", text: phrase("below", false, limits.min) };
+    if (limits.max !== undefined && value > limits.max) return { severity: "warning", text: phrase("above", false, limits.max) };
   }
   return null;
 }
@@ -45,7 +48,3 @@ export function goalView(goal: PinGoal | undefined, value: number | null): PinGo
   const ratio = goal.value > 0 ? (value / goal.value) * 100 : met ? 100 : 0;
   return { ...base, met, progressPct: Math.round(Math.min(Math.max(ratio, 0), 100) * PROGRESS_DECIMALS) / PROGRESS_DECIMALS };
 }
-
-export const formatNumber = (value: number): string => String(Number(value.toFixed(4)));
-
-export const formatValue = (value: number, unit: string): string => (unit.trim() === "" ? formatNumber(value) : `${formatNumber(value)} ${unit.trim()}`);
