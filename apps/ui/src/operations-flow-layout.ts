@@ -415,6 +415,20 @@ export function layoutOpsFlow(flow: OpsFlow, chainId: string | null = null): Flo
   return { boxes, frames, headers, links, width: right + MARGIN, height: bottom + MARGIN };
 }
 
+export const deferredCount = (list: readonly OpsFlowConversation[]): number => {
+  const entries = list.filter((item) => item.kind === "deferred");
+  return entries.length === 0 ? 0 : (entries[0] as OpsFlowConversation).count ?? entries.length;
+};
+
+export const talkId = (from: string, to: string): string => `talk:${from}>${to}`;
+
+export const parseTalkId = (id: string): { from: string; to: string } | null => {
+  if (!id.startsWith("talk:")) return null;
+  const rest = id.slice(5);
+  const at = rest.indexOf(">");
+  return at <= 0 || at === rest.length - 1 ? null : { from: rest.slice(0, at), to: rest.slice(at + 1) };
+};
+
 export interface TalkLink {
   id: string;
   from: string;
@@ -465,7 +479,7 @@ export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowCon
     const first = list[0]!;
     const curve = curveBetween(rects.get(first.from)!, rects.get(first.to)!);
     const live = list.some((item) => item.kind === "answering") ? "answering" : list.some((item) => item.kind === "asking") ? "asking" : null;
-    const deferred = list.filter((item) => item.kind === "deferred").length;
+    const deferred = deferredCount(list);
     const lines = talkTagLines(live, deferred);
     return { key, from: first.from, to: first.to, path: curve.d, live, deferred, lines, size: tagSize(lines), side: curve.points[2].x > curve.points[3].x ? "right" : "left" };
   });
@@ -500,7 +514,7 @@ export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowCon
   }
   return pending.map((item) => {
     const rect = spot.get(item.key)!;
-    return { id: `talk:${item.key}`, from: item.from, to: item.to, path: item.path, mx: rect.x + rect.w / 2, my: rect.y + rect.h / 2, w: rect.w, h: rect.h, lines: item.lines, live: item.live, deferred: item.deferred };
+    return { id: talkId(item.from, item.to), from: item.from, to: item.to, path: item.path, mx: rect.x + rect.w / 2, my: rect.y + rect.h / 2, w: rect.w, h: rect.h, lines: item.lines, live: item.live, deferred: item.deferred };
   });
 }
 

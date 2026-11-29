@@ -160,3 +160,75 @@ describe("limits, goals and follow-ups keep their distance", () => {
     expect(rule(operations, ".ops-flow__limits rect")).toMatch(/fill: none/);
   });
 });
+
+describe("decision actions keep their distance and their height", () => {
+  test("an option with an action stacks its text over a one-line, truncated action line", () => {
+    expect(rule(operations, ".ops__optionbtns .ops__option")).toMatch(/flex-direction: column/);
+    expect(rule(operations, ".ops__optionbtns .ops__option")).toMatch(/max-width: min\(100%, 420px\)/);
+    const line = rule(operations, ".ops__optionline");
+    expect(line).toMatch(/text-overflow: ellipsis/);
+    expect(line).toMatch(/white-space: nowrap/);
+    expect(line).toMatch(/min-height: 16px/);
+  });
+
+  test("a decision with an action reserves two lines for every option so chips keep one height", () => {
+    expect(rule(operations, ".ops__optionbtns--lined .ops__option")).toMatch(/min-height: 52px/);
+  });
+
+  test("the dialog prompt box has 12 px padding, a max height and its own scroll", () => {
+    const box = rule(operations, ".ops__promptbox");
+    expect(box).toMatch(/padding: 12px/);
+    expect(box).toMatch(/max-height: 240px/);
+    expect(box).toMatch(/overflow: auto/);
+    expect(box).toMatch(/white-space: pre-wrap/);
+    expect(box).toMatch(/monospace/);
+  });
+
+  test("the dialog footer wraps with at least 8 px between buttons and the what-will-run block is padded", () => {
+    expect(rule(operations, ".ops__actionfoot")).toMatch(/flex-wrap: wrap/);
+    expect(rule(operations, ".ops__actionfoot")).toMatch(/gap: 8px 12px/);
+    expect(rule(operations, ".ops__whatruns")).toMatch(/padding: 12px/);
+    expect(rule(operations, ".ops__whatruns")).toMatch(/gap: 8px/);
+    expect(rule(operations, ".ops__fact dd")).toMatch(/text-overflow: ellipsis/);
+  });
+
+  test("the option is shown literally in a monospace box that keeps its spaces and breaks long runs", () => {
+    const box = rule(operations, ".ops__optionbox");
+    expect(box).toMatch(/white-space: pre-wrap/);
+    expect(box).toMatch(/overflow-wrap: anywhere/);
+    expect(box).toMatch(/padding: 8px 12px/);
+    expect(box).toMatch(/monospace/);
+  });
+
+  test("a refusal inside the dialog sits between the scrolling body and the footer with its own padding", () => {
+    expect(rule(operations, ".ops__actionerr")).toMatch(/padding: 12px 20px;/);
+  });
+
+  test("the action run line wraps with at least 8 px between its parts", () => {
+    expect(rule(operations, ".ops__actionrun")).toMatch(/flex-wrap: wrap/);
+    expect(rule(operations, ".ops__actionrun")).toMatch(/gap: 8px 12px/);
+  });
+});
+
+describe("the conversation pill is a button that keeps its size", () => {
+  test("the pill shows a pointer, a hover and a selected outline, and a focus ring drawn around it", () => {
+    expect(rule(operations, ".ops-flow__tagbtn")).toMatch(/cursor: pointer/);
+    expect(rule(operations, ".ops-flow__tagbtn:hover .ops-flow__tag")).toMatch(/stroke: var\(--brand\)/);
+    expect(rule(operations, ".ops-flow__tagbtn:focus-visible .ops-flow__tagring")).toMatch(/stroke: var\(--text\)/);
+    expect(rule(operations, ".ops-flow__tagring")).toMatch(/pointer-events: none/);
+    expect(rule(operations, ".ops-flow__tagring")).toMatch(/fill: none/);
+  });
+
+  test("the question cards are padded 12 px, spaced 8 px, and a long question scrolls", () => {
+    expect(rule(operations, ".ops__qcard")).toMatch(/padding: 12px/);
+    expect(rule(operations, ".ops__qlist")).toMatch(/gap: 8px/);
+    expect(rule(operations, ".ops__qtext")).toMatch(/overflow-y: auto/);
+    expect(rule(operations, ".ops__qactions")).toMatch(/gap: 8px/);
+  });
+
+  test("the panel buttons shrink and cut a long agent name", () => {
+    expect(rule(operations, ".ops-flow-inspect__btn")).toMatch(/max-width: 100%/);
+    expect(rule(operations, ".ops-flow-inspect__btntext")).toMatch(/text-overflow: ellipsis/);
+    expect(rule(operations, ".ops-flow-inspect__actions")).toMatch(/gap: 8px/);
+  });
+});

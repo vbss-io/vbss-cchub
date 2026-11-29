@@ -27,6 +27,7 @@ import {
 } from "../operations-nav";
 import { needsYouCount } from "../operations-needs";
 import { RemoteProvider, RemoteStore } from "../operations-remote";
+import { TaskLinkProvider } from "../operations-task-link";
 import type { OpsSubscribe } from "../operations-types";
 import { HomeTab } from "./operations/HomeTab";
 import { BackBar, ErrorLine, Figure } from "./operations/parts";
@@ -41,6 +42,7 @@ interface Props {
   workspaces: WorkspaceRecord[];
   subscribe: OpsSubscribe;
   enabled: boolean;
+  onOpenTask?: (taskId: string) => void;
 }
 
 const NOW_TICK_MS = 60_000;
@@ -50,7 +52,7 @@ interface Step {
   crossed: boolean;
 }
 
-export function OperationsView({ workspaces, subscribe, enabled }: Props) {
+export function OperationsView({ workspaces, subscribe, enabled, onOpenTask }: Props) {
   const state = useOperations(subscribe, enabled);
   const pause = usePauseControls(dataOf(state.overview)?.paused ?? null, state.reload);
   const [place, setPlace] = useState<Place>(START);
@@ -111,6 +113,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
 
   return (
     <RemoteProvider value={remotes}>
+    <TaskLinkProvider value={onOpenTask ?? null}>
     <div className="view ops">
       <div className="ops__tabs" role="tablist" aria-label="Operations sections">
         {AREAS.map((item) => (
@@ -202,6 +205,7 @@ export function OperationsView({ workspaces, subscribe, enabled }: Props) {
         />
       )}
     </div>
+    </TaskLinkProvider>
     </RemoteProvider>
   );
 }

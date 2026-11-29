@@ -5,6 +5,7 @@ import { projectsSummary } from "../../operations-readable";
 import type { OpsDecision, OpsDecisionPatch, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
+import { ActionRunLine } from "./ActionRunLine";
 import { ErrorLine, StateChip } from "./parts";
 
 interface Props {
@@ -53,6 +54,7 @@ export function FollowUpCard({ decision, projects, now, busy, onPatch, onOpenRep
           </>
         )}
       </p>
+      <ActionRunLine decision={decision} now={now} followUp onOpenReport={onOpenReport} />
       {recording ? (
         <div className="ops__ask">
           <label className="field">
