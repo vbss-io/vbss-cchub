@@ -7,6 +7,7 @@ import { budgetAfter, clipNotes, compactSeries, composePage, FULL_POINTS_MAX, FU
 import { countSnapshots, getSnapshot, latestSnapshot, listSnapshotHeaders, type SnapshotRecord } from "./collect-store.js";
 import { CollabRefused, deferHelp, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
 import { listDecisions, parseDecisionStatus, parseTopic } from "./decision-store.js";
+import { digestResponse } from "./digest.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
 import { DEPTH_DEFAULT, DEPTH_MAX, LIST_ENTRIES_MAX, listFolder, searchFolder, SEARCH_MATCHES_MAX, type FolderSource } from "./ops-files.js";
 import { projectGaps, projectOverview, projectsOverview, seriesProjects, type OverviewMetric, type ProjectOverview, type SharedGroup } from "./overview.js";
@@ -533,6 +534,13 @@ function readRouter(router: Router): void {
     "/snapshots",
     handle((req, res, caller) => {
       res.json(snapshotsResponse(req, agentScope(caller)));
+    }),
+  );
+
+  router.get(
+    "/digest",
+    handle((req, res, caller) => {
+      res.json(digestResponse({ sourceId: queryText(req.query.sourceId), projectId: queryText(req.query.projectId), cursor: req.query.cursor, limit: req.query.limit }, agentScope(caller)));
     }),
   );
 

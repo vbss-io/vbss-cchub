@@ -12,6 +12,7 @@ const STATS_RUN_LIMIT = 500;
 
 export interface AgentRunView extends AgentRunRecord {
   durationMs: number | null;
+  tokensCounted: number | null;
   tokensIn: number | null;
   tokensOut: number | null;
   costUsd: number | null;
@@ -59,6 +60,7 @@ export function agentRunView(run: AgentRunRecord): AgentRunView {
   return {
     ...run,
     durationMs: run.finishedAt !== null ? run.finishedAt - run.startedAt : null,
+    tokensCounted: run.countedTokens,
     tokensIn: cost?.tokensIn ?? null,
     tokensOut: cost?.tokensOut ?? null,
     costUsd: cost?.costUsd ?? null,

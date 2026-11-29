@@ -15,7 +15,7 @@ const cursorField = text("nextCursor of the previous call (same filters)");
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const segment = (value) => encodeURIComponent(String(value));
 
-export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"];
+export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"];
 export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"];
 
 export const TOOLS = [
@@ -49,6 +49,14 @@ export const TOOLS = [
     inputSchema: schema({ agentId: text("Agent id"), projectId: text("Project id"), limit: count("Reports to read", 5), cursor: cursorField }),
     ids: ["agentId", "projectId"],
     request: (args) => ({ method: "GET", path: "/reports/latest", query: { agentId: args.agentId, projectId: args.projectId, limit: args.limit, cursor: args.cursor } }),
+  },
+  {
+    name: "ops_digest",
+    description:
+      "Start here for numbers. A short server-made summary of the latest snapshot of each of this agent's sources against its own history, at most 6,000 characters per source: pins (the pinned numbers that read the source, with value, state against their limits and period), changes (top 12 by honest change on complete periods, totals before breakdowns, with value, previous and deltaPct), outliers (latest complete value outside the 10th to 90th percentile of its own last 12 complete points, needs 6 points), expiring (series named *_days_to_expiry with 14 days or less left, soonest first) and the first notes of the snapshot. Unknown values stay unknown and an open period is never compared with a complete one. Filter with sourceId or projectId (id or slug); without both it pages through all of this agent's sources (limit up to 20, default 5, cursor). Then open ops_snapshots only for the metrics the digest points at, filtered by source and metric.",
+    inputSchema: schema({ sourceId: text("Only this source"), projectId: text("Only the numbers of this project (id or slug)"), limit: count("Sources per page (default 5)", 20), cursor: cursorField }),
+    ids: ["sourceId", "projectId"],
+    request: (args) => ({ method: "GET", path: "/digest", query: { sourceId: args.sourceId, projectId: args.projectId, limit: args.limit, cursor: args.cursor } }),
   },
   {
     name: "ops_snapshots",
