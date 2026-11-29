@@ -2,7 +2,7 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
-import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, updateDecisionProjects, type DecisionPatch } from "./decision-store.js";
+import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch } from "./decision-store.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { listProjects } from "./store.js";
 import { bad, object } from "./validation.js";
@@ -29,8 +29,24 @@ function parsePatch(body: Record<string, unknown>): DecisionPatch {
   if (resolution !== undefined && resolution !== null && typeof resolution !== "string") bad("resolution must be a string");
   const chosenOption = body.chosenOption;
   if (chosenOption !== undefined && chosenOption !== null && typeof chosenOption !== "string") bad("chosenOption must be a string");
-  return { status, snoozedUntil: snoozedUntil as number | null | undefined, resolution: resolution as string | null | undefined, chosenOption: chosenOption as string | null | undefined };
+  return { status, snoozedUntil: snoozedUntil as number | null | undefined, resolution: resolution as string | null | undefined, chosenOption: chosenOption as string | null | undefined, ...parseFollowUpFields(body) };
 }
+
+function parseFollowUpFields(body: Record<string, unknown>): Pick<FollowUpPatch, "followUpInDays" | "followUpAt"> {
+  for (const field of ["followUpInDays", "followUpAt"]) {
+    const value = body[field];
+    if (value !== undefined && value !== null && (typeof value !== "number" || !Number.isInteger(value))) bad(`${field} must be an integer`);
+  }
+  return { followUpInDays: body.followUpInDays as number | null | undefined, followUpAt: body.followUpAt as number | null | undefined };
+}
+
+function parseFollowUpPatch(body: Record<string, unknown>): FollowUpPatch {
+  if (body.outcome !== undefined && body.outcome !== null && typeof body.outcome !== "string") bad("outcome must be a string");
+  return { ...parseFollowUpFields(body), outcome: body.outcome as string | null | undefined };
+}
+
+const FOLLOW_UP_FIELDS = ["followUpInDays", "followUpAt", "outcome"];
+const hasFollowUp = (body: Record<string, unknown>): boolean => FOLLOW_UP_FIELDS.some((field) => body[field] !== undefined && body[field] !== null);
 
 function parseProjects(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.trim() !== "")) return bad("projects must be an array of project ids or slugs");
@@ -51,7 +67,9 @@ export function decisionRouter(): Router {
     "/decisions",
     handle((req, res) => {
       const status = asString(req.query.status);
-      res.json(listDecisions({ status: status === null ? null : parseDecisionStatus(status, "status"), projectId: asString(req.query.projectId) }));
+      const followUp = asString(req.query.followUp);
+      if (followUp !== null && followUp !== "due") bad('followUp must be "due"');
+      res.json(listDecisions({ status: status === null ? null : parseDecisionStatus(status, "status"), projectId: asString(req.query.projectId), followUpDue: followUp === "due" }));
     }),
   );
 
@@ -70,7 +88,11 @@ export function decisionRouter(): Router {
       const body = object(req.body ?? {}, "body");
       const id = String(req.params.id);
       const projects = body.projects === undefined ? null : parseProjects(body.projects);
-      let decision = body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
+      const current = getDecision(id);
+      if (!current) throw new NotFoundError("decision not found");
+      const followOnly = current.status === "resolved" && hasFollowUp(body) && (body.status === undefined || body.status === "resolved");
+      if (!followOnly && body.outcome !== undefined && body.outcome !== null) bad("outcome applies to a resolved decision");
+      let decision = followOnly ? updateFollowUp(id, parseFollowUpPatch(body)) : body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
       if (projects !== null) decision = updateDecisionProjects(id, projects);
       broadcast("operations", { changedAt: Date.now() });
       res.json(decision);
