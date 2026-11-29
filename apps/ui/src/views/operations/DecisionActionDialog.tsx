@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../hub-request";
 import { fetchOpsDecision } from "../../operations-api";
-import { ACTION_COST_NOTE, actionFor, actionTarget, actionText, FOLLOW_UP_DEFAULT_DAYS, followUpDays, followUpDaysProblem, mayBeCut, noteFitsOption, resolutionProblem, RESOLUTION_MAX } from "../../operations-decisions";
+import { ACTION_COST_NOTE, actionFor, actionMayBeCut, actionTarget, actionText, FOLLOW_UP_DEFAULT_DAYS, followUpDays, followUpDaysProblem, noteFitsOption, resolutionProblem, RESOLUTION_MAX } from "../../operations-decisions";
 import { agentName } from "../../operations-model";
 import type { OpsAgent, OpsDecision, OpsDecisionAction } from "../../operations-types";
 import { ErrorLine } from "./parts";
@@ -32,7 +32,7 @@ function Fact({ label, children, title }: { label: string; children: string; tit
 }
 
 export function DecisionActionDialog({ decision, option, action, agents, initialNote, onCancel, onResolveOnly, onRun }: Props) {
-  const needsFull = mayBeCut(actionText(action));
+  const needsFull = actionMayBeCut(action);
   const [full, setFull] = useState<OpsDecisionAction | null>(needsFull ? null : action);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [note, setNote] = useState(initialNote);

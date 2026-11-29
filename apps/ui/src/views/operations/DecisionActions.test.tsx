@@ -313,3 +313,24 @@ test("a follow-up from an older server has no action line", () => {
   );
   expect(screen.queryByRole("group", { name: "Action" })).toBeNull();
 });
+
+test("an action the server marks truncated is fetched in full even when its text looks short", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsDecision.mockResolvedValue(withActions([{ ...delegate, prompt: "The complete prompt", truncated: false }]));
+  renderCard(withActions([{ ...delegate, prompt: "Short head", truncated: true }]));
+  await user.click(screen.getByRole("button", { name: /Force the reissue/ }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(api.fetchOpsDecision).toHaveBeenCalledWith("d1");
+  await waitFor(() => expect(dialog.getByLabelText("Prompt").textContent).toBe("The complete prompt"));
+});
+
+test("an action the server marks as whole is not fetched even when its text ends in an ellipsis", async () => {
+  const user = userEvent.setup();
+  const text = `${"a".repeat(400)}…`;
+  renderCard(withActions([{ ...delegate, prompt: text, truncated: false }]));
+  await user.click(screen.getByRole("button", { name: /Force the reissue/ }));
+  expect(api.fetchOpsDecision).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByLabelText("Prompt").textContent).toBe(text);
+  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(false);
+});

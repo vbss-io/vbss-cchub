@@ -175,6 +175,8 @@ export const actionText = (action: OpsDecisionAction): string => (action.kind ==
 
 export const mayBeCut = (text: string): boolean => text.length >= ACTION_LIST_CUT - 1 || text.endsWith("…");
 
+export const actionMayBeCut = (action: OpsDecisionAction): boolean => (action.truncated === undefined ? mayBeCut(actionText(action)) : action.truncated);
+
 export const ACTION_COST_NOTE: Readonly<Record<OpsDecisionAction["kind"], string>> = {
   investigate: "Runs an assistant: costs like one run.",
   delegate: "Starts a Claude task in that workspace.",
