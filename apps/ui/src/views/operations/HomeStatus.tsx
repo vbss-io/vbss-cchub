@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { statusLabel, statusTone } from "../../operations-collab";
 import { decisionsWithStatus } from "../../operations-decisions";
+import { projectsModel } from "../../operations-derived";
+import { limitsTileValue } from "../../operations-limits";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf, isStale, sourcesHealth } from "../../operations-model";
 import { loadPulse, nextRunOf } from "../../operations-pulse";
@@ -17,6 +19,7 @@ interface Props {
   onOpenAttention: () => void;
   onOpenSources: () => void;
   onOpenNeeds: () => void;
+  onOpenProject?: (id: string) => void;
 }
 
 interface TileProps {
@@ -45,7 +48,7 @@ function Tile({ label, value, detail, onOpen }: TileProps) {
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow, onOpenAttention, onOpenSources, onOpenNeeds }: Props) {
+export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow, onOpenAttention, onOpenSources, onOpenNeeds, onOpenProject }: Props) {
   const pulse = useRemote(loadPulse, "home-pulse", state.version, "Could not load the status.");
   const pulseData = dataOf(pulse.value);
   const overview = dataOf(state.overview);
@@ -54,6 +57,18 @@ export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow,
   const next = overview === null ? null : nextRunOf(overview.nextRuns);
   const health = sources === null ? null : sourcesHealth(sources);
   const open = decisions === null ? null : decisionsWithStatus(decisions, "open").length;
+  const overviews = dataOf(state.projectOverviews);
+  const limits = overviews === null ? null : projectsModel(overviews).limits;
+  const limitsTarget = limits === null ? null : (limits.firstBreaching ?? limits.firstWatched);
+  const limitsProject = limitsTarget === null ? null : (overviews?.find((item) => item.project.id === limitsTarget)?.project.name ?? null);
+  const limitsTile =
+    limits !== null && onOpenProject !== undefined && limitsTarget !== null && (limits.watched > 0 || limits.warning > 0 || limits.critical > 0)
+      ? {
+          value: limitsTileValue(limits),
+          detail: limits.warning + limits.critical > 0 ? (limitsProject ?? undefined) : `${plural(limits.watched, "number", "numbers")} watched${limits.unknown > 0 ? `, ${limits.unknown} unknown` : ""}`,
+          open: () => onOpenProject(limitsTarget),
+        }
+      : null;
   const running = pulseData?.running ?? null;
   const last = pulseData?.lastChain ?? null;
   const stale = isStale(state.sources) || isStale(state.decisions) || isStale(state.overview);
@@ -82,6 +97,7 @@ export function HomeStatus({ state, now, onOpenAgents, onOpenChains, onOpenFlow,
           onOpen={health !== null && health.attention > 0 ? onOpenAttention : onOpenSources}
         />
         <Tile label="Decisions" value={open === null ? "unknown" : open === 0 ? "None open" : plural(open, "open decision", "open decisions")} onOpen={onOpenNeeds} />
+        {limitsTile !== null && <Tile label="Limits" value={limitsTile.value} detail={limitsTile.detail} onOpen={limitsTile.open} />}
         {last !== null && (
           <Tile
             label="Last chain run"

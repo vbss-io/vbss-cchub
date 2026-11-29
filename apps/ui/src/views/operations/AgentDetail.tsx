@@ -9,6 +9,7 @@ import {
   AGENT_STATE_TONE,
   formatCost,
   formatDuration,
+  formatCounted,
   formatTokens,
   projectName,
   RUN_STATUS_LABEL,
@@ -202,6 +203,11 @@ export function AgentDetail({ agent, agents, sources, projects, version, onBack,
           {config.triggers.debounceHours > 0 ? `, at most once every ${config.triggers.debounceHours} h.` : ", with no wait between runs."}
         </p>
       )}
+      {config.triggers?.onBreach === true && (
+        <p className="ops__meta">
+          Also runs when a limit on a pinned number of its projects is crossed{config.triggers.debounceHours > 0 ? `, at most once every ${config.triggers.debounceHours} h.` : ", with no wait between runs."}
+        </p>
+      )}
       {config.area !== undefined && config.area !== null && config.area.length > 0 && (
         <p className="ops__meta">
           Area: <strong>{config.area}</strong>
@@ -291,7 +297,14 @@ export function AgentDetail({ agent, agents, sources, projects, version, onBack,
                         </td>
                         <td>{formatDuration(run.durationMs)}</td>
                         <td>{stopReasonLabel(run.stopReason)}</td>
-                        <td>{formatTokens(run.tokensIn, run.tokensOut)}</td>
+                        <td>
+                          {formatTokens(run.tokensIn, run.tokensOut)}
+                          {formatCounted(run.tokensCounted) !== null && (
+                            <span className="muted small ops__tokencounted" title="Tokens that count toward the limit per run: new input, cache writes and output">
+                              {formatCounted(run.tokensCounted)}
+                            </span>
+                          )}
+                        </td>
                         <td>{formatCost(run.costUsd)}</td>
                         <td>{run.sourcesUsed.length === 0 ? "-" : run.sourcesUsed.map((id) => sourceName(sources, id)).join(", ")}</td>
                       </tr>

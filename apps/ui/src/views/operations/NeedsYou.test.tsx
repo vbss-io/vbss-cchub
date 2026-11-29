@@ -91,7 +91,7 @@ test("See all is always offered, so the past and the non-open items stay reachab
 
 test("Home lists open decisions only", () => {
   setup(operationsState({ decisions: [decision({ id: "d1", question: "Open one?" })] }));
-  expect(api.fetchOpsDecisions).not.toHaveBeenCalled();
+  expect(api.fetchOpsDecisions.mock.calls.filter(([filter]) => filter?.status !== undefined)).toEqual([]);
   expect(titles()).toEqual(["Open one?"]);
 });
 

@@ -20,6 +20,7 @@ import {
   resolvePatch,
   snoozePatch,
   snoozeUntil, choiceNote, decisionsByDue, hasSimilar, isMissingRoute, MERGE_UNSUPPORTED, similarQuestion } from "./operations-decisions";
+import { followUpDays, followUpDaysProblem, followUpsDue, isFollowUpDue, LATER_OPTIONS, outcomePatch, outcomeProblem, OUTCOME_MAX, postponePatch } from "./operations-decisions";
 import { decision, NOW } from "./test-support/operations-fixtures";
 
 const sample = [
@@ -148,4 +149,51 @@ test("decisions by due go dated first, earliest first, then the rest newest firs
     decision({ id: "none", due: null, createdAt: 9 }),
   ]);
   expect(sorted.map((item) => item.id)).toEqual(["early", "late", "none", "text"]);
+});
+
+const settled = (overrides: Parameters<typeof decision>[0] = {}) => decision({ id: "f1", status: "resolved", resolution: "Chosen: Keep", chosenOption: "Keep", followUpAt: NOW - 1000, outcome: null, ...overrides });
+
+test("resolving can ask for a follow-up in days and leaves the field out otherwise", () => {
+  expect(resolvePatch("", "Keep", 7)).toEqual({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep", followUpInDays: 7 });
+  expect(resolvePatch("done", undefined, 3)).toEqual({ status: "resolved", resolution: "done", followUpInDays: 3 });
+  expect(resolvePatch("", "Keep", null)).toEqual({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep" });
+  expect(resolvePatch("", "Keep")).toEqual({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep" });
+});
+
+test("days for the follow-up are whole numbers from 1 to 365", () => {
+  expect(followUpDays("7")).toBe(7);
+  expect(followUpDays(" 365 ")).toBe(365);
+  for (const bad of ["0", "366", "-1", "1.5", "", "x"]) {
+    expect(followUpDays(bad)).toBeNull();
+    expect(followUpDaysProblem(bad)).toBe("Days must be a whole number from 1 to 365.");
+  }
+  expect(followUpDaysProblem("14")).toBeNull();
+});
+
+test("a follow-up is due only for a resolved decision whose date has come and that has no outcome", () => {
+  expect(isFollowUpDue(settled(), NOW)).toBe(true);
+  expect(isFollowUpDue(settled({ followUpAt: NOW }), NOW)).toBe(true);
+  expect(isFollowUpDue(settled({ followUpAt: NOW + 1 }), NOW)).toBe(false);
+  expect(isFollowUpDue(settled({ outcome: "Done" }), NOW)).toBe(false);
+  expect(isFollowUpDue(settled({ followUpAt: null }), NOW)).toBe(false);
+  expect(isFollowUpDue(settled({ followUpAt: undefined }), NOW)).toBe(false);
+  expect(isFollowUpDue(settled({ status: "open" }), NOW)).toBe(false);
+});
+
+test("an older hub that returns every decision gives no follow-ups, and the due ones come oldest first", () => {
+  expect(followUpsDue([decision({ id: "a" }), decision({ id: "b", status: "resolved" })], NOW)).toEqual([]);
+  expect(followUpsDue(null, NOW)).toEqual([]);
+  expect(followUpsDue([settled({ id: "late", followUpAt: NOW - 10 }), settled({ id: "early", followUpAt: NOW - 500 }), settled({ id: "future", followUpAt: NOW + 5 })], NOW).map((item) => item.id)).toEqual(["early", "late"]);
+});
+
+test("recording the outcome and asking later keep the choice and the note so nothing is lost", () => {
+  expect(outcomePatch(settled(), "  It shipped  ")).toEqual({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep", outcome: "It shipped" });
+  expect(postponePatch(settled(), 14)).toEqual({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep", followUpInDays: 14 });
+  expect(postponePatch(settled({ chosenOption: null, resolution: null }), 1)).toEqual({ status: "resolved", followUpInDays: 1 });
+  expect(LATER_OPTIONS.map((option) => option.days)).toEqual([1, 3, 7, 14]);
+});
+
+test("the outcome is bounded like the server", () => {
+  expect(outcomeProblem("x".repeat(OUTCOME_MAX))).toBeNull();
+  expect(outcomeProblem("x".repeat(OUTCOME_MAX + 1))).toBe("The outcome can have up to 2000 characters. It has 2001.");
 });

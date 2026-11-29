@@ -4,10 +4,14 @@ import type { OperationsState, Remote } from "../../operations-hooks";
 import type { KeyNumber } from "../../operations-changes";
 import { IconPin } from "../../icons";
 import { dataOf } from "../../operations-model";
+import { goalLineOf, numberStateSentence, type Breach, type BreachCounts } from "../../operations-limits";
 import { dimensionTitle, humanMetricLabel, readMetric } from "../../operations-readable";
 import type { OpsProjectGaps, OpsProjectOverview } from "../../operations-types";
 import { MetricFigures, MetricName } from "./metrics";
 import { LoadableBlock, Section, StateChip } from "./parts";
+import { GoalSlot, PinStateMark } from "./pin-parts";
+
+const NO_BREACHES: BreachCounts = { warning: 0, critical: 0 };
 
 interface Props {
   state: OperationsState;
@@ -21,6 +25,9 @@ interface RowProps {
   overview: OpsProjectOverview;
   numbers: readonly KeyNumber[];
   gapCount: number | null;
+  breaches: BreachCounts;
+  worst: Breach | null;
+  reserveGoal: boolean;
   onOpen: () => void;
   onOpenGaps: () => void;
 }
@@ -35,6 +42,7 @@ function GlanceName({ number }: { number: KeyNumber }) {
           <IconPin />
         </span>
       )}
+      {number.state !== null && <PinStateMark state={number.state} sentence={numberStateSentence(number)} />}
       {number.summed && (
         <span className="ops__summark" title={number.note ?? "Adds the series of a breakdown"}>
           sum
@@ -61,6 +69,15 @@ function GlanceWhy({ number }: { number: KeyNumber }) {
   );
 }
 
+function BreachChips({ breaches }: { breaches: BreachCounts }) {
+  return (
+    <>
+      {breaches.critical > 0 && <StateChip label={`${breaches.critical} critical ${breaches.critical === 1 ? "limit" : "limits"}`} tone="hold" />}
+      {breaches.warning > 0 && <StateChip label={`${breaches.warning} ${breaches.warning === 1 ? "warning" : "warnings"}`} tone="pend" />}
+    </>
+  );
+}
+
 function EmptyProjectRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) {
   const decisions = overview.openDecisions;
   return (
@@ -80,13 +97,14 @@ function EmptyProjectRow({ overview, gapCount, onOpen, onOpenGaps }: RowProps) {
   );
 }
 
-function ProjectGlanceRow({ overview, numbers, gapCount, onOpen, onOpenGaps }: RowProps) {
-  if (!hasData(overview)) return <EmptyProjectRow overview={overview} numbers={numbers} gapCount={gapCount} onOpen={onOpen} onOpenGaps={onOpenGaps} />;
+function ProjectGlanceRow({ overview, numbers, gapCount, breaches, worst, reserveGoal, onOpen, onOpenGaps }: RowProps) {
+  if (!hasData(overview)) return <EmptyProjectRow overview={overview} numbers={numbers} gapCount={gapCount} breaches={breaches} worst={worst} reserveGoal={reserveGoal} onOpen={onOpen} onOpenGaps={onOpenGaps} />;
   const decisions = overview.openDecisions;
   return (
-    <li className="ops__glancerow" aria-label={overview.project.name}>
+    <li className={`ops__glancerow${worst === null ? "" : ` ops__glancerow--${worst}`}`} aria-label={overview.project.name}>
       <div className="ops__cardhead">
         <h3 className="ops__name">{overview.project.name}</h3>
+        <BreachChips breaches={breaches} />
         {decisions > 0 && <StateChip label={`${decisions} open ${decisions === 1 ? "decision" : "decisions"}`} tone="hold" />}
         {gapCount !== null && gapCount > 0 && <StateChip label={`${gapCount} data ${gapCount === 1 ? "gap" : "gaps"}`} tone="pend" />}
         <span className="spacer" />
@@ -103,6 +121,7 @@ function ProjectGlanceRow({ overview, numbers, gapCount, onOpen, onOpenGaps }: R
                 <MetricFigures metric={number.metric} />
                 <GlanceWhy number={number} />
               </span>
+              <GoalSlot line={goalLineOf(number)} reserve={reserveGoal} />
             </li>
           ))}
         </ul>
@@ -126,7 +145,7 @@ export function ProjectsGlance({ state, gaps, onOpenProject, onOpenGaps }: Props
           ) : (
             <ul className="ops__glance" aria-label="Projects">
               {model.ordered.map((overview) => (
-                <ProjectGlanceRow key={overview.project.id} overview={overview} numbers={model.keyNumbers.get(overview.project.id) ?? []} gapCount={counts === null ? null : (counts.get(overview.project.id) ?? 0)} onOpen={() => onOpenProject(overview.project.id)} onOpenGaps={onOpenGaps} />
+                <ProjectGlanceRow key={overview.project.id} overview={overview} numbers={model.keyNumbers.get(overview.project.id) ?? []} gapCount={counts === null ? null : (counts.get(overview.project.id) ?? 0)} breaches={model.breaches.get(overview.project.id) ?? NO_BREACHES} worst={model.worst.get(overview.project.id) ?? null} reserveGoal={model.hasGoals} onOpen={() => onOpenProject(overview.project.id)} onOpenGaps={onOpenGaps} />
               ))}
             </ul>
           );

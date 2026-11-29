@@ -103,6 +103,7 @@ export const TRIGGER_LABEL: Readonly<Record<OpsRunTrigger, string>> = {
   request: "Request",
   answers: "Answers",
   chain: "Chain",
+  breach: "Limit crossed",
 };
 
 export const SOURCE_KIND_LABEL: Readonly<Record<OpsSourceKind, string>> = {
@@ -170,6 +171,12 @@ export const stopReasonLabel = (reason: OpsStopReason | null): string => (reason
 export const formatCost = (costUsd: number | null): string => (costUsd === null ? "unknown" : formatUsd(costUsd));
 
 const tokenPart = (value: number | null): string => (value === null ? "-" : formatTokenCount(value));
+
+export const TOKEN_LIMIT_HINT = "The limit counts new input, cache writes and output. Input read back from the cache is not counted, so the in figure of a run can be far higher than the limit.";
+
+export const BREACH_HINT = "Starts a run when a pinned number of its projects goes past a limit. Each run costs tokens; the wait below and the daily limits still apply.";
+
+export const formatCounted = (counted: number | null | undefined): string | null => (counted === null || counted === undefined ? null : `${formatTokenCount(counted)} counted`);
 
 export const formatTokens = (tokensIn: number | null, tokensOut: number | null): string =>
   tokensIn === null && tokensOut === null ? "unknown" : `${tokenPart(tokensIn)} in / ${tokenPart(tokensOut)} out`;
@@ -333,6 +340,7 @@ export interface AgentForm {
   outputFormat: string;
   stopConditions: string[];
   triggerSources: string[];
+  onBreach: boolean;
   debounceHours: string;
   permissionLevel: OpsPermissionLevel;
   consults: string[];
@@ -364,6 +372,7 @@ export const emptyAgentForm = (): AgentForm => ({
   outputFormat: "markdown",
   stopConditions: [],
   triggerSources: [],
+  onBreach: false,
   debounceHours: DEFAULT_DEBOUNCE_HOURS,
   permissionLevel: "read",
   consults: [],
@@ -464,6 +473,7 @@ export function formFromAgent(agent: OpsAgent): AgentForm {
     outputFormat: config.outputFormat,
     stopConditions: [...config.stopConditions],
     triggerSources: [...(config.triggers?.onSourceChange ?? [])],
+    onBreach: config.triggers?.onBreach === true,
     debounceHours: config.triggers === undefined ? base.debounceHours : String(config.triggers.debounceHours),
     permissionLevel: config.permissions?.level ?? base.permissionLevel,
     consults: [...(config.permissions?.consults ?? [])],
@@ -535,7 +545,8 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
   if (typeof maxRunsPerDay === "string") return maxRunsPerDay;
   const schedule = form.scheduled ? scheduleFromForm({ ...emptyRoutineForm(), scheduleKind: form.scheduleKind, time: form.time, days: form.days, everyHours: form.everyHours }) : null;
   if (typeof schedule === "string") return schedule;
-  const debounce = form.triggerSources.length > 0 ? hoursField(form.debounceHours, "Wait between runs", 0, DEBOUNCE_MAX) : 0;
+  const triggered = form.triggerSources.length > 0 || form.onBreach;
+  const debounce = triggered ? hoursField(form.debounceHours, "Wait between runs", 0, DEBOUNCE_MAX) : 0;
   if (typeof debounce === "string") return debounce;
   const area = form.area.trim();
   if (area.length > AREA_MAX) return `The area can have up to ${AREA_MAX} characters.`;
@@ -564,7 +575,7 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
       stopConditions: cleanList(form.stopConditions),
       schedule,
       instructions: form.instructions.trim(),
-      ...(form.triggerSources.length > 0 ? { triggers: { onSourceChange: form.triggerSources, debounceHours: debounce } } : {}),
+      ...(triggered ? { triggers: { onSourceChange: form.triggerSources, debounceHours: debounce, ...(form.onBreach ? { onBreach: true } : {}) } } : {}),
       ...(hadPermissions || form.permissionLevel !== "read" || form.consults.length > 0 ? { permissions: { level: form.permissionLevel, consults: form.consults } } : {}),
       ...(area.length > 0 ? { area } : form.base?.area !== undefined ? { area: null } : {}),
       ...(memory === null ? {} : { memory }),

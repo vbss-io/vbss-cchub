@@ -91,3 +91,72 @@ describe("the new decision, memory and banner blocks wrap instead of overflowing
     expect(banner).toMatch(/box-shadow/);
   });
 });
+
+describe("limits, goals and follow-ups keep their distance", () => {
+  test("the state mark, the pin and the sum mark are at least 8 px apart in a number name", () => {
+    expect(rule(operations, ".ops__glancename")).toMatch(/gap: 8px/);
+    expect(rule(operations, ".ops__pinstate")).toMatch(/gap: 8px/);
+    expect(rule(operations, ".ops__pinstate")).toMatch(/flex: none/);
+    expect(rule(operations, ".ops__pinstate")).toMatch(/white-space: nowrap/);
+  });
+
+  test("each state has its own shape so it never relies on colour alone", () => {
+    expect(rule(operations, ".ops__pinstate--ok .ops__pindot")).toMatch(/background: var\(--ok\)/);
+    expect(rule(operations, ".ops__pinstate--warning .ops__pindot")).toMatch(/rotate\(45deg\)/);
+    expect(rule(operations, ".ops__pinstate--critical .ops__pindot")).toMatch(/border-radius: 2px/);
+    expect(rule(operations, ".ops__pinstate--unknown .ops__pindot")).toMatch(/border: 2px solid/);
+    expect(rule(operations, ".ops__pinstate--unknown .ops__pindot")).toMatch(/background: transparent/);
+  });
+
+  test("the goal line has a fixed minimum height, so a row with and without a goal is the same height", () => {
+    const goal = rule(operations, ".ops__goal");
+    expect(goal).toMatch(/min-height: 26px/);
+    expect(goal).toMatch(/gap: 4px/);
+    expect(goal).toMatch(/min-width: 0/);
+    expect(rule(operations, ".ops__goalbar")).toMatch(/height: 4px/);
+    expect(rule(operations, ".ops__goaltext")).toMatch(/text-overflow: ellipsis/);
+    expect(rule(operations, ".ops__goaltext")).toMatch(/white-space: nowrap/);
+  });
+
+  test("a project with a breach gets a left edge that is thicker than the border", () => {
+    expect(rule(operations, ".ops__glancerow--critical")).toMatch(/border-left: 4px solid var\(--hold\)/);
+    expect(rule(operations, ".ops__glancerow--warning")).toMatch(/border-left: 4px solid var\(--amber\)/);
+  });
+
+  test("the pin editor is a grid of two groups that becomes one column at 900 px, with 16 px between groups", () => {
+    const edit = rule(operations, ".ops__pinedit");
+    expect(edit).toMatch(/display: grid/);
+    expect(edit).toMatch(/repeat\(auto-fit, minmax\(280px, 1fr\)\)/);
+    expect(edit).toMatch(/gap: 16px/);
+    expect(edit).toMatch(/min-width: 0/);
+    expect(edit).toMatch(/flex: 1 1 100%/);
+    expect(operations).toMatch(/@media \(max-width: 900px\) \{\n  \.ops__pinedit \{\n    grid-template-columns: minmax\(0, 1fr\);/);
+  });
+
+  test("the fields of a group sit on a two-column grid with 12 px and 16 px gaps and fill their cell", () => {
+    const grid = rule(operations, ".ops__pingrid");
+    expect(grid).toMatch(/repeat\(2, minmax\(0, 1fr\)\)/);
+    expect(grid).toMatch(/gap: 12px 16px/);
+    expect(operations).toMatch(/\.ops__pingrid \.in,\n\.ops__pingrid \.select \{[^}]*width: 100%/);
+    expect(rule(operations, ".ops__pinwide")).toMatch(/grid-column: 1 \/ -1/);
+  });
+
+  test("the pin actions wrap with an 8 px gap and the summary truncates", () => {
+    expect(rule(operations, ".ops__pinactions")).toMatch(/flex-wrap: wrap/);
+    expect(rule(operations, ".ops__pinactions")).toMatch(/gap: 8px/);
+    expect(rule(operations, ".ops__pinsummary")).toMatch(/text-overflow: ellipsis/);
+    expect(rule(operations, ".ops__pinsummary")).toMatch(/flex: 1 1 100%/);
+  });
+
+  test("the follow-up row and the follow-up actions wrap with at least 8 px between controls", () => {
+    for (const selector of [".ops__followup", ".ops__followactions"]) {
+      expect(rule(operations, selector)).toMatch(/flex-wrap: wrap/);
+      expect(rule(operations, selector)).toMatch(/gap: 8px 12px/);
+    }
+    expect(rule(operations, ".ops__followup .in")).toMatch(/width: 72px/);
+  });
+
+  test("the limits tag in the map is outlined, not a filled colour", () => {
+    expect(rule(operations, ".ops-flow__limits rect")).toMatch(/fill: none/);
+  });
+});
