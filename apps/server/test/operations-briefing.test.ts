@@ -87,7 +87,7 @@ describe("GET /briefing", () => {
     assert.equal(res.status, 200, res.text);
     const body = res.json as Briefing;
     assert.deepEqual([body.critical, body.decisions, body.reports, body.projects, body.nextRuns, body.sourcesNeedingAttention, body.note], [[], [], [], [], [], [], null]);
-    assert.deepEqual(body.counts, { criticalAlerts: 0, openDecisions: 0, overdueDecisions: 0 });
+    assert.deepEqual(body.counts, { criticalAlerts: 0, openDecisions: 0, overdueDecisions: 0, followUpsDue: 0, breaches: { warning: 0, critical: 0 } });
     assert.equal(typeof body.generatedAt, "number");
   });
 
@@ -125,7 +125,7 @@ describe("GET /briefing", () => {
     assert.deepEqual(body.decisions[4]?.projects, ["Alpha Shop"]);
     assert.deepEqual(body.decisions[0]?.options, ["yes", "no"]);
     assert.equal(body.decisions[0]?.raisedCount, 1);
-    assert.deepEqual(body.counts, { criticalAlerts: 0, openDecisions: 5, overdueDecisions: 2 });
+    assert.deepEqual(body.counts, { criticalAlerts: 0, openDecisions: 5, overdueDecisions: 2, followUpsDue: 0, breaches: { warning: 0, critical: 0 } });
   });
 
   it("returns at most 20 decisions but counts them all, and understands the common due formats", async () => {

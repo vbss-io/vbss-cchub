@@ -4,11 +4,14 @@ import { countOpenDecisions, lastSuccessfulCollectionAt, latestSnapshot, listCol
 import { collectSettingsOf, isCollectSource } from "./collector.js";
 import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
 import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
-import { combineMatches, NO_PIN_MATCH, refMatches, SOURCE_ARCHIVED, SOURCE_MISSING, type CombineMode } from "./key-metrics.js";
+import { combineMatches, NO_PIN_MATCH, pinKeyOf, refMatches, SOURCE_ARCHIVED, SOURCE_MISSING, type CombineMode } from "./key-metrics.js";
+import { readingOf } from "./metric-reading.js";
+import { goalView, stateOf, type PinGoalView } from "./pin-limits.js";
+import { listPinStates } from "./pin-state-store.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 import { getProject, getSource, listAgents, listProjects, listReports, listSources } from "./store.js";
-import type { KeyMetricRef, ProjectRecord, SourceRecord, SourceState } from "./types.js";
+import type { KeyMetricRef, PinLimits, PinState, ProjectRecord, SourceRecord, SourceState } from "./types.js";
 
 const HOUR_MS = 3_600_000;
 const STALE_FACTOR = 2;
@@ -95,6 +98,12 @@ export interface PinnedMetric {
   combined: CombineMode | "none";
   note: string | null;
   metric: OverviewMetric;
+  state: PinState;
+  since: number | null;
+  partial: boolean;
+  limits: PinLimits | null;
+  goal: PinGoalView | null;
+  showOnHome: boolean;
 }
 
 export interface ProjectOverview {
@@ -236,37 +245,63 @@ function lastFailure(source: SourceRecord): string | null {
   return failed ? (listCollectionRuns(source.id, 1)[0]?.error ?? null) : null;
 }
 
-function sourceData(projects: readonly ProjectRecord[], now: number): SourceData[] {
-  return listSources().map((source) => {
-    const snapshot = latestSnapshot(source.id);
-    return {
-      source,
-      snapshot,
-      stale: isStale(source, now),
-      owners: resolveProjectRefs(source.projects, projects),
-      tagged: (snapshot?.series ?? []).map((series) => ({ series, projects: seriesProjects(series, source, projects), explicit: series.dimensions.project !== undefined })),
-      problem: sourceProblem(source, lastFailure(source)),
-      projects,
-    };
-  });
+function sourceData(projects: readonly ProjectRecord[], now: number, only: readonly string[] | null = null): SourceData[] {
+  return listSources()
+    .filter((source) => only === null || only.includes(source.id))
+    .map((source) => {
+      const snapshot = latestSnapshot(source.id);
+      return {
+        source,
+        snapshot,
+        stale: isStale(source, now),
+        owners: resolveProjectRefs(source.projects, projects),
+        tagged: (snapshot?.series ?? []).map((series) => ({ series, projects: seriesProjects(series, source, projects), explicit: series.dimensions.project !== undefined })),
+        problem: sourceProblem(source, lastFailure(source)),
+        projects,
+      };
+    });
 }
 
-function unknownPin(project: ProjectRecord, ref: KeyMetricRef, detail: string, entry: SourceData | undefined): PinnedMetric {
+type PinBase = Omit<PinnedMetric, "state" | "since" | "partial" | "limits" | "goal" | "showOnHome">;
+
+function unknownPin(ref: KeyMetricRef, detail: string, entry: SourceData | undefined): PinBase {
   const empty: SnapshotSeries = { metric: ref.metric, unit: "", dimensions: ref.dimensions ?? {}, points: [] };
   const metric = { ...metricOf(ref.sourceId, empty, entry === undefined ? NO_CONTEXT : contextOf(entry)), missing: { code: "no_pin_match" as const, detail } };
   return { ref, label: ref.label ?? null, matched: 0, combined: "none", note: null, metric };
 }
 
+function resolvePin(project: ProjectRecord, ref: KeyMetricRef, data: SourceData[]): PinBase {
+  const entry = data.find((item) => item.source.id === ref.sourceId);
+  if (entry === undefined) return unknownPin(ref, getSource(ref.sourceId) === null ? SOURCE_MISSING : SOURCE_ARCHIVED, entry);
+  const matches = seriesOf(entry, project.id).filter((series) => refMatches(ref, series));
+  const combined = combineMatches(matches, ref);
+  if (combined === null) return unknownPin(ref, NO_PIN_MATCH, entry);
+  if (combined.series === null) return { ...unknownPin(ref, combined.reason, entry), matched: matches.length };
+  return { ref, label: ref.label ?? null, matched: matches.length, combined: combined.mode, note: combined.note, metric: metricOf(ref.sourceId, combined.series, contextOf(entry)) };
+}
+
 function pinnedOf(project: ProjectRecord, data: SourceData[]): PinnedMetric[] {
+  const stored = new Map(listPinStates(project.id).map((row) => [row.pinKey, row]));
   return project.keyMetrics.map((ref) => {
-    const entry = data.find((item) => item.source.id === ref.sourceId);
-    if (entry === undefined) return unknownPin(project, ref, getSource(ref.sourceId) === null ? SOURCE_MISSING : SOURCE_ARCHIVED, entry);
-    const matches = seriesOf(entry, project.id).filter((series) => refMatches(ref, series));
-    const combined = combineMatches(matches, ref);
-    if (combined === null) return unknownPin(project, ref, NO_PIN_MATCH, entry);
-    if (combined.series === null) return { ...unknownPin(project, ref, combined.reason, entry), matched: matches.length };
-    return { ref, label: ref.label ?? null, matched: matches.length, combined: combined.mode, note: combined.note, metric: metricOf(ref.sourceId, combined.series, contextOf(entry)) };
+    const base = resolvePin(project, ref, data);
+    const reading = readingOf(base.metric);
+    const state = stateOf(ref.limits, reading.value);
+    const previous = stored.get(pinKeyOf(ref));
+    return {
+      ...base,
+      state,
+      since: previous !== undefined && previous.state === state ? previous.since : null,
+      partial: reading.partial,
+      limits: ref.limits ?? null,
+      goal: goalView(ref.goal, reading.value),
+      showOnHome: ref.showOnHome !== false,
+    };
   });
+}
+
+export function pinnedMetricsOf(project: ProjectRecord, now: number = Date.now(), sourceIds: readonly string[] | null = null): PinnedMetric[] {
+  const scoped = sourceIds === null ? project : { ...project, keyMetrics: project.keyMetrics.filter((ref) => sourceIds.includes(ref.sourceId)) };
+  return pinnedOf(scoped, sourceData(listProjects(), now, sourceIds));
 }
 
 function overviewOf(project: ProjectRecord, data: SourceData[], now: number): ProjectOverview {

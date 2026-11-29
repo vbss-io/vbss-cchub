@@ -17,6 +17,7 @@ import { flowRouter } from "./flow.js";
 import { parseKeyMetrics } from "./key-metrics.js";
 import { memoryRouter } from "./memory-routes.js";
 import { exportPack, importPack } from "./pack.js";
+import { monitorAllProjects, monitorProject } from "./pin-monitor.js";
 import { presetRouter } from "./preset-routes.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
@@ -98,6 +99,7 @@ function projectsRouter(): Router {
       const body = bodyOf(req);
       const name = parseName(body.name, "name");
       const project = createProject(name, body.keyMetrics === undefined ? undefined : parseKeyMetrics(body.keyMetrics, "keyMetrics", sourceKnown));
+      monitorProject(project.id);
       notifyChanged();
       res.status(201).json(project);
     }),
@@ -111,6 +113,7 @@ function projectsRouter(): Router {
       const keyMetrics = body.keyMetrics === undefined ? undefined : parseKeyMetrics(body.keyMetrics, "keyMetrics", sourceKnown, getProject(idOf(req))?.keyMetrics ?? []);
       const name = (slug !== undefined || keyMetrics !== undefined) && body.name === undefined ? undefined : parseName(body.name, "name");
       const project = updateProject(idOf(req), { name, slug, keyMetrics });
+      if (keyMetrics !== undefined) monitorProject(project.id);
       notifyChanged();
       res.json(project);
     }),
@@ -327,7 +330,10 @@ function packRouter(): Router {
       const body = bodyOf(req);
       if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") bad("dryRun must be a boolean");
       const result = importPack(body.pack, { dryRun: body.dryRun !== false });
-      if (!result.dryRun) notifyChanged();
+      if (!result.dryRun) {
+        monitorAllProjects();
+        notifyChanged();
+      }
       res.json(result);
     }),
   );

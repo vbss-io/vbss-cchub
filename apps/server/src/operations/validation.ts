@@ -140,6 +140,7 @@ export function parseAgentTriggers(value: unknown): AgentTriggers {
   return {
     onSourceChange: [...new Set(stringList(source.onSourceChange, "config.triggers.onSourceChange"))],
     debounceHours: boundedNumber(source.debounceHours, "config.triggers.debounceHours", DEFAULT_AGENT_TRIGGERS.debounceHours, 0, MAX_DEBOUNCE_HOURS),
+    ...(source.onBreach === undefined || source.onBreach === null ? {} : { onBreach: typeof source.onBreach === "boolean" ? source.onBreach : bad("config.triggers.onBreach must be true or false") }),
   };
 }
 

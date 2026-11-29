@@ -67,15 +67,15 @@ const put = (id: string, body: unknown) => s1Request(web.base, "PUT", `/ops/proj
 describe("parseKeyMetrics", () => {
   const known = (id: string): boolean => id === "s1";
 
-  it("accepts up to 6 pins and returns trimmed, bounded refs", () => {
+  it("accepts up to 12 pins and returns trimmed, bounded refs", () => {
     const parsed = keyMetrics.parseKeyMetrics([{ sourceId: "s1", metric: "revenue", dimensions: { currency: "usd" }, label: " Revenue " }, { sourceId: "s1", metric: "visits" }], "keyMetrics", known);
     assert.deepEqual(parsed, [{ sourceId: "s1", metric: "revenue", dimensions: { currency: "usd" }, label: "Revenue" }, { sourceId: "s1", metric: "visits" }]);
     assert.equal(keyMetrics.parseKeyMetrics([], "keyMetrics").length, 0);
   });
 
-  it("refuses more than 6 pins, unknown sources and malformed items", () => {
-    const six = Array.from({ length: 7 }, (_, index) => ({ sourceId: "s1", metric: `m${index}` }));
-    assert.throws(() => keyMetrics.parseKeyMetrics(six, "keyMetrics", known), /at most 6 items/);
+  it("refuses more than 12 pins, unknown sources and malformed items", () => {
+    const many12 = Array.from({ length: 13 }, (_, index) => ({ sourceId: "s1", metric: `m${index}`, showOnHome: false }));
+    assert.throws(() => keyMetrics.parseKeyMetrics(many12, "keyMetrics", known), /at most 12 items/);
     assert.throws(() => keyMetrics.parseKeyMetrics([{ sourceId: "nope", metric: "m" }], "keyMetrics", known), /keyMetrics\[0\]\.sourceId references unknown source "nope"/);
     assert.throws(() => keyMetrics.parseKeyMetrics("x", "keyMetrics"), /must be an array/);
     assert.throws(() => keyMetrics.parseKeyMetrics(["x"], "keyMetrics"), /\[0\] must be an object/);

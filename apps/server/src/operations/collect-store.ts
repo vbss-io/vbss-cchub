@@ -220,12 +220,12 @@ export function lastSuccessfulCollectionAt(sourceId: string): number | null {
   return row.at;
 }
 
-export function lastSourceChangeRunAt(agentId: string): number | null {
-  const row = db
-    .prepare(`SELECT MAX(started_at) AS at FROM ops_agent_runs WHERE agent_id = ? AND trigger = 'source-change' AND task_id IS NOT NULL`)
-    .get(agentId) as { at: number | null };
+export function lastTriggerRunAt(agentId: string, trigger: "source-change" | "breach"): number | null {
+  const row = db.prepare(`SELECT MAX(started_at) AS at FROM ops_agent_runs WHERE agent_id = ? AND trigger = ? AND task_id IS NOT NULL`).get(agentId, trigger) as { at: number | null };
   return row.at;
 }
+
+export const lastSourceChangeRunAt = (agentId: string): number | null => lastTriggerRunAt(agentId, "source-change");
 
 export function countOpenDecisions(projectId: string, now: number): number {
   const table = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ops_decisions'`).get();

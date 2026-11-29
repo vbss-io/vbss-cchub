@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
-import type { KeyMetricRef } from "./types.js";
+import { GOAL_DIRECTIONS, type KeyMetricRef, type PinGoal, type PinLimits } from "./types.js";
 import { bad, isObject } from "./validation.js";
 
-export const KEY_METRICS_MAX = 6;
+export const KEY_METRICS_MAX = 12;
+export const KEY_METRICS_HOME_MAX = 6;
 export const KEY_METRIC_LABEL_MAX = 40;
 export const KEY_METRIC_DIMENSIONS_MAX = 10;
 const KEY_METRIC_TEXT_MAX = 200;
@@ -39,8 +41,46 @@ function parseDimensions(value: unknown, path: string): Record<string, string> |
   return entries.length === 0 ? undefined : parsed;
 }
 
+const LIMIT_FIELDS = ["criticalMin", "min", "max", "criticalMax"] as const;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export const isIsoDate = (value: string): boolean => DATE_RE.test(value) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+
+function finiteNumber(value: unknown, path: string): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : bad(`${path} must be a finite number`);
+}
+
+function parseLimits(value: unknown, path: string): PinLimits | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) return bad(`${path} must be an object`);
+  for (const key of Object.keys(value)) if (!(LIMIT_FIELDS as readonly string[]).includes(key)) bad(`${path} has an unknown field "${key}"; allowed: ${LIMIT_FIELDS.join(", ")}`);
+  const limits: PinLimits = {};
+  for (const field of LIMIT_FIELDS) if (value[field] !== undefined && value[field] !== null) limits[field] = finiteNumber(value[field], `${path}.${field}`);
+  const given = LIMIT_FIELDS.filter((field) => limits[field] !== undefined);
+  for (let index = 1; index < given.length; index += 1) {
+    const before = given[index - 1] as (typeof LIMIT_FIELDS)[number];
+    const after = given[index] as (typeof LIMIT_FIELDS)[number];
+    if ((limits[before] as number) > (limits[after] as number)) bad(`${path}.${before} must not be above ${path}.${after} (criticalMin <= min <= max <= criticalMax)`);
+  }
+  return given.length === 0 ? undefined : limits;
+}
+
+function parseGoal(value: unknown, path: string): PinGoal | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) return bad(`${path} must be an object`);
+  for (const key of Object.keys(value)) if (!["value", "direction", "by"].includes(key)) bad(`${path} has an unknown field "${key}"; allowed: value, direction, by`);
+  const direction = GOAL_DIRECTIONS.find((item) => item === value.direction) ?? bad(`${path}.direction must be one of: ${GOAL_DIRECTIONS.join(", ")}`);
+  const goal: PinGoal = { value: finiteNumber(value.value, `${path}.value`), direction };
+  if (value.by !== undefined && value.by !== null) goal.by = typeof value.by === "string" && isIsoDate(value.by) ? value.by : bad(`${path}.by must be a date as YYYY-MM-DD`);
+  return goal;
+}
+
+export const showsOnHome = (ref: KeyMetricRef): boolean => ref.showOnHome !== false;
+
 export const refKey = (ref: KeyMetricRef): string =>
   JSON.stringify([ref.sourceId, ref.metric, Object.entries(ref.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), ref.aggregate ?? null, ref.by ?? null]);
+
+export const pinKeyOf = (ref: KeyMetricRef): string => createHash("sha256").update(refKey(ref)).digest("hex").slice(0, 24);
 
 export function parseKeyMetrics(value: unknown, path: string, sourceExists: (id: string) => boolean = () => true, previous: readonly KeyMetricRef[] = []): KeyMetricRef[] {
   if (!Array.isArray(value)) return bad(`${path} must be an array`);
@@ -63,12 +103,21 @@ export function parseKeyMetrics(value: unknown, path: string, sourceExists: (id:
       ref.by = by;
     } else if (item.by !== undefined && item.by !== null) return bad(`${at}.by needs aggregate "sum"`);
     if (item.label !== undefined && item.label !== null && item.label !== "") ref.label = boundedText(item.label, `${at}.label`, KEY_METRIC_LABEL_MAX);
+    const limits = parseLimits(item.limits, `${at}.limits`);
+    if (limits !== undefined) ref.limits = limits;
+    const goal = parseGoal(item.goal, `${at}.goal`);
+    if (goal !== undefined) ref.goal = goal;
+    if (item.showOnHome !== undefined && item.showOnHome !== null) {
+      if (typeof item.showOnHome !== "boolean") return bad(`${at}.showOnHome must be true or false`);
+      if (!item.showOnHome) ref.showOnHome = false;
+    }
     const key = refKey(ref);
     if (!kept.has(key) && !sourceExists(sourceId)) return bad(`${at}.sourceId references unknown source "${sourceId}"`);
     if (seen.has(key)) return;
     seen.add(key);
     refs.push(ref);
   });
+  if (refs.filter(showsOnHome).length > KEY_METRICS_HOME_MAX) return bad(`${path} may show at most ${KEY_METRICS_HOME_MAX} pins on Home; set showOnHome false on the others to keep them as watches`);
   return refs;
 }
 

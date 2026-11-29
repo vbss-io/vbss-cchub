@@ -79,6 +79,32 @@ function scheduledGate(): string | null {
   return null;
 }
 
+export interface SnapshotStoredEvent {
+  sourceId: string;
+  sourceName: string;
+  snapshotId: string;
+  collectedAt: number;
+}
+
+export type SnapshotStoredListener = (event: SnapshotStoredEvent) => void;
+
+const storedListeners = new Set<SnapshotStoredListener>();
+
+export function onSnapshotStored(listener: SnapshotStoredListener): () => void {
+  storedListeners.add(listener);
+  return () => void storedListeners.delete(listener);
+}
+
+function emitSnapshotStored(event: SnapshotStoredEvent): void {
+  for (const listener of storedListeners) {
+    try {
+      listener(event);
+    } catch (err) {
+      console.error(`operations snapshot-stored listener failed: ${String(err)}`);
+    }
+  }
+}
+
 const listeners = new Set<SourceChangedListener>();
 
 export function onSourceChanged(listener: SourceChangedListener): () => void {
@@ -194,6 +220,7 @@ export async function collectSource(source: SourceRecord, options: CollectOption
     : null;
   const run = insertCollectionRun({ sourceId: source.id, startedAt, finishedAt: Date.now(), status: "ok", snapshotId: stored.id, error: null, changes });
   recordSourceCollection(source.id, startedAt, "ok");
+  emitSnapshotStored({ sourceId: source.id, sourceName: source.name, snapshotId: stored.id, collectedAt: startedAt });
   broadcast("operations", { changedAt: Date.now() });
   if (previous && changes && changes.total > 0) {
     emitSourceChanged({ sourceId: source.id, sourceName: source.name, snapshotId: stored.id, previousSnapshotId: previous.id, collectedAt: startedAt, changes });
