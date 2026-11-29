@@ -12,7 +12,7 @@ import {
   type TalkLink,
   wrapTitle,
 } from "../../operations-flow-layout";
-import { agentLines, agentView, attentionLines, chainNext, chainNextAts, memberships, shortStatus, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, talkTitle, waitingForAnswers, type Membership } from "../../operations-flow-model";
+import { agentLines, agentView, attentionLines, chainNext, LIMITS_TAG_GAP, LIMITS_TAG_TITLE, LIMITS_TAG_W, chainNextAts, memberships, shortStatus, sourceView, stageSummary, stepLabel as stepLabelOf, stepOf, stepTone, talkLabel, talkTitle, waitingForAnswers, type Membership } from "../../operations-flow-model";
 import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowSource } from "../../operations-types";
 
 interface Props {
@@ -114,7 +114,8 @@ function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { bo
   const room = box.w - 24;
   const secondY = title.length > 1 ? 54 : 38;
   const badges = chains.slice(0, 3);
-  const label = `${agent.name}. ${lines.second}. ${lines.third}.${agent.memoryNotes > 0 ? ` ${agent.memoryNotes} ${agent.memoryNotes === 1 ? "note" : "notes"} remembered.` : ""}`;
+  const label = `${agent.name}. ${lines.second}. ${lines.third}.${agent.memoryNotes > 0 ? ` ${agent.memoryNotes} ${agent.memoryNotes === 1 ? "note" : "notes"} remembered.` : ""}${agent.onBreach === true ? ` ${LIMITS_TAG_TITLE}.` : ""}`;
+  const tagRoom = agent.onBreach === true ? LIMITS_TAG_W + LIMITS_TAG_GAP : 0;
   const live = view.live === null ? "" : `ops-flow__node--${view.live}`;
   return (
     <Shell box={box} label={label} className={`ops-flow__node--agent ops-flow__node--${view.tone} ${live}`} {...rest}>
@@ -131,8 +132,17 @@ function AgentNode({ box, agent, now, chains, waiting, viaChain, ...rest }: { bo
       </text>
       {short.dot !== null && <circle className={`ops-flow__dot ops-flow__dot--${short.dot}`} cx={20} cy={secondY + 14} r={3.5} />}
       <text className={`ops-flow__status ops-flow__status--${view.tone}`} x={short.dot === null ? 16 : 16 + STATUS_DOT_ROOM} y={secondY + 18}>
-        {clip(short.text, short.dot === null ? room : room - STATUS_DOT_ROOM, SUB_PX)}
+        {clip(short.text, (short.dot === null ? room : room - STATUS_DOT_ROOM) - tagRoom, SUB_PX)}
       </text>
+      {agent.onBreach === true && (
+        <g className="ops-flow__limits" transform={`translate(${box.w - 12 - LIMITS_TAG_W} ${secondY + 9})`}>
+          <title>{LIMITS_TAG_TITLE}</title>
+          <rect width={LIMITS_TAG_W} height={14} rx={7} />
+          <text x={LIMITS_TAG_W / 2} y={10.5} textAnchor="middle">
+            limits
+          </text>
+        </g>
+      )}
       {badges.map((item, index) => (
         <g key={item.chainId} className={`ops-flow__badge ops-flow__chain--c${item.color}`} transform={`translate(${box.w - 20 - index * 22} ${secondY - 4})`}>
           <title>{`${item.chainName}, stage ${item.stage}`}</title>

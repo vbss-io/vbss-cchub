@@ -55,6 +55,18 @@ const STATUS_TONE: Readonly<Record<string, Tone>> = {
   rejected: "hold",
 };
 
+export const MONITOR_NAME = "Monitor";
+
+export const notificationAuthor = (agents: readonly OpsAgent[], notification: Pick<OpsNotification, "agentId">): string =>
+  notification.agentId === null ? MONITOR_NAME : (agents.find((agent) => agent.id === notification.agentId)?.name ?? "Unknown agent");
+
+export function monitorProject<T extends { id: string; name: string }>(notification: Pick<OpsNotification, "agentId" | "title" | "projectId">, projects: readonly T[]): T | null {
+  if (notification.agentId !== null) return null;
+  if (notification.projectId !== undefined && notification.projectId !== null) return projects.find((project) => project.id === notification.projectId) ?? null;
+  const matches = projects.filter((project) => notification.title.startsWith(`${project.name}:`));
+  return matches.sort((a, b) => b.name.length - a.name.length)[0] ?? null;
+}
+
 export const statusLabel = (status: string): string => {
   const known = STATUS_LABEL[status];
   if (known !== undefined) return known;

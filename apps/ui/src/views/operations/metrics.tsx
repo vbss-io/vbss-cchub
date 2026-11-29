@@ -184,6 +184,7 @@ export function MetricFigures({ metric }: { metric: OpsOverviewMetric }) {
 export interface PinControl {
   isPinned: (metric: OpsOverviewMetric) => boolean;
   canPin: boolean;
+  homeFull?: boolean;
   busy: boolean;
   toggle: (metric: OpsOverviewMetric) => void;
 }
@@ -198,16 +199,17 @@ interface MetricRowProps {
 function PinToggle({ metric, pin }: { metric: OpsOverviewMetric; pin: PinControl }) {
   const pinned = pin.isPinned(metric);
   const blocked = !pinned && !pin.canPin;
+  const watch = !pinned && pin.homeFull === true;
   return (
     <button
       type="button"
       className="act act--ghost act--small ops__pintoggle"
       aria-pressed={pinned}
       disabled={pin.busy || blocked}
-      title={blocked ? "A project can pin at most 6 numbers. Unpin one first." : pinned ? "Stop showing this number first on Home" : "Show this number first on Home"}
+      title={blocked ? "A project can pin at most 12 numbers. Unpin one first." : pinned ? "Stop pinning this number" : watch ? "Home already shows 6 pins. This one is kept as a watch: checked against its limits, not shown on Home." : "Show this number first on Home"}
       onClick={() => pin.toggle(metric)}
     >
-      {pinned ? "Unpin" : "Pin to Home"}
+      {pinned ? "Unpin" : watch ? "Pin as watch" : "Pin to Home"}
     </button>
   );
 }
