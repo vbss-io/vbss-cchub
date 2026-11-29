@@ -3,6 +3,7 @@ import {
   acknowledgePatch,
   actionFor,
   actionLine,
+  actionMayBeCut,
   actionRunElapsed,
   actionRunOf,
   actionsOf,
@@ -274,4 +275,11 @@ test("only a 409 with a message is a refusal", () => {
   expect(refusalText(new Failure("", 409))).toBeNull();
   expect(refusalText(new Failure("Bad.", 400))).toBeNull();
   expect(refusalText(new Error("x"))).toBeNull();
+});
+
+test("the server's truncated flag decides whether an action was cut, and the length heuristic only applies when it is absent", () => {
+  expect(actionMayBeCut({ ...action, question: "short", truncated: true })).toBe(true);
+  expect(actionMayBeCut({ ...action, question: "a".repeat(400), truncated: false })).toBe(false);
+  expect(actionMayBeCut({ ...action, question: "a".repeat(400) })).toBe(true);
+  expect(actionMayBeCut({ ...task, prompt: "short" })).toBe(false);
 });

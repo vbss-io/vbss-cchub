@@ -307,8 +307,8 @@ export interface OpsReport {
 }
 
 export type OpsDecisionAction =
-  | { option: string; kind: "investigate"; agentId: string; question: string }
-  | { option: string; kind: "delegate"; workspace: string; repo?: string; title: string; prompt: string };
+  | { option: string; kind: "investigate"; agentId: string; question: string; truncated?: boolean }
+  | { option: string; kind: "delegate"; workspace: string; repo?: string; title: string; prompt: string; truncated?: boolean };
 
 export type OpsDecisionActionStatus = "running" | "completed" | "failed" | "cancelled";
 
