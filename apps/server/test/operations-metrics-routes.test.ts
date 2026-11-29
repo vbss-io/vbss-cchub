@@ -142,6 +142,39 @@ describe("GET /metrics", () => {
   });
 });
 
+describe("answers stay within the output limit", () => {
+  it("lowers the page of GET /metrics until it fits, even at the largest limit, and keeps paging to the end", async () => {
+    const items = Array.from({ length: 400 }, (_, index) => series(`metric_with_a_fairly_long_name_${index}`, { project: "alpha", region: "north-east-region", segment: "enterprise-customers", channel: "paid-search-and-display", index: String(index) }, [1, 2, 3, 4]));
+    makeSource("big", ["alpha"], items);
+    let cursor: string | null = null;
+    const seen = new Set<string>();
+    let pages = 0;
+    do {
+      const res = await get(`/metrics?limit=200${cursor === null ? "" : `&cursor=${cursor}`}`);
+      assert.ok(res.text.length <= 45_000, `page ${pages}: ${res.text.length}`);
+      const page = res.json as MetricsAnswer;
+      for (const item of page.series) seen.add(item.metric);
+      assert.ok(page.returned < 200 || page.nextCursor === null);
+      cursor = page.nextCursor;
+      pages += 1;
+    } while (cursor !== null && pages < 40);
+    assert.ok(pages > 1);
+    assert.equal(seen.size, 400);
+  });
+
+  it("keeps the project brief small when a project has many sources and long decisions", async () => {
+    for (let index = 0; index < 60; index += 1) makeSource(`src${index}`, ["alpha"], [series("visits", { project: "alpha" }, [1, 2, 3])]);
+    for (let index = 0; index < 12; index += 1) actions.createAgentDecision({ agentId: "a1", runId: "r1", question: `Decision ${index} ${"q".repeat(900)} ${"abcdefghijkl"[index]}`, options: Array.from({ length: 10 }, (_, option) => `option ${option} ${"o".repeat(300)}`), projects: ["alpha"], owner: null, due: null, topic: null, decisionId: null });
+    const res = await get("/projects/alpha/brief");
+    assert.ok(res.text.length <= 45_000, String(res.text.length));
+    const body = res.json as { sourcesTotal: number; sources: unknown[]; openDecisions: { items: { question: string; options: string[] }[] } };
+    assert.equal(body.sourcesTotal, 60);
+    assert.equal(body.sources.length, 25);
+    assert.ok(body.openDecisions.items[0]!.question.length <= 503);
+    assert.ok(body.openDecisions.items[0]!.options.length <= 8);
+  });
+});
+
 describe("GET /projects/:id/brief", () => {
   beforeEach(() => {
     makeSource("s1", ["alpha"], [series("visits", { project: "alpha" }, [100, 100, 150]), series("signups", { project: "alpha" }, [10, 10, 11]), series("refunds", { project: "alpha" }, [0, 0, 4]), series("stray", { project: "ghost" }, [1, 2, 3])]);

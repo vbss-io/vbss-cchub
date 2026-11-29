@@ -175,17 +175,65 @@ describe("GET /briefing", () => {
     assert.match(item?.body ?? "", new RegExp(`Report cut at 12000 characters.*ops_get.*${id}`));
   });
 
-  it("shrinks the report bodies so the whole answer stays within the tool output limit", async () => {
+  it("shrinks the report bodies so the whole answer stays within the tool output limit, and says what was cut and how to fetch it", async () => {
     for (let index = 0; index < 6; index += 1) {
       store.createAgent(`Synthesizer ${index}`, config({}, "hub-actions"), `s${index}`);
-      report(`s${index}`, `Report ${index}`, "z".repeat(12_000), Date.now() - index);
+      report(`s${index}`, `Report ${index}`, "z".repeat(12_000), Date.now() - index, `Summary ${index}`);
+    }
+    const res = await s1Request(web.base, "GET", "/ops/briefing", undefined, { "x-cchub-mask-secrets": "1" });
+    const body = res.json as Briefing;
+    assert.ok(res.text.length <= 45_000, String(res.text.length));
+    assert.equal(body.reports.length, 6);
+    assert.ok(body.reports.every((item) => item.bodyTruncated && item.summary?.startsWith("Summary")));
+    const cutBodies = body.truncated.find((item) => item.what === "report bodies");
+    assert.match(cutBodies?.fetch ?? "", /ops_get \{ what: "reports"/);
+    assert.match(body.note ?? "", /truncated list says what and how to fetch it/);
+  });
+
+  it("pages the projects with projectsCursor when many projects have pins, each page within the limit, every project once", async () => {
+    store.createSource({ name: "Big source", kind: "mcp", projects: [], config: { kind: "mcp", serverName: "demo", command: "node", args: [], env: {}, envFile: null, collect: { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 } }, mode: "collect" }, "big");
+    const refs = Array.from({ length: 6 }, (_, index) => ({ sourceId: "big", metric: `a_rather_long_metric_name_number_${index}`, label: `A pinned number with a long label ${index}`, dimensions: { region: "north", segment: "enterprise customers", channel: "paid search" } }));
+    for (let index = 0; index < 40; index += 1) {
+      store.upsertProject(`p${String(index).padStart(2, "0")}`, `Project number ${index} with a fairly long name`);
+      store.updateProject(`p${String(index).padStart(2, "0")}`, { keyMetrics: refs });
+    }
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const res = await s1Request(web.base, "GET", `/ops/briefing${cursor === null ? "" : `?projectsCursor=${cursor}`}`);
+      assert.ok(res.text.length <= 45_000, `page ${pages}: ${res.text.length}`);
+      const page = res.json as Briefing;
+      assert.equal(page.projectsTotal, 40);
+      seen.push(...page.projects.map((project) => project.id));
+      if (cursor !== null) assert.deepEqual([page.critical, page.decisions, page.reports], [[], [], []]);
+      cursor = page.projectsNextCursor;
+      if (cursor !== null) {
+        assert.equal(page.truncated.find((item) => item.what === "projects")?.fetch.includes(`projectsCursor: "${cursor}"`), true);
+        assert.equal(page.projects.length > 0, true);
+      }
+      pages += 1;
+    } while (cursor !== null && pages < 50);
+    assert.ok(pages > 1);
+    assert.deepEqual([...seen].sort(), Array.from({ length: 40 }, (_, index) => `p${String(index).padStart(2, "0")}`).sort());
+    assert.equal(new Set(seen).size, seen.length);
+    assert.equal((await s1Request(web.base, "GET", "/ops/briefing?projectsCursor=abc")).status, 400);
+  });
+
+  it("keeps long decisions, alerts and sources inside the limit by cutting each item and listing what was left out", async () => {
+    for (let index = 0; index < 20; index += 1) notify(`Critical ${index} ${"t".repeat(400)}`, "critical", 1000 + index, "b".repeat(2_000));
+    for (let index = 0; index < 22; index += 1) {
+      const id = actions.createAgentDecision({ agentId: "a1", runId: "run-1", question: `Decision ${index} ${"q".repeat(900)} ${"abcdefghijklmnopqrstuv"[index]}`, options: Array.from({ length: 10 }, (_, option) => `option ${option} ${"o".repeat(300)}`), projects: [], owner: null, due: null, topic: null, decisionId: null });
+      assert.ok(id);
     }
     const res = await s1Request(web.base, "GET", "/ops/briefing");
     const body = res.json as Briefing;
     assert.ok(res.text.length <= 45_000, String(res.text.length));
-    assert.match(body.note ?? "", /Report bodies were cut to \d+ characters each/);
-    assert.equal(body.reports.length, 6);
-    assert.ok(body.reports.every((item) => item.bodyTruncated));
+    assert.equal(body.counts.openDecisions, 22);
+    assert.equal(body.counts.criticalAlerts, 20);
+    assert.ok(body.decisions[0]!.question.length <= 503);
+    assert.ok(body.decisions[0]!.options.length <= 8 && body.decisions[0]!.options[0]!.length <= 123);
+    assert.ok(body.truncated.some((item) => item.what === "decisions" && item.total === 22 && item.shown === body.decisions.length && item.fetch.includes("ops_list")));
   });
 
   it("briefs on one agent only with agentId, any level, and answers 404 for an unknown agent", async () => {

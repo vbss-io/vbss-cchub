@@ -98,6 +98,8 @@ the Claude Code registration (`~/.claude.json`), so keep both installed. The too
 | `ops_settings`, `ops_save_settings` | Operations plugin: read `presetDirs`; set only `presetDirs` (absolute folders the Hub loads presets from) |
 | `ops_env_template` | Operations plugin: write an empty env file skeleton for a preset to a new absolute path (never overwrites, never writes values) |
 
+Every `ops_` answer is compact JSON of at most 45,000 characters and always valid JSON (the setup guide is markdown, under the same limit). When something does not fit the Hub shortens it structurally and says how to get the rest: `ops_briefing` pages projects with `projectsCursor` and lists what it cut under `truncated`, `ops_metrics` and `ops_list` page with `cursor`, and `ops_get` on a report pages structured items with `partsCursor` and the body with `cursor`.
+
 Known limit of the secret mask: it keeps secret values out of the model's context in normal use (a source's env values appear as `[set]`, credential-looking command and args pieces as `[redacted]`, and exact env values of 6 or more characters are replaced in the answers that belong to that source). It is not a boundary against a caller that deliberately reconfigures a source's command to print its own environment: whoever can configure a source's command can read what that command receives. Secrets belong in the env file, which only the user edits.
 
 Shell alias: `POST /delegation/connect/shell` appends a guarded block to `~/.bashrc` or the

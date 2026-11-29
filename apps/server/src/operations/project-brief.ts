@@ -8,6 +8,9 @@ export const CHANGE_THRESHOLD_PCT = 15;
 export const NOTABLE_CHANGES_MAX = 10;
 const GAPS_MAX = 10;
 const DECISIONS_MAX = 10;
+const SOURCES_MAX = 25;
+
+const cutText = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}...` : text);
 
 export interface ReadingPeriod {
   from: string;
@@ -135,13 +138,14 @@ export function projectBrief(reference: string): unknown {
     notableChanges: notableChanges(overview, names),
     openDecisions: {
       total: decisions.length,
-      items: decisions.slice(0, DECISIONS_MAX).map((item) => ({ id: item.id, status: item.status, question: item.question, options: item.options, due: item.due, raisedCount: item.raisedCount })),
+      items: decisions.slice(0, DECISIONS_MAX).map((item) => ({ id: item.id, status: item.status, question: cutText(item.question, 500), options: item.options.slice(0, 8).map((option) => cutText(option, 120)), due: item.due, raisedCount: item.raisedCount })),
     },
     dataGaps: {
       missingSources: missing.slice(0, GAPS_MAX).map((entry) => ({ id: entry.id, sourceId: entry.id, name: entry.name, state: entry.state, reason: entry.reason })),
       unmatchedSeries: { total: unmatched.length, items: unmatched.slice(0, GAPS_MAX).map((entry) => ({ sourceId: entry.sourceId, sourceName: entry.sourceName, metric: entry.metric.metric, dimensions: entry.metric.dimensions })) },
     },
-    sources: overview.sources.map((source) => ({ id: source.id, sourceId: source.id, name: source.name, state: source.state, stale: source.stale, lastCollectedAt: source.lastCollectedAt, reason: source.reason })),
+    sourcesTotal: overview.sources.length,
+    sources: overview.sources.slice(0, SOURCES_MAX).map((source) => ({ id: source.id, sourceId: source.id, name: source.name, state: source.state, stale: source.stale, lastCollectedAt: source.lastCollectedAt, reason: source.reason })),
     latestReports: overview.latestReports.slice(0, 3),
   };
 }
