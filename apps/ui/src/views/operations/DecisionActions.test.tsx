@@ -146,8 +146,8 @@ test("Resolve and run sends the chosen option, the same option as the action and
   await user.type(dialog.getByRole("textbox", { name: /Resolution note/ }), "Go");
   await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
   expect(shared.onPatch).toHaveBeenCalledTimes(1);
-  expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Investigate now", resolution: "Chosen: Investigate now. Go", followUpInDays: 7, actionOption: "Investigate now", runAction: true });
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Investigate now", resolution: "Chosen: Investigate now. Go", followUpInDays: 7, actionOption: "Investigate now", runAction: true, expectedUpdatedAt: NOW - 3_600_000 });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("Resolve only resolves without running, and unticking the follow-up drops the days", async () => {
@@ -158,6 +158,7 @@ test("Resolve only resolves without running, and unticking the follow-up drops t
   await user.click(dialog.getByRole("checkbox", { name: /Check the result in/ }));
   await user.click(dialog.getByRole("button", { name: "Resolve only" }));
   expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Investigate now", resolution: "Chosen: Investigate now" });
+  expect(shared.onPatch.mock.calls[0]?.[0]).not.toHaveProperty("expectedUpdatedAt");
 });
 
 test("a bad number of days blocks both resolve buttons", async () => {
@@ -185,11 +186,12 @@ test("a prompt cut in the list is loaded in full from the decision before Resolv
   expect(api.fetchOpsDecision).toHaveBeenCalledWith("d1");
   expect(dialog.getByText("Loading the full text...")).toBeTruthy();
   expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
-  release(withActions([{ ...delegate, prompt: fullPrompt }]));
+  release(withActions([{ ...delegate, prompt: fullPrompt }], { updatedAt: 777 }));
   await waitFor(() => expect(dialog.getByLabelText("Prompt").textContent).toBe(fullPrompt));
   expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(false);
   await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
   expect(shared.onPatch).toHaveBeenCalledTimes(1);
+  expect(shared.onPatch).toHaveBeenCalledWith(expect.objectContaining({ runAction: true, expectedUpdatedAt: 777 }));
 });
 
 test("a short prompt is not fetched again", async () => {
@@ -264,32 +266,143 @@ test("a card without a run shows no action line", () => {
   expect(screen.queryByRole("group", { name: "Action" })).toBeNull();
 });
 
-test("a 409 refusal shows the server message next to the options and leaves the decision open", async () => {
-  const user = userEvent.setup();
-  const item = withActions([investigate]);
+const inbox = (item: OpsDecision, onChanged = vi.fn(async () => undefined)) => {
   api.fetchOpsDecisions.mockImplementation(async (filter) => ((filter as { followUp?: string }).followUp === undefined ? [item] : []));
-  api.updateOpsDecision.mockRejectedValue(new HubRequestError("Operations is paused.", 409, { error: "Operations is paused.", code: "paused" }));
-  const onChanged = vi.fn(async () => undefined);
   render(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={1} onChanged={onChanged} onOpenReport={vi.fn()} />);
+  return onChanged;
+};
+
+const refusal = (message: string, code: string, status = 409) => new HubRequestError(message, status, { error: message, code });
+
+const openAndRun = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole("button", { name: /Investigate now/ }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve and run" }));
-  const message = await screen.findByText("Operations is paused.");
-  expect(message.getAttribute("role")).toBe("alert");
-  const card = screen.getByRole("listitem", { name: item.question });
-  expect(card.contains(message)).toBe(true);
-  expect(onChanged).not.toHaveBeenCalled();
-  expect(within(card).getByRole("button", { name: /Investigate now/ })).toBeTruthy();
+};
+
+test("the dialog stays open and disabled while the request is in flight, and closes only on success", async () => {
+  const user = userEvent.setup();
+  let finish: (value: unknown) => void = () => undefined;
+  api.updateOpsDecision.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+  const onChanged = inbox(withActions([investigate]));
+  await openAndRun(user);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("button", { name: "Starting..." })).toBeTruthy();
+  for (const name of ["Cancel", "Resolve only", "Starting..."]) expect((dialog.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  finish({});
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
-test("a failure that is not a refusal still goes to the list error line", async () => {
+test("Resolve only shows its own busy label while it is in flight", async () => {
   const user = userEvent.setup();
-  const item = withActions([investigate]);
-  api.fetchOpsDecisions.mockImplementation(async (filter) => ((filter as { followUp?: string }).followUp === undefined ? [item] : []));
-  api.updateOpsDecision.mockRejectedValue(new Error("Network down"));
-  render(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={1} onChanged={vi.fn(async () => undefined)} onOpenReport={vi.fn()} />);
+  let finish: (value: unknown) => void = () => undefined;
+  api.updateOpsDecision.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+  inbox(withActions([investigate]));
   await user.click(await screen.findByRole("button", { name: /Investigate now/ }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve and run" }));
-  expect((await screen.findByText("Network down")).getAttribute("role")).toBe("alert");
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve only" }));
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolving..." })).toBeTruthy();
+  finish({});
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test.each([
+  ["paused", "Operations is paused."],
+  ["agent-unavailable", "That assistant is busy."],
+  ["run-limit", "The daily run limit is reached."],
+  ["workspace-missing", "The workspace is gone."],
+  ["already-ran", "An action already ran for this decision."],
+  ["start-failed", "The task could not be started."],
+  ["invalid-transition", "The decision is already resolved."],
+])("a %s refusal shows the server message inside the open dialog and leaves it usable", async (code, message) => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockRejectedValue(refusal(message, code));
+  const onChanged = inbox(withActions([investigate]));
+  await openAndRun(user);
+  const dialog = within(screen.getByRole("dialog"));
+  const alert = await dialog.findByText(message);
+  expect(alert.getAttribute("role")).toBe("alert");
+  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(false);
+  expect((dialog.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(false);
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: /Investigate now/ })).toBeTruthy();
+});
+
+test("a failure that is not a refusal also shows inside the dialog", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockRejectedValue(new Error("Network down"));
+  inbox(withActions([investigate]));
+  await openAndRun(user);
+  expect((await within(screen.getByRole("dialog")).findByText("Network down")).getAttribute("role")).toBe("alert");
+});
+
+test("a failure without any message falls back to a plain sentence", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockRejectedValue(new Error(""));
+  inbox(withActions([investigate]));
+  await openAndRun(user);
+  expect(await within(screen.getByRole("dialog")).findByText("Could not complete the request.")).toBeTruthy();
+});
+
+test("a stale answer reloads the decision, keeps the dialog open, shows the new text and needs a new click", async () => {
+  const user = userEvent.setup();
+  const changed: OpsDecisionAction = { ...investigate, question: "A different question after the change" };
+  api.updateOpsDecision.mockRejectedValueOnce(refusal("the decision changed after it was shown", "stale")).mockResolvedValue({});
+  api.fetchOpsDecision.mockResolvedValue(withActions([changed], { updatedAt: 999 }));
+  inbox(withActions([investigate]));
+  await openAndRun(user);
+  const dialog = within(screen.getByRole("dialog"));
+  expect((await dialog.findByText("This decision changed since you opened it. Review what will run again.")).getAttribute("role")).toBe("alert");
+  await waitFor(() => expect(dialog.getByLabelText("Question").textContent).toBe("A different question after the change"));
+  expect(api.updateOpsDecision).toHaveBeenCalledTimes(1);
+  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", expect.objectContaining({ runAction: true, expectedUpdatedAt: 999 }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("a stale answer where the action is gone blocks the run and says so", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockRejectedValue(refusal("changed", "stale"));
+  api.fetchOpsDecision.mockResolvedValue(withActions([]));
+  inbox(withActions([investigate]));
+  await openAndRun(user);
+  const dialog = within(screen.getByRole("dialog"));
+  await waitFor(() => expect(dialog.getAllByRole("alert").map((node) => node.textContent).join(" ")).toMatch(/no longer attached/));
+  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("a stale answer when the reload fails also blocks the run", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockRejectedValue(refusal("changed", "stale"));
+  api.fetchOpsDecision.mockRejectedValue(new Error("offline"));
+  inbox(withActions([investigate]));
+  await openAndRun(user);
+  const dialog = within(screen.getByRole("dialog"));
+  await waitFor(() => expect(dialog.getAllByRole("alert").map((node) => node.textContent).join(" ")).toMatch(/offline/));
+  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("Resolve only that is refused also stays inside the dialog", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockRejectedValue(refusal("Already resolved.", "invalid-transition"));
+  inbox(withActions([investigate]));
+  await user.click(await screen.findByRole("button", { name: /Investigate now/ }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve only" }));
+  expect(await within(screen.getByRole("dialog")).findByText("Already resolved.")).toBeTruthy();
+});
+
+test("a reload that fails after a successful run does not undo the run", async () => {
+  const user = userEvent.setup();
+  const onChanged = vi.fn(async () => {
+    throw new Error("reload down");
+  });
+  inbox(withActions([investigate]), onChanged);
+  await openAndRun(user);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect((await screen.findByText("reload down")).getAttribute("role")).toBe("alert");
 });
 
 test("a follow-up whose action finished says so above Record outcome", () => {

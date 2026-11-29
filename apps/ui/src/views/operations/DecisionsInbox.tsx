@@ -22,7 +22,6 @@ import {
   followUpsDue,
   hasSimilar,
   raisedLabel,
-  refusalText,
   reopenPatch,
   resolutionProblem,
   runPatch,
@@ -74,8 +73,8 @@ export interface DecisionCardProps {
   busy: boolean;
   duplicateOfQuestion?: string | null;
   similarQuestion?: string | null;
-  refusal?: string | null;
   onPatch: (patch: OpsDecisionPatch) => void;
+  onPatchStrict?: (patch: OpsDecisionPatch) => Promise<void>;
   onMerge: (into: string) => void;
   onOpenReport: (id: string) => void;
 }
@@ -121,7 +120,7 @@ function DuplicatePicker({ selfId, busy, onMerge, onCancel }: PickerProps) {
   );
 }
 
-export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, similarQuestion = null, refusal = null, onPatch, onMerge, onOpenReport }: DecisionCardProps) {
+export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, similarQuestion = null, onPatch, onPatchStrict, onMerge, onOpenReport }: DecisionCardProps) {
   const [resolving, setResolving] = useState(false);
   const [merging, setMerging] = useState(false);
   const [similarHidden, setSimilarHidden] = useState(false);
@@ -142,6 +141,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const settledNote = resolutionNote(decision);
   const followOn = follow ?? followDefault(decision);
   const lined = hasActions(decision);
+  const sendStrict = (patch: OpsDecisionPatch): Promise<void> => (onPatchStrict === undefined ? Promise.resolve(onPatch(patch)) : onPatchStrict(patch));
   const pendingAction = running === null ? null : actionFor(decision, running);
   const daysProblem = followOn ? followUpDaysProblem(followDays) : null;
   const followValue = followOn ? followUpDays(followDays) : null;
@@ -211,7 +211,6 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
             })}
           </div>
         ))}
-      {!settled && <ErrorLine text={refusal} />}
       {!settled && (decision.options.length > 0 || resolving) && (
         <div className="ops__followup" role="group" aria-label="Follow-up">
           <label className="ops__pincheck">
@@ -324,13 +323,13 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           agents={agents}
           initialNote={note}
           onCancel={() => setRunning(null)}
-          onResolveOnly={(choice: ActionChoice) => {
+          onResolveOnly={async (choice: ActionChoice) => {
+            await sendStrict(resolvePatch(choice.note, running, choice.followUpInDays));
             setRunning(null);
-            onPatch(resolvePatch(choice.note, running, choice.followUpInDays));
           }}
-          onRun={(choice: ActionChoice) => {
+          onRun={async (choice: ActionChoice, seenUpdatedAt: number) => {
+            await sendStrict(runPatch(choice.note, running, choice.followUpInDays, seenUpdatedAt));
             setRunning(null);
-            onPatch(runPatch(choice.note, running, choice.followUpInDays));
           }}
         />
       )}
@@ -349,20 +348,35 @@ export const duplicateQuestion = (decision: OpsDecision, everyDecision: readonly
 function DecisionList({ items, shown, everyDecision, agents, projects, now, onChanged, onOpenReport }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<{ id: string; text: string } | null>(null);
   const visible = shown === "followup" ? followUpsDue(items, now) : shown === "resolved" ? decisionsWithStatus(items, shown) : decisionsByDue(decisionsWithStatus(items, shown));
 
   const run = async (decision: OpsDecision, action: () => Promise<unknown>) => {
     setBusy(decision.id);
     setError(null);
-    setRefusal(null);
     try {
       await action();
       await onChanged();
     } catch (err) {
-      const text = refusalText(err);
-      if (text === null) setError(errorText(err, "Could not update the decision."));
-      else setRefusal({ id: decision.id, text });
+      setError(errorText(err, "Could not update the decision."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runStrict = async (decision: OpsDecision, change: OpsDecisionPatch): Promise<void> => {
+    setBusy(decision.id);
+    setError(null);
+    try {
+      await updateOpsDecision(decision.id, change);
+    } catch (err) {
+      setBusy(null);
+      await onChanged().catch(() => undefined);
+      throw err;
+    }
+    try {
+      await onChanged();
+    } catch (err) {
+      setError(errorText(err, "Could not update the decision."));
     } finally {
       setBusy(null);
     }
@@ -388,8 +402,8 @@ function DecisionList({ items, shown, everyDecision, agents, projects, now, onCh
                 busy={busy !== null}
                 duplicateOfQuestion={duplicateQuestion(decision, everyDecision)}
                 similarQuestion={similarQuestionOf(decision, everyDecision)}
-                refusal={refusal?.id === decision.id ? refusal.text : null}
                 onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))}
+                onPatchStrict={(change) => runStrict(decision, change)}
                 onMerge={(into) => void run(decision, () => mergeOpsDecision(decision.id, into))}
                 onOpenReport={onOpenReport}
               />

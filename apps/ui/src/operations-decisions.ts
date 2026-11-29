@@ -189,9 +189,11 @@ export const ACTION_RUN_LABEL: Readonly<Record<OpsDecisionActionStatus, string>>
   cancelled: "cancelled",
 };
 
-export function runPatch(resolution: string, option: string, followUpInDays?: number | null): OpsDecisionPatch {
-  return { ...resolvePatch(resolution, option, followUpInDays), actionOption: option, runAction: true };
+export function runPatch(resolution: string, option: string, followUpInDays: number | null | undefined, expectedUpdatedAt: number): OpsDecisionPatch {
+  return { ...resolvePatch(resolution, option, followUpInDays), actionOption: option, runAction: true, expectedUpdatedAt };
 }
+
+export const STALE_DECISION_TEXT = "This decision changed since you opened it. Review what will run again.";
 
 export const followDefault = (decision: Pick<OpsDecision, "actions" | "options">): boolean => (decision.actions === undefined ? decision.options.length > 0 : false);
 
@@ -207,4 +209,7 @@ export const actionRunElapsed = (run: Pick<OpsDecisionActionRun, "startedAt" | "
 
 export const actionRunOf = (decision: Pick<OpsDecision, "actionRun">): OpsDecisionActionRun | null => decision.actionRun ?? null;
 
-export const refusalText = (err: unknown): string | null => (err instanceof Error && (err as { status?: unknown }).status === 409 && err.message.length > 0 ? err.message : null);
+export const refusalCode = (err: unknown): string | null => {
+  const code = ((err as { body?: { code?: unknown } } | null)?.body ?? null)?.code;
+  return typeof code === "string" ? code : null;
+};
