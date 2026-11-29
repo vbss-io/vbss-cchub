@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -41,6 +41,7 @@ export function makeSandbox(prefix: string): Sandbox {
   for (const dir of [home, contextDir, repoA, repoB, join(brain, "diario"), join(brain, "fontes", "sessions")]) {
     mkdirSync(dir, { recursive: true });
   }
+  for (const repo of [repoA, repoB]) execFileSync("git", ["-C", repo, "init", "-q", "-b", "main"], { stdio: "ignore" });
   writeFileSync(
     join(root, "pilot.code-workspace"),
     `{

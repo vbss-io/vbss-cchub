@@ -775,7 +775,7 @@ function storeDecisions(report: ReportRecord, agent: AgentRecord | null, payload
     console.error(`operations decisions of report ${report.id} could not be stored: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (dropped.length === 0) return null;
-  const note = `decision actions dropped: ${dropped.join("; ")}`;
+  const note = `decision options or actions dropped: ${dropped.join("; ")}`;
   return note.length > DROPPED_NOTE_MAX ? `${note.slice(0, DROPPED_NOTE_MAX)}...` : note;
 }
 

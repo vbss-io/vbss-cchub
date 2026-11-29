@@ -2,7 +2,7 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
-import { actionViews } from "./decision-action-parse.js";
+import { actionDigest, actionViews } from "./decision-action-parse.js";
 import { DecisionActionRefused, ensureDecisionActions, resolveAndRunAction } from "./decision-actions.js";
 import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch } from "./decision-store.js";
 import { resolveProjectRef } from "./project-slug.js";
@@ -14,7 +14,7 @@ type ViewedDecision = Omit<DecisionRecord, "actions"> & { actions: ReturnType<ty
 
 export const decisionListView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: actionViews(decision.actions) });
 
-export const decisionFullView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: decision.actions.map((action) => ({ ...action, truncated: false })) });
+export const decisionFullView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: decision.actions.map((action) => ({ ...action, truncated: false, digest: actionDigest(action) })) });
 
 const handle =
   (action: (req: Request, res: Response) => void): RequestHandler =>
@@ -58,7 +58,7 @@ function parseFollowUpPatch(body: Record<string, unknown>): FollowUpPatch {
   return { ...parseFollowUpFields(body), outcome: body.outcome as string | null | undefined };
 }
 
-function parseRunAction(body: Record<string, unknown>): { option: string; expectedUpdatedAt: number } | null {
+function parseRunAction(body: Record<string, unknown>): { option: string; expectedUpdatedAt: number; actionDigest: string } | null {
   const run = body.runAction;
   if (run === undefined || run === null || run === false) return null;
   if (run !== true) return bad("runAction must be a boolean");
@@ -67,9 +67,10 @@ function parseRunAction(body: Record<string, unknown>): { option: string; expect
   if (typeof chosen !== "string" || chosen === "") bad("runAction needs chosenOption");
   if (body.actionOption !== chosen) bad("actionOption must equal chosenOption");
   if (typeof body.expectedUpdatedAt !== "number" || !Number.isInteger(body.expectedUpdatedAt)) bad("runAction needs expectedUpdatedAt, the updatedAt of the decision as it was shown");
+  if (typeof body.actionDigest !== "string" || body.actionDigest === "") bad("runAction needs actionDigest, the digest of the action as it was shown");
   if (body.projects !== undefined) bad("runAction cannot be combined with projects");
   if (body.outcome !== undefined && body.outcome !== null) bad("outcome applies to a resolved decision");
-  return { option: chosen as string, expectedUpdatedAt: body.expectedUpdatedAt as number };
+  return { option: chosen as string, expectedUpdatedAt: body.expectedUpdatedAt as number, actionDigest: body.actionDigest as string };
 }
 
 const FOLLOW_UP_FIELDS = ["followUpInDays", "followUpAt", "outcome"];
@@ -117,7 +118,7 @@ export function decisionRouter(): Router {
       const id = String(req.params.id);
       const run = parseRunAction(body);
       if (run !== null) {
-        const decision = resolveAndRunAction({ id, patch: parsePatch(body), option: run.option, expectedUpdatedAt: run.expectedUpdatedAt });
+        const decision = resolveAndRunAction({ id, patch: parsePatch(body), option: run.option, expectedUpdatedAt: run.expectedUpdatedAt, actionDigest: run.actionDigest });
         broadcast("operations", { changedAt: Date.now() });
         res.json(decisionFullView(decision));
         return;

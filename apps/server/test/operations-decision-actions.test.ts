@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import express from "express";
 import { s1Listen, s1Request, s1Sandbox, type S1Listening } from "./helpers/s1-env.js";
+import { s2InitRepo } from "./helpers/s2-env.js";
 import type { AgentConfig, AgentRunRecord, DecisionAction, DecisionRecord, OpsReportPayload } from "../src/operations/types.js";
 
 const box = s1Sandbox("cch-ops-decision-actions-", { HUB_DELEGATION: "1" });
@@ -341,5 +343,171 @@ describe("storage", () => {
     const old = decisions.getDecision("old") as DecisionRecord;
     assert.deepEqual(old.actions, []);
     assert.equal(old.actionRun, null);
+  });
+});
+
+describe("options must be distinguishable", () => {
+  const ZW = "​";
+  const twins: [string, string[]][] = [
+    ["case", ["Wait", "wait"]],
+    ["outer spaces", ["Wait", "  Wait  "]],
+    ["inner spacing", ["Wait a week", "Wait   a  week"]],
+    ["full-width letters", ["Wait", "Ｗait"]],
+    ["a ligature", ["Office hours", "Oﬃce hours"]],
+  ];
+  for (const [name, options] of twins) {
+    it(`refuses options that differ only by ${name} on the tool path`, async () => {
+      const runToken = analyzing(cast.author.id);
+      const res = await create(runToken, { options });
+      assert.equal(res.status, 400, res.text);
+      assert.match(res.text, /repeats options\[0\]/);
+      assert.equal(stored().length, 0);
+    });
+  }
+
+  const hidden: [string, string][] = [
+    ["a zero-width space", `Wa${ZW}it`],
+    ["a zero-width joiner", "Wa‍it"],
+    ["a byte order mark", "﻿Wait"],
+    ["a bidi control", "Wa‮it"],
+    ["a bell", "Wa\u0007it"],
+    ["a newline", "Wait\nnow"],
+    ["a tab", "Wait\tnow"],
+  ];
+  for (const [name, option] of hidden) {
+    it(`refuses an option with ${name} on the tool path`, async () => {
+      const runToken = analyzing(cast.author.id);
+      const res = await create(runToken, { options: ["Plain", option] });
+      assert.equal(res.status, 400, res.text);
+      assert.match(res.text, /control or zero-width/);
+      assert.equal(stored().length, 0);
+    });
+  }
+
+  it("keeps the first of two twins on the report path, drops the later one and its action, and notes it", () => {
+    const dropped: string[] = [];
+    const [decision] = decisions.recordDecisions({
+      reportId: "r1",
+      agentId: cast.author.id,
+      projects: [],
+      payload: {
+        title: "Weekly",
+        period: { from: null, to: null },
+        summary: "s",
+        facts: [],
+        gaps: [],
+        hypotheses: [],
+        recommendations: [],
+        decisions: [{ question: "Should the platform fee change next month?", options: ["Wait", "wait ", `Ho${ZW}ld`, "Hold", "Escalate"], owner: null, due: null, actions: [investigate("Escalate", cast.peer.id)] }],
+        sourcesUsed: [],
+      },
+      dropped,
+    });
+    assert.deepEqual(decision?.options, ["Wait", "Hold", "Escalate"]);
+    assert.equal(decision?.actions.length, 1);
+    assert.equal(dropped.length, 2);
+    assert.match(dropped.join(" "), /repeats options\[0\]/);
+    assert.match(dropped.join(" "), /control or zero-width/);
+  });
+
+  it("stores at most 10 options on every path", () => {
+    const many = Array.from({ length: 14 }, (_, index) => `Distinct choice number ${String.fromCharCode(97 + index).repeat(3)}`);
+    const dropped: string[] = [];
+    const [fromReport] = decisions.recordDecisions({
+      reportId: "r1",
+      agentId: cast.author.id,
+      projects: [],
+      payload: { title: "w", period: { from: null, to: null }, summary: "s", facts: [], gaps: [], hypotheses: [], recommendations: [], decisions: [{ question: "A report decision with a long list of choices?", options: many, owner: null, due: null }], sourcesUsed: [] },
+      dropped,
+    });
+    assert.equal(fromReport?.options.length, 10);
+    assert.match(dropped.join(" "), /at most 10 options/);
+    const direct = decisions.raiseDecision({ reportId: "r1", agentId: cast.author.id, projects: [], question: "A direct decision with a long list of choices?", options: many, owner: null, due: null });
+    assert.equal(direct?.decision.options.length, 10);
+    const replaced = decisions.raiseDecision({ reportId: "r2", agentId: cast.author.id, projects: [], question: "A direct decision with a long list of choices?", options: ["Only one"], owner: null, due: null, decisionId: direct?.decision.id });
+    const replacedAgain = decisions.raiseDecision({ reportId: "r3", agentId: cast.author.id, projects: [], question: "A direct decision with a long list of choices?", options: many, owner: null, due: null, decisionId: replaced?.decision.id });
+    assert.equal(replacedAgain?.decision.options.length, 10);
+  });
+
+  it("refuses more than 10 options on the tool path", async () => {
+    const runToken = analyzing(cast.author.id);
+    const res = await create(runToken, { options: Array.from({ length: 11 }, (_, index) => `Distinct choice number ${String.fromCharCode(97 + index).repeat(3)}`) });
+    assert.equal(res.status, 400, res.text);
+    assert.equal(stored().length, 0);
+  });
+
+  it("accepts options that really differ", async () => {
+    const runToken = analyzing(cast.author.id);
+    assert.equal((await create(runToken, { options: ["DNS only", "Reissue now", "Accept the risk", "Wait one more week"] })).status, 201);
+  });
+});
+
+describe("credentials in action text", () => {
+  const delegated = (prompt: string) => create(analyzing(cast.author.id), { actions: [delegate("Reissue now", { prompt })] });
+
+  const refused: [string, string, RegExp][] = [
+    ["a DB_PASSWORD assignment", "Connect with DB_PASSWORD=hunter2hunter2 and run the migration", /secret-like name DB_PASSWORD/],
+    ["an API_KEY assignment with a colon", "Use API_KEY: 8f3a9c1d2e7b4a60 for the call", /secret-like name API_KEY/],
+    ["a JSON password field", 'Send {"password": "abcdefgh12345"} to the endpoint', /secret-like name password/],
+    ["a client secret assignment", "client_secret=abcdEFGH1234ijkl", /secret-like name client_secret/],
+    ["a PEM private key header", "Use this key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIE", /private key/],
+    ["an OpenSSH private key header", "-----BEGIN OPENSSH PRIVATE KEY-----", /private key/],
+    ["a token split by a zero-width character", `Use ghp_${"a".repeat(10)}​${"a".repeat(14)} please`, /looks like a GitHub token/],
+    ["a PEM header split by a zero-width character", "-----BEGIN PRIV​ATE KEY-----", /private key/],
+    ["an assignment whose name is split by a zero-width character", "DB_PASS​WORD=hunter2hunter2", /secret-like name/],
+  ];
+  for (const [name, prompt, message] of refused) {
+    it(`refuses ${name}`, async () => {
+      const res = await delegated(prompt);
+      assert.equal(res.status, 400, res.text);
+      assert.match(res.text, message);
+      assert.equal(stored().length, 0);
+    });
+  }
+
+  it("refuses the same text in a question and in a title", async () => {
+    const runToken = analyzing(cast.author.id);
+    assert.equal((await create(runToken, { actions: [investigate("DNS only", cast.peer.id, "Is DB_PASSWORD=hunter2hunter2 still valid?")] })).status, 400);
+    assert.equal((await create(runToken, { actions: [delegate("Reissue now", { title: "Rotate DB_PASSWORD=hunter2hunter2" })] })).status, 400);
+    assert.equal(stored().length, 0);
+  });
+
+  const harmless = [
+    "Set the PASSWORD variable in the dashboard, then report the new expiry date.",
+    "Export API_KEY=<your key> and run the checker.",
+    "Export API_KEY=<your-api-key-here> before the call.",
+    "Set TOKEN=changeme only in the example file.",
+    "Show SECRET=xxxxxxxx as the masked form.",
+    "The line reads PASSWORD=******** in the log.",
+    "api_key: REDACTED in the log excerpt",
+    "Use ${DB_PASSWORD} from the environment.",
+    "PASSWORD=short",
+    "Run with timeout=30s and retries=5 against the staging host.",
+    "Note: the token rotation runs every night and the password policy is unchanged.",
+  ];
+  for (const text of harmless) {
+    it(`lets harmless text through: ${text.slice(0, 40)}`, async () => {
+      assert.equal(parse.credentialReason(text), null);
+      assert.equal((await delegated(text)).status, 201);
+    });
+  }
+});
+
+describe("repositories of a delegate action", () => {
+  it("accepts the repo of a workspace when it is a git root", async () => {
+    const res = await create(analyzing(cast.author.id), { actions: [delegate("Reissue now", { repo: "repo-a" })] });
+    assert.equal(res.status, 201, res.text);
+  });
+
+  it("refuses a repo folder that sits inside another repository without being its root", async () => {
+    const outer = join(box.tmp, "outer-api");
+    const inner = join(outer, "inner");
+    s2InitRepo(outer);
+    mkdirSync(inner, { recursive: true });
+    writeFileSync(join(box.root, "nestedapi.code-workspace"), JSON.stringify({ folders: [{ name: "inner", path: "../outer-api/inner" }] }));
+    const res = await create(analyzing(cast.author.id), { actions: [delegate("Reissue now", { workspace: "nestedapi", repo: "inner" })] });
+    assert.equal(res.status, 400, res.text);
+    assert.match(res.text, /the repo is not a git repository root/);
+    assert.equal(stored().length, 0);
   });
 });
