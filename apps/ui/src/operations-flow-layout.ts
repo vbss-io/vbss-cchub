@@ -415,6 +415,11 @@ export function layoutOpsFlow(flow: OpsFlow, chainId: string | null = null): Flo
   return { boxes, frames, headers, links, width: right + MARGIN, height: bottom + MARGIN };
 }
 
+export const deferredCount = (list: readonly OpsFlowConversation[]): number => {
+  const entries = list.filter((item) => item.kind === "deferred");
+  return entries.length === 0 ? 0 : (entries[0] as OpsFlowConversation).count ?? entries.length;
+};
+
 export const talkId = (from: string, to: string): string => `talk:${from}>${to}`;
 
 export const parseTalkId = (id: string): { from: string; to: string } | null => {
@@ -474,7 +479,7 @@ export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowCon
     const first = list[0]!;
     const curve = curveBetween(rects.get(first.from)!, rects.get(first.to)!);
     const live = list.some((item) => item.kind === "answering") ? "answering" : list.some((item) => item.kind === "asking") ? "asking" : null;
-    const deferred = list.filter((item) => item.kind === "deferred").reduce((sum, item) => sum + (item.count ?? 1), 0);
+    const deferred = deferredCount(list);
     const lines = talkTagLines(live, deferred);
     return { key, from: first.from, to: first.to, path: curve.d, live, deferred, lines, size: tagSize(lines), side: curve.points[2].x > curve.points[3].x ? "right" : "left" };
   });

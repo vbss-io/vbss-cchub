@@ -35,7 +35,7 @@ const deferred = (extra: Partial<OpsFlowConversation> = {}): OpsFlowConversation
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
-  api.fetchOpsFlow.mockResolvedValue(flowWith([deferred({ count: 2, items: [{ id: "q1", question: "cut…", createdAt: NOW }] })]));
+  api.fetchOpsFlow.mockResolvedValue(flowWith([deferred({ count: 2, items: [{ id: "q1", question: "cut…", createdAt: NOW }] }), deferred({ count: 2, items: [{ id: "q2", question: "Second", createdAt: NOW }] })]));
   api.runOpsAgent.mockResolvedValue({ queued: false, run: { status: "analyzing" } });
   api.runOpsChain.mockResolvedValue({});
   api.fetchOpsChainRuns.mockResolvedValue([]);
