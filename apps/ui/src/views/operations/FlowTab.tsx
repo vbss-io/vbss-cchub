@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { errorText } from "../../hub-request";
 import { fetchOpsChainRuns, fetchOpsFlow, runOpsChain } from "../../operations-api";
-import { layoutOf } from "../../operations-flow-layout";
+import { layoutOf, talkLinks } from "../../operations-flow-layout";
 import { chainNext, chainRunLabel, FLOW_POLL_MS, FLOW_TICK_MS, flowViews, isRunningNow, resolveView, shownFlow, stageSummary } from "../../operations-flow-model";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf, errorOf } from "../../operations-model";
@@ -106,7 +106,8 @@ export function FlowTab({ state, actions, onOpenSetup, view, onViewChange }: Pro
       setRunBusy(false);
     }
   };
-  const selected = picked !== null && layout !== null && (layout.boxes.some((box) => box.id === picked)) ? picked : null;
+  const talkIds = useMemo(() => (shown === null || layout === null ? new Set<string>() : new Set(talkLinks(layout, shown.flow.conversations).map((link) => link.id))), [shown, layout]);
+  const selected = picked !== null && layout !== null && (layout.boxes.some((box) => box.id === picked) || talkIds.has(picked)) ? picked : null;
 
   if (flow.value.status === "loading") return <p className="hint">Loading the flow...</p>;
   if (data === null) {

@@ -197,3 +197,26 @@ describe("decision actions keep their distance and their height", () => {
     expect(rule(operations, ".ops__actionrun")).toMatch(/gap: 8px 12px/);
   });
 });
+
+describe("the conversation pill is a button that keeps its size", () => {
+  test("the pill shows a pointer, a hover and a selected outline, and a focus ring drawn around it", () => {
+    expect(rule(operations, ".ops-flow__tagbtn")).toMatch(/cursor: pointer/);
+    expect(rule(operations, ".ops-flow__tagbtn:hover .ops-flow__tag")).toMatch(/stroke: var\(--brand\)/);
+    expect(rule(operations, ".ops-flow__tagbtn:focus-visible .ops-flow__tagring")).toMatch(/stroke: var\(--text\)/);
+    expect(rule(operations, ".ops-flow__tagring")).toMatch(/pointer-events: none/);
+    expect(rule(operations, ".ops-flow__tagring")).toMatch(/fill: none/);
+  });
+
+  test("the question cards are padded 12 px, spaced 8 px, and a long question scrolls", () => {
+    expect(rule(operations, ".ops__qcard")).toMatch(/padding: 12px/);
+    expect(rule(operations, ".ops__qlist")).toMatch(/gap: 8px/);
+    expect(rule(operations, ".ops__qtext")).toMatch(/overflow-y: auto/);
+    expect(rule(operations, ".ops__qactions")).toMatch(/gap: 8px/);
+  });
+
+  test("the panel buttons shrink and cut a long agent name", () => {
+    expect(rule(operations, ".ops-flow-inspect__btn")).toMatch(/max-width: 100%/);
+    expect(rule(operations, ".ops-flow-inspect__btntext")).toMatch(/text-overflow: ellipsis/);
+    expect(rule(operations, ".ops-flow-inspect__actions")).toMatch(/gap: 8px/);
+  });
+});
