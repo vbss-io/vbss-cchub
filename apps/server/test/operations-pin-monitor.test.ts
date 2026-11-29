@@ -220,12 +220,12 @@ describe("state machine and notifications", () => {
       ],
     ],
     [
-      "alerts again when a breach follows an unknown value",
+      "does not alert again for a breach that comes back after a gap in the data",
       { min: 100 },
       [
         { value: 80, expect: { severity: "warning", title: /is 80 USD/ } },
         { value: null, expect: null },
-        { value: 70, expect: { severity: "warning", title: /is 70 USD/ } },
+        { value: 70, expect: null },
       ],
     ],
     [
@@ -821,5 +821,76 @@ describe("flapping", () => {
     assert.match(all[2]?.title ?? "", /is 70 USD/);
     collect("s1", revenue(70), 7);
     assert.equal(sent().length, 3);
+  });
+});
+
+describe("a held alert only goes out while the pin is still breaching", () => {
+  it("drops a quiet-window alert whose pin is back within limits and sends no recovery for it", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", revenue(80), 1);
+    collect("s1", revenue(150), 1);
+    collect("s1", revenue(150), 1);
+    assert.equal(sent().length, 2);
+    collect("s1", revenue(70), 1);
+    assert.equal(pinStates.listUnannouncedPinStates().length, 1);
+    collect("s1", revenue(150), 1);
+    assert.equal(pinStates.listUnannouncedPinStates().length, 0, "the held alert is dropped as soon as the reading is in limits");
+    collect("s1", revenue(150), 8);
+    collect("s1", revenue(150), 8);
+    const titles = sent().map((item) => item.title);
+    assert.equal(titles.length, 2, titles.join(" | "));
+    assert.equal(titles.some((title) => title.includes("limit none")), false);
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "ok");
+  });
+
+  it("builds a late alert from the current breaching reading and limit", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100, criticalMin: 50 } })]);
+    collect("s1", revenue(80), 1);
+    collect("s1", revenue(150), 1);
+    collect("s1", revenue(150), 1);
+    collect("s1", revenue(70), 1);
+    collect("s1", revenue(60), 1);
+    collect("s1", revenue(65), 6);
+    const last = sent().at(-1);
+    assert.match(last?.title ?? "", /^Alpha: Revenue is 65 USD \(/);
+    assert.match(last?.body ?? "", /Limit crossed: minimum 100/);
+  });
+});
+
+describe("a pin with no known value at all", () => {
+  const only = (value: number | null): SnapshotSeries[] => [series("revenue", [month(0, value)])];
+
+  it("keeps a warning, stays in the counts and does not alert twice when the same value returns", async () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", only(90));
+    assert.equal(sent().length, 1);
+    collect("s1", only(null));
+    const [held] = overview.projectOverview("alpha").pinned;
+    assert.equal(held?.state, "warning");
+    assert.equal(held?.stale, true);
+    const flow = (await s1Request(web.base, "GET", "/ops/flow")).json as { attention: { breaches: { warning: number } } };
+    assert.equal(flow.attention.breaches.warning, 1);
+    assert.equal(briefing.buildBriefing().counts.breaches.warning, 1);
+    collect("s1", only(90), 8);
+    assert.equal(sent().length, 1, "the same value coming back is not a new breach");
+  });
+
+  it("is unknown only for a pin that never had a known value", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", only(null));
+    collect("s1", only(null));
+    const [fresh] = overview.projectOverview("alpha").pinned;
+    assert.equal(fresh?.state, "unknown");
+    assert.equal(fresh?.stale, false);
+    assert.equal(sent().length, 0);
+    collect("s1", only(120));
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "ok");
+    collect("s1", only(null));
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.stale, true);
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "ok");
   });
 });
