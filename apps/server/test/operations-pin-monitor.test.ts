@@ -636,13 +636,18 @@ describe("breach counts and stale rows", () => {
     assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "unknown");
   });
 
-  it("deletes the row of a pin that matches no series and ignores a leftover row of a removed pin", async () => {
+  it("keeps the row while the series is only absent from a collection, so the same value coming back does not alert again", async () => {
     makeSource();
     setPins([pin({ limits: { min: 100 } })]);
     collect("s1", revenue(20));
     assert.equal(pinStates.listPinStates("alpha").length, 1);
+    const announced = sent().length;
     collect("s1", [series("other", [month(2, 1)], "count")]);
-    assert.equal(pinStates.listPinStates("alpha").length, 0);
+    assert.equal(pinStates.listPinStates("alpha").length, 1);
+    assert.equal(sent().length, announced);
+    collect("s1", revenue(20));
+    assert.equal(sent().length, announced);
+    setPins([]);
     pinStates.savePinState({ projectId: "alpha", pinKey: "ghost", state: "critical", value: 1, period: null, partial: false, since: 1, notifiedAt: null });
     assert.deepEqual((await counts()).flow, { warning: 0, critical: 0 });
   });

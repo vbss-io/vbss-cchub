@@ -3,7 +3,6 @@ export const NOT_SECRET_NAME = /(URL|PATH|DIR|SOCK|FILE|NAME|SCOPE|LABEL|PORT|TA
 const MIN_LENGTH = 12;
 const REDACTED = "[redacted]";
 
-const PLACEHOLDER = /<[A-Za-z][A-Za-z0-9_]*>/g;
 const PAT_OR_PASSPHRASE = /(_PAT$|PASSPHRASE)/i;
 const PASS_OR_PWD_ENDING = /(^|_)(PAT|PASS|PWD)$/i;
 
@@ -39,37 +38,38 @@ export const PLAIN_WORD_SEQUENCES: readonly (readonly string[])[] = [
   ["PASSENGERS"],
 ];
 
-export function nameTokens(name: string): string[] {
-  return name
-    .replace(PLACEHOLDER, "X")
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
-    .split(/[_\-.\s]+/)
-    .filter((token) => token !== "")
-    .map((token) => token.toUpperCase());
+const QUALIFIES_A_KEY = new Set(["API", "ACCESS", "PRIVATE", "SECRET", "SIGNING", "ENCRYPTION", "MASTER", "SSH", "LICENSE", "SERVICE", "ACCOUNT"]);
+const SNAKE_NAME = /^[A-Za-z0-9_]+$/;
+const PLAIN_SEGMENT = "X";
+
+function plainSequenceAt(segments: readonly string[], at: number): readonly string[] | undefined {
+  const found = PLAIN_WORD_SEQUENCES.filter((sequence) => sequence.every((word, offset) => segments[at + offset] === word)).sort((a, b) => b.length - a.length)[0];
+  if (found === undefined) return undefined;
+  if (found[0] === "KEY" && at > 0 && QUALIFIES_A_KEY.has(segments[at - 1] as string)) return undefined;
+  return found;
 }
 
-function withoutPlainWords(tokens: readonly string[]): { rest: string[]; removed: boolean } {
-  const rest: string[] = [];
-  let removed = false;
-  for (let at = 0; at < tokens.length; ) {
-    const match = PLAIN_WORD_SEQUENCES.filter((sequence) => sequence.every((word, offset) => tokens[at + offset] === word)).sort((a, b) => b.length - a.length)[0];
-    if (match === undefined) {
-      rest.push(tokens[at] as string);
+function withPlainSegmentsBlanked(segments: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let at = 0; at < segments.length; ) {
+    const sequence = plainSequenceAt(segments, at);
+    if (sequence === undefined) {
+      out.push(segments[at] as string);
       at += 1;
     } else {
-      removed = true;
-      at += match.length;
+      sequence.forEach(() => out.push(PLAIN_SEGMENT));
+      at += sequence.length;
     }
   }
-  return { rest, removed };
+  return out;
 }
 
 export function isSecretKeyName(name: string): boolean {
-  const plain = name.replace(PLACEHOLDER, "X");
-  const { rest, removed } = withoutPlainWords(nameTokens(name));
-  if (!removed) return baseSecretName(plain);
-  return baseSecretName(rest.join("_")) || rest.some((token) => baseSecretName(token));
+  const plain = name.replace(/[<>]/g, "");
+  if (!baseSecretName(plain)) return false;
+  const singleCase = plain === plain.toUpperCase() || plain === plain.toLowerCase();
+  if (!SNAKE_NAME.test(plain) || !singleCase) return true;
+  return baseSecretName(withPlainSegmentsBlanked(plain.toUpperCase().split("_")).join("_"));
 }
 
 export const isSecretEnvName = isSecretKeyName;

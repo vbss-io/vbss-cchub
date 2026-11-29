@@ -276,3 +276,46 @@ describe("agent id on creation", () => {
     assert.match((res.json as { id: string }).id, /^[0-9a-f-]{36}$/);
   });
 });
+
+describe("secret key names relax only whole single-case snake segments", () => {
+  const stillSecret = [
+    "AZURE_KEYVAULT_SECRETs",
+    "AWS_BYPASS_TOKENs",
+    "KEYVAULT_TOKENv2",
+    "AUTHOR_KEYs",
+    "keyEventsTOKENs",
+    "keyVaultSecret",
+    "KEYVAULTSECRET",
+    "KEYFILE_KEYWORDS",
+    "PASSWORDFILE_KEYVAULT",
+    "TOKENTYPE_AUTHOR",
+    "bypassWord",
+    "compassWd",
+    "STRIPE_<TOKEN>",
+    "<SECRET>_VALUE",
+    "KEYVAULT_<PASSWORD>",
+    "API_KEY_EVENTS",
+    "ACCESS_KEY_VAULT",
+    "keyvault_secret",
+    "Azure_Keyvault_Secret",
+  ];
+  const plain = ["GA4_KEY_EVENTS_TOP", "AZURE_X_KEYVAULTS", "AZURE_KEYVAULT_EXCLUDE", "MONGO_X_AUTH_SOURCE", "azure_x_keyvaults", "KEYWORDS", "AUTHOR"];
+
+  it("keeps every adversarial name secret", () => {
+    assert.deepEqual(stillSecret.filter((name) => !isSecretKeyName(name)), []);
+  });
+
+  it("frees only the intended plain names", () => {
+    assert.deepEqual(plain.filter((name) => isSecretKeyName(name)), []);
+  });
+
+  it("never calls a name secret that the base rule did not", () => {
+    const names = ["HOME", "PORT", "REGION", "KEY_VAULT_SECRET_NAME", "OAUTH_AUTH_URL", "PASSPORT_NUMBER", "DATABASE_URL"];
+    assert.deepEqual(names.filter((name) => isSecretKeyName(name) && !baseSecretName(name)), []);
+  });
+
+  it("leaves mixed-case and non-snake names to the base rule", () => {
+    const names = ["keyVaultUrl", "key-vault-secret", "key.events.token", "KeyEventsTop", "authSource", "Monkey_Password"];
+    assert.deepEqual(names.filter((name) => isSecretKeyName(name) !== baseSecretName(name)), []);
+  });
+});
