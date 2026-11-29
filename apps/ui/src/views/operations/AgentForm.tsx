@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AREA_MAX, buildAgentPayload, MEMORY_EXPLANATION, MEMORY_MODE_LABEL, MEMORY_MODES, MEMORY_NOTES_MAX, MEMORY_TTL_MAX, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
+import { AREA_MAX, BREACH_HINT, buildAgentPayload, MEMORY_EXPLANATION, MEMORY_MODE_LABEL, MEMORY_MODES, MEMORY_NOTES_MAX, MEMORY_TTL_MAX, TOKEN_LIMIT_HINT, type AgentForm as AgentFormState, type AgentPayload } from "../../operations-model";
 import type { OpsAgent, OpsProject, OpsSource } from "../../operations-types";
 import { isCollectSource } from "../../operations-format";
 import { consultOptions, PERMISSION_EXPLANATION, PERMISSION_LABEL, PERMISSION_LEVELS } from "../../operations-collab";
@@ -87,6 +87,7 @@ export function AgentForm({ initial, editing, sources, projects, agents, selfId,
               <input className="in" inputMode="numeric" value={form.maxRunsPerDay} placeholder="No limit" onChange={(event) => patch({ maxRunsPerDay: event.target.value })} />
             </label>
           </div>
+          <small className="hint">{TOKEN_LIMIT_HINT}</small>
         </fieldset>
 
         <ScheduleFields value={form} hint="Schedules run through Routines; they fire only while the Delegated plugin is on." onChange={patch} />
@@ -100,11 +101,16 @@ export function AgentForm({ initial, editing, sources, projects, agents, selfId,
             empty={sourcesNote ?? "No collect sources yet. Add an MCP source in Collect mode in the Sources tab."}
             onChange={(next) => patch({ triggerSources: next })}
           />
-          {form.triggerSources.length > 0 && (
+          <label className="ops__pincheck">
+            <input type="checkbox" checked={form.onBreach} onChange={(event) => patch({ onBreach: event.target.checked })} />
+            <span>Run when a limit is crossed</span>
+          </label>
+          <small className="hint">{BREACH_HINT}</small>
+          {(form.triggerSources.length > 0 || form.onBreach) && (
             <label className="field">
               <span>Wait between runs (hours)</span>
               <input className="in rt__time" inputMode="decimal" value={form.debounceHours} onChange={(event) => patch({ debounceHours: event.target.value })} />
-              <small>After a change starts a run, further changes within this time do not start another. From 0 to 720.</small>
+              <small>After a change or a crossed limit starts a run, further ones within this time do not start another. From 0 to 720.</small>
             </label>
           )}
         </fieldset>
