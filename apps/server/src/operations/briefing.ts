@@ -137,7 +137,7 @@ function openDecisions(now: number, projectNames: ReadonlyMap<string, string>): 
         due: item.due,
         raisedCount: item.raisedCount,
         overdue: due !== null && due < startOfToday,
-        actions: actionViews(item.actions),
+        actions: actionViews(item.actions, item.question),
         actionRun: item.actionRun,
       },
     };
@@ -156,7 +156,7 @@ function followUpsDue(now: number, projectNames: ReadonlyMap<string, string>): B
       resolvedAt: item.resolvedAt ?? item.updatedAt,
       followUpAt: item.followUpAt as number,
       projects: item.projects.slice(0, 5).map((id) => cut(projectNames.get(id) ?? id, NAME_CUT)),
-      actions: actionViews(item.actions),
+      actions: actionViews(item.actions, item.question),
       actionRun: item.actionRun,
     }));
 }

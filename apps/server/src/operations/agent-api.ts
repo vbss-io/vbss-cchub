@@ -6,7 +6,7 @@ import { confirmNote, countRunNoteWrites, forgetNote, listActiveNotes, MAX_NOTES
 import { budgetAfter, clipNotes, compactSeries, composePage, FULL_POINTS_MAX, FULL_SERIES_MAX, fullSeries, headList, pageOf, parseCursor, SERIES_LIMIT_DEFAULT, SERIES_LIMIT_MAX, windowPage } from "./agent-output.js";
 import { countSnapshots, getSnapshot, latestSnapshot, listSnapshotHeaders, type SnapshotRecord } from "./collect-store.js";
 import { CollabRefused, deferHelp, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
-import { cleanOptions, parseDecisionActions } from "./decision-action-parse.js";
+import { cleanOptions, hasHiddenInText, parseDecisionActions } from "./decision-action-parse.js";
 import { listDecisions, parseDecisionStatus, parseTopic } from "./decision-store.js";
 import { digestResponse } from "./digest.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
@@ -605,6 +605,7 @@ function actionRouter(router: Router): void {
       if (HUMAN_ONLY_DECISION_FIELDS.some((field) => body[field] !== undefined)) forbid("an agent cannot start or mark an action of a decision; only a person can run it from the Hub app");
       requireActions(caller);
       const question = requiredText(body.question, "question", QUESTION_MAX).trim();
+      if (hasHiddenInText(question)) throw new BadRequestError("question contains an invisible, bidi or control character");
       const given = stringList(body.options, "options");
       if (given.length > OPTIONS_MAX) throw new BadRequestError(`options must have at most ${OPTIONS_MAX} items`);
       const cleaned = cleanOptions(given);

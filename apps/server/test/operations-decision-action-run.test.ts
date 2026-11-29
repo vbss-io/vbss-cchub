@@ -123,7 +123,7 @@ function open(actions: DecisionAction[] = [investigate("Investigate now", cast.t
 
 const digestOf = (decision: DecisionRecord, option: string): string | undefined => {
   const action = decision.actions.find((item) => item.option === option);
-  return action ? parse.actionDigest(action) : undefined;
+  return action ? parse.actionDigest(action, decision.question) : undefined;
 };
 const body = (decision: DecisionRecord, option: string, extra: Record<string, unknown> = {}) => ({ status: "resolved", resolution: `chose ${option}`, chosenOption: option, actionOption: option, runAction: true, expectedUpdatedAt: decision.updatedAt, actionDigest: digestOf(decision, option), ...extra });
 const patch = (id: string, payload: unknown) => s1Request(web.base, "PATCH", `${OPS}/decisions/${id}`, payload);
@@ -567,7 +567,7 @@ describe("what the list answers show", () => {
     assert.equal(listed.actions.find((action) => action.question !== undefined)?.question?.length, 303);
     assert.equal(listed.actionRun, null);
     const one = (await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`)).json as DecisionRecord;
-    assert.deepEqual(one.actions, decision.actions.map((action) => ({ ...action, truncated: false, digest: parse.actionDigest(action) })));
+    assert.deepEqual(one.actions, decision.actions.map((action) => ({ ...action, truncated: false, digest: parse.actionDigest(action, decision.question) })));
     const brief = (await s1Request(web.base, "GET", `${OPS}/briefing`)).json as { decisions: { actions: { prompt?: string; truncated: boolean }[]; actionRun: unknown }[]; followUps: unknown[] };
     assert.equal(brief.decisions[0]?.actions.find((action) => action.prompt !== undefined)?.prompt?.length, 303);
     assert.equal(brief.decisions[0]?.actionRun, null);
@@ -589,7 +589,7 @@ describe("what the list answers show", () => {
   it("keeps the shapes under the output mask used by the MCP tools", async () => {
     const decision = open();
     const masked = await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`, undefined, { "x-cchub-mask-secrets": "1" });
-    assert.deepEqual((masked.json as DecisionRecord).actions, decision.actions.map((action) => ({ ...action, truncated: false, digest: parse.actionDigest(action) })));
+    assert.deepEqual((masked.json as DecisionRecord).actions, decision.actions.map((action) => ({ ...action, truncated: false, digest: parse.actionDigest(action, decision.question) })));
     const maskedList = await s1Request(web.base, "GET", `${OPS}/decisions`, undefined, { "x-cchub-mask-secrets": "1" });
     assert.equal((maskedList.json as DecisionRecord[])[0]?.actions.length, 2);
   });
@@ -646,6 +646,35 @@ describe("the version token of a decision", () => {
     assert.equal(counts(), before);
   });
 
+  it("moves the updatedAt of the target when a merged duplicate is reopened and its raised count is given back", () => {
+    const target = open(undefined, { now: T });
+    const duplicate = open(undefined, { question: "Another distinct decision about the renewal budget?", now: T });
+    decisions.mergeDecision(duplicate.id, target.id, T);
+    const merged = get(target.id);
+    assert.equal(merged.raisedCount, 2);
+    decisions.updateDecision(duplicate.id, { status: "open" }, T - 50);
+    const given = get(target.id);
+    assert.equal(given.raisedCount, 1);
+    assert.ok(given.updatedAt > merged.updatedAt, `${given.updatedAt} > ${merged.updatedAt}`);
+  });
+
+  it("refuses a run when only the decision question changed between seen and click", async () => {
+    const shown = open();
+    const request = body(shown, "Investigate now");
+    db.prepare(`UPDATE ops_decisions SET question = ? WHERE id = ?`).run("A quite different question than the one the owner read?", shown.id);
+    assert.equal(get(shown.id).updatedAt, shown.updatedAt, "the stamp alone would not tell");
+    const before = counts();
+    const res = await patch(shown.id, request);
+    assert.equal(res.status, 409, res.text);
+    assert.equal((res.json as { code: string }).code, "stale");
+    assert.equal(get(shown.id).status, "open");
+    assert.equal(counts(), before);
+    const fresh = get(shown.id);
+    assert.notEqual(digestOf(fresh, "Investigate now"), digestOf(shown, "Investigate now"));
+    assert.notEqual(digestOf(fresh, "Apply the fix"), digestOf(shown, "Apply the fix"));
+    assert.equal((await patch(shown.id, body(fresh, "Investigate now"))).status, 200);
+  });
+
   it("refuses an actionDigest that is not the one of the stored action and runs nothing", async () => {
     const decision = open();
     const before = counts();
@@ -666,7 +695,7 @@ describe("the version token of a decision", () => {
     const full = (await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`)).json as View;
     const brief = (await s1Request(web.base, "GET", `${OPS}/briefing`)).json as { decisions: (View & { id: string })[] };
     for (const action of decision.actions) {
-      const stored = parse.actionDigest(action);
+      const stored = parse.actionDigest(action, decision.question);
       assert.match(stored, /^[0-9a-f]{32}$/);
       const cut = list.find((item) => item.id === decision.id)?.actions.find((item) => item.option === action.option);
       assert.equal(cut?.truncated, true);
@@ -679,10 +708,10 @@ describe("the version token of a decision", () => {
 
   it("changes the digest when any field of the action changes", () => {
     const base = delegate("Apply the fix", { repo: "repo-a" }) as Extract<DecisionAction, { kind: "delegate" }>;
-    const digest = parse.actionDigest(base);
+    const digest = parse.actionDigest(base, "Q");
     const variants: DecisionAction[] = [{ ...base, option: "Other" }, { ...base, title: "Other" }, { ...base, prompt: "Other" }, { ...base, workspace: "other" }, { ...base, repo: "repo-b" }, investigate("Apply the fix", "a1", "Other")];
-    for (const variant of variants) assert.notEqual(parse.actionDigest(variant), digest);
-    assert.notEqual(parse.actionDigest(delegate("Apply the fix")), digest);
+    for (const variant of variants) assert.notEqual(parse.actionDigest(variant, "Q"), digest);
+    assert.notEqual(parse.actionDigest(delegate("Apply the fix"), "Q"), digest);
   });
 });
 

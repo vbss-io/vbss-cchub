@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
-import { cleanOptions, parseDecisionActions } from "./decision-action-parse.js";
+import { cleanOptions, parseDecisionActions, stripHiddenText } from "./decision-action-parse.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { getAgent, listProjects } from "./store.js";
 import { bad } from "./validation.js";
@@ -350,7 +350,8 @@ function insertDecision(input: RaisedDecision, topic: string | null, similar: st
 }
 
 export function raiseDecision(given: RaisedDecision): RaiseResult | null {
-  const input = given.options.length > DECISION_OPTIONS_MAX ? { ...given, options: given.options.slice(0, DECISION_OPTIONS_MAX) } : given;
+  const kept = given.options.slice(0, DECISION_OPTIONS_MAX);
+  const input = given.options.length > DECISION_OPTIONS_MAX ? { ...given, options: kept, actions: given.actions?.filter((action) => kept.includes(action.option)) } : given;
   const key = normalizeQuestion(input.question);
   if (key === "") return null;
   const now = input.now ?? Date.now();
@@ -426,6 +427,8 @@ export function recordDecisions(source: DecisionSource): DecisionRecord[] {
   const stored: DecisionRecord[] = [];
   const author = getAgent(source.agentId);
   for (const item of source.payload.decisions) {
+    const question = stripHiddenText(item.question);
+    if (question !== item.question) source.dropped?.push(`${item.question.slice(0, 60)}: the question held invisible or control characters, which were removed`);
     const cleaned = cleanOptions(item.options);
     for (const problem of cleaned.problems) source.dropped?.push(`${item.question.slice(0, 60)}: ${problem}`);
     const parsed = author ? parseDecisionActions(item.actions, cleaned.options, { id: author.id, config: author.config, trigger: source.trigger }) : { actions: [], problems: item.actions === undefined ? [] : ["the agent no longer exists"] };
@@ -434,7 +437,7 @@ export function recordDecisions(source: DecisionSource): DecisionRecord[] {
       reportId: source.reportId,
       agentId: source.agentId,
       projects: resolveDecisionProjects(item.projects ?? [], source.projects),
-      question: item.question,
+      question,
       options: cleaned.options,
       owner: item.owner,
       due: item.due,
@@ -506,7 +509,7 @@ export function planDecisionUpdate(id: string, patch: DecisionPatch, now: number
     current,
     apply: (actionRun) => {
       db.transaction((): void => {
-        if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current);
+        if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current, now);
         db.prepare(
           `UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END,
              follow_up_at = ?, outcome = NULL, outcome_at = NULL, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = MAX(?, updated_at + 1) WHERE id = ?`,
@@ -552,7 +555,7 @@ export function updateFollowUp(id: string, patch: FollowUpPatch, now: number = D
   return getDecision(id, now) as DecisionRecord;
 }
 
-function giveBack(duplicate: DecisionRecord): void {
+function giveBack(duplicate: DecisionRecord, now: number): void {
   const stored = (db.prepare(`SELECT contributed FROM ops_decisions WHERE id = ?`).get(duplicate.id) as { contributed: number }).contributed;
   const amount = stored > 0 ? stored : duplicate.raisedCount;
   const seen = new Set<string>([duplicate.id]);
@@ -561,7 +564,7 @@ function giveBack(duplicate: DecisionRecord): void {
     seen.add(next);
     const row = db.prepare(`SELECT duplicate_of FROM ops_decisions WHERE id = ?`).get(next) as { duplicate_of: string | null } | undefined;
     if (!row) break;
-    db.prepare(`UPDATE ops_decisions SET raised_count = MAX(1, raised_count - ?), contributed = MAX(0, contributed - ?) WHERE id = ?`).run(amount, row.duplicate_of === null ? 0 : amount, next);
+    db.prepare(`UPDATE ops_decisions SET raised_count = MAX(1, raised_count - ?), contributed = MAX(0, contributed - ?), updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(amount, row.duplicate_of === null ? 0 : amount, now, next);
     next = row.duplicate_of;
   }
   db.prepare(`UPDATE ops_decisions SET contributed = 0 WHERE id = ?`).run(duplicate.id);
