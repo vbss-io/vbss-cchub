@@ -306,6 +306,26 @@ export interface OpsReport {
   parentReportId?: string | null;
 }
 
+export type OpsDecisionAction =
+  | { option: string; kind: "investigate"; agentId: string; question: string; truncated?: boolean; digest?: string }
+  | { option: string; kind: "delegate"; workspace: string; repo?: string; title: string; prompt: string; truncated?: boolean; digest?: string };
+
+export type OpsDecisionActionStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface OpsDecisionActionRun {
+  option: string;
+  kind: "investigate" | "delegate";
+  status: OpsDecisionActionStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  agentRunId: string | null;
+  reportId: string | null;
+  taskId: string | null;
+  error: string | null;
+}
+
+export type OpsActionRefusal = "paused" | "agent-unavailable" | "run-limit" | "workspace-missing" | "already-ran" | "stale" | "start-failed" | "invalid-transition";
+
 export interface OpsDecision {
   id: string;
   reportId: string;
@@ -328,6 +348,8 @@ export interface OpsDecision {
   followUpAt?: number | null;
   outcome?: string | null;
   outcomeAt?: number | null;
+  actions?: OpsDecisionAction[];
+  actionRun?: OpsDecisionActionRun | null;
 }
 
 export interface OpsDecisionPatch {
@@ -338,6 +360,10 @@ export interface OpsDecisionPatch {
   followUpInDays?: number;
   followUpAt?: number;
   outcome?: string;
+  actionOption?: string;
+  runAction?: boolean;
+  expectedUpdatedAt?: number;
+  actionDigest?: string;
 }
 
 export interface OpsSnapshotPoint {
@@ -854,11 +880,27 @@ export interface OpsFlowChain {
 
 export type OpsConversationKind = "asking" | "answering" | "deferred";
 
+export interface OpsConversationItem {
+  id: string;
+  question: string;
+  createdAt: number;
+}
+
 export interface OpsFlowConversation {
   from: string;
   to: string;
   kind: OpsConversationKind;
   since: number;
+  items?: OpsConversationItem[];
+  count?: number;
+}
+
+export interface OpsDeferredQuestion {
+  id: string;
+  fromAgentId: string;
+  toAgentId: string;
+  question: string;
+  createdAt: number;
 }
 
 export interface OpsFlow {

@@ -1,6 +1,20 @@
 import { expect, test } from "vitest";
 import {
   acknowledgePatch,
+  actionFor,
+  actionLine,
+  actionMayBeCut,
+  actionRunElapsed,
+  actionRunOf,
+  actionsOf,
+  actionTarget,
+  actionText,
+  followDefault,
+  formatElapsed,
+  hasActions,
+  mayBeCut,
+  refusalCode,
+  runPatch,
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
   DECISION_STATUSES,
@@ -196,4 +210,70 @@ test("recording the outcome and asking later keep the choice and the note so not
 test("the outcome is bounded like the server", () => {
   expect(outcomeProblem("x".repeat(OUTCOME_MAX))).toBeNull();
   expect(outcomeProblem("x".repeat(OUTCOME_MAX + 1))).toBe("The outcome can have up to 2000 characters. It has 2001.");
+});
+
+const action = { option: "Go", kind: "investigate" as const, agentId: "a1", question: "Why?" };
+const task = { option: "Fix", kind: "delegate" as const, workspace: "infra", title: "t", prompt: "p" };
+
+test("actions are read from a decision and an older decision has none", () => {
+  expect(actionsOf({})).toEqual([]);
+  expect(hasActions({})).toBe(false);
+  expect(hasActions({ actions: [action] })).toBe(true);
+  expect(actionFor({ actions: [action, task] }, "Fix")).toBe(task);
+  expect(actionFor({ actions: [action] }, "Nope")).toBeNull();
+  expect(actionFor({}, "Go")).toBeNull();
+});
+
+test("the action line names the agent or the workspace and repo", () => {
+  expect(actionLine(action, "Watcher")).toBe("Investigates with Watcher");
+  expect(actionLine(task, "")).toBe("Starts a task in infra");
+  expect(actionLine({ ...task, repo: "certs" }, "")).toBe("Starts a task in infra/certs");
+  expect(actionTarget(action)).toBe("");
+  expect(actionText(action)).toBe("Why?");
+  expect(actionText(task)).toBe("p");
+});
+
+test("a text of about 300 characters or ending in an ellipsis may have been cut", () => {
+  expect(mayBeCut("short")).toBe(false);
+  expect(mayBeCut("a".repeat(298))).toBe(false);
+  expect(mayBeCut("a".repeat(299))).toBe(true);
+  expect(mayBeCut("cut…")).toBe(true);
+});
+
+test("the run patch resolves with the option, names it as the action and asks to run", () => {
+  expect(runPatch("note", "Go", 7, 123)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go. note", followUpInDays: 7, actionOption: "Go", runAction: true, expectedUpdatedAt: 123 });
+  expect(runPatch("", "Go", null, 5, "abc")).toMatchObject({ actionDigest: "abc", expectedUpdatedAt: 5 });
+  expect(runPatch("", "Go", null, 5, undefined)).not.toHaveProperty("actionDigest");
+  expect(runPatch("", "Go", null, 5)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go", actionOption: "Go", runAction: true, expectedUpdatedAt: 5 });
+});
+
+test("the follow-up default keeps today's value on an older server and starts unticked on a newer one", () => {
+  expect(followDefault({ options: ["a"] })).toBe(true);
+  expect(followDefault({ options: [] })).toBe(false);
+  expect(followDefault({ options: ["a"], actions: [] })).toBe(false);
+});
+
+test("elapsed time reads in seconds, minutes and hours and a running action counts to now", () => {
+  expect(formatElapsed(-5)).toBe("0s");
+  expect(formatElapsed(42_000)).toBe("42s");
+  expect(formatElapsed(125_000)).toBe("2m 5s");
+  expect(formatElapsed(3_900_000)).toBe("1h 5m");
+  expect(actionRunElapsed({ startedAt: 1000, finishedAt: null }, 4000)).toBe("3s");
+  expect(actionRunElapsed({ startedAt: 1000, finishedAt: 62_000 }, 99_000)).toBe("1m 1s");
+  expect(actionRunOf({})).toBeNull();
+});
+
+test("a refusal code is read from the response body of a failed request and nothing else", () => {
+  expect(refusalCode({ body: { code: "stale", error: "x" } })).toBe("stale");
+  expect(refusalCode({ body: { code: 3 } })).toBeNull();
+  expect(refusalCode({ body: null })).toBeNull();
+  expect(refusalCode(new Error("x"))).toBeNull();
+  expect(refusalCode(null)).toBeNull();
+});
+
+test("the server's truncated flag decides whether an action was cut, and the length heuristic only applies when it is absent", () => {
+  expect(actionMayBeCut({ ...action, question: "short", truncated: true })).toBe(true);
+  expect(actionMayBeCut({ ...action, question: "a".repeat(400), truncated: false })).toBe(false);
+  expect(actionMayBeCut({ ...action, question: "a".repeat(400) })).toBe(true);
+  expect(actionMayBeCut({ ...task, prompt: "short" })).toBe(false);
 });

@@ -7,6 +7,8 @@ import { AgentsTab } from "./AgentsTab";
 
 const api = vi.hoisted(() => ({
   fetchOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsDeferredQuestions: vi.fn<(filter: unknown) => Promise<unknown>>(),
+  dismissOpsDeferredQuestion: vi.fn<(id: string) => Promise<unknown>>(),
   createOpsAgent: vi.fn<(name: string, config: unknown) => Promise<unknown>>(),
   updateOpsAgent: vi.fn<(id: string, name: string, config: unknown) => Promise<unknown>>(),
   fetchOpsAgent: vi.fn<(id: string) => Promise<unknown>>(),
@@ -23,6 +25,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   for (const mock of Object.values(api)) mock.mockReset();
   api.fetchOpsAgentMemory.mockResolvedValue(null);
+  api.fetchOpsDeferredQuestions.mockResolvedValue(null);
   api.createOpsAgent.mockResolvedValue(agentDetail({ id: "new1" }));
   api.updateOpsAgent.mockResolvedValue(agentDetail());
   api.fetchOpsAgent.mockResolvedValue(agentDetail());

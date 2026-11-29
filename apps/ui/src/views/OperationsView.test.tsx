@@ -33,6 +33,8 @@ const api = vi.hoisted(() => ({
   resumeOperations: vi.fn<() => Promise<unknown>>(),
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
   fetchOpsAgentMemory: vi.fn<(id: string) => Promise<unknown>>(),
+  fetchOpsDeferredQuestions: vi.fn<(filter: unknown) => Promise<unknown>>(),
+  dismissOpsDeferredQuestion: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsPresets: vi.fn<() => Promise<unknown>>(),
   fetchOpsFlowSummary: vi.fn<() => Promise<unknown>>(),
   fetchOpsChains: vi.fn<() => Promise<unknown>>(),
@@ -79,6 +81,7 @@ beforeEach(() => {
   api.pauseOperations.mockResolvedValue({ paused: true, cancelled: 0 });
   api.resumeOperations.mockResolvedValue({ paused: false, cancelled: 0 });
   api.fetchOpsAgentMemory.mockResolvedValue(null);
+  api.fetchOpsDeferredQuestions.mockResolvedValue(null);
   api.fetchOpsPresets.mockResolvedValue({ presets: [], problems: [] });
   api.fetchOpsFlowSummary.mockResolvedValue(null);
   api.fetchOpsChains.mockResolvedValue([]);

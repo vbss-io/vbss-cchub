@@ -62,6 +62,16 @@ function useNeedsActions(reload: () => Promise<void>) {
     confirming,
     ask: setConfirming,
     patchDecision: (decision: OpsDecision, change: OpsDecisionPatch) => void act(`decision:${decision.id}`, () => updateOpsDecision(decision.id, change), "Could not update the decision."),
+    patchDecisionStrict: async (decision: OpsDecision, change: OpsDecisionPatch): Promise<void> => {
+      setBusy(`decision:${decision.id}`);
+      setError(null);
+      try {
+        await updateOpsDecision(decision.id, change);
+      } finally {
+        await reload();
+        setBusy(null);
+      }
+    },
     mergeDecision: (decision: OpsDecision, into: string) => void act(`decision:${decision.id}`, () => mergeOpsDecision(decision.id, into), "Could not merge the decision."),
     markRead: (notification: OpsNotification) => void act(`notification:${notification.id}`, () => markOpsNotificationRead(notification.id), "Could not mark the notification as read."),
     approve: (proposal: OpsProposal) => void act(`proposal:${proposal.id}`, () => approveOpsProposal(proposal.id), "Could not approve the proposal."),
@@ -151,7 +161,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent, onOp
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
-      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
+      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onPatchStrict={(change) => actions.patchDecisionStrict(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "followup") {
       return <FollowUpCard key={item.key} decision={item.decision} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;

@@ -10,6 +10,9 @@ import {
   EMPTY_LAYOUT,
   layoutOf,
   layoutOpsFlow,
+  deferredCount,
+  parseTalkId,
+  talkId,
   neighbours,
   NO_AREA,
   sourceBoxId,
@@ -394,6 +397,32 @@ describe("talkLinks", () => {
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({ id: "talk:a2>a1", live: "answering", deferred: 2 });
     expect(links[0]!.path.startsWith("M ")).toBe(true);
+  });
+
+  test("entries of one pair that each carry the pair's count are not added up", () => {
+    const entry = (id: string) => ({ from: "a2", to: "a1", kind: "deferred" as const, since: 1, count: 2, items: [{ id, question: "q", createdAt: 1 }] });
+    expect(talkLinks(layout, [entry("q1"), entry("q2")])[0]!.deferred).toBe(2);
+    expect(deferredCount([])).toBe(0);
+    expect(deferredCount([{ from: "a2", to: "a1", kind: "asking", since: 1 }])).toBe(0);
+    expect(deferredCount([{ from: "a2", to: "a1", kind: "deferred", since: 1 }, { from: "a2", to: "a1", kind: "deferred", since: 2 }])).toBe(2);
+  });
+
+  test("a deferred entry that carries a count stands for that many questions, and the pill keeps its size", () => {
+    const plain = talkLinks(layout, [{ from: "a2", to: "a1", kind: "deferred", since: 1 }])[0]!;
+    const counted = talkLinks(layout, [{ from: "a2", to: "a1", kind: "deferred", since: 1, count: 4, items: [{ id: "q", question: "q", createdAt: 1 }] }])[0]!;
+    expect(counted.deferred).toBe(4);
+    expect(counted.lines[0]).toBe("4 questions");
+    expect(plain.deferred).toBe(1);
+    expect(plain.h).toBe(counted.h);
+  });
+
+  test("a talk id round-trips and anything else is not one", () => {
+    expect(talkId("a2", "a1")).toBe("talk:a2>a1");
+    expect(parseTalkId("talk:a2>a1")).toEqual({ from: "a2", to: "a1" });
+    expect(parseTalkId("agent:a1")).toBeNull();
+    expect(parseTalkId("talk:a2")).toBeNull();
+    expect(parseTalkId("talk:>a1")).toBeNull();
+    expect(parseTalkId("talk:a2>")).toBeNull();
   });
 
   test("asking alone, deferred alone, and conversations with agents the map lacks or with themselves", () => {
