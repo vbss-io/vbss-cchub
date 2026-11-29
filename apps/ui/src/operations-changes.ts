@@ -129,6 +129,7 @@ export interface KeyNumber {
   label: string | null;
   pinned: boolean;
   note: string | null;
+  summed: boolean;
 }
 
 export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): OpsOverviewMetric[] {
@@ -148,6 +149,6 @@ export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_N
 
 export function glanceNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): KeyNumber[] {
   const pins = overview.pinned ?? [];
-  if (pins.length > 0) return pins.slice(0, PIN_LIMIT).map((pin) => ({ metric: pin.metric, label: pin.label, pinned: true, note: pin.note }));
-  return keyNumbersOf(overview, limit).map((metric) => ({ metric, label: null, pinned: false, note: null }));
+  if (pins.length > 0) return pins.slice(0, PIN_LIMIT).map((pin) => ({ metric: pin.metric, label: pin.label, pinned: true, note: pin.note, summed: pin.combined === "sum" }));
+  return keyNumbersOf(overview, limit).map((metric) => ({ metric, label: null, pinned: false, note: null, summed: false }));
 }

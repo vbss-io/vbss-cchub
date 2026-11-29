@@ -15,20 +15,33 @@ const pin = (overrides: Partial<OpsOverviewMetric>, label: string | null = null)
   return { ref: { sourceId: made.sourceId, metric: made.metric }, label, matched: 1, combined: "single", note: null, metric: made };
 };
 
-test("a ref covers a metric of the same source and name whose dimensions contain every pinned pair", () => {
-  expect(refCovers({ sourceId: "s1", metric: "visits" }, web)).toBe(true);
+test("a ref covers exactly one series: the same source, name and dimensions, leaving out the project mapping", () => {
   expect(refCovers({ sourceId: "s1", metric: "visits", dimensions: { channel: "web" } }, web)).toBe(true);
+  expect(refCovers({ sourceId: "s1", metric: "visits", dimensions: { project: "p1", channel: "web" } }, web)).toBe(true);
+  expect(refCovers({ sourceId: "s1", metric: "visits" }, web)).toBe(false);
+  expect(refCovers({ sourceId: "s1", metric: "visits" }, metric({ metric: "visits", sourceId: "s1", dimensions: { project: "p1" } }))).toBe(true);
   expect(refCovers({ sourceId: "s1", metric: "visits", dimensions: { channel: "mail" } }, web)).toBe(false);
-  expect(refCovers({ sourceId: "s2", metric: "visits" }, web)).toBe(false);
-  expect(refCovers({ sourceId: "s1", metric: "orders" }, web)).toBe(false);
-  expect(isPinned(refs("orders", "visits"), web)).toBe(true);
+  expect(refCovers({ sourceId: "s2", metric: "visits", dimensions: { channel: "web" } }, web)).toBe(false);
+  expect(refCovers({ sourceId: "s1", metric: "orders", dimensions: { channel: "web" } }, web)).toBe(false);
+  expect(isPinned([{ sourceId: "s1", metric: "visits", dimensions: { channel: "web" } }], web)).toBe(true);
   expect(isPinned([], web)).toBe(false);
 });
 
-test("toggling pins the exact series dimensions and unpins every ref that covers the metric", () => {
-  expect(togglePin([], web)).toEqual([{ sourceId: "s1", metric: "visits", dimensions: { project: "p1", channel: "web" } }]);
+test("an aggregate ref covers the breakdown rows it adds and nothing else", () => {
+  const ref: OpsKeyMetricRef = { sourceId: "s1", metric: "visits", aggregate: "sum", by: "channel" };
+  expect(refCovers(ref, web)).toBe(true);
+  expect(refCovers(ref, metric({ metric: "visits", sourceId: "s1", dimensions: { project: "p1" } }))).toBe(false);
+  expect(refCovers(ref, metric({ metric: "visits", sourceId: "s1", dimensions: { project: "p1", channel: "web", device: "phone" } }))).toBe(false);
+  expect(refCovers(ref, metric({ metric: "visits", sourceId: "s1", dimensions: { project: "p1", device: "phone" } }))).toBe(false);
+  expect(refCovers({ ...ref, dimensions: { device: "phone" } }, metric({ metric: "visits", sourceId: "s1", dimensions: { project: "p1", channel: "web", device: "phone" } }))).toBe(true);
+  expect(togglePin([ref], web)).toEqual([]);
+});
+
+test("toggling pins the exact series dimensions without the project mapping and unpins every ref that covers the metric", () => {
+  expect(togglePin([], web)).toEqual([{ sourceId: "s1", metric: "visits", dimensions: { channel: "web" } }]);
+  expect(togglePin([], metric({ sourceId: "s1", metric: "total", dimensions: { project: "p1" } }))).toEqual([{ sourceId: "s1", metric: "total" }]);
   expect(togglePin(refs("orders"), metric({ sourceId: "s1", metric: "plain", dimensions: {} }))).toEqual([...refs("orders"), { sourceId: "s1", metric: "plain" }]);
-  const both: OpsKeyMetricRef[] = [{ sourceId: "s1", metric: "visits" }, { sourceId: "s1", metric: "visits", dimensions: { channel: "web" } }, ...refs("orders")];
+  const both: OpsKeyMetricRef[] = [{ sourceId: "s1", metric: "visits", dimensions: { channel: "web" } }, { sourceId: "s1", metric: "visits", dimensions: { project: "p1", channel: "web" } }, ...refs("orders")];
   expect(togglePin(both, web)).toEqual(refs("orders"));
 });
 
@@ -58,6 +71,13 @@ test("the Home numbers are exactly the pins, in order and with their labels, up 
   expect(numbers.map((item) => item.metric.metric)).toEqual(["a", "b", "c", "d", "e", "f"]);
   expect(numbers.map((item) => item.label)).toEqual(["Revenue", null, null, null, null, null]);
   expect(numbers.every((item) => item.pinned)).toBe(true);
+});
+
+test("a pin that adds a breakdown is marked as a sum for the Home row", () => {
+  const summed: OpsPinnedMetric = { ...pin({ metric: "gens" }), combined: "sum", note: "sum of 2 series by kind" };
+  const [number] = glanceNumbersOf(projectOverview({ pinned: [summed] }));
+  expect([number?.summed, number?.note]).toEqual([true, "sum of 2 series by kind"]);
+  expect(glanceNumbersOf(projectOverview({ pinned: [pin({ metric: "x" })] }))[0]?.summed).toBe(false);
 });
 
 test("a project with one pin shows only that pin, and a project with none falls back to the automatic picks up to four", () => {
