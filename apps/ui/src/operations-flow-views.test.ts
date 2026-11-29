@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { agentBoxId, layoutOf, layoutOpsFlow, sourceBoxId, talkLinks, TALK_GUTTER, YOU_BOX_ID, type FlowBox, type FlowLayout } from "./operations-flow-layout";
-import { EVERYTHING, flowViews, resolveView, shortStatus, shownFlow, talkLines, talkTitle } from "./operations-flow-model";
+import { agentBoxId, layoutOf, layoutOpsFlow, sourceBoxId, tagSize, talkLinks, TALK_GUTTER, withTalks, YOU_BOX_ID, type FlowBox, type FlowLayout } from "./operations-flow-layout";
+import { startViewFor } from "./views/operations/FlowMap";
+import { EVERYTHING, flowViews, resolveView, shortStatus, shownFlow, talkLines, talkTagLines, talkTitle } from "./operations-flow-model";
 import type { OpsFlowConversation } from "./operations-types";
 import { NOW } from "./test-support/operations-fixtures";
-import { bigFlow, flowAgent, flowChain, flowFixture } from "./test-support/operations-flow-fixtures";
+import { bigFlow, flowAgent, flowChain, flowFixture, flowSource } from "./test-support/operations-flow-fixtures";
 import { formatLocalTime } from "./routine-model";
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -40,8 +41,8 @@ describe("conversation labels in the 20 sources, 12 agents, 2 chains fixture", (
 
   test("there is one label per pair of agents", () => {
     expect(links.map((link) => link.id)).toEqual(["talk:a8>a0", "talk:a8>a1", "talk:a9>a1", "talk:a9>a2", "talk:a10>a2", "talk:a11>a3"]);
-    expect(links.find((link) => link.id === "talk:a9>a1")?.lines).toEqual(["2 questions for next run"]);
-    expect(links.find((link) => link.id === "talk:a9>a2")?.lines).toEqual(["answering now", "1 question for next run"]);
+    expect(links.find((link) => link.id === "talk:a9>a1")?.lines).toEqual(["2 questions", "for next run"]);
+    expect(links.find((link) => link.id === "talk:a9>a2")?.lines).toEqual(["answering now", "1 question", "for next run"]);
   });
 
   test("no label touches a node box: at least 12px stay free all round", () => {
@@ -63,49 +64,49 @@ describe("conversation labels in the 20 sources, 12 agents, 2 chains fixture", (
     }
   });
 
-  test("the gutter before the agents that ask others is wide enough for the widest label", () => {
+  test("the gutter before the agents that ask others is 150px and holds the widest label with 12px to spare each side", () => {
     const asker = box(layout, agentBoxId("a8"));
     const answered = box(layout, agentBoxId("a0"));
     expect(asker.x - (answered.x + answered.w)).toBe(TALK_GUTTER);
-    expect(TALK_GUTTER).toBeGreaterThanOrEqual(Math.ceil("3 questions for next run".length * 7.2 + 16) + 24);
+    expect(TALK_GUTTER).toBe(150);
+    const widest = tagSize(talkTagLines("answering", 3));
+    expect(TALK_GUTTER).toBeGreaterThanOrEqual(widest.w + 24);
   });
 
-  test("labels walk along their own line first, starting from the asked agent's side", () => {
-    const [near] = talkLinks(layout, [talk("a8", "a0", "asking")]);
-    const asked = box(layout, agentBoxId("a0"));
-    const asker = box(layout, agentBoxId("a8"));
-    expect(near!.mx).toBeGreaterThan(asked.x + asked.w);
-    expect(near!.mx).toBeLessThan(asker.x);
-    expect(near!.my).toBeGreaterThan(Math.min(asked.y, asker.y) - 1);
-    expect(near!.my).toBeLessThan(Math.max(asked.y + asked.h, asker.y + asker.h) + 1);
+  test("each label sits within 24px of the arrow head of its own line, on the gutter side", () => {
+    for (const link of links) {
+      const asked = box(layout, agentBoxId(link.to));
+      const head = asked.x + asked.w;
+      const left = rectOf(link).x;
+      expect(left - head, link.id).toBeGreaterThanOrEqual(6);
+      expect(left - head, link.id).toBeLessThanOrEqual(24);
+    }
   });
 
-  test("when the line has no free spot the label goes to the middle of the gutter at the line's height", () => {
-    const crowded = flowFixture({
-      agents: [
-        flowAgent({ id: "t0", name: "Asked", area: null }),
-        flowAgent({ id: "t1", name: "Asker one", area: null, consults: ["t0"] }),
-        flowAgent({ id: "t2", name: "Asker two", area: null, consults: ["t0"] }),
-        flowAgent({ id: "t3", name: "Asker three", area: null, consults: ["t0"] }),
-      ],
-    });
-    const tight = layoutOpsFlow(crowded);
-    const many = talkLinks(tight, [talk("t1", "t0", "deferred"), talk("t2", "t0", "deferred"), talk("t3", "t0", "deferred")]);
-    const rects = many.map((link) => ({ x: link.mx - link.w / 2, y: link.my - link.h / 2, w: link.w, h: link.h }));
-    expect(pairs(rects).filter(([a, b]) => overlap(grow(a, 12), b))).toEqual([]);
-    for (const rect of rects) expect(tight.boxes.filter((item) => overlap(grow(item, 12), rect))).toEqual([]);
+  test("a single label is centered vertically on its asked agent's card, never beside another agent", () => {
+    const [one] = talkLinks(layout, [talk("a8", "a1", "asking")]);
+    const asked = box(layout, agentBoxId("a1"));
+    expect(one!.my).toBe(asked.y + asked.h / 2);
+    for (const link of links) {
+      const card = box(layout, agentBoxId(link.to));
+      const others = layout.boxes.filter((item) => item.kind === "agent" && item.id !== card.id && item.x === card.x);
+      const rect = rectOf(link);
+      const nearest = [card, ...others].reduce((best, item) => (Math.abs(item.y + item.h / 2 - link.my) < Math.abs(best.y + best.h / 2 - link.my) ? item : best));
+      expect(nearest.id, link.id).toBe(card.id);
+      expect(rect.y).toBeGreaterThanOrEqual(8);
+    }
   });
 
-  test("labels that cannot be placed anywhere still come back, at the middle of the line", () => {
-    const walled = flowFixture({ agents: [flowAgent({ id: "w0", name: "Asked", area: null }), flowAgent({ id: "w1", name: "Asker", area: null, consults: ["w0"] })] });
-    const base = layoutOpsFlow(walled);
-    const blocker: FlowBox = { id: "blocker", kind: "source", refId: "x", x: -5000, y: -5000, w: 20000, h: 20000, column: null, chainId: null, stage: null };
-    const [only] = talkLinks({ ...base, boxes: [...base.boxes, blocker], height: 30 }, [talk("w1", "w0", "asking")]);
-    expect(only).toBeDefined();
-    expect(Number.isFinite(only!.mx)).toBe(true);
+  test("two labels for the same agent are stacked vertically, 12px apart, centered on its card", () => {
+    const pair = talkLinks(layout, [talk("a8", "a1", "asking"), talk("a9", "a1", "deferred")]);
+    const asked = box(layout, agentBoxId("a1"));
+    const [first, second] = pair.map(rectOf) as [Rect, Rect];
+    expect(second.y - (first.y + first.h)).toBe(12);
+    expect(first.x).toBe(second.x);
+    expect((first.y + second.y + second.h) / 2).toBeCloseTo(asked.y + asked.h / 2, 5);
   });
 
-  test("a label for agents in the same column goes to the gutter on their left", () => {
+  test("a label for agents in the same column goes next to the arrow head on the gutter at their left", () => {
     const loop = flowFixture({
       agents: [
         flowAgent({ id: "l0", name: "Plain", area: null }),
@@ -115,9 +116,117 @@ describe("conversation labels in the 20 sources, 12 agents, 2 chains fixture", (
     });
     const layoutLoop = layoutOpsFlow(loop);
     const [link] = talkLinks(layoutLoop, [talk("l2", "l1", "asking")]);
-    const asker = box(layoutLoop, agentBoxId("l2"));
-    expect(link!.mx + link!.w / 2).toBeLessThanOrEqual(asker.x);
-    expect(layoutLoop.boxes.filter((item) => overlap(grow(item, 12), { x: link!.mx - link!.w / 2, y: link!.my - link!.h / 2, w: link!.w, h: link!.h }))).toEqual([]);
+    const asked = box(layoutLoop, agentBoxId("l1"));
+    const rect = { x: link!.mx - link!.w / 2, y: link!.my - link!.h / 2, w: link!.w, h: link!.h };
+    expect(asked.x - (rect.x + rect.w)).toBeGreaterThanOrEqual(6);
+    expect(asked.x - (rect.x + rect.w)).toBeLessThanOrEqual(24);
+    expect(layoutLoop.boxes.filter((item) => overlap(grow(item, 6), rect))).toEqual([]);
+  });
+
+  test("labels of different agents that would collide are pushed apart, never overlapping", () => {
+    const crowded = flowFixture({
+      agents: [
+        flowAgent({ id: "t0", name: "Asked one", area: null }),
+        flowAgent({ id: "t1", name: "Asked two", area: null }),
+        flowAgent({ id: "t2", name: "Asker one", area: null, consults: ["t0", "t1"] }),
+        flowAgent({ id: "t3", name: "Asker two", area: null, consults: ["t0", "t1"] }),
+        flowAgent({ id: "t4", name: "Asker three", area: null, consults: ["t0", "t1"] }),
+      ],
+    });
+    const tight = layoutOpsFlow(crowded);
+    const many = talkLinks(tight, ["t2", "t3", "t4"].flatMap((from) => [talk(from, "t0", "answering"), talk(from, "t1", "deferred")]));
+    const rects = many.map((link) => ({ x: link.mx - link.w / 2, y: link.my - link.h / 2, w: link.w, h: link.h }));
+    expect(pairs(rects).filter(([a, b]) => overlap(grow(a, 12), b))).toEqual([]);
+    expect(rects.every((rect) => rect.y >= 8)).toBe(true);
+  });
+
+  test("the canvas grows to hold labels that do not fit, and never starts them above the top", () => {
+    const eight = flowFixture({
+      agents: [flowAgent({ id: "g0", name: "Asked", area: null }), ...Array.from({ length: 8 }, (_, index) => flowAgent({ id: `g${index + 1}`, name: `Asker ${index}`, area: null, consults: ["g0"] }))],
+    });
+    const base = layoutOpsFlow(eight);
+    const placed = withTalks(base, Array.from({ length: 8 }, (_, index) => talk(`g${index + 1}`, "g0", "answering")));
+    for (const link of placed.talks) {
+      expect(link.my - link.h / 2).toBeGreaterThanOrEqual(8);
+      expect(link.my + link.h / 2).toBeLessThanOrEqual(placed.layout.height);
+      expect(link.mx + link.w / 2).toBeLessThanOrEqual(placed.layout.width);
+    }
+    expect(placed.layout.height).toBeGreaterThanOrEqual(Math.max(...placed.talks.map((link) => link.my + link.h / 2)) + 40);
+    expect(withTalks(base, []).layout).toBe(base);
+  });
+});
+
+describe("room for labels at the left edge", () => {
+  test("when the agents that ask others are the first column, the loop labels still start inside the canvas", () => {
+    const flow = flowFixture({ agents: [flowAgent({ id: "k1", name: "One", area: null, consults: ["k2"] }), flowAgent({ id: "k2", name: "Two", area: null, consults: ["k1"] })] });
+    const placed = withTalks(layoutOpsFlow(flow), [talk("k1", "k2", "asking"), talk("k2", "k1", "deferred")]);
+    for (const link of placed.talks) expect(link.mx - link.w / 2, link.id).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe("conversation labels in chain views", () => {
+  const inside = (layout: FlowLayout, links: ReturnType<typeof talkLinks>): void => {
+    const rects = links.map((link) => ({ id: link.id, x: link.mx - link.w / 2, y: link.my - link.h / 2, w: link.w, h: link.h }));
+    for (const rect of rects) {
+      expect(rect.x, rect.id).toBeGreaterThanOrEqual(0);
+      expect(rect.y, rect.id).toBeGreaterThanOrEqual(0);
+      expect(rect.x + rect.w, rect.id).toBeLessThanOrEqual(layout.width);
+      expect(rect.y + rect.h, rect.id).toBeLessThanOrEqual(layout.height);
+      expect(layout.boxes.filter((item) => overlap(grow(item, 6), rect)).map((item) => item.id), rect.id).toEqual([]);
+    }
+    expect(pairs(rects).filter(([a, b]) => overlap(grow(a, 12), b)).map(([a, b]) => `${a.id} x ${b.id}`)).toEqual([]);
+  };
+
+  const stageFlow = (stages: string[][], consults: Record<string, string[]>) =>
+    flowFixture({
+      agents: stages.flat().map((id) => flowAgent({ id, name: `Agent ${id}`, area: null, consults: consults[id] ?? [] })),
+      chains: [flowChain({ id: "cx", name: "Round", stages: stages.map((agents) => ({ agents })) })],
+    });
+
+  test("eight conversations inside one stage stay inside the canvas, clear of the cards and of each other", () => {
+    const ids = ["s1", "s2", "s3", "s4", "s5"];
+    const flow = stageFlow([ids], { s2: ["s1"], s3: ["s1", "s2"], s4: ["s1", "s2"], s5: ["s1", "s3"] });
+    const view = shownFlow(flow, "chain:cx");
+    const base = layoutOpsFlow(view.flow, "cx");
+    const conversations = [talk("s2", "s1", "asking"), talk("s3", "s1", "deferred"), talk("s3", "s2", "deferred"), talk("s4", "s1", "answering"), talk("s4", "s2", "deferred"), talk("s5", "s1", "deferred"), talk("s5", "s3", "asking"), talk("s2", "s1", "deferred")];
+    const placed = withTalks(base, conversations);
+    expect(placed.talks).toHaveLength(7);
+    inside(placed.layout, placed.talks);
+  });
+
+  test("eight conversations across stages stay inside the canvas, clear of the cards and of each other", () => {
+    const flow = stageFlow([["a1", "a2", "a3", "a4"], ["b1", "b2", "b3", "b4"]], { b1: ["a1", "a2"], b2: ["a1", "a3"], b3: ["a1", "a4"], b4: ["a2", "a3", "a1"] });
+    const view = shownFlow(flow, "chain:cx");
+    const base = layoutOpsFlow(view.flow, "cx");
+    const conversations = [talk("b1", "a1", "asking"), talk("b1", "a2", "deferred"), talk("b2", "a1", "deferred"), talk("b2", "a3", "answering"), talk("b3", "a1", "deferred"), talk("b3", "a4", "asking"), talk("b4", "a2", "deferred"), talk("b4", "a1", "asking")];
+    const placed = withTalks(base, conversations);
+    expect(placed.talks).toHaveLength(8);
+    inside(placed.layout, placed.talks);
+    const frame = placed.layout.frames[1]!;
+    for (const link of placed.talks) expect(link.mx - link.w / 2, link.id).toBeGreaterThan(placed.layout.frames[0]!.x);
+    expect(frame.x).toBeGreaterThan(placed.layout.frames[0]!.x + placed.layout.frames[0]!.w);
+  });
+
+  test("a label next to a stage card starts outside the stage frame", () => {
+    const flow = stageFlow([["a1"], ["b1"]], { b1: ["a1"] });
+    const base = layoutOpsFlow(shownFlow(flow, "chain:cx").flow, "cx");
+    const [link] = talkLinks(base, [talk("b1", "a1", "deferred")]);
+    const frame = base.frames[0]!;
+    expect(link!.mx - link!.w / 2).toBeGreaterThanOrEqual(frame.x + frame.w);
+    expect(link!.mx - link!.w / 2 - (frame.x + frame.w)).toBeLessThanOrEqual(12);
+  });
+});
+
+describe("the default map fits a 1,136px canvas", () => {
+  test("18 sources, 7 agents, 1 chain and 2 deferred questions open at 0.7 or more with the You column in view", () => {
+    const sources = Array.from({ length: 18 }, (_, index) => flowSource({ id: `s${index}`, name: `Source ${index}` }));
+    const agents = Array.from({ length: 7 }, (_, index) => flowAgent({ id: `a${index}`, name: `Agent ${index}`, area: index % 2 === 0 ? "Finance" : null, level: index === 0 ? "hub-actions" : "read", sources: [`s${index}`, `s${index + 7}`], consults: index >= 4 ? [`a${index - 4}`] : [] }));
+    const flow = flowFixture({ agents, sources, chains: [flowChain({ id: "c1", stages: [{ agents: ["a0", "a1"] }, { agents: ["a4"] }, { agents: ["a5", "a6"] }] })], conversations: [talk("a4", "a0", "deferred"), talk("a5", "a1", "deferred")] });
+    const placed = withTalks(layoutOpsFlow(flow), flow.conversations);
+    const view = startViewFor({ w: 1136, h: 700 }, placed.layout);
+    expect(view.k).toBeGreaterThanOrEqual(0.7);
+    const you = box(placed.layout, YOU_BOX_ID);
+    expect(16 + (you.x + you.w) * view.k).toBeLessThanOrEqual(1136);
   });
 });
 

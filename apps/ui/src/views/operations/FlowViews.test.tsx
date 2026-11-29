@@ -165,7 +165,8 @@ test("a chosen view that disappears falls back to Everything", async () => {
 test("a conversation label has a tooltip that says who left what for whom", async () => {
   setup(flowFixture({ ...world(), conversations: [{ from: "a2", to: "a1", kind: "deferred", since: NOW }, { from: "a2", to: "a1", kind: "deferred", since: NOW }] }));
   await map();
-  expect(await screen.findByText("2 questions for next run")).toBeTruthy();
+  expect(await screen.findByText("2 questions")).toBeTruthy();
+  expect(screen.getByRole("img", { name: /2 questions for next run\. Release helper left 2 questions/ })).toBeTruthy();
   expect(screen.getByText("Release helper left 2 questions for Cost watcher. Cost watcher answers in its next run.")).toBeTruthy();
 });
 

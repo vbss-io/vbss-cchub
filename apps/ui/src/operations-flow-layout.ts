@@ -1,4 +1,4 @@
-import { talkLines } from "./operations-flow-model";
+import { talkTagLines } from "./operations-flow-model";
 import type { OpsFlow, OpsFlowAgent, OpsFlowChain, OpsFlowConversation, OpsFlowSource } from "./operations-types";
 
 export type FlowBoxKind = "source" | "agent" | "you" | "chain" | "chip";
@@ -94,9 +94,12 @@ export const TAG_PAD = 16;
 export const TAG_LINE_H = 14;
 export const TAG_V_PAD = 8;
 export const LABEL_CLEARANCE = 12;
-export const TALK_GUTTER = 232;
-const SAMPLE_STEPS = 40;
-const SCAN_STEP = 6;
+export const TALK_GUTTER = 150;
+export const ANCHOR_GAP = 12;
+export const STACK_GAP = 12;
+const FRAME_ANCHOR_GAP = 6;
+const NUDGE_STEP = 6;
+const EDGE_MARGIN = 8;
 
 export const NO_AREA = "No area";
 
@@ -127,15 +130,6 @@ export interface Curve {
   my: number;
   points: [Point, Point, Point, Point];
 }
-
-const cubic = (points: Curve["points"], t: number): Point => {
-  const u = 1 - t;
-  const [p0, c1, c2, p3] = points;
-  return {
-    x: u * u * u * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p3.x,
-    y: u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p3.y,
-  };
-};
 
 const curveOf = (points: Curve["points"], mx: number, my: number): Curve => {
   const [p0, c1, c2, p3] = points;
@@ -328,7 +322,7 @@ export function layoutOpsFlow(flow: OpsFlow, chainId: string | null = null): Flo
     rectOf.set(item.id, item);
   };
 
-  let cursor = MARGIN + GROUP_PAD;
+  let cursor = MARGIN + GROUP_PAD + (columns[0]?.key === "askers" ? TALK_GUTTER - GROUP_PAD : 0);
   const textFor: Record<(typeof columns)[number]["key"], { label: string; hint: string }> = {
     sources: { label: "Sources", hint: "What agents read" },
     alone: { label: "Agents", hint: "Work from their own sources" },
@@ -444,13 +438,20 @@ export const tagSize = (lines: readonly string[]): { w: number; h: number } => (
   h: lines.length * TAG_LINE_H + TAG_V_PAD,
 });
 
-function gutterCenter(from: Rect, to: Rect, boxes: readonly FlowBox[]): number {
-  if (to.x >= from.x + from.w) return (from.x + from.w + to.x) / 2;
-  if (to.x + to.w <= from.x) return (to.x + to.w + from.x) / 2;
-  const left = Math.min(from.x, to.x);
-  const near = Math.max(left - TALK_GUTTER, ...boxes.filter((item) => item.x + item.w <= left).map((item) => item.x + item.w));
-  return (near + left) / 2;
+interface Pending {
+  key: string;
+  from: string;
+  to: string;
+  path: string;
+  live: TalkLink["live"];
+  deferred: number;
+  lines: string[];
+  size: { w: number; h: number };
+  side: "left" | "right";
 }
+
+const frameAround = (layout: FlowLayout, item: Rect): FlowFrame | undefined =>
+  layout.frames.find((frame) => frame.x <= item.x && frame.x + frame.w >= item.x + item.w && frame.y <= item.y && frame.y + frame.h >= item.y + item.h);
 
 export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowConversation[]): TalkLink[] {
   const rects = new Map(layout.boxes.filter((item) => item.kind === "agent").map((item) => [item.refId, item]));
@@ -460,39 +461,56 @@ export function talkLinks(layout: FlowLayout, conversations: readonly OpsFlowCon
     const key = `${conversation.from}>${conversation.to}`;
     pairs.set(key, [...(pairs.get(key) ?? []), conversation]);
   }
-  const placed: Rect[] = [];
-  const free = (rect: Rect): boolean => !layout.boxes.some((item) => intersects(inflate(item, LABEL_CLEARANCE), rect)) && !placed.some((item) => intersects(inflate(item, LABEL_CLEARANCE), rect));
-  return [...pairs.entries()].map(([key, list]) => {
+  const pending: Pending[] = [...pairs.entries()].map(([key, list]) => {
     const first = list[0]!;
-    const from = rects.get(first.from)!;
-    const to = rects.get(first.to)!;
-    const curve = curveBetween(from, to);
+    const curve = curveBetween(rects.get(first.from)!, rects.get(first.to)!);
     const live = list.some((item) => item.kind === "answering") ? "answering" : list.some((item) => item.kind === "asking") ? "asking" : null;
     const deferred = list.filter((item) => item.kind === "deferred").length;
-    const lines = talkLines(live, deferred);
-    const size = tagSize(lines);
-    const around = (cx: number, cy: number): Rect => ({ x: cx - size.w / 2, y: cy - size.h / 2, w: size.w, h: size.h });
-    let center: Point | null = null;
-    for (let step = 1; step < SAMPLE_STEPS - 1 && center === null; step += 1) {
-      const at = cubic(curve.points, 1 - step / SAMPLE_STEPS);
-      if (free(around(at.x, at.y))) center = at;
-    }
-    if (center === null) {
-      const x = gutterCenter(from, to, layout.boxes);
-      for (let offset = 0; offset <= layout.height && center === null; offset += SCAN_STEP) {
-        for (const sign of offset === 0 ? [1] : [1, -1]) {
-          const y = curve.my + sign * offset;
-          if (free(around(x, y))) {
-            center = { x, y };
-            break;
-          }
-        }
-      }
-      center ??= { x, y: curve.my };
-    }
-    placed.push(around(center.x, center.y));
-    return { id: `talk:${key}`, from: first.from, to: first.to, path: curve.d, mx: center.x, my: center.y, w: size.w, h: size.h, lines, live, deferred };
+    const lines = talkTagLines(live, deferred);
+    return { key, from: first.from, to: first.to, path: curve.d, live, deferred, lines, size: tagSize(lines), side: curve.points[2].x > curve.points[3].x ? "right" : "left" };
   });
+  const targets = [...new Set(pending.map((item) => item.to))].sort((a, b) => rects.get(a)!.y - rects.get(b)!.y || rects.get(a)!.x - rects.get(b)!.x);
+  const placed: Rect[] = [];
+  const spot = new Map<string, Rect>();
+  for (const target of targets) {
+    const card = rects.get(target)!;
+    const group = pending.filter((item) => item.to === target);
+    const sides = [...new Set(group.map((item) => item.side))];
+    for (const side of sides) {
+      const members = group.filter((item) => item.side === side);
+      const frame = frameAround(layout, card);
+      const edge = side === "right" ? Math.max(card.x + card.w, frame === undefined ? 0 : frame.x + frame.w) : Math.min(card.x, frame === undefined ? Number.POSITIVE_INFINITY : frame.x);
+      const gap = frame === undefined ? ANCHOR_GAP : FRAME_ANCHOR_GAP;
+      const total = members.reduce((sum, item) => sum + item.size.h, 0) + STACK_GAP * (members.length - 1);
+      let top = Math.max(card.y + card.h / 2 - total / 2, EDGE_MARGIN);
+      const rectsOf = (from: number): Rect[] => {
+        let y = from;
+        return members.map((item) => {
+          const rect = { x: side === "right" ? edge + gap : edge - gap - item.size.w, y, w: item.size.w, h: item.size.h };
+          y += item.size.h + STACK_GAP;
+          return rect;
+        });
+      };
+      while (rectsOf(top).some((rect) => placed.some((other) => intersects(inflate(other, STACK_GAP), rect))) && top < layout.height + 4000) top += NUDGE_STEP;
+      rectsOf(top).forEach((rect, index) => {
+        placed.push(rect);
+        spot.set(members[index]!.key, rect);
+      });
+    }
+  }
+  return pending.map((item) => {
+    const rect = spot.get(item.key)!;
+    return { id: `talk:${item.key}`, from: item.from, to: item.to, path: item.path, mx: rect.x + rect.w / 2, my: rect.y + rect.h / 2, w: rect.w, h: rect.h, lines: item.lines, live: item.live, deferred: item.deferred };
+  });
+}
+
+export function withTalks(layout: FlowLayout, conversations: readonly OpsFlowConversation[]): { layout: FlowLayout; talks: TalkLink[] } {
+  const talks = talkLinks(layout, conversations);
+  const bottom = Math.max(0, ...talks.map((item) => item.my + item.h / 2));
+  const right = Math.max(0, ...talks.map((item) => item.mx + item.w / 2));
+  const height = Math.max(layout.height, bottom + MARGIN);
+  const width = Math.max(layout.width, right + MARGIN);
+  return { layout: height === layout.height && width === layout.width ? layout : { ...layout, width, height }, talks };
 }
 
 export function neighbours(layout: FlowLayout, selected: string): ReadonlySet<string> {
@@ -543,7 +561,7 @@ function layoutChainView(flow: OpsFlow, chain: OpsFlowChain): FlowLayout {
     consulted: { label: "Asked for help", hint: "Not in the chain, asked by its agents" },
     you: { label: "You", hint: "What needs your attention" },
   };
-  let cursor = MARGIN + GROUP_PAD + STAGE_PAD;
+  let cursor = MARGIN + GROUP_PAD + STAGE_PAD + (sources.length === 0 ? TALK_GUTTER - STAGE_PAD : 0);
   columns.forEach((column, index) => {
     const x = cursor;
     const y = top + GROUP_LABEL_H;
@@ -569,7 +587,7 @@ function layoutChainView(flow: OpsFlow, chain: OpsFlowChain): FlowLayout {
         boxes.push(box(YOU_BOX_ID, "you", YOU_BOX_ID, x, y, YOU_SIZE, index));
       }
     }
-    cursor += column.w + (column.stage !== null ? STAGE_PAD * 2 : 0) + COLUMN_GAP;
+    cursor += column.w + (column.stage !== null ? STAGE_PAD * 2 : 0) + TALK_GUTTER;
   });
 
   const columnBottom = (index: number): number => {
@@ -585,5 +603,5 @@ function layoutChainView(flow: OpsFlow, chain: OpsFlowChain): FlowLayout {
     if (before !== undefined) links.push({ id: `order:${chain.id}:${index}`, kind: "order", from: before.id, to: frame.id, path: curveBetween(before, frame).d });
   });
   const mainBottom = top + Math.max(...columns.map((column) => column.h));
-  return { boxes, frames, headers, links, width: cursor - COLUMN_GAP + MARGIN, height: Math.max(mainBottom, routed.detourBottom + 12) + MARGIN };
+  return { boxes, frames, headers, links, width: cursor - TALK_GUTTER + MARGIN, height: Math.max(mainBottom, routed.detourBottom + 12) + MARGIN };
 }

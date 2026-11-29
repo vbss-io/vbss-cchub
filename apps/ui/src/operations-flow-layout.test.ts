@@ -421,11 +421,11 @@ describe("talkLinks", () => {
     expect(overlap({ x: a.x - 12, y: a.y - 12, w: a.w + 24, h: a.h + 24 }, b)).toBe(false);
   });
 
-  test("a label is as wide as its text and two lines tall when it says two things", () => {
+  test("a label is as wide as its longest line and a line taller for each thing it says", () => {
     const [both] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "answering", since: 1 }, { from: "a2", to: "a1", kind: "deferred", since: 2 }]);
-    expect(both!.lines).toEqual(["answering now", "1 question for next run"]);
-    expect(both!.w).toBe(Math.ceil("1 question for next run".length * 7.2 + 16));
-    expect(both!.h).toBe(36);
+    expect(both!.lines).toEqual(["answering now", "1 question", "for next run"]);
+    expect(both!.w).toBe(Math.ceil("answering now".length * 7.2 + 16));
+    expect(both!.h).toBe(50);
     const [one] = talkLinks(layout, [{ from: "a2", to: "a1", kind: "asking", since: 1 }]);
     expect(one!.h).toBe(22);
   });

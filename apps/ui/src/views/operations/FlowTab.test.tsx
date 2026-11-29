@@ -118,7 +118,8 @@ test("a running agent shows its status and elapsed time, a queued one says queue
   expect(screen.getByText("Analyzing · 2m 10s")).toBeTruthy();
   expect(screen.getByText("Queued, waiting its turn")).toBeTruthy();
   expect(screen.getByText("answering now")).toBeTruthy();
-  expect(screen.getByText("2 questions for next run")).toBeTruthy();
+  expect(screen.getByText("2 questions")).toBeTruthy();
+  expect(screen.getByText("for next run")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toContain("1 agent is analyzing, 1 queued");
   expect(screen.getByText("Updating live")).toBeTruthy();
 });
@@ -130,7 +131,8 @@ test("asking and a lone waiting question get their own labels", async () => {
   first.unmount();
   api.fetchOpsFlow.mockResolvedValue(flowFixture({ ...small(), conversations: [{ from: "a2", to: "a1", kind: "deferred", since: NOW }] }));
   setup();
-  expect(await screen.findByText("1 question for next run")).toBeTruthy();
+  expect(await screen.findByText("1 question")).toBeTruthy();
+  expect(screen.getByText("for next run")).toBeTruthy();
 });
 
 test("a running chain shows the current stage and the status of each step", async () => {
@@ -620,7 +622,7 @@ const viewOf = (svg: HTMLElement): { x: number; y: number; k: number } => {
 test("the map starts at full size anchored top-left whatever its size, and Fit shows all of a big map", async () => {
   const user = userEvent.setup();
   api.fetchOpsFlow.mockResolvedValue(bigFlow());
-  await withRect(1000, 600, async () => {
+  await withRect(700, 600, async () => {
     setup();
     const svg = await map();
     expect(viewOf(svg)).toEqual({ x: 16, y: 8, k: 1 });
@@ -629,7 +631,7 @@ test("the map starts at full size anchored top-left whatever its size, and Fit s
   });
 });
 
-test("a map that fits whole at 0.8 or more opens fitted, anchored top-left", async () => {
+test("a map that fits whole at 0.7 or more opens fitted, anchored top-left", async () => {
   api.fetchOpsFlow.mockResolvedValue(small());
   const wide = layoutOpsFlow(small());
   await withRect(Math.round(wide.width * 0.9 + 32), Math.round(wide.height * 0.9 + 16) + 400, async () => {
@@ -640,13 +642,13 @@ test("a map that fits whole at 0.8 or more opens fitted, anchored top-left", asy
   });
 });
 
-test("startViewFor fits the width: full size when it fits at 1 or more, the fit when it needs 0.8 to 1, full size again below 0.8, whatever the height", () => {
+test("startViewFor fits the width: full size when it fits at 1 or more, the fit when it needs 0.7 to 1, full size again below 0.7, whatever the height", () => {
   const layout = { width: 1000, height: 600 };
   expect(startViewFor({ w: 1400, h: 900 }, layout)).toEqual({ x: 16, y: 8, k: 1 });
   expect(startViewFor({ w: 932, h: 900 }, layout).k).toBeCloseTo(0.9);
   expect(startViewFor({ w: 932, h: 100 }, layout).k).toBeCloseTo(0.9);
-  expect(startViewFor({ w: 832, h: 900 }, layout).k).toBeCloseTo(0.8);
-  expect(startViewFor({ w: 820, h: 900 }, layout).k).toBe(1);
+  expect(startViewFor({ w: 732, h: 900 }, layout).k).toBeCloseTo(0.7);
+  expect(startViewFor({ w: 720, h: 900 }, layout).k).toBe(1);
   expect(startViewFor({ w: 700, h: 900 }, layout).k).toBe(1);
   expect(startViewFor(null, layout)).toEqual({ x: 16, y: 8, k: 1 });
   expect(startViewFor({ w: 0, h: 0 }, layout).k).toBe(1);

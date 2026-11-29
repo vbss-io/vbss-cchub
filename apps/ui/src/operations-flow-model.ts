@@ -155,6 +155,10 @@ export function talkLines(live: "asking" | "answering" | null, deferred: number)
   return [live === "asking" ? "asking now" : live === "answering" ? "answering now" : null, deferred > 0 ? `${deferred} ${deferred === 1 ? "question" : "questions"} for next run` : null].filter((part): part is string => part !== null);
 }
 
+export function talkTagLines(live: "asking" | "answering" | null, deferred: number): string[] {
+  return [live === "asking" ? "asking now" : live === "answering" ? "answering now" : null, deferred > 0 ? `${deferred} ${deferred === 1 ? "question" : "questions"}` : null, deferred > 0 ? "for next run" : null].filter((part): part is string => part !== null);
+}
+
 export const talkLabel = (live: "asking" | "answering" | null, deferred: number): string => talkLines(live, deferred).join(" · ");
 
 export function talkTitle(from: string, to: string, live: "asking" | "answering" | null, deferred: number): string {
