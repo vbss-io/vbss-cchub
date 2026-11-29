@@ -68,8 +68,32 @@ describe("an env-file password that the source echoes", () => {
     }
   });
 
+  it("keeps the other secret-like names that used to pass out of the snapshot, the digest and the notifications", async () => {
+    for (const key of ["keyVaultSecret", "standbyPassword", "commonKey", "AUTHORISATION"]) {
+      db.exec(`DELETE FROM ops_sources; DELETE FROM ops_snapshots; DELETE FROM ops_collection_runs; DELETE FROM ops_notifications; DELETE FROM ops_pin_states;`);
+      const secret = `Zx-${key}-value-7731`;
+      const file = join(box.tmp, `${key}.env`);
+      writeFileSync(file, `${key}=${secret}\n`);
+      const config = (scale: string, revision: string) => ({ kind: "mcp" as const, serverName: "demo-store", command: process.execPath, args: [SYNTH], env: { SYNTH_REVISION: revision, SYNTH_VALUE_SCALE: scale, SYNTH_LEAK: key }, envFile: file });
+      const source = store.createSource({ name: "Demo store", kind: "mcp", projects: ["alpha"], config: config("1", "r1"), mode: "collect" }, "demo");
+      store.updateProject("alpha", { keyMetrics: [{ sourceId: "demo", metric: "orders", dimensions: { store: "demo-store" }, label: "Orders", limits: { max: 100 } }] });
+      assert.equal((await collector.collectSource(source, { timeoutMs: 8000 })).status, "ok");
+      db.prepare(`UPDATE ops_sources SET config = ? WHERE id = 'demo'`).run(JSON.stringify(config("10", "r2")));
+      assert.equal((await collector.collectSource(store.getSource("demo") ?? source, { timeoutMs: 8000 })).status, "ok");
+      assert.ok(actions.listNotifications({ limit: 50 }).length >= 1, key);
+      assert.ok(!JSON.stringify(actions.listNotifications({ limit: 50 })).includes(secret), key);
+      const snapshot = collectStore.latestSnapshot("demo");
+      assert.ok(snapshot !== null && snapshot.notes.length > 0, key);
+      assert.ok(!JSON.stringify(snapshot).includes(secret), key);
+      for (const headers of [MASK, {}]) {
+        for (const path of ["/digest", "/notifications", "/briefing"]) assert.ok(!(await s1Request(web.base, "GET", `/ops${path}`, undefined, headers)).text.includes(secret), `${key} ${path}`);
+      }
+      store.archiveSource("demo");
+    }
+  });
+
   it("refuses an inline PGPASSWORD in a source and the other secret-like names that used to pass", async () => {
-    for (const key of ["PGPASSWORD", "TS_AUTHKEY", "AUTHORIZATION", "NPM_AUTHTOKEN", "GITHUBTOKEN", "AZURE_STORAGE_KEY1"]) {
+    for (const key of ["PGPASSWORD", "TS_AUTHKEY", "AUTHORIZATION", "NPM_AUTHTOKEN", "GITHUBTOKEN", "AZURE_STORAGE_KEY1", "keyVaultSecret", "standbyPassword", "commonKey", "AUTHORISATION"]) {
       const res = await s1Request(web.base, "POST", "/ops/sources", { name: `S ${key}`, mode: "investigation", projects: [], config: { kind: "mcp", serverName: "demo", command: "node", args: [], env: { [key]: "a-plain-looking-value" }, envFile: null } });
       assert.equal(res.status, 400, `${key}: ${res.text}`);
     }

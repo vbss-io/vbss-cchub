@@ -6,33 +6,70 @@ const REDACTED = "[redacted]";
 const PLACEHOLDER = /<[A-Za-z][A-Za-z0-9_]*>/g;
 const PAT_OR_PASSPHRASE = /(_PAT$|PASSPHRASE)/i;
 const PASS_OR_PWD_ENDING = /(^|_)(PAT|PASS|PWD)$/i;
-const KNOWN_PLAIN_WORDS = new RegExp(
-  [
-    "KEYVAULTS?",
-    "KEY_EVENTS?",
-    "KEYWORDS?",
-    "KEYBOARDS?",
-    "KEYSPACES?",
-    "AUTH_SOURCES?",
-    "AUTH_MODES?",
-    "AUTH_TYPES?",
-    "AUTH_URLS?",
-    "AUTH_METHODS?",
-    "AUTHOR(?!IZ|IT)S?",
-    "MONKEYS?",
-    "PASSPORTS?",
-    "COMPASS(?:ES)?",
-    "BYPASS(?:ES)?",
-    "PASSIVE",
-    "PASSENGERS?",
-  ].join("|"),
-  "gi",
-);
+
+export const baseSecretName = (name: string): boolean =>
+  (SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name)) || (PAT_OR_PASSPHRASE.test(name) && !NOT_SECRET_NAME.test(name)) || PASS_OR_PWD_ENDING.test(name);
+
+export const PLAIN_WORD_SEQUENCES: readonly (readonly string[])[] = [
+  ["KEYVAULT"],
+  ["KEYVAULTS"],
+  ["KEY", "VAULT"],
+  ["KEY", "VAULTS"],
+  ["KEY", "EVENT"],
+  ["KEY", "EVENTS"],
+  ["KEYWORD"],
+  ["KEYWORDS"],
+  ["KEYBOARD"],
+  ["KEYSPACE"],
+  ["AUTH", "SOURCE"],
+  ["AUTH", "MODE"],
+  ["AUTH", "TYPE"],
+  ["AUTH", "URL"],
+  ["AUTH", "METHOD"],
+  ["AUTHOR"],
+  ["AUTHORS"],
+  ["MONKEY"],
+  ["MONKEYS"],
+  ["PASSPORT"],
+  ["PASSPORTS"],
+  ["COMPASS"],
+  ["BYPASS"],
+  ["PASSIVE"],
+  ["PASSENGER"],
+  ["PASSENGERS"],
+];
+
+export function nameTokens(name: string): string[] {
+  return name
+    .replace(PLACEHOLDER, "X")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .split(/[_\-.\s]+/)
+    .filter((token) => token !== "")
+    .map((token) => token.toUpperCase());
+}
+
+function withoutPlainWords(tokens: readonly string[]): { rest: string[]; removed: boolean } {
+  const rest: string[] = [];
+  let removed = false;
+  for (let at = 0; at < tokens.length; ) {
+    const match = PLAIN_WORD_SEQUENCES.filter((sequence) => sequence.every((word, offset) => tokens[at + offset] === word)).sort((a, b) => b.length - a.length)[0];
+    if (match === undefined) {
+      rest.push(tokens[at] as string);
+      at += 1;
+    } else {
+      removed = true;
+      at += match.length;
+    }
+  }
+  return { rest, removed };
+}
 
 export function isSecretKeyName(name: string): boolean {
-  const cleaned = name.replace(PLACEHOLDER, "X").replace(KNOWN_PLAIN_WORDS, "_");
-  const broad = SECRET_NAME.test(cleaned) || PASS_OR_PWD_ENDING.test(cleaned) || PAT_OR_PASSPHRASE.test(cleaned);
-  return broad && !NOT_SECRET_NAME.test(cleaned);
+  const plain = name.replace(PLACEHOLDER, "X");
+  const { rest, removed } = withoutPlainWords(nameTokens(name));
+  if (!removed) return baseSecretName(plain);
+  return baseSecretName(rest.join("_")) || rest.some((token) => baseSecretName(token));
 }
 
 export const isSecretEnvName = isSecretKeyName;
