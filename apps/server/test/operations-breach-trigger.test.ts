@@ -188,15 +188,15 @@ describe("agent trigger on a breach", () => {
     feed(START, 80);
     breachRun(START);
     await finished(agent.id, 1);
-    feed(START + HOUR, 150);
-    breachRun(START + HOUR);
-    feed(START + 1.5 * HOUR, 70);
-    breachRun(START + 1.5 * HOUR);
+    for (const [at, value] of [[1, 150], [1.5, 150], [1.75, 70]] as const) {
+      feed(START + at * HOUR, value);
+      breachRun(START + at * HOUR);
+    }
     assert.equal(runsOf(agent.id).length, 1, "inside the debounce window");
-    feed(START + 2 * HOUR, 150);
-    breachRun(START + 2 * HOUR);
-    feed(START + 3 * HOUR, 60);
-    breachRun(START + 3 * HOUR);
+    for (const [at, value] of [[2.25, 150], [2.5, 150], [3, 60]] as const) {
+      feed(START + at * HOUR, value);
+      breachRun(START + at * HOUR);
+    }
     await finished(agent.id, 2);
   });
 
@@ -207,10 +207,10 @@ describe("agent trigger on a breach", () => {
     feed(START, 80);
     breachRun(START);
     await finished(agent.id, 1);
-    feed(START + HOUR, 150);
-    breachRun(START + HOUR);
-    feed(START + 2 * HOUR, 70);
-    breachRun(START + 2 * HOUR);
+    for (const [at, value] of [[1, 150], [2, 150], [3, 70]] as const) {
+      feed(START + at * HOUR, value);
+      breachRun(START + at * HOUR);
+    }
     const runs = runsOf(agent.id);
     assert.equal(runs.length, 2);
     assert.equal(runs[0]?.stopReason, "run-limit");

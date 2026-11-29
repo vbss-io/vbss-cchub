@@ -16,6 +16,15 @@ export interface MetricReading {
   unknown: string | null;
 }
 
+export function latestIsUnknown(metric: OverviewMetric, reading: MetricReading): boolean {
+  const latest = metric.latest;
+  return latest !== null && latest.value === null && reading.period !== null && latest.to > reading.period.to;
+}
+
+export function readingIsOlder(reading: MetricReading, storedPeriodEnd: string | null): boolean {
+  return storedPeriodEnd !== null && reading.period !== null && reading.period.to < storedPeriodEnd;
+}
+
 export function readingOf(metric: OverviewMetric): MetricReading {
   const average = metric.average;
   if (metric.kind === "daily" && average !== null && average.current.average !== null) {
