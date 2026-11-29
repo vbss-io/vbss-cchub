@@ -1,5 +1,4 @@
 import { NotFoundError } from "../delegation-launch.js";
-import { OUTPUT_CAP_CHARS } from "./agent-output.js";
 import { listNextRuns } from "./chain-runner.js";
 import { listDecisions } from "./decision-store.js";
 import { listNotifications } from "./hub-actions.js";
@@ -13,8 +12,14 @@ export const BRIEFING_BODY_CUT = 600;
 export const BRIEFING_DECISIONS_MAX = 20;
 export const BRIEFING_REPORT_BODY_MAX = 12_000;
 export const BRIEFING_NEXT_RUNS = 5;
-const REPORT_BODY_MIN = 500;
-const SLACK_CHARS = 2_000;
+export const BRIEFING_CAP_CHARS = 42_000;
+export const BRIEFING_BODY_FLOOR = 1_500;
+export const BRIEFING_SOURCES_MAX = 10;
+const SUMMARY_CUT = 2_000;
+const QUESTION_CUT = 500;
+const OPTION_CUT = 120;
+const OPTIONS_MAX = 8;
+const NAME_CUT = 100;
 
 const dayStart = (year: number, month: number, day: number): number | null => {
   if (year < 1900 || year > 2999 || month < 1 || month > 12 || day < 1 || day > 31) return null;
@@ -76,6 +81,13 @@ export interface BriefingProject {
   keyMetrics: PinReading[];
 }
 
+export interface BriefingCut {
+  what: string;
+  shown: number;
+  total: number;
+  fetch: string;
+}
+
 export interface Briefing {
   generatedAt: number;
   counts: { criticalAlerts: number; openDecisions: number; overdueDecisions: number };
@@ -83,8 +95,11 @@ export interface Briefing {
   decisions: BriefingDecision[];
   reports: BriefingReport[];
   projects: BriefingProject[];
+  projectsTotal: number;
+  projectsNextCursor: string | null;
   nextRuns: { kind: string; name: string; nextFireAt: number }[];
   sourcesNeedingAttention: { id: string; sourceId: string; name: string; reason: string }[];
+  truncated: BriefingCut[];
   note: string | null;
 }
 
@@ -95,7 +110,15 @@ function openDecisions(now: number, projectNames: ReadonlyMap<string, string>): 
     return {
       due,
       createdAt: item.createdAt,
-      row: { id: item.id, question: item.question, options: item.options, projects: item.projects.map((id) => projectNames.get(id) ?? id), due: item.due, raisedCount: item.raisedCount, overdue: due !== null && due < startOfToday },
+      row: {
+        id: item.id,
+        question: cut(item.question, QUESTION_CUT),
+        options: item.options.slice(0, OPTIONS_MAX).map((option) => cut(option, OPTION_CUT)),
+        projects: item.projects.slice(0, 5).map((id) => cut(projectNames.get(id) ?? id, NAME_CUT)),
+        due: item.due,
+        raisedCount: item.raisedCount,
+        overdue: due !== null && due < startOfToday,
+      },
     };
   });
   return rows
@@ -111,12 +134,12 @@ function reportOf(agentId: string, bodyMax: number): BriefingReport | null {
   return {
     reportId: report.id,
     agentId,
-    agentName: agent.name,
-    title: report.title,
+    agentName: cut(agent.name, NAME_CUT),
+    title: cut(report.title, 200),
     createdAt: report.createdAt,
     period: { from: report.periodFrom, to: report.periodTo },
-    summary: report.structured?.summary ?? null,
-    body: bodyTruncated ? `${report.body.slice(0, bodyMax)}\n\n[Report cut at ${bodyMax} characters. Fetch the rest with ops_get { what: "reports", id: "${report.id}" }.]` : report.body,
+    summary: report.structured?.summary === undefined ? null : cut(report.structured.summary, SUMMARY_CUT),
+    body: bodyTruncated ? `${report.body.slice(0, bodyMax)}${bodyMax > 0 ? "\n\n" : ""}[Report cut at ${bodyMax} characters. Fetch the rest with ops_get { what: "reports", id: "${report.id}" }.]` : report.body,
     bodyTruncated,
   };
 }
@@ -142,26 +165,93 @@ function reportsFor(agentId: string | null, bodyMax: number): BriefingReport[] {
 
 const sizeOf = (value: unknown): number => JSON.stringify(value).length;
 
-export function buildBriefing(options: { agentId?: string | null; now?: number } = {}): Briefing {
+interface Keep {
+  critical: number;
+  decisions: number;
+  projects: number;
+  reports: number;
+  runs: number;
+  sources: number;
+}
+
+export function buildBriefing(options: { agentId?: string | null; projectsCursor?: number; now?: number } = {}): Briefing {
   const now = options.now ?? Date.now();
   const agentId = options.agentId ?? null;
-  const critical = listNotifications({ unread: true, severity: "critical", limit: BRIEFING_CRITICAL_MAX });
+  const start = Math.max(options.projectsCursor ?? 0, 0);
+  const firstPage = start === 0;
+  const criticalAll = listNotifications({ unread: true, severity: "critical", limit: BRIEFING_CRITICAL_MAX });
   const overviews = projectsOverview(now);
-  const decisions = openDecisions(now, new Map(overviews.map((overview) => [overview.project.id, overview.project.name])));
+  const decisionsAll = openDecisions(now, new Map(overviews.map((overview) => [overview.project.id, overview.project.name])));
   const names = new Map(listSources().map((source) => [source.id, source.name]));
-  const base = {
+  const attention = projectGaps(now).missingSources;
+  const nextRuns = listNextRuns(BRIEFING_NEXT_RUNS).map((run) => ({ kind: run.kind, name: cut(run.kind === "agent" ? run.agentName : run.chainName, NAME_CUT), nextFireAt: run.nextFireAt }));
+  const projects: BriefingProject[] = overviews.slice(start).map((overview) => ({
+    id: overview.project.id,
+    name: cut(overview.project.name, NAME_CUT),
+    slug: overview.project.slug,
+    pins: overview.project.keyMetrics.length,
+    keyMetrics: pinReadings(overview.pinned, names).map((pin) => ({
+      ...pin,
+      label: cut(pin.label, NAME_CUT),
+      sourceName: cut(pin.sourceName, NAME_CUT),
+      note: pin.note === null ? null : cut(pin.note, 200),
+      unknown: pin.unknown === null ? null : cut(pin.unknown, 300),
+    })),
+  }));
+  const critical = firstPage
+    ? criticalAll.map((item) => ({ id: item.id, title: cut(item.title, 200), body: cut(item.body, BRIEFING_BODY_CUT), agentName: cut(getAgent(item.agentId)?.name ?? item.agentId, NAME_CUT), createdAt: item.createdAt }))
+    : [];
+  const decisions = firstPage ? decisionsAll.slice(0, BRIEFING_DECISIONS_MAX) : [];
+  const sources = attention.slice(0, BRIEFING_SOURCES_MAX).map((entry) => ({ id: entry.id, sourceId: entry.id, name: cut(entry.name, NAME_CUT), reason: cut(entry.reason, 300) }));
+  const keep: Keep = { critical: critical.length, decisions: decisions.length, projects: projects.length, reports: Number.MAX_SAFE_INTEGER, runs: nextRuns.length, sources: sources.length };
+  let bodyMax = BRIEFING_REPORT_BODY_MAX;
+  let reports = firstPage ? reportsFor(agentId, bodyMax) : [];
+  const reportTotal = reports.length;
+
+  const assemble = (): Briefing => ({
     generatedAt: now,
-    counts: { criticalAlerts: critical.length, openDecisions: decisions.length, overdueDecisions: decisions.filter((item) => item.overdue).length },
-    critical: critical.map((item) => ({ id: item.id, title: item.title, body: cut(item.body, BRIEFING_BODY_CUT), agentName: getAgent(item.agentId)?.name ?? item.agentId, createdAt: item.createdAt })),
-    decisions: decisions.slice(0, BRIEFING_DECISIONS_MAX),
-    projects: overviews.map((overview) => ({ id: overview.project.id, name: overview.project.name, slug: overview.project.slug, pins: overview.project.keyMetrics.length, keyMetrics: pinReadings(overview.pinned, names) })),
-    nextRuns: listNextRuns(BRIEFING_NEXT_RUNS).map((run) => ({ kind: run.kind, name: run.kind === "agent" ? run.agentName : run.chainName, nextFireAt: run.nextFireAt })),
-    sourcesNeedingAttention: projectGaps(now).missingSources.map((entry) => ({ id: entry.id, sourceId: entry.id, name: entry.name, reason: entry.reason })),
+    counts: { criticalAlerts: criticalAll.length, openDecisions: decisionsAll.length, overdueDecisions: decisionsAll.filter((item) => item.overdue).length },
+    critical: critical.slice(0, keep.critical),
+    decisions: decisions.slice(0, keep.decisions),
+    reports: reports.slice(0, keep.reports),
+    projects: projects.slice(0, keep.projects),
+    projectsTotal: overviews.length,
+    projectsNextCursor: start + keep.projects < overviews.length ? String(start + keep.projects) : null,
+    nextRuns: nextRuns.slice(0, keep.runs),
+    sourcesNeedingAttention: sources.slice(0, keep.sources),
+    truncated: [],
+    note: null,
+  });
+  const fits = (): boolean => sizeOf(assemble()) <= BRIEFING_CAP_CHARS;
+  const narrow = (floor: number): void => {
+    while (!fits() && bodyMax > floor) {
+      bodyMax = bodyMax / 2 < 200 ? 0 : Math.max(Math.floor(bodyMax / 2), floor);
+      reports = reportsFor(agentId, bodyMax);
+    }
   };
-  const full = reportsFor(agentId, BRIEFING_REPORT_BODY_MAX);
-  const free = OUTPUT_CAP_CHARS - sizeOf({ ...base, reports: full.map((report) => ({ ...report, body: "" })), note: null }) - SLACK_CHARS;
-  const share = Math.min(BRIEFING_REPORT_BODY_MAX, Math.max(Math.floor(free / Math.max(full.length, 1)), REPORT_BODY_MIN));
-  const reports = share < BRIEFING_REPORT_BODY_MAX ? reportsFor(agentId, share) : full;
-  const note = share < BRIEFING_REPORT_BODY_MAX ? `Report bodies were cut to ${share} characters each to fit the tool output limit; fetch a full report with ops_get.` : null;
-  return { ...base, reports, note };
+
+  narrow(BRIEFING_BODY_FLOOR);
+  while (!fits() && keep.projects > 0) keep.projects -= 1;
+  narrow(0);
+  while (!fits() && keep.decisions > 0) keep.decisions -= 1;
+  while (!fits() && keep.critical > 0) keep.critical -= 1;
+  while (!fits() && keep.sources > 0) keep.sources -= 1;
+  while (!fits() && keep.runs > 0) keep.runs -= 1;
+  while (!fits() && reports.length > 0) {
+    keep.reports = Math.min(keep.reports, reports.length) - 1;
+    reports = reports.slice(0, keep.reports);
+  }
+
+  const result = assemble();
+  const truncated: BriefingCut[] = [];
+  if (result.projectsNextCursor !== null) {
+    truncated.push({ what: "projects", shown: result.projects.length, total: overviews.length - start, fetch: `ops_briefing { projectsCursor: "${result.projectsNextCursor}" } for the next projects, or ops_project { id } for one` });
+  }
+  if (result.reports.length < reportTotal || result.reports.some((report) => report.bodyTruncated)) {
+    truncated.push({ what: "report bodies", shown: result.reports.filter((report) => !report.bodyTruncated).length, total: reportTotal, fetch: 'ops_get { what: "reports", id: <reportId> } for a whole report; ops_reports lists them' });
+  }
+  if (firstPage && result.decisions.length < decisionsAll.length) truncated.push({ what: "decisions", shown: result.decisions.length, total: decisionsAll.length, fetch: 'ops_list { what: "decisions", status: "open" }' });
+  if (firstPage && result.critical.length < criticalAll.length) truncated.push({ what: "critical alerts", shown: result.critical.length, total: criticalAll.length, fetch: "ops_status lists the first 10; the rest are in the Hub app" });
+  if (result.sourcesNeedingAttention.length < attention.length) truncated.push({ what: "sources needing attention", shown: result.sourcesNeedingAttention.length, total: attention.length, fetch: 'ops_list { what: "sources" } and ops_status' });
+  return { ...result, truncated, note: truncated.length > 0 ? "Some parts were cut to fit one tool answer; the truncated list says what and how to fetch it." : null };
 }

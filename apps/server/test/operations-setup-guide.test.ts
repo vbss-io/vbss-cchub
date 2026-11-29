@@ -74,7 +74,7 @@ describe("setup guide structure", () => {
   });
 
   it("stays within what an MCP answer can carry and declares a language on every code fence", () => {
-    assert.ok(markdown.length < 60_000, `${markdown.length} characters`);
+    assert.ok(markdown.length <= 45_000, `${markdown.length} characters`);
     const fences = markdown.split("\n").filter((line) => line.startsWith("```"));
     assert.equal(fences.length % 2, 0);
     fences.forEach((line, index) => {

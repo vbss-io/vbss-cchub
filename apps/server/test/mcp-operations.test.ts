@@ -771,7 +771,7 @@ describe("ops_reports and ops_get reports", () => {
     assert.deepEqual(first.structured.gaps, ["g"]);
     assert.equal(first.bodyChars, 120_000);
     assert.ok(JSON.stringify(first).length <= 45_000);
-    assert.match(first.note, /Call ops_get again with cursor/);
+    assert.match(first.note, /call ops_get again with cursor/);
     let cursor: string | null = first.nextCursor;
     let total = first.body.length;
     for (let guard = 0; guard < 10 && cursor !== null; guard += 1) {
@@ -792,9 +792,8 @@ describe("ops_reports and ops_get reports", () => {
     assert.equal(textOf(await call("ops_get", { what: "reports", id: "r3", cursor: "abc" })), "cursor must be the nextCursor value of a previous call");
     assert.equal(textOf(await call("ops_get", { what: "reports", id: "r3", cursor: "999" })), "cursor must be the nextCursor value of a previous call");
     route("GET", "/reports/r4", { json: { ...stored, id: "r4", body: "abcdef" } });
-    const tail = jsonOf<{ body: string; note: string }>(await call("ops_get", { what: "reports", id: "r4", cursor: "2" }));
-    assert.equal(tail.body, "cdef");
-    assert.match(tail.note, /starting at character 2/);
+    const tail = jsonOf<{ body: string; nextCursor: string | null; structured?: unknown }>(await call("ops_get", { what: "reports", id: "r4", cursor: "2" }));
+    assert.deepEqual([tail.body, tail.nextCursor, tail.structured], ["cdef", null, undefined]);
     route("GET", "/reports/r5", { json: { id: "r5" } });
     assert.deepEqual(jsonOf(await call("ops_get", { what: "reports", id: "r5" })), { id: "r5" });
   });
@@ -873,6 +872,148 @@ describe("hub_brain_today operations block", () => {
   it("passes a today answer that is not an object through unchanged", async () => {
     canned.set(`GET ${TODAY}`, { json: ["a"] });
     assert.deepEqual(jsonOf<string[]>(await call("hub_brain_today")), ["a"]);
+  });
+});
+
+describe("every Operations answer is compact, at most 45,000 characters and valid JSON", () => {
+  const CAP = 45_000;
+  const valid = (result: ToolResult): Record<string, unknown> => {
+    const text = textOf(result);
+    assert.ok(text.length <= CAP, `${text.length} characters`);
+    assert.equal(text.includes("\n"), false, "compact JSON has no line breaks");
+    return JSON.parse(text) as Record<string, unknown>;
+  };
+
+  it("emits compact JSON, not pretty-printed", async () => {
+    route("GET", "/projects", { json: [{ id: "p1", name: "One" }] });
+    assert.equal(textOf(await call("ops_list", { what: "projects" })), '{"what":"projects","total":1,"items":[{"id":"p1","name":"One"}]}');
+  });
+
+  it("shortens an oversized answer into valid JSON that says it was shortened, instead of cutting it mid-string", async () => {
+    route("GET", "/briefing", { json: { generatedAt: 1, projects: Array.from({ length: 30 }, (_, index) => ({ id: `p${index}`, name: `Project ${index}`, keyMetrics: Array.from({ length: 6 }, (_, pin) => ({ label: `Pin ${pin}`, note: "n".repeat(500), unknown: "u".repeat(500) })) })) } });
+    const answer = valid(await call("ops_briefing"));
+    assert.ok(Array.isArray(answer.truncated));
+    assert.equal(answer.generatedAt, 1);
+  });
+
+  it("answers an oversized item of any kind with valid JSON", async () => {
+    route("GET", "/agents/a1", { json: { id: "a1", name: "Big", config: { objective: "o".repeat(30_000), instructions: "i".repeat(30_000), sources: ["s1"] }, revisions: [] } });
+    const answer = valid(await call("ops_get", { what: "agents", id: "a1" }));
+    assert.equal(answer.id, "a1");
+    assert.ok(Array.isArray(answer.truncated));
+    route("GET", "/chains/c1", { json: Array.from({ length: 3_000 }, (_, index) => ({ id: index, text: "x".repeat(40) })) });
+    const wrapped = valid(await call("ops_get", { what: "chains", id: "c1" }));
+    assert.ok(Array.isArray(wrapped.items) && Array.isArray(wrapped.truncated));
+    route("GET", "/chains/c2", { json: { blob: Array.from({ length: 300 }, () => Array.from({ length: 300 }, (_, index) => `${index}`.repeat(40))) } });
+    const hopeless = valid(await call("ops_get", { what: "chains", id: "c2" }));
+    assert.ok(Array.isArray(hopeless.truncated));
+  });
+
+  it("pages ops_list by cursor so every item arrives, each page within the limit", async () => {
+    const agents = Array.from({ length: 150 }, (_, index) => ({ id: `a${index}`, name: `Agent ${index}`, state: "active", config: { objective: "o".repeat(400), projects: ["p1"], sources: ["s1"], schedule: null, permissions: { level: "read", consults: [] } } }));
+    route("GET", "/agents", { json: agents });
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const answer = valid(await call("ops_list", { what: "agents", ...(cursor === undefined ? {} : { cursor }) })) as { total: number; items: { id: string }[]; nextCursor?: string };
+      seen.push(...answer.items.map((item) => item.id));
+      cursor = answer.nextCursor;
+      if (cursor === undefined) break;
+    }
+    assert.equal(cursor, undefined);
+    assert.deepEqual(seen, agents.map((agent) => agent.id));
+    assert.equal(textOf(await call("ops_list", { what: "agents", cursor: "abc" })), "cursor must be the nextCursor value of a previous call");
+  });
+
+  it("pages a report with 200 facts: structured items by partsCursor and the body by cursor, nothing lost, every answer within the limit", async () => {
+    const facts = Array.from({ length: 200 }, (_, index) => ({ text: `fact ${index} ${"t".repeat(400)}`, source: "src", period: null }));
+    const report = { id: "r1", agentId: "a1", title: "Big", createdAt: 5, periodFrom: null, periodTo: null, readAt: null, body: "b".repeat(100_000), structured: { title: "Big", period: { from: null, to: null }, summary: "s".repeat(300), facts, gaps: ["g1", "g2"], hypotheses: [{ text: "h", confidence: "low" }], recommendations: ["r"], decisions: [], sourcesUsed: [] } };
+    route("GET", "/reports/r1", { json: report });
+    const first = valid(await call("ops_get", { what: "reports", id: "r1" })) as { summary: string; structured: { facts: unknown[] }; partsNextCursor: string | null; partsTotal: number; nextCursor: string | null; body: string; note: string };
+    assert.equal(first.partsTotal, 204);
+    assert.equal(first.summary.length, 300);
+    assert.ok(first.structured.facts.length > 0 && first.structured.facts.length < 200);
+    assert.notEqual(first.partsNextCursor, null);
+    assert.notEqual(first.nextCursor, null);
+    assert.match(first.note, /partsCursor "\d+"/);
+    const grouped: Record<string, unknown[]> = {};
+    const collect = (part: Record<string, unknown>) => {
+      for (const [key, list] of Object.entries((part.structured ?? {}) as Record<string, unknown[]>)) grouped[key] = [...(grouped[key] ?? []), ...list];
+    };
+    collect(first);
+    let parts = first.partsNextCursor;
+    for (let guard = 0; guard < 20 && parts !== null; guard += 1) {
+      const more = valid(await call("ops_get", { what: "reports", id: "r1", partsCursor: parts })) as { partsNextCursor: string | null; body: string; structured: Record<string, unknown[]> };
+      assert.equal(more.body, "");
+      collect(more);
+      parts = more.partsNextCursor;
+    }
+    assert.equal(parts, null);
+    assert.equal(grouped.facts?.length, 200);
+    assert.deepEqual([grouped.gaps?.length, grouped.hypotheses?.length, grouped.recommendations?.length], [2, 1, 1]);
+    let total = first.body.length;
+    let cursor = first.nextCursor;
+    for (let guard = 0; guard < 20 && cursor !== null; guard += 1) {
+      const next = valid(await call("ops_get", { what: "reports", id: "r1", cursor })) as { body: string; nextCursor: string | null; structured?: unknown };
+      assert.equal(next.structured, undefined);
+      total += next.body.length;
+      cursor = next.nextCursor;
+    }
+    assert.equal(total, 100_000);
+  });
+
+  it("refuses a bad partsCursor and cuts one oversized structured item instead of failing", async () => {
+    route("GET", "/reports/r2", { json: { id: "r2", agentId: "a1", title: "T", body: "short", structured: { summary: "s", facts: [{ text: "x".repeat(100_000), source: "s", period: null }], gaps: [], hypotheses: [], recommendations: [], decisions: [], sourcesUsed: [] } } });
+    assert.equal(textOf(await call("ops_get", { what: "reports", id: "r2", partsCursor: "abc" })), "partsCursor must be the partsNextCursor value of a previous call");
+    assert.equal(textOf(await call("ops_get", { what: "reports", id: "r2", partsCursor: "9" })), "partsCursor must be the partsNextCursor value of a previous call");
+    const answer = valid(await call("ops_get", { what: "reports", id: "r2" })) as { structured: { facts: { text: string }[] }; body: string };
+    assert.ok(answer.structured.facts[0]!.text.includes("[truncated"));
+    assert.equal(answer.body, "short");
+  });
+
+  it("keeps the generic cut of 80,000 characters for tools that are not Operations tools", async () => {
+    canned.set("GET /delegation/overview", { json: { text: "x".repeat(100_000) } });
+    const result = await call("hub_overview");
+    assert.ok(textOf(result).length < 80_100);
+    assert.ok(textOf(result).endsWith("(truncated)"));
+  });
+});
+
+describe("hub_brain_today block size and timeout", () => {
+  const TODAY = "/delegation/brain/today";
+
+  it("stays under 1,500 characters once serialized, however many quotes and long texts the briefing carries", async () => {
+    canned.set(`GET ${TODAY}`, { json: { diary: "d" } });
+    const quoted = '"""\\\\"""'.repeat(40);
+    route("GET", "/briefing", { json: { counts: { overdueDecisions: 123, openDecisions: 456 }, critical: Array.from({ length: 5 }, () => ({ title: quoted, agentName: quoted, createdAt: 1 })), reports: [{ agentName: quoted, title: quoted, createdAt: 2, summary: quoted.repeat(20) }] } });
+    const today = jsonOf<{ operations: Record<string, unknown> }>(await call("hub_brain_today"));
+    assert.ok(JSON.stringify(today.operations).length < 1_500, String(JSON.stringify(today.operations).length));
+    assert.equal(today.operations.hint, "call ops_briefing for the full picture");
+  });
+
+  it("is absent when the briefing does not answer within its own 2 second limit, and the rest of the answer still arrives", async () => {
+    const proxy = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        if (req.url === "/delegation/plugins") {
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify([{ id: "operations", name: "Operations", enabled: true, tools: pluginTools }]));
+        } else if (req.url === TODAY) {
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ diary: "d" }));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyAddress = proxy.address();
+    const proxyPort = typeof proxyAddress === "object" && proxyAddress ? proxyAddress.port : 0;
+    const startedAt = Date.now();
+    const [reply] = await runMcp(`http://127.0.0.1:${proxyPort}`, [{ method: "tools/call", params: { name: "hub_brain_today", arguments: {} } }]);
+    const result = reply?.result as unknown as ToolResult;
+    assert.ok(Date.now() - startedAt < 8_000);
+    assert.deepEqual(JSON.parse(textOf(result)), { diary: "d" });
+    await new Promise<void>((resolve) => proxy.close(() => resolve()));
   });
 });
 

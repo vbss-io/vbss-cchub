@@ -1,6 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
+import { parseCursor } from "./agent-output.js";
 import { snapshotsResponse, type SnapshotScope } from "./agent-api.js";
 import { buildBriefing } from "./briefing.js";
 import { projectBrief } from "./project-brief.js";
@@ -41,7 +42,7 @@ export function briefingRouter(): Router {
   router.get(
     "/briefing",
     handle((req, res) => {
-      res.json(buildBriefing({ agentId: asString(req.query.agentId) }));
+      res.json(buildBriefing({ agentId: asString(req.query.agentId), projectsCursor: parseCursor(req.query.projectsCursor) }));
     }),
   );
 

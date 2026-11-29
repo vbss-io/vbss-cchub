@@ -1,4 +1,5 @@
 import { config } from "./config.js";
+import { emitOps, fitItems, pageReport } from "./mcp-output.js";
 
 const PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const DEFAULT_PROTOCOL = "2025-11-25";
@@ -79,13 +80,14 @@ interface HubReply {
 
 const isJson = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 
-async function request(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<HubReply> {
+async function request(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}, timeoutMs?: number): Promise<HubReply> {
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {
       method,
       headers: { "content-type": "application/json", ...extraHeaders },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
     const cause = err instanceof Error && err.cause instanceof Error ? err.cause.message : String(err);
@@ -568,55 +570,60 @@ const reportSummary = (report: Json): Json => ({
 
 const presetSummary = (preset: Json): Json => ({ id: preset.id, name: preset.name, description: preset.description, kind: preset.kind, mode: preset.mode });
 
-const capped = (what: What, items: unknown[], extra: Json = {}): Json => ({ what, total: items.length, items: items.slice(0, LIST_CAP), ...extra });
+const LIST_BUDGET = 38_000;
+
+const cursorArg = (args: Json): number => {
+  const value = args.cursor;
+  if (value === undefined || value === null || value === "") return 0;
+  const parsed = typeof value === "string" && /^[0-9]{1,9}$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isInteger(parsed)) throw new Error("cursor must be the nextCursor value of a previous call");
+  return parsed;
+};
+
+const capped = (what: What, items: unknown[], extra: Json = {}, cursor = 0): Json => {
+  const { kept } = fitItems(items.slice(cursor, cursor + LIST_CAP), LIST_BUDGET);
+  const end = cursor + kept.length;
+  const more = end < items.length;
+  return { what, total: items.length, items: kept, ...(more ? { nextCursor: String(end), note: `${end - cursor} of ${items.length - cursor} remaining shown (${items.length} in total). Call ops_list again with cursor "${end}" for the next items.` } : {}), ...extra };
+};
 
 async function listWhat(what: What, args: Json): Promise<Json> {
   switch (what) {
     case "projects":
-      return capped(what, rows(await ops("GET", "/projects")));
+      return capped(what, rows(await ops("GET", "/projects")), {}, cursorArg(args));
     case "sources":
-      return capped(what, rows(await ops("GET", "/sources")).map(sourceSummary));
+      return capped(what, rows(await ops("GET", "/sources")).map(sourceSummary), {}, cursorArg(args));
     case "agents":
-      return capped(what, rows(await ops("GET", "/agents")).map(agentSummary));
+      return capped(what, rows(await ops("GET", "/agents")).map(agentSummary), {}, cursorArg(args));
     case "chains":
-      return capped(what, rows(await ops("GET", "/chains", undefined, "chains")));
+      return capped(what, rows(await ops("GET", "/chains", undefined, "chains")), {}, cursorArg(args));
     case "presets": {
       const catalog = (await ops("GET", "/presets")) as Json;
-      return capped(what, rows(catalog.presets).map(presetSummary), { problems: catalog.problems });
+      return capped(what, rows(catalog.presets).map(presetSummary), { problems: catalog.problems }, cursorArg(args));
     }
     case "decisions":
-      return capped(what, rows(await ops("GET", `/decisions${query({ status: args.status })}`)));
+      return capped(what, rows(await ops("GET", `/decisions${query({ status: args.status })}`)), {}, cursorArg(args));
     case "reports":
-      return capped(what, rows(await ops("GET", `/reports${query({ agentId: args.agentId, limit: args.limit })}`)).map(reportSummary));
+      return capped(what, rows(await ops("GET", `/reports${query({ agentId: args.agentId, limit: args.limit })}`)).map(reportSummary), {}, cursorArg(args));
   }
 }
 
-const REPORT_CHARS = 45_000;
-const REPORT_ENVELOPE = 1_500;
 const SUMMARY_CUT = 1_500;
 const REPORTS_DEFAULT = 5;
 const REPORTS_MAX = 20;
 const BLOCK_CRITICAL_MAX = 3;
+const BLOCK_CAP = 1_400;
+const BRIEFING_TIMEOUT_MS = 2_000;
 
-function pageReport(report: unknown, cursorText: unknown): unknown {
-  if (!isJson(report) || typeof report.body !== "string") return report;
-  const cursor = cursorText === undefined || cursorText === null || cursorText === "" ? 0 : Number(cursorText);
-  if (!Number.isInteger(cursor) || cursor < 0 || cursor > report.body.length) throw new Error("cursor must be the nextCursor value of a previous call");
-  const { body, structured, ...rest } = report;
-  const head = cursor === 0 ? { ...rest, structured } : rest;
-  const room = Math.max(REPORT_CHARS - JSON.stringify(head).length - REPORT_ENVELOPE, 1_000);
-  const end = Math.min(cursor + room, body.length);
-  const more = end < body.length;
-  return {
-    ...head,
-    bodyChars: body.length,
-    body: body.slice(cursor, end),
-    ...(more ? { nextCursor: String(end), note: `The body is longer than one answer: ${end} of ${body.length} characters shown. Call ops_get again with cursor "${end}" for the next part.` } : { nextCursor: null }),
-    ...(cursor > 0 && !more ? { note: `Part of the body starting at character ${cursor}; the structured parts (facts, gaps, hypotheses, recommendations, decisions) were in the first part.` } : {}),
-  };
-}
+const partsCursorArg = (args: Json): number => {
+  const value = args.partsCursor;
+  if (value === undefined || value === null || value === "") return 0;
+  const parsed = typeof value === "string" && /^[0-9]{1,9}$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isInteger(parsed)) throw new Error("partsCursor must be the partsNextCursor value of a previous call");
+  return parsed;
+};
 
-async function getWhat(what: What, id: string, cursor?: unknown): Promise<unknown> {
+async function getWhat(what: What, id: string, args: Json = {}): Promise<unknown> {
   switch (what) {
     case "projects":
     case "presets": {
@@ -628,7 +635,7 @@ async function getWhat(what: What, id: string, cursor?: unknown): Promise<unknow
     case "chains":
       return ops("GET", `/chains/${enc(id)}`, undefined, "chains");
     case "reports":
-      return pageReport(await ops("GET", `/reports/${enc(id)}`), cursor);
+      return pageReport(await ops("GET", `/reports/${enc(id)}`), { cursor: cursorArg(args), partsCursor: partsCursorArg(args) });
     default:
       return ops("GET", `/${what}/${enc(id)}`);
   }
@@ -674,22 +681,36 @@ function operationsBlock(briefing: unknown): Json | null {
   if (!isJson(briefing)) return null;
   const counts = isJson(briefing.counts) ? briefing.counts : {};
   const latest = rows(briefing.reports)[0];
-  return {
-    critical: rows(briefing.critical)
-      .slice(0, BLOCK_CRITICAL_MAX)
-      .map((item) => ({ title: cut(item.title, 80), agentName: cut(item.agentName, 40), createdAt: item.createdAt })),
+  const critical = rows(briefing.critical).slice(0, BLOCK_CRITICAL_MAX);
+  const build = (titleMax: number, summaryMax: number, listed: number): Json => ({
+    critical: critical.slice(0, listed).map((item) => ({ title: cut(item.title, titleMax), agentName: cut(item.agentName, 40), createdAt: item.createdAt })),
     overdueDecisions: counts.overdueDecisions ?? 0,
     openDecisions: counts.openDecisions ?? 0,
-    latestSummary: latest ? { agentName: cut(latest.agentName, 40), title: cut(latest.title, 100), createdAt: latest.createdAt, summary: cut(latest.summary, 400) } : null,
+    latestSummary: latest ? { agentName: cut(latest.agentName, 40), title: cut(latest.title, Math.min(titleMax + 20, 100)), createdAt: latest.createdAt, summary: cut(latest.summary, summaryMax) } : null,
     hint: "call ops_briefing for the full picture",
-  };
+  });
+  let titleMax = 80;
+  let summaryMax = 400;
+  let listed = critical.length;
+  let block = build(titleMax, summaryMax, listed);
+  while (JSON.stringify(block).length > BLOCK_CAP && (summaryMax > 0 || titleMax > 10 || listed > 0)) {
+    if (summaryMax > 40) summaryMax = Math.floor(summaryMax / 2);
+    else if (titleMax > 20) titleMax = Math.floor(titleMax / 2);
+    else if (listed > 0) listed -= 1;
+    else if (summaryMax > 0) summaryMax = 0;
+    else titleMax = 0;
+    block = build(titleMax, summaryMax, listed);
+  }
+  return block;
 }
 
 async function withOperationsBlock(today: unknown): Promise<unknown> {
   if (!isJson(today)) return today;
   try {
     if (!operationsOn(await pluginStates())) return today;
-    const block = operationsBlock(await ops("GET", "/briefing"));
+    const reply = await request("GET", `${OPS}/briefing`, undefined, MASK_SECRETS, BRIEFING_TIMEOUT_MS);
+    if (!reply.ok || reply.unparsable) return today;
+    const block = operationsBlock(reply.json);
     return block === null ? today : { ...today, operations: block };
   } catch {
     return today;
@@ -836,6 +857,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
         status: { type: "string", description: "decisions only" },
         agentId: { type: "string", description: "reports only" },
         limit: { type: "integer", minimum: 1, maximum: 500, description: "reports only" },
+        cursor: { type: "string", description: "nextCursor of the previous page" },
       },
       ["what"],
     ),
@@ -846,9 +868,9 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Get an Operations item",
     annotations: READ_ONLY,
     description:
-      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a very long body comes in parts: pass the nextCursor of the answer as cursor to read the next part.",
-    inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" }, cursor: { type: "string", description: "Reports only: nextCursor of the previous part" } }, ["what", "id"]),
-    call: (args) => getWhat(whatArg(args), idArg(args), args.cursor),
+      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a long report comes in parts: structured items are paged with partsCursor (partsNextCursor of the answer) and the body with cursor (nextCursor of the answer).",
+    inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" }, cursor: { type: "string", description: "Reports only: nextCursor of the previous part" }, partsCursor: { type: "string", description: "Reports only: partsNextCursor of the previous part" } }, ["what", "id"]),
+    call: (args) => getWhat(whatArg(args), idArg(args), args),
   },
   {
     name: "ops_save_project",
@@ -903,9 +925,9 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Operations briefing",
     annotations: READ_ONLY,
     description:
-      "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only. It also returns each project's pinned key metrics (value, previous, change, source), the next scheduled runs and the sources that need attention. Optional agentId briefs on that one agent's latest report instead of the management (synthesizer) agents. Start here for a good-morning routine, then use ops_project or ops_metrics for detail.",
-    inputSchema: objectSchema({ agentId: { type: "string", description: "Brief on this agent's latest report only (id from ops_list agents)" } }),
-    call: (args) => ops("GET", `/briefing${query({ agentId: args.agentId })}`),
+      "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only. It also returns each project's pinned key metrics (value, previous, change, source), the next scheduled runs and the sources that need attention. Optional agentId briefs on that one agent's latest report instead of the management (synthesizer) agents. Start here for a good-morning routine, then use ops_project or ops_metrics for detail. A long answer is cut on purpose: the truncated list says what and how to fetch it, and projectsNextCursor continues the projects.",
+    inputSchema: objectSchema({ agentId: { type: "string", description: "Brief on this agent's latest report only (id from ops_list agents)" }, projectsCursor: { type: "string", description: "projectsNextCursor of the previous answer: the next projects with their pins" } }),
+    call: (args) => ops("GET", `/briefing${query({ agentId: args.agentId, projectsCursor: args.projectsCursor })}`),
   },
   {
     name: "ops_project",
@@ -1186,7 +1208,7 @@ async function handle(message: RpcRequest): Promise<void> {
       const args = (params?.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Json;
       try {
         const value = await tool.call(args);
-        respond(id, { content: [{ type: "text", text: asText(value) }], isError: false });
+        respond(id, { content: [{ type: "text", text: tool.name.startsWith("ops_") ? emitOps(value) : asText(value) }], isError: false });
       } catch (err) {
         respond(id, {
           content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
