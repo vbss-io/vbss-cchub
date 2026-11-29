@@ -8,6 +8,8 @@ import { AGENT_STATE_TONE } from "../../operations-model";
 import type { OpsFlow } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
+import { parseTalkId } from "../../operations-flow-layout";
+import { DeferredQuestions } from "./DeferredQuestions";
 import { StateChip } from "./parts";
 
 export interface FlowActions {
@@ -82,7 +84,7 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
     return false;
   };
 
-  const frame = (title: string, label: string, rows: ReactNode, actions: ReactNode) => (
+  const frame = (title: string, label: string, rows: ReactNode, actions: ReactNode, extra: ReactNode = null) => (
     <aside className="ops-flow-inspect" aria-label={`${label} details`}>
       <div className="ops-flow-inspect__head">
         <div>
@@ -94,6 +96,7 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
         </button>
       </div>
       <dl className="ops-flow-inspect__rows">{rows}</dl>
+      {extra}
       {notice !== null && (
         <p className="hint" role="status">
           {notice}
@@ -107,6 +110,48 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
       <div className="ops-flow-inspect__actions">{actions}</div>
     </aside>
   );
+
+  const pair = parseTalkId(selected);
+  if (pair !== null) {
+    const talk = flow.conversations.filter((item) => item.from === pair.from && item.to === pair.to);
+    const fromName = agentName(pair.from);
+    const toName = agentName(pair.to);
+    const target = agents.get(pair.to);
+    const live = talk.find((item) => item.kind === "answering") ?? talk.find((item) => item.kind === "asking") ?? null;
+    const waitingCount = talk.filter((item) => item.kind === "deferred").reduce((sum, item) => sum + (item.count ?? 1), 0);
+    const liveQuestion = live?.items?.[0]?.question ?? null;
+    return frame(
+      `${fromName} asked ${toName}`,
+      "Conversation",
+      <>
+        {live !== null && <Row label="Right now">{live.kind === "asking" ? `${fromName} is asking ${toName} and waits for the answer.` : `${toName} is answering ${fromName}.`}</Row>}
+        {live !== null && liveQuestion !== null && (
+          <Row label="Question">
+            <span className="ops__preline">{liveQuestion}</span>
+          </Row>
+        )}
+        {live === null && waitingCount === 0 && <Row label="Right now">Nothing is waiting between them.</Row>}
+      </>,
+      <>
+        <button type="button" className="act act--focus ops-flow-inspect__btn" title={`Open ${toName}`} onClick={() => onOpenAgent(pair.to)}>
+          <span className="ops-flow-inspect__btntext">Open {toName}</span>
+        </button>
+        <button type="button" className="act ops-flow-inspect__btn" title={`Run ${toName} now`} disabled={busy || target === undefined || target.running !== null} onClick={() => void start(() => runAgent(pair.to), "Could not start the run.")}>
+          <span className="ops-flow-inspect__btntext">Run {toName} now</span>
+        </button>
+        <button type="button" className="act ops-flow-inspect__btn" title={`Open ${fromName}`} onClick={() => onOpenAgent(pair.from)}>
+          <span className="ops-flow-inspect__btntext">Open {fromName}</span>
+        </button>
+      </>,
+      waitingCount > 0 || talk.some((item) => item.kind === "deferred") ? (
+        <section className="ops-flow-inspect__questions" aria-label="Questions for next run">
+          <h4 className="ops-flow-inspect__subhead">Questions for next run</h4>
+          <DeferredQuestions fromId={pair.from} toId={pair.to} toName={toName} names={new Map([...agents].map(([key, value]) => [key, value.name]))} version={`${waitingCount}`} count={waitingCount} onChanged={onChanged} />
+          <p className="hint">Run {toName} now answers them in that run. It costs like one run.</p>
+        </section>
+      ) : null,
+    );
+  }
 
   if (kind === "agent") {
     const agent = agents.get(id);

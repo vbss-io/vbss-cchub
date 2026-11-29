@@ -2,6 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import {
   agentBoxId,
   neighbours,
+  parseTalkId,
   TAG_LINE_H,
   TAG_PX,
   withTalks,
@@ -234,13 +235,37 @@ function ChipNode({ box, agent, chain, waiting, ...rest }: { box: FlowBox; agent
   );
 }
 
-function Talk({ link, dim, from, to }: { link: TalkLink; dim: boolean; from: string; to: string }) {
+interface TalkProps {
+  link: TalkLink;
+  dim: boolean;
+  from: string;
+  to: string;
+  selected: boolean;
+  onPick: (event: MouseEvent) => void;
+  onKey: (event: KeyboardEvent) => void;
+  onEnter: () => void;
+  onLeave: () => void;
+}
+
+function Talk({ link, dim, from, to, selected, onPick, onKey, onEnter, onLeave }: TalkProps) {
   const title = talkTitle(from, to, link.live, link.deferred);
   return (
     <g className={`ops-flow__talk ${link.live === null ? "ops-flow__talk--deferred" : `ops-flow__talk--${link.live}`} ${dim ? "ops-flow__link--dim" : ""}`}>
       <path className="ops-flow__talkline" d={link.path} markerEnd="url(#ops-flow-arrow-live)" />
-      <g transform={`translate(${link.mx} ${link.my})`} role="img" aria-label={`${talkLabel(link.live, link.deferred)}. ${title}`}>
+      <g
+        className={`ops-flow__tagbtn ${selected ? "ops-flow__tagbtn--sel" : ""}`}
+        transform={`translate(${link.mx} ${link.my})`}
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        aria-label={`${talkLabel(link.live, link.deferred)}. ${title} Open details.`}
+        onClick={onPick}
+        onKeyDown={onKey}
+        onMouseEnter={onEnter}
+        onMouseLeave={onLeave}
+      >
         <title>{title}</title>
+        <rect className="ops-flow__tagring" x={-link.w / 2 - 4} y={-link.h / 2 - 4} width={link.w + 8} height={link.h + 8} rx={Math.min(14, link.h / 2 + 3)} />
         <rect className="ops-flow__tag" x={-link.w / 2} y={-link.h / 2} width={link.w} height={link.h} rx={Math.min(11, link.h / 2)} />
         {link.lines.map((line, index) => (
           <text key={line} className="ops-flow__tagtext" textAnchor="middle" y={4 + (index - (link.lines.length - 1) / 2) * TAG_LINE_H}>
@@ -276,7 +301,11 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
   const placed = useMemo(() => withTalks(layout, flow.conversations), [layout, flow.conversations]);
   const talks = placed.talks;
   const sized = placed.layout;
-  const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
+  const lit = useMemo(() => {
+    if (selected === null) return null;
+    const pair = parseTalkId(selected);
+    return pair === null ? neighbours(layout, selected) : new Set([agentBoxId(pair.from), agentBoxId(pair.to)]);
+  }, [layout, selected]);
 
   const startView = useCallback(() => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -480,7 +509,18 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
             <path key={link.id} className={`ops-flow__link ops-flow__link--${link.kind} ${linkState(link)}`} d={link.path} markerEnd={LINK_MARKER[link.kind]} />
           ))}
           {talks.map((link) => (
-            <Talk key={link.id} link={link} from={agents.get(link.from)?.name ?? "An agent"} to={agents.get(link.to)?.name ?? "an agent"} dim={lit !== null && !(lit.has(agentBoxId(link.from)) && lit.has(agentBoxId(link.to)))} />
+            <Talk
+              key={link.id}
+              link={link}
+              from={agents.get(link.from)?.name ?? "An agent"}
+              to={agents.get(link.to)?.name ?? "an agent"}
+              dim={lit !== null && !(lit.has(agentBoxId(link.from)) && lit.has(agentBoxId(link.to)))}
+              selected={selected === link.id}
+              onPick={pick(link.id)}
+              onKey={onActivate(() => onSelect(link.id))}
+              onEnter={() => setHovered(link.id)}
+              onLeave={() => setHovered(null)}
+            />
           ))}
           {layout.boxes.map(node)}
         </g>

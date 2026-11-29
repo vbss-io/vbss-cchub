@@ -1168,8 +1168,39 @@
   stroke: var(--pend);
 }
 
+.ops-flow__tagbtn {
+  cursor: pointer;
+}
+
+.ops-flow__tagbtn:focus {
+  outline: none;
+}
+
+.ops-flow__tagring {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.ops-flow__tagbtn:hover .ops-flow__tag {
+  stroke: var(--brand);
+  stroke-width: 2;
+}
+
+.ops-flow__tagbtn:focus-visible .ops-flow__tagring {
+  stroke: var(--text);
+}
+
+.ops-flow__tagbtn:focus-visible .ops-flow__tag,
+.ops-flow__tagbtn--sel .ops-flow__tag {
+  stroke: var(--brand);
+  stroke-width: 2.4;
+}
+
 .ops-flow__tagtext {
   fill: var(--text);
+  pointer-events: none;
   font-size: 11px;
   font-weight: 600;
 }
@@ -1413,6 +1444,68 @@
 }
 
 .ops-flow-inspect__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ops-flow-inspect__btn {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ops-flow-inspect__btntext {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops-flow-inspect__questions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ops-flow-inspect__subhead {
+  margin: 0;
+  font-size: 13px;
+}
+
+.ops__qwrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ops__qlist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ops__qcard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ops__qtext {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.ops__qactions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
