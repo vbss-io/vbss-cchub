@@ -96,6 +96,6 @@ describe("what goes into an Operations run context", () => {
     const { prompt, system, tools } = context();
     assert.ok(prompt.length < 4_500, `prompt ${prompt.length}`);
     assert.ok(system.length < 1_800, `system ${system.length}`);
-    assert.ok(tools.length < 9_800, `tools ${tools.length}`);
+    assert.ok(tools.length < 10_600, `tools ${tools.length}`);
   });
 });

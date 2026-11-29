@@ -1,4 +1,3 @@
-import { broadcast } from "../sse.js";
 import { onSnapshotStored, type SnapshotStoredEvent } from "./collector.js";
 import { lastTriggerRunAt } from "./collect-store.js";
 import { countMonitorNotificationsSince, createNotification } from "./hub-actions.js";
@@ -183,7 +182,6 @@ export function monitorProject(projectId: string, now: number = Date.now()): voi
     const breaches = evaluateProject(project, now, sources);
     deletePinStatesExcept(project.id, project.keyMetrics.map(pinKeyOf));
     triggerAgentsOnBreach(breaches, now);
-    broadcast("operations", { changedAt: Date.now() });
   });
 }
 

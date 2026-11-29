@@ -34,7 +34,7 @@ const pathSource = (name: string): SourceInput => validation.parseSourceInput({ 
 describe("operations tables", () => {
   it("creates every ops_ table", () => {
     const tables = (dbHandle.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ops_%' ORDER BY name`).all() as { name: string }[]).map((row) => row.name);
-    assert.deepEqual(tables, ["ops_agent_revisions", "ops_agent_runs", "ops_agents", "ops_projects", "ops_reports", "ops_settings", "ops_sources"]);
+    assert.deepEqual(tables, ["ops_agent_revisions", "ops_agent_runs", "ops_agents", "ops_pin_states", "ops_projects", "ops_reports", "ops_settings", "ops_sources"]);
   });
 });
 
