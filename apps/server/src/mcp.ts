@@ -623,6 +623,30 @@ const partsCursorArg = (args: Json): number => {
   return parsed;
 };
 
+const ACTION_TEXT_CAP = 20_000;
+const DECISION_BUDGET = 38_000;
+
+function shapeDecision(decision: unknown): unknown {
+  if (!isJson(decision) || !Array.isArray(decision.actions)) return decision;
+  const actions = decision.actions.filter(isJson);
+  const build = (cap: number): Json => ({
+    ...decision,
+    actions: actions.map((action) => {
+      const field = typeof action.prompt === "string" ? "prompt" : "question";
+      const text = typeof action[field] === "string" ? (action[field] as string) : "";
+      if (text.length <= cap) return { ...action, truncated: action.truncated === true };
+      return { ...action, [field]: `${text.slice(0, cap)}...[truncated ${text.length - cap} characters]`, truncated: true };
+    }),
+  });
+  let cap = ACTION_TEXT_CAP;
+  let shaped = build(cap);
+  while (JSON.stringify(shaped).length > DECISION_BUDGET && cap > 50) {
+    cap = Math.floor(cap / 2);
+    shaped = build(cap);
+  }
+  return shaped;
+}
+
 async function getWhat(what: What, id: string, args: Json = {}): Promise<unknown> {
   switch (what) {
     case "projects":
@@ -636,6 +660,8 @@ async function getWhat(what: What, id: string, args: Json = {}): Promise<unknown
       return ops("GET", `/chains/${enc(id)}`, undefined, "chains");
     case "reports":
       return pageReport(await ops("GET", `/reports/${enc(id)}`), { cursor: cursorArg(args), partsCursor: partsCursorArg(args) });
+    case "decisions":
+      return shapeDecision(await ops("GET", `/decisions/${enc(id)}`));
     default:
       return ops("GET", `/${what}/${enc(id)}`);
   }
@@ -869,7 +895,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Get an Operations item",
     annotations: READ_ONLY,
     description:
-      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a long report comes in parts: structured items are paged with partsCursor (partsNextCursor of the answer) and the body with cursor (nextCursor of the answer). A decision comes with its actions in full text (the exact prompt or question that would run when a person picks that option) and its actionRun; no tool can run or change them.",
+      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a long report comes in parts: structured items are paged with partsCursor (partsNextCursor of the answer) and the body with cursor (nextCursor of the answer). A decision comes with its actions (the prompt or question that would run when a person picks that option; long action text may be cut and then says truncated true: the Hub app shows the full text before anything runs) and its actionRun; no tool can run or change them.",
     inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" }, cursor: { type: "string", description: "Reports only: nextCursor of the previous part" }, partsCursor: { type: "string", description: "Reports only: partsNextCursor of the previous part" } }, ["what", "id"]),
     call: (args) => getWhat(whatArg(args), idArg(args), args),
   },
