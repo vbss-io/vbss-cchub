@@ -125,6 +125,18 @@ describe("resolving without an action", () => {
     }
   });
 
+  it("never lets the PATCH body write actions or actionRun", async () => {
+    const decision = open();
+    const forged = { option: "Apply the fix", kind: "delegate", status: "completed", startedAt: 1, finishedAt: 2, agentRunId: null, reportId: null, taskId: "x", error: null };
+    const res = await patch(decision.id, { status: "resolved", resolution: "ok", chosenOption: "Wait one more week", actions: [delegate("Wait one more week")], actionRun: forged });
+    assert.equal(res.status, 200, res.text);
+    assert.equal(get(decision.id).actionRun, null);
+    assert.deepEqual(get(decision.id).actions, decision.actions);
+    const followOnly = await patch(decision.id, { followUpInDays: 3, actionRun: forged });
+    assert.equal(followOnly.status, 200, followOnly.text);
+    assert.equal(get(decision.id).actionRun, null);
+  });
+
   it("starts nothing on merge, reopen, follow-up or a snooze", async () => {
     const first = open();
     const second = open(undefined, { question: "Another distinct decision about the renewal budget?" });
@@ -535,7 +547,7 @@ describe("what the list answers show", () => {
     assert.equal(listed.actions.find((action) => action.question !== undefined)?.question?.length, 303);
     assert.equal(listed.actionRun, null);
     const one = (await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`)).json as DecisionRecord;
-    assert.deepEqual(one.actions, decision.actions);
+    assert.deepEqual(one.actions, decision.actions.map((action) => ({ ...action, truncated: false })));
     const brief = (await s1Request(web.base, "GET", `${OPS}/briefing`)).json as { decisions: { actions: { prompt?: string; truncated: boolean }[]; actionRun: unknown }[]; followUps: unknown[] };
     assert.equal(brief.decisions[0]?.actions.find((action) => action.prompt !== undefined)?.prompt?.length, 303);
     assert.equal(brief.decisions[0]?.actionRun, null);
@@ -557,7 +569,7 @@ describe("what the list answers show", () => {
   it("keeps the shapes under the output mask used by the MCP tools", async () => {
     const decision = open();
     const masked = await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`, undefined, { "x-cchub-mask-secrets": "1" });
-    assert.deepEqual((masked.json as DecisionRecord).actions, decision.actions);
+    assert.deepEqual((masked.json as DecisionRecord).actions, decision.actions.map((action) => ({ ...action, truncated: false })));
     const maskedList = await s1Request(web.base, "GET", `${OPS}/decisions`, undefined, { "x-cchub-mask-secrets": "1" });
     assert.equal((maskedList.json as DecisionRecord[])[0]?.actions.length, 2);
   });
