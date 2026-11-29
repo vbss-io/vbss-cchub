@@ -83,7 +83,7 @@ function describe(project: ProjectRecord, pin: PinnedMetric, reading: MetricRead
 
 function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number): PinBreach | null {
   const key = pinKeyOf(pin.ref);
-  if (pin.ref.limits === undefined) {
+  if (pin.ref.limits === undefined || pin.combined === "none") {
     deletePinState(project.id, key);
     return null;
   }
@@ -183,6 +183,10 @@ export function monitorProject(projectId: string, now: number = Date.now()): voi
     deletePinStatesExcept(project.id, project.keyMetrics.map(pinKeyOf));
     triggerAgentsOnBreach(breaches, now);
   });
+}
+
+export function monitorProjectsOfSource(sourceId: string, now: number = Date.now()): void {
+  for (const project of listProjects()) if (project.keyMetrics.some((ref) => ref.sourceId === sourceId)) monitorProject(project.id, now);
 }
 
 export function monitorAllProjects(now: number = Date.now()): void {

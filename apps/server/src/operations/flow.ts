@@ -10,7 +10,7 @@ import "./collab-store.js";
 import { countFollowUpsDue, revertSnoozed } from "./decision-store.js";
 import "./deferred-store.js";
 import "./hub-actions.js";
-import "./pin-state-store.js";
+import { breachCounts, projectsOverview } from "./overview.js";
 import { listActiveAgentRuns, listAgentRuns, listAgents, listSources } from "./store.js";
 import type { AgentRecord, ChainRunRecord } from "./types.js";
 import { memoryOf, permissionsOf } from "./validation.js";
@@ -125,10 +125,7 @@ export function buildFlow(now: number = Date.now()): OpsFlow {
       criticalAlerts: countOf(`SELECT COUNT(*) AS total FROM ops_notifications WHERE severity = 'critical' AND read_at IS NULL`),
       pendingProposals: countOf(`SELECT COUNT(*) AS total FROM ops_proposals WHERE status = 'pending'`),
       followUpsDue: countFollowUpsDue(now),
-      breaches: {
-        warning: countOf(`SELECT COUNT(*) AS total FROM ops_pin_states WHERE state = 'warning'`),
-        critical: countOf(`SELECT COUNT(*) AS total FROM ops_pin_states WHERE state = 'critical'`),
-      },
+      breaches: breachCounts(projectsOverview(now)),
     },
   };
 }

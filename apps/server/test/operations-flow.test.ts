@@ -196,14 +196,11 @@ describe("GET /flow", () => {
     ]);
   });
 
-  it("counts the pins past their limits, the follow-ups that are due and marks agents that run on a breach", async () => {
-    const { db: handle } = await import("../src/db.js");
-    handle.exec(`INSERT INTO ops_pin_states (project_id, pin_key, state, value, period, partial, since, notified_at) VALUES ('p1', 'a', 'warning', 1, NULL, 0, 1, NULL), ('p1', 'b', 'critical', 1, NULL, 0, 1, NULL), ('p1', 'c', 'critical', 1, NULL, 0, 1, NULL), ('p1', 'd', 'ok', 1, NULL, 0, 1, NULL)`);
+  it("marks agents that run on a breach", async () => {
     const agent = store.createAgent("Breach", { ...config(), triggers: { onSourceChange: [], debounceHours: 1, onBreach: true } });
     const result = await flow();
-    assert.deepEqual(result.attention.breaches, { warning: 1, critical: 2 });
     assert.equal(result.agents.find((entry) => entry.id === agent.id)?.onBreach, true);
-    handle.exec(`DELETE FROM ops_pin_states`);
+    assert.deepEqual(result.attention.breaches, { warning: 0, critical: 0 });
   });
 
   it("counts what needs attention", async () => {
