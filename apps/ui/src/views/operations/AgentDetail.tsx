@@ -25,6 +25,7 @@ import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { BackBar, ErrorLine, Figure, LoadableBlock, Section, StateChip } from "./parts";
 import { AgentMemory } from "./AgentMemory";
+import { DeferredQuestions } from "./DeferredQuestions";
 import { QuestionBox } from "./QuestionBox";
 
 interface Props {
@@ -316,6 +317,8 @@ export function AgentDetail({ agent, agents, sources, projects, version, onBack,
           }
         </LoadableBlock>
       </Section>
+
+      <DeferredQuestions toId={agent.id} toName={agent.name} names={new Map(agents.map((item) => [item.id, item.name]))} version={version} title="Questions waiting for this agent" hideEmpty onChanged={() => void onChanged()} />
 
       <AgentMemory agent={agent} version={version} />
 
