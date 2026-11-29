@@ -319,6 +319,15 @@ function overviewOf(project: ProjectRecord, data: SourceData[], now: number): Pr
   };
 }
 
+export function breachCounts(overviews: readonly ProjectOverview[]): { warning: number; critical: number } {
+  const counts = { warning: 0, critical: 0 };
+  for (const pin of overviews.flatMap((overview) => overview.pinned)) {
+    if (pin.state === "warning") counts.warning += 1;
+    if (pin.state === "critical") counts.critical += 1;
+  }
+  return counts;
+}
+
 export function projectsOverview(now: number = Date.now()): ProjectOverview[] {
   const projects = listProjects();
   const data = sourceData(projects, now);

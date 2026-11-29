@@ -17,7 +17,7 @@ import { flowRouter } from "./flow.js";
 import { parseKeyMetrics } from "./key-metrics.js";
 import { memoryRouter } from "./memory-routes.js";
 import { exportPack, importPack } from "./pack.js";
-import { monitorAllProjects, monitorProject } from "./pin-monitor.js";
+import { monitorAllProjects, monitorProject, monitorProjectsOfSource } from "./pin-monitor.js";
 import { presetRouter } from "./preset-routes.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
@@ -170,6 +170,7 @@ function sourcesRouter(): Router {
     "/sources/:id",
     handle((req, res) => {
       const source = archiveSource(idOf(req));
+      monitorProjectsOfSource(source.id);
       notifyChanged();
       res.json(source);
     }),

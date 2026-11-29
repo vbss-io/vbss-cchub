@@ -2,7 +2,7 @@ import { NotFoundError } from "../delegation-launch.js";
 import { listNextRuns } from "./chain-runner.js";
 import { countFollowUpsDue, listDecisions } from "./decision-store.js";
 import { listNotifications } from "./hub-actions.js";
-import { projectGaps, projectsOverview } from "./overview.js";
+import { breachCounts, projectGaps, projectsOverview } from "./overview.js";
 import { pinReadings, type PinReading } from "./project-brief.js";
 import { getAgent, listAgents, listReports, listSources } from "./store.js";
 import { permissionsOf } from "./validation.js";
@@ -211,11 +211,7 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
   const decisionsAll = openDecisions(now, projectNames);
   const followUpsAll = followUpsDue(now, projectNames);
   const followUpsTotal = countFollowUpsDue(now);
-  const breaches = { warning: 0, critical: 0 };
-  for (const pin of overviews.flatMap((overview) => overview.pinned)) {
-    if (pin.state === "warning") breaches.warning += 1;
-    if (pin.state === "critical") breaches.critical += 1;
-  }
+  const breaches = breachCounts(overviews);
   const names = new Map(listSources().map((source) => [source.id, source.name]));
   const attention = projectGaps(now).missingSources;
   const nextRuns = listNextRuns(BRIEFING_NEXT_RUNS).map((run) => ({ kind: run.kind, name: cut(run.kind === "agent" ? run.agentName : run.chainName, NAME_CUT), nextFireAt: run.nextFireAt }));

@@ -606,3 +606,40 @@ describe("pack round trip", () => {
     assert.equal(sent().length, 1);
   });
 });
+
+describe("breach counts and stale rows", () => {
+  const counts = async (): Promise<{ flow: { warning: number; critical: number }; briefing: { warning: number; critical: number } }> => ({
+    flow: ((await s1Request(web.base, "GET", "/ops/flow")).json as { attention: { breaches: { warning: number; critical: number } } }).attention.breaches,
+    briefing: ((await s1Request(web.base, "GET", "/ops/briefing")).json as { counts: { breaches: { warning: number; critical: number } } }).counts.breaches,
+  });
+
+  it("counts the same live breaches in the flow and the briefing", async () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100, criticalMin: 50 } }), pin({ metric: "visits", label: "Visits", limits: { min: 10 } })]);
+    collect("s1", [...revenue(20), series("visits", [month(2, 5)], "count")]);
+    assert.deepEqual(await counts(), { flow: { warning: 1, critical: 1 }, briefing: { warning: 1, critical: 1 } });
+  });
+
+  it("forgets a breach when its source is archived, its pin is removed or it no longer resolves", async () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100, criticalMin: 50 } })]);
+    collect("s1", revenue(20));
+    assert.deepEqual((await counts()).flow, { warning: 0, critical: 1 });
+    const archived = await s1Request(web.base, "DELETE", "/ops/sources/s1");
+    assert.equal(archived.status, 200, archived.text);
+    assert.deepEqual(await counts(), { flow: { warning: 0, critical: 0 }, briefing: { warning: 0, critical: 0 } });
+    assert.equal(pinStates.listPinStates("alpha").length, 0);
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "unknown");
+  });
+
+  it("deletes the row of a pin that matches no series and ignores a leftover row of a removed pin", async () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", revenue(20));
+    assert.equal(pinStates.listPinStates("alpha").length, 1);
+    collect("s1", [series("other", [month(2, 1)], "count")]);
+    assert.equal(pinStates.listPinStates("alpha").length, 0);
+    pinStates.savePinState({ projectId: "alpha", pinKey: "ghost", state: "critical", value: 1, period: null, partial: false, since: 1, notifiedAt: null });
+    assert.deepEqual((await counts()).flow, { warning: 0, critical: 0 });
+  });
+});
