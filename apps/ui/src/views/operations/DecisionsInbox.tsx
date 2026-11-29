@@ -4,6 +4,8 @@ import { fetchOpsDecisions, mergeOpsDecision, updateOpsDecision } from "../../op
 import { useRemote } from "../../operations-hooks";
 import {
   acknowledgePatch,
+  actionFor,
+  actionLine,
   cutQuestion,
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
@@ -12,14 +14,18 @@ import {
   decisionsWithStatus,
   DEFAULT_SNOOZE_KEY,
   duplicateCandidates,
+  followDefault,
   followUpDays,
   followUpDaysProblem,
+  hasActions,
   FOLLOW_UP_DEFAULT_DAYS,
   followUpsDue,
   hasSimilar,
   raisedLabel,
+  refusalText,
   reopenPatch,
   resolutionProblem,
+  runPatch,
   noteFitsOption,
   RESOLUTION_MAX,
   resolutionNote,
@@ -34,6 +40,8 @@ import { projectsSummary } from "../../operations-readable";
 import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
+import { ActionRunLine } from "./ActionRunLine";
+import { DecisionActionDialog, type ActionChoice } from "./DecisionActionDialog";
 import { FollowUpCard } from "./FollowUpCard";
 import { ErrorLine, Figure, LoadableBlock, StateChip } from "./parts";
 
@@ -66,6 +74,7 @@ export interface DecisionCardProps {
   busy: boolean;
   duplicateOfQuestion?: string | null;
   similarQuestion?: string | null;
+  refusal?: string | null;
   onPatch: (patch: OpsDecisionPatch) => void;
   onMerge: (into: string) => void;
   onOpenReport: (id: string) => void;
@@ -112,7 +121,7 @@ function DuplicatePicker({ selfId, busy, onMerge, onCancel }: PickerProps) {
   );
 }
 
-export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, similarQuestion = null, onPatch, onMerge, onOpenReport }: DecisionCardProps) {
+export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, similarQuestion = null, refusal = null, onPatch, onMerge, onOpenReport }: DecisionCardProps) {
   const [resolving, setResolving] = useState(false);
   const [merging, setMerging] = useState(false);
   const [similarHidden, setSimilarHidden] = useState(false);
@@ -120,6 +129,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const [snoozeKey, setSnoozeKey] = useState(DEFAULT_SNOOZE_KEY);
   const [follow, setFollow] = useState<boolean | null>(null);
   const [followDays, setFollowDays] = useState(FOLLOW_UP_DEFAULT_DAYS);
+  const [running, setRunning] = useState<string | null>(null);
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
   const noteProblem = resolutionProblem(note);
@@ -130,7 +140,9 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const topic = decision.topic ?? null;
   const chosen = decision.chosenOption ?? null;
   const settledNote = resolutionNote(decision);
-  const followOn = follow ?? decision.options.length > 0;
+  const followOn = follow ?? followDefault(decision);
+  const lined = hasActions(decision);
+  const pendingAction = running === null ? null : actionFor(decision, running);
   const daysProblem = followOn ? followUpDaysProblem(followDays) : null;
   const followValue = followOn ? followUpDays(followDays) : null;
   const outcome = decision.outcome ?? null;
@@ -171,14 +183,35 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
             ))}
           </ul>
         ) : (
-          <div className="ops__optionbtns" role="group" aria-label="Resolve with an option">
-            {decision.options.map((option) => (
-              <button key={option} type="button" className="act" disabled={busy || noteProblem !== null || daysProblem !== null || !noteFitsOption(note, option)} onClick={() => onPatch(resolvePatch(note, option, followValue))}>
-                {option}
-              </button>
-            ))}
+          <div className={`ops__optionbtns ${lined ? "ops__optionbtns--lined" : ""}`} role="group" aria-label="Resolve with an option">
+            {decision.options.map((option) => {
+              const action = actionFor(decision, option);
+              if (action !== null) {
+                const line = actionLine(action, action.kind === "investigate" ? agentName(agents, action.agentId) : "");
+                return (
+                  <button key={option} type="button" className="act ops__option ops__option--action" disabled={busy} onClick={() => setRunning(option)}>
+                    <span className="ops__optiontext">
+                      <svg className="ops__optionmark" viewBox="0 0 10 10" width={10} height={10} aria-hidden="true" focusable="false">
+                        <path d="M2 1 L9 5 L2 9 z" fill="currentColor" />
+                      </svg>
+                      {option}
+                    </span>
+                    <span className="ops__optionline" title={line}>
+                      {line}
+                    </span>
+                  </button>
+                );
+              }
+              return (
+                <button key={option} type="button" className={`act ${lined ? "ops__option" : ""}`} disabled={busy || noteProblem !== null || daysProblem !== null || !noteFitsOption(note, option)} onClick={() => onPatch(resolvePatch(note, option, followValue))}>
+                  {lined ? <span className="ops__optiontext">{option}</span> : option}
+                  {lined && <span className="ops__optionline" aria-hidden="true" />}
+                </button>
+              );
+            })}
           </div>
         ))}
+      {!settled && <ErrorLine text={refusal} />}
       {!settled && (decision.options.length > 0 || resolving) && (
         <div className="ops__followup" role="group" aria-label="Follow-up">
           <label className="ops__pincheck">
@@ -214,6 +247,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           Chosen: <strong>{chosen}</strong>
         </p>
       )}
+      {settled && <ActionRunLine decision={decision} now={now} onOpenReport={onOpenReport} />}
       {settled && outcome !== null && (
         <>
           <p className="ops__meta">Outcome{decision.outcomeAt === null || decision.outcomeAt === undefined ? "" : ` on ${formatLocalTime(decision.outcomeAt, now)}`}</p>
@@ -282,6 +316,24 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           )}
         </div>
       )}
+      {running !== null && pendingAction !== null && (
+        <DecisionActionDialog
+          decision={decision}
+          option={running}
+          action={pendingAction}
+          agents={agents}
+          initialNote={note}
+          onCancel={() => setRunning(null)}
+          onResolveOnly={(choice: ActionChoice) => {
+            setRunning(null);
+            onPatch(resolvePatch(choice.note, running, choice.followUpInDays));
+          }}
+          onRun={(choice: ActionChoice) => {
+            setRunning(null);
+            onPatch(runPatch(choice.note, running, choice.followUpInDays));
+          }}
+        />
+      )}
       {merging && !resolving && !settled && <DuplicatePicker selfId={decision.id} busy={busy} onMerge={onMerge} onCancel={() => setMerging(false)} />}
     </li>
   );
@@ -297,16 +349,20 @@ export const duplicateQuestion = (decision: OpsDecision, everyDecision: readonly
 function DecisionList({ items, shown, everyDecision, agents, projects, now, onChanged, onOpenReport }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ id: string; text: string } | null>(null);
   const visible = shown === "followup" ? followUpsDue(items, now) : shown === "resolved" ? decisionsWithStatus(items, shown) : decisionsByDue(decisionsWithStatus(items, shown));
 
   const run = async (decision: OpsDecision, action: () => Promise<unknown>) => {
     setBusy(decision.id);
     setError(null);
+    setRefusal(null);
     try {
       await action();
       await onChanged();
     } catch (err) {
-      setError(errorText(err, "Could not update the decision."));
+      const text = refusalText(err);
+      if (text === null) setError(errorText(err, "Could not update the decision."));
+      else setRefusal({ id: decision.id, text });
     } finally {
       setBusy(null);
     }
@@ -332,6 +388,7 @@ function DecisionList({ items, shown, everyDecision, agents, projects, now, onCh
                 busy={busy !== null}
                 duplicateOfQuestion={duplicateQuestion(decision, everyDecision)}
                 similarQuestion={similarQuestionOf(decision, everyDecision)}
+                refusal={refusal?.id === decision.id ? refusal.text : null}
                 onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))}
                 onMerge={(into) => void run(decision, () => mergeOpsDecision(decision.id, into))}
                 onOpenReport={onOpenReport}

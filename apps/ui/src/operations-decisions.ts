@@ -1,6 +1,6 @@
 import { parseDue } from "./operations-due";
 import type { Tone } from "./operations-model";
-import type { OpsDecision, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
+import type { OpsDecision, OpsDecisionAction, OpsDecisionActionRun, OpsDecisionActionStatus, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
 
 export const DECISION_STATUSES: readonly OpsDecisionStatus[] = ["open", "acknowledged", "snoozed", "resolved"];
 
@@ -158,3 +158,51 @@ export const hasSimilar = (decisions: readonly OpsDecision[] | null): boolean =>
 
 export const duplicateCandidates = (decisions: readonly OpsDecision[], selfId: string): OpsDecision[] =>
   decisions.filter((decision) => decision.id !== selfId && decision.status !== "resolved").sort((a, b) => b.updatedAt - a.updatedAt);
+
+export const ACTION_LIST_CUT = 300;
+
+export const actionsOf = (decision: Pick<OpsDecision, "actions">): readonly OpsDecisionAction[] => decision.actions ?? [];
+
+export const hasActions = (decision: Pick<OpsDecision, "actions">): boolean => actionsOf(decision).length > 0;
+
+export const actionFor = (decision: Pick<OpsDecision, "actions">, option: string): OpsDecisionAction | null => actionsOf(decision).find((action) => action.option === option) ?? null;
+
+export const actionTarget = (action: OpsDecisionAction): string => (action.kind === "investigate" ? "" : `${action.workspace}${action.repo === undefined || action.repo.length === 0 ? "" : `/${action.repo}`}`);
+
+export const actionLine = (action: OpsDecisionAction, agentLabel: string): string => (action.kind === "investigate" ? `Investigates with ${agentLabel}` : `Starts a task in ${actionTarget(action)}`);
+
+export const actionText = (action: OpsDecisionAction): string => (action.kind === "investigate" ? action.question : action.prompt);
+
+export const mayBeCut = (text: string): boolean => text.length >= ACTION_LIST_CUT - 1 || text.endsWith("…");
+
+export const ACTION_COST_NOTE: Readonly<Record<OpsDecisionAction["kind"], string>> = {
+  investigate: "Runs an assistant: costs like one run.",
+  delegate: "Starts a Claude task in that workspace.",
+};
+
+export const ACTION_RUN_LABEL: Readonly<Record<OpsDecisionActionStatus, string>> = {
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
+export function runPatch(resolution: string, option: string, followUpInDays?: number | null): OpsDecisionPatch {
+  return { ...resolvePatch(resolution, option, followUpInDays), actionOption: option, runAction: true };
+}
+
+export const followDefault = (decision: Pick<OpsDecision, "actions" | "options">): boolean => (decision.actions === undefined ? decision.options.length > 0 : false);
+
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+export const actionRunElapsed = (run: Pick<OpsDecisionActionRun, "startedAt" | "finishedAt">, now: number): string => formatElapsed((run.finishedAt ?? now) - run.startedAt);
+
+export const actionRunOf = (decision: Pick<OpsDecision, "actionRun">): OpsDecisionActionRun | null => decision.actionRun ?? null;
+
+export const refusalText = (err: unknown): string | null => (err instanceof Error && (err as { status?: unknown }).status === 409 && err.message.length > 0 ? err.message : null);

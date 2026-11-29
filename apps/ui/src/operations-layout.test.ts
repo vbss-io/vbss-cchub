@@ -160,3 +160,40 @@ describe("limits, goals and follow-ups keep their distance", () => {
     expect(rule(operations, ".ops-flow__limits rect")).toMatch(/fill: none/);
   });
 });
+
+describe("decision actions keep their distance and their height", () => {
+  test("an option with an action stacks its text over a one-line, truncated action line", () => {
+    expect(rule(operations, ".ops__option")).toMatch(/flex-direction: column/);
+    expect(rule(operations, ".ops__option")).toMatch(/max-width: min\(100%, 420px\)/);
+    const line = rule(operations, ".ops__optionline");
+    expect(line).toMatch(/text-overflow: ellipsis/);
+    expect(line).toMatch(/white-space: nowrap/);
+    expect(line).toMatch(/min-height: 16px/);
+  });
+
+  test("a decision with an action reserves two lines for every option so chips keep one height", () => {
+    expect(rule(operations, ".ops__optionbtns--lined .ops__option")).toMatch(/min-height: 52px/);
+  });
+
+  test("the dialog prompt box has 12 px padding, a max height and its own scroll", () => {
+    const box = rule(operations, ".ops__promptbox");
+    expect(box).toMatch(/padding: 12px/);
+    expect(box).toMatch(/max-height: 240px/);
+    expect(box).toMatch(/overflow: auto/);
+    expect(box).toMatch(/white-space: pre-wrap/);
+    expect(box).toMatch(/monospace/);
+  });
+
+  test("the dialog footer wraps with at least 8 px between buttons and the what-will-run block is padded", () => {
+    expect(rule(operations, ".ops__actionfoot")).toMatch(/flex-wrap: wrap/);
+    expect(rule(operations, ".ops__actionfoot")).toMatch(/gap: 8px 12px/);
+    expect(rule(operations, ".ops__whatruns")).toMatch(/padding: 12px/);
+    expect(rule(operations, ".ops__whatruns")).toMatch(/gap: 8px/);
+    expect(rule(operations, ".ops__fact dd")).toMatch(/text-overflow: ellipsis/);
+  });
+
+  test("the action run line wraps with at least 8 px between its parts", () => {
+    expect(rule(operations, ".ops__actionrun")).toMatch(/flex-wrap: wrap/);
+    expect(rule(operations, ".ops__actionrun")).toMatch(/gap: 8px 12px/);
+  });
+});

@@ -18,6 +18,7 @@ import type {
   OpsCollectionRun,
   OpsCollectStarted,
   OpsDecision,
+  OpsDeferredQuestion,
   OpsDecisionPatch,
   OpsDecisionStatus,
   OpsExportResult,
@@ -152,6 +153,8 @@ async function alertsMayHaveChanged<T>(change: Promise<T>): Promise<T> {
 
 export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch));
 
+export const fetchOpsDecision = (id: string): Promise<OpsDecision> => hubRequest("GET", `${root}/decisions/${enc(id)}`);
+
 export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> =>
   alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/merge`, { into })).catch((err: unknown) => {
     if (err instanceof HubRequestError && err.status === 404 && isMissingRoute(err.message)) throw new HubRequestError(MERGE_UNSUPPORTED, 404, err.body);
@@ -169,6 +172,15 @@ export const fetchOpsAgentMemory = (id: string): Promise<{ notes: OpsAgentNote[]
 export const deleteOpsAgentNote = (id: string, noteId: string): Promise<unknown> => hubRequest("DELETE", `${root}/agents/${enc(id)}/memory/${enc(noteId)}`);
 
 export const clearOpsAgentMemory = (id: string): Promise<unknown> => hubRequest("DELETE", `${root}/agents/${enc(id)}/memory`);
+
+export function fetchOpsDeferredQuestions(filter: { from?: string; to?: string }): Promise<OpsDeferredQuestion[] | null> {
+  const query = new URLSearchParams();
+  if (filter.from !== undefined) query.set("from", filter.from);
+  if (filter.to !== undefined) query.set("to", filter.to);
+  return orMissing(() => hubRequest<OpsDeferredQuestion[] | null>("GET", `${root}/deferred-questions?${query.toString()}`), null);
+}
+
+export const dismissOpsDeferredQuestion = (id: string): Promise<unknown> => hubRequest("DELETE", `${root}/deferred-questions/${enc(id)}`);
 
 export const fetchOpsFlowSummary = (): Promise<OpsFlowSummary | null> => orMissing(() => hubRequest<OpsFlowSummary | null>("GET", `${root}/flow`), null);
 

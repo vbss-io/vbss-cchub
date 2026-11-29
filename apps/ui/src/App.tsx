@@ -1466,7 +1466,7 @@ export function App() {
               />
             )}
             {effectiveView === "reports" && <ReportsView reports={reports} enabled={hubEnabled} onOpenTask={(id) => navigate("tasks", id)} />}
-            {effectiveView === "operations" && operationsEnabled && <OperationsView workspaces={workspaces} subscribe={subscribeOperations} enabled={hubEnabled && !isMock} />}
+            {effectiveView === "operations" && operationsEnabled && <OperationsView workspaces={workspaces} subscribe={subscribeOperations} enabled={hubEnabled && !isMock} onOpenTask={delegatedEnabled ? (id) => navigate("tasks", id) : undefined} />}
             {effectiveView === "share" && (
               <ShareView
                 enabled={hubEnabled}
