@@ -210,6 +210,52 @@ describe("follow-up lifecycle", () => {
   });
 });
 
+describe("contract for the UI", () => {
+  const resolvedWith = async (): Promise<DecisionRecord> => {
+    const decision = open("Pick a vendor?");
+    await patch(decision.id, { status: "resolved", resolution: "Go with yes", chosenOption: "yes", followUpInDays: 2 });
+    return get(decision.id);
+  };
+
+  it("applies an outcome, followUpInDays or followUpAt alone to a resolved decision without touching the choice", async () => {
+    for (const body of [{ outcome: "It happened." }, { followUpInDays: 9 }, { followUpAt: Date.now() + 5 * DAY }]) {
+      const decision = await resolvedWith();
+      const res = await patch(decision.id, body);
+      assert.equal(res.status, 200, res.text);
+      const stored = res.json as DecisionRecord;
+      assert.equal(stored.chosenOption, "yes");
+      assert.equal(stored.resolution, "Go with yes");
+      assert.equal(stored.status, "resolved");
+      db.exec(`DELETE FROM ops_decisions`);
+    }
+  });
+
+  it("treats a repeated resolve with the same choice and resolution as a no-op that keeps the follow-up", async () => {
+    const decision = await resolvedWith();
+    for (const body of [{ status: "resolved" }, { status: "resolved", chosenOption: "yes", resolution: "Go with yes" }, { status: "resolved", chosenOption: "yes" }]) {
+      const res = await patch(decision.id, body);
+      assert.equal(res.status, 200, res.text);
+      const stored = res.json as DecisionRecord;
+      assert.deepEqual([stored.chosenOption, stored.resolution, stored.followUpAt, stored.resolvedAt], [decision.chosenOption, decision.resolution, decision.followUpAt, decision.resolvedAt]);
+    }
+    assert.equal((await patch(decision.id, { status: "resolved", chosenOption: "no" })).status, 409);
+    assert.equal(get(decision.id).chosenOption, "yes");
+  });
+
+  it("lists as due only resolved decisions with followUpAt in the past and no outcome", async () => {
+    const due = await resolvedWith();
+    const future = open("Future one?", { reportId: "r9" });
+    await patch(future.id, { status: "resolved", resolution: "x", followUpInDays: 5 });
+    const withOutcome = open("Answered one?", { reportId: "r8" });
+    await patch(withOutcome.id, { status: "resolved", resolution: "x", followUpInDays: 1 });
+    await patch(withOutcome.id, { outcome: "done" });
+    const stillOpen = open("Not resolved?", { reportId: "r7" });
+    db.prepare(`UPDATE ops_decisions SET follow_up_at = ? WHERE id IN (?, ?)`).run(Date.now() - 1000, due.id, stillOpen.id);
+    const listed = (await s1Request(web.base, "GET", "/ops/decisions?followUp=due")).json as DecisionRecord[];
+    assert.deepEqual(listed.map((item) => item.id), [due.id]);
+  });
+});
+
 describe("briefing follow-ups", () => {
   it("lists at most 10 due follow-ups, oldest first, with the count of all of them", async () => {
     store.upsertProject("beta", "Beta");

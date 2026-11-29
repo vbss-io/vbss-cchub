@@ -359,6 +359,7 @@ export type NotifySeverity = (typeof NOTIFY_SEVERITIES)[number];
 export interface NotificationRecord {
   id: string;
   agentId: string | null;
+  projectId: string | null;
   runId: string | null;
   title: string;
   body: string;

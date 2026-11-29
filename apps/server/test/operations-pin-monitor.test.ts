@@ -263,6 +263,21 @@ describe("state machine and notifications", () => {
     });
   }
 
+  it("tags a monitor notification with the project and leaves the notification of an agent without one", async () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", revenue(80));
+    const [note] = sent();
+    assert.equal(note?.projectId, "alpha");
+    assert.equal(note?.agentId, null);
+    const listed = (await s1Request(web.base, "GET", "/ops/notifications")).json as { projectId: string | null }[];
+    assert.equal(listed[0]?.projectId, "alpha");
+    actions.createNotification({ agentId: "some-agent", runId: null, title: "agent says", body: "x", severity: "critical", now: clock });
+    const alerts = (await s1Request(web.base, "GET", "/ops/alerts")).json as { critical: { agentId: string | null; projectId: string | null }[] };
+    assert.equal(alerts.critical.length, 1);
+    assert.equal(alerts.critical.every((item) => item.projectId === null), true);
+  });
+
   it("fills the body with the value, period, previous value, the limit and the source name", () => {
     makeSource();
     setPins([pin({ limits: { min: 100 } })]);
