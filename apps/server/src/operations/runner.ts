@@ -38,6 +38,8 @@ export const UNSTRUCTURED_TITLE = "Unstructured report";
 export const AGENT_ROUTINE_PROMPT = "Operations agent run (managed by Operations)";
 const FINAL_STATUSES: readonly RunStatus[] = ["completed", "partial", "failed", "cancelled"];
 const CONFIDENCES = ["low", "medium", "high"] as const;
+const PARSED_ACTIONS_MAX = 10;
+const DROPPED_NOTE_MAX = 500;
 const DRAFT_TRIGGERS: readonly RunTrigger[] = ["manual", "follow-up", "ask", "request", "answers", "chain"];
 const QUESTION_TITLE_TRIGGERS: readonly RunTrigger[] = ["ask", "request"];
 export const FOLLOW_UP_BODY_MAX = 60_000;
@@ -179,10 +181,22 @@ function startOfDay(now: number): number {
   return day.getTime();
 }
 
+const ACTION_RULE_READ =
+  'Optional actions on a decision: {"option": an option written exactly, "kind": "investigate", "agentId": you or an agent you may consult, "question": the exact question} when choosing that option means looking deeper; no action on options that mean waiting, accepting or doing nothing. Never put a credential in one. A person reads the full text and starts it; nothing runs on its own.';
+const ACTION_RULE_DELEGATE =
+  'With the hub-actions level also {"option", "kind": "delegate", "workspace", "repo"?, "title", "prompt"} when choosing that option is a change someone must carry out: the prompt is precise and self-contained and states what changes, where, and what to report back. Raising your own decision again replaces its options and actions.';
+
+export const actionPromptRules = (level: PermissionLevel): string[] => (level === "hub-actions" ? [ACTION_RULE_READ, ACTION_RULE_DELEGATE] : [ACTION_RULE_READ]);
+
 export function pluginGate(): string | null {
   if (!config.delegationEnabled) return "delegation is disabled on this hub";
   if (!getSettings().features.operations) return "the Operations plugin is off";
   return null;
+}
+
+export interface RunRefusal {
+  code: RefusalCode;
+  message: string;
 }
 
 function stateGate(agent: AgentRecord, trigger: RunTrigger): RefusalCode | null {
@@ -203,13 +217,23 @@ function tokenBreach(now: number): string | null {
   return used >= global.maxTokensPerDay ? `Operations reached the global limit of ${global.maxTokensPerDay} tokens per day (${used} used)` : null;
 }
 
-function limitBreach(agent: AgentRecord, now: number): string | null {
+export function limitBreach(agent: AgentRecord, now: number): string | null {
   const since = startOfDay(now);
   const agentMax = agent.config.limits.maxRunsPerDay;
   if (agentMax !== null && countExecutedRunsSince(since, agent.id) >= agentMax) return `the agent reached its limit of ${agentMax} runs per day`;
   const global = getGlobalLimits();
   if (global.maxRunsPerDay !== null && countExecutedRunsSince(since) >= global.maxRunsPerDay) return `Operations reached the global limit of ${global.maxRunsPerDay} runs per day`;
   return tokenBreach(now);
+}
+
+export function agentGate(agent: AgentRecord, trigger: RunTrigger): RunRefusal | null {
+  const gate = pluginGate();
+  if (gate) return { code: "plugin-off", message: gate };
+  if (isPaused()) return { code: "paused", message: "Operations are paused" };
+  const stateRefusal = stateGate(agent, trigger);
+  if (stateRefusal) return { code: stateRefusal, message: STATE_MESSAGES[stateRefusal] ?? "the agent cannot run" };
+  if (listActiveAgentRuns(agent.id).length > 0) return { code: "busy", message: "this agent is already running" };
+  return null;
 }
 
 export function promptAccess(plan: SourcePlan): PromptAccess {
@@ -430,7 +454,7 @@ export function buildAgentPrompt(agent: AgentRecord, agentConfig: AgentConfig, p
     '  "gaps": [string],',
     '  "hypotheses": [{ "text": string, "confidence": "low" | "medium" | "high" }],',
     '  "recommendations": [string],',
-    '  "decisions": [{ "question": string, "options": [string], "owner": string | null, "due": string | null, "topic"?: string, "decisionId"?: string, "projects"?: [string] }],',
+    '  "decisions": [{ "question": string, "options": [string], "owner": string | null, "due": string | null, "topic"?: string, "decisionId"?: string, "projects"?: [string], "actions"?: [object] }],',
     '  "sourcesUsed": [{ "sourceId": string, "freshness": string | null }]',
     "}",
   ];
@@ -476,6 +500,7 @@ export function buildAgentPrompt(agent: AgentRecord, agentConfig: AgentConfig, p
     "```",
     "The markdown before that block is the report body.",
     "For each decision, list in projects only the projects (ids or slugs from your project list) it is really about; leave it empty when it is about the whole operation.",
+    ...actionPromptRules(extras.hub?.level ?? "read"),
   ].join("\n");
 }
 
@@ -507,12 +532,8 @@ export function runAgent(agentId: string, options: RunAgentOptions): RunAgentRes
   const now = options.now ?? Date.now();
   const agent = getAgent(agentId);
   if (!agent) throw new NotFoundError("agent not found");
-  const gate = pluginGate();
-  if (gate) refuse("plugin-off", gate);
-  if (isPaused()) refuse("paused", "Operations are paused");
-  const stateRefusal = stateGate(agent, options.trigger);
-  if (stateRefusal) refuse(stateRefusal, STATE_MESSAGES[stateRefusal] ?? "the agent cannot run");
-  if (listActiveAgentRuns(agent.id).length > 0) refuse("busy", "this agent is already running");
+  const refusal = agentGate(agent, options.trigger);
+  if (refusal) refuse(refusal.code, refusal.message);
   const request = options.request;
   const base = {
     agentId: agent.id,
@@ -699,7 +720,8 @@ export function parseOpsReportPayload(value: unknown): OpsReportPayload | null {
     const topic = isText(entry.topic) && TOPIC_RE.test(entry.topic) ? entry.topic : null;
     const decisionId = isText(entry.decisionId) && entry.decisionId.trim() !== "" ? entry.decisionId.trim() : null;
     const projects = Array.isArray(entry.projects) ? entry.projects.filter(isText).map((item) => item.trim()).filter((item) => item !== "") : [];
-    return options === null || owner === undefined || due === undefined ? null : { question: entry.question, options, owner, due, ...(topic === null ? {} : { topic }), ...(decisionId === null ? {} : { decisionId }), ...(projects.length === 0 ? {} : { projects }) };
+    const actions = Array.isArray(entry.actions) ? entry.actions.slice(0, PARSED_ACTIONS_MAX) : [];
+    return options === null || owner === undefined || due === undefined ? null : { question: entry.question, options, owner, due, ...(topic === null ? {} : { topic }), ...(decisionId === null ? {} : { decisionId }), ...(projects.length === 0 ? {} : { projects }), ...(actions.length === 0 ? {} : { actions }) };
   });
   const sourcesUsed = listOf(value.sourcesUsed, (entry) => {
     if (!isRecord(entry) || !isText(entry.sourceId)) return null;
@@ -744,13 +766,17 @@ function outcomeOf(info: RunFinishedInfo): Outcome {
   return { status: "failed", stopReason: "error" };
 }
 
-function storeDecisions(report: ReportRecord, agent: AgentRecord | null, payload: OpsReportPayload): void {
-  if (payload.decisions.length === 0) return;
+function storeDecisions(report: ReportRecord, agent: AgentRecord | null, payload: OpsReportPayload, trigger: RunTrigger): string | null {
+  if (payload.decisions.length === 0) return null;
+  const dropped: string[] = [];
   try {
-    recordDecisions({ reportId: report.id, agentId: report.agentId, projects: agent?.config.projects ?? [], payload });
+    recordDecisions({ reportId: report.id, agentId: report.agentId, projects: agent?.config.projects ?? [], payload, trigger, dropped });
   } catch (err) {
     console.error(`operations decisions of report ${report.id} could not be stored: ${err instanceof Error ? err.message : String(err)}`);
   }
+  if (dropped.length === 0) return null;
+  const note = `decision actions dropped: ${dropped.join("; ")}`;
+  return note.length > DROPPED_NOTE_MAX ? `${note.slice(0, DROPPED_NOTE_MAX)}...` : note;
 }
 
 export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | null {
@@ -787,12 +813,12 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
     parentReportId: run.parentReportId,
   });
   answerDelivered(run.id, report.id, finishedAt);
-  if (parsed.payload) storeDecisions(report, agent, parsed.payload);
+  const droppedNote = parsed.payload ? storeDecisions(report, agent, parsed.payload, run.trigger) : null;
   const finished = updateAgentRun(run.id, {
     status: parsed.payload ? "completed" : "partial",
     stopReason: null,
     reportId: report.id,
-    error: parsed.payload ? null : "the final message had no valid ops-report block",
+    error: parsed.payload ? droppedNote : "the final message had no valid ops-report block",
     finishedAt,
     countedTokens,
     deniedTools,

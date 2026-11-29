@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { delegateTask, NotFoundError } from "../delegation-launch.js";
+import type { TaskDetail } from "../delegation-types.js";
 import { desktopNotifier, type DesktopNotifyResult, type DesktopNotifyStatus } from "../desktop-notify.js";
 import { broadcast } from "../sse.js";
 import { raiseDecision, type RaiseResult } from "./decision-store.js";
 import { opsProposalCreatedBy } from "./profile.js";
-import { MONITOR_AGENT_ID, type NotificationRecord, type NotifySeverity, type ProposalRecord, type ProposalStatus } from "./types.js";
+import { MONITOR_AGENT_ID, type DecisionAction, type NotificationRecord, type NotifySeverity, type ProposalRecord, type ProposalStatus } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS ops_notifications (
@@ -200,6 +201,7 @@ export interface NewAgentDecision {
   due: string | null;
   topic?: string | null;
   decisionId?: string | null;
+  actions?: DecisionAction[];
   distinct?: boolean;
   now?: number;
 }
@@ -215,6 +217,7 @@ export function createAgentDecision(input: NewAgentDecision): RaiseResult | null
     due: input.due,
     topic: input.topic,
     decisionId: input.decisionId,
+    actions: input.actions,
     distinct: input.distinct,
     now: input.now,
   });
@@ -309,21 +312,33 @@ function pendingProposal(id: string): ProposalRecord {
   return proposal;
 }
 
-export function approveProposal(id: string, options: { repo?: string | null; now?: number } = {}): ProposalRecord {
-  const proposal = pendingProposal(id);
-  const repo = options.repo === undefined ? proposal.repo : options.repo;
-  const detail = delegateTask({
-    prompt: proposal.prompt,
-    workspace: proposal.workspace,
-    repo,
+export interface OpsTaskInput {
+  prompt: string;
+  workspace: string;
+  repo: string | null;
+  title: string;
+  source: string;
+}
+
+export function startOpsTask(input: OpsTaskInput): TaskDetail {
+  return delegateTask({
+    prompt: input.prompt,
+    workspace: input.workspace,
+    repo: input.repo,
     runner: null,
     model: null,
     permissionMode: null,
     sandbox: null,
-    title: proposal.title,
-    source: opsProposalCreatedBy(proposal.id),
-    isolation: repo ? "worktree" : null,
+    title: input.title,
+    source: input.source,
+    isolation: input.repo ? "worktree" : null,
   });
+}
+
+export function approveProposal(id: string, options: { repo?: string | null; now?: number } = {}): ProposalRecord {
+  const proposal = pendingProposal(id);
+  const repo = options.repo === undefined ? proposal.repo : options.repo;
+  const detail = startOpsTask({ prompt: proposal.prompt, workspace: proposal.workspace, repo, title: proposal.title, source: opsProposalCreatedBy(proposal.id) });
   db.prepare(`UPDATE ops_proposals SET status = 'approved', repo = ?, decided_at = ?, task_id = ? WHERE id = ?`).run(repo, options.now ?? Date.now(), detail.task.id, id);
   notifyChanged();
   return getProposal(id) as ProposalRecord;
