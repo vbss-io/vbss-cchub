@@ -602,7 +602,7 @@ async function listWhat(what: What, args: Json): Promise<Json> {
       return capped(what, rows(catalog.presets).map(presetSummary), { problems: catalog.problems }, cursorArg(args));
     }
     case "decisions":
-      return capped(what, rows(await ops("GET", `/decisions${query({ status: args.status })}`)), {}, cursorArg(args));
+      return capped(what, rows(await ops("GET", `/decisions${query({ status: args.status, followUp: args.followUp })}`)), {}, cursorArg(args));
     case "reports":
       return capped(what, rows(await ops("GET", `/reports${query({ agentId: args.agentId, limit: args.limit })}`)).map(reportSummary), {}, cursorArg(args));
   }
@@ -850,11 +850,12 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "List Operations items",
     annotations: READ_ONLY,
     description:
-      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved); reports accepts agentId and limit. At most 100 items are returned; total says how many exist.",
+      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved) and followUp \"due\" (resolved decisions whose follow-up date has passed and that have no outcome yet; every decision shows followUpAt, outcome and outcomeAt); reports accepts agentId and limit. At most 100 items are returned; total says how many exist.",
     inputSchema: objectSchema(
       {
         what: { type: "string", enum: [...WHAT] },
         status: { type: "string", description: "decisions only" },
+        followUp: { type: "string", enum: ["due"], description: "decisions only: only the follow-ups that are due" },
         agentId: { type: "string", description: "reports only" },
         limit: { type: "integer", minimum: 1, maximum: 500, description: "reports only" },
         cursor: { type: "string", description: "nextCursor of the previous page" },
@@ -876,16 +877,16 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_save_project",
     title: "Save a project",
     annotations: writes(false, false),
-    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it. Also pin the 3-6 numbers that matter for the project with keyMetrics (up to 6, in the order they should appear on the Home screen): without pins the Hub shows whatever moved most, which is often noise, so ask the person which numbers they care about (revenue, cost, sign-ups, visits, uptime) and pin those. Each pin is { sourceId, metric, dimensions?, label?, aggregate?, by? }: it selects exactly one series of that source: the one with that metric name whose dimensions, leaving out the project mapping dimension, are exactly the given ones. A pin without dimensions selects the total series only, never the total plus its breakdowns. To add a breakdown, say so explicitly with aggregate "sum" and by (the dimension key to add over, for example kind): it adds the series that have exactly the pin dimensions plus that one key, and only when their unit and periods agree (currencies are never mixed). With an id you can send only keyMetrics; the list replaces the previous one, and pins of sources that were archived since are kept as they are. Find metric names and dimensions with ops_source_data.`,
+    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it. Also pin the 3-6 numbers that matter for the project with keyMetrics (up to 12 pins, at most 6 of them on the Home screen, in the order they should appear): without pins the Hub shows whatever moved most, which is often noise, so ask the person which numbers they care about (revenue, cost, sign-ups, visits, uptime) and pin those. Each pin is { sourceId, metric, dimensions?, label?, aggregate?, by? }: it selects exactly one series of that source: the one with that metric name whose dimensions, leaving out the project mapping dimension, are exactly the given ones. A pin without dimensions selects the total series only, never the total plus its breakdowns. To add a breakdown, say so explicitly with aggregate "sum" and by (the dimension key to add over, for example kind): it adds the series that have exactly the pin dimensions plus that one key, and only when their unit and periods agree (currencies are never mixed). With an id you can send only keyMetrics; the list replaces the previous one, and pins of sources that were archived since are kept as they are. Find metric names and dimensions with ops_source_data. Goals and limits (all optional, per pin): limits { min, max, criticalMin, criticalMax } say what is normal: the Hub compares the pin's latest complete value (the value so far when only an open period exists, marked partial) with them every time its source is collected, with no model call; outside [min, max] is a warning, outside [criticalMin, criticalMax] is critical, an unknown value is never a breach, and it raises one notification when a pin enters warning or critical, one when it gets worse and one when it is back within limits (never a repeat; the author shows as Monitor). They must satisfy criticalMin <= min <= max <= criticalMax. goal { value, direction: at-least or at-most, by: YYYY-MM-DD optional } says where the number should get to; it never notifies and the pin reports met and progressPct. showOnHome false makes the pin a watch: evaluated like the others but not drawn on the Home screen (6 pins may be on Home, up to 12 in all). Ask the person what a good and a bad value of each number is before setting limits; saving limits evaluates them at once, and a breach already present notifies.`,
     inputSchema: objectSchema({
       id: idSchema("project"),
       name: { type: "string" },
       slug: { type: "string", description: "Update only: lowercase letters, digits and hyphens" },
       keyMetrics: {
         type: "array",
-        maxItems: 6,
-        description: "Pinned key numbers, in display order",
-        items: objectSchema({ sourceId: { type: "string" }, metric: { type: "string" }, dimensions: { type: "object", description: "The exact dimensions of the series, without the project dimension" }, aggregate: { type: "string", enum: ["sum"], description: "Add the breakdown series by the key in by" }, by: { type: "string", description: "Dimension key to add over; needs aggregate" }, label: { type: "string", description: "Optional display name, up to 40 characters" } }, ["sourceId", "metric"]),
+        maxItems: 12,
+        description: "Pinned key numbers, in display order (up to 12, at most 6 with showOnHome not false)",
+        items: objectSchema({ sourceId: { type: "string" }, metric: { type: "string" }, dimensions: { type: "object", description: "The exact dimensions of the series, without the project dimension" }, aggregate: { type: "string", enum: ["sum"], description: "Add the breakdown series by the key in by" }, by: { type: "string", description: "Dimension key to add over; needs aggregate" }, label: { type: "string", description: "Optional display name, up to 40 characters" }, limits: objectSchema({ min: { type: "number" }, max: { type: "number" }, criticalMin: { type: "number" }, criticalMax: { type: "number" } }), goal: objectSchema({ value: { type: "number" }, direction: { type: "string", enum: ["at-least", "at-most"] }, by: { type: "string", description: "Optional date, YYYY-MM-DD" } }, ["value", "direction"]), showOnHome: { type: "boolean", description: "false makes the pin a watch that is not drawn on the Home screen (default true)" } }, ["sourceId", "metric"]),
       },
     }),
     call: (args) => save("ops_save_project", "projects", args, ["id", "name", "slug", "keyMetrics"]),
@@ -908,7 +909,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_save_agent",
     title: "Save an agent",
     annotations: writes(false, false),
-    description: `Create or update an analysis agent. ${SAVE_RULES} Body: name and config (objective, expectedOutcomes, projects, sources, limits, schedule, instructions, permissions with level read or hub-actions and consults, optional area and memory). New agents are always created as draft: run one with ops_agent_run, read the report, then activate it with ops_agent_state.`,
+    description: `Create or update an analysis agent. ${SAVE_RULES} Body: name and config (objective, expectedOutcomes, projects, sources, limits, schedule, instructions, permissions with level read or hub-actions and consults, optional area and memory). optional triggers { onSourceChange: [sourceId], debounceHours, onBreach } (onBreach true also runs the agent when a pinned number of one of its projects enters warning or critical: it costs a run each time, debounced by debounceHours). New agents are always created as draft: run one with ops_agent_run, read the report, then activate it with ops_agent_state.`,
     inputSchema: objectSchema({ id: idSchema("agent"), name: { type: "string" }, config: { type: "object", description: "Agent config; see ops_setup_guide" } }),
     call: (args) => save("ops_save_agent", "agents", args, ["id", "name", "config"]),
   },
@@ -925,7 +926,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Operations briefing",
     annotations: READ_ONLY,
     description:
-      "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only. It also returns each project's pinned key metrics (value, previous, change, source), the next scheduled runs and the sources that need attention. Optional agentId briefs on that one agent's latest report instead of the management (synthesizer) agents. Start here for a good-morning routine, then use ops_project or ops_metrics for detail. A long answer is cut on purpose: the truncated list says what and how to fetch it, and projectsNextCursor continues the projects.",
+      "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only. It also returns each project's pinned key metrics (value, previous, change, source, and the state against their limits with since, limits and goal), counts.breaches (how many pins are in warning and critical), the follow-ups that are due (resolved decisions whose result nobody has recorded yet: followUps and counts.followUpsDue), the next scheduled runs and the sources that need attention. Critical alerts raised by the Monitor (a pin that crossed its limit) show Monitor as the agent. Optional agentId briefs on that one agent's latest report instead of the management (synthesizer) agents. Start here for a good-morning routine, then use ops_project or ops_metrics for detail. A long answer is cut on purpose: the truncated list says what and how to fetch it, and projectsNextCursor continues the projects.",
     inputSchema: objectSchema({ agentId: { type: "string", description: "Brief on this agent's latest report only (id from ops_list agents)" }, projectsCursor: { type: "string", description: "projectsNextCursor of the previous answer: the next projects with their pins" } }),
     call: (args) => ops("GET", `/briefing${query({ agentId: args.agentId, projectsCursor: args.projectsCursor })}`),
   },
@@ -934,9 +935,23 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "One project's numbers",
     annotations: READ_ONLY,
     description:
-      "Everything about one project in one call: its pinned key metrics resolved (value, previous value, honest change, period, source, or unknown with the reason), the other notable changes (top 10), its open decisions, data gaps and its sources with their state. id is the project id or its slug. A project with no pins says so: ask the person which numbers matter and pin them with ops_save_project.",
+      "Everything about one project in one call: its pinned key metrics resolved (value, previous value, honest change, period, source, or unknown with the reason, plus state ok, warning, critical or unknown against its limits, since when, the limits, the goal with met and progressPct, and whether it is a watch), the other notable changes (top 10), its open decisions, data gaps and its sources with their state. id is the project id or its slug. A project with no pins says so: ask the person which numbers matter and pin them with ops_save_project.",
     inputSchema: objectSchema({ id: { type: "string", description: "Project id or slug (from ops_list projects)" } }, ["id"]),
     call: (args) => ops("GET", `/projects/${enc(idArg(args))}/brief`),
+  },
+  {
+    name: "ops_digest",
+    title: "Digest of the collected numbers",
+    annotations: READ_ONLY,
+    description:
+      "Start here when you want to know what is notable in the collected numbers without reading every series. Per source with a snapshot, a short server-made summary of its latest snapshot against its own history, at most 6,000 characters each: pins (the pinned numbers that read the source: value, state against limits, period), changes (top 12 by honest change on complete periods, totals before breakdowns: value, previous, deltaPct, period), outliers (the latest complete value outside the 10th to 90th percentile of its own last 12 complete points, needs 6 points), expiring (series named *_days_to_expiry with 14 days or less left, soonest first) and the first notes. Unknown values stay unknown, an open period is never compared with a complete one. Filter with sourceId or projectId (id or slug); without a filter it pages through every source (limit up to 20, default 5, cursor). Then use ops_metrics only for the metrics it points at.",
+    inputSchema: objectSchema({
+      projectId: { type: "string", description: "Only the series and pins of this project (id or slug)" },
+      sourceId: { type: "string", description: "Only this source" },
+      limit: { type: "integer", minimum: 1, maximum: 20, description: "Sources per page (default 5)" },
+      cursor: { type: "string", description: "nextCursor of the previous page" },
+    }),
+    call: (args) => ops("GET", `/digest${query({ projectId: args.projectId, sourceId: args.sourceId, limit: args.limit, cursor: args.cursor })}`, undefined, "the digest"),
   },
   {
     name: "ops_metrics",

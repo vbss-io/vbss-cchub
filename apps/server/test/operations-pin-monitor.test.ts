@@ -6,7 +6,7 @@ import express from "express";
 import { fixtures } from "./helpers.js";
 import { s1Listen, s1Request, s1Sandbox, type S1Listening } from "./helpers/s1-env.js";
 import type { SnapshotPoint, SnapshotSeries, SourceSnapshot } from "../src/operations/source-contract.js";
-import type { KeyMetricRef, NotificationRecord, PinLimits, PinState } from "../src/operations/types.js";
+import { MONITOR_DAILY_CAP, type KeyMetricRef, type NotificationRecord, type PinLimits, type PinState } from "../src/operations/types.js";
 
 const box = s1Sandbox("cch-ops-monitor-", { HUB_DELEGATION: "1" });
 
@@ -17,6 +17,7 @@ const actions = await import("../src/operations/hub-actions.js");
 const keyMetrics = await import("../src/operations/key-metrics.js");
 const limitsLib = await import("../src/operations/pin-limits.js");
 const monitor = await import("../src/operations/pin-monitor.js");
+const pack = await import("../src/operations/pack.js");
 const overview = await import("../src/operations/overview.js");
 const pinStates = await import("../src/operations/pin-state-store.js");
 const collector = await import("../src/operations/collector.js");
@@ -369,13 +370,13 @@ describe("daily cap", () => {
   it("stops after 30 alerts of a day and says so once", () => {
     makeSource();
     const now = clock;
-    for (let index = 0; index < monitor.MONITOR_DAILY_CAP - 1; index += 1) actions.createNotification({ agentId: null, runId: null, title: `earlier ${index}`, body: "x", severity: "info", now });
+    for (let index = 0; index < MONITOR_DAILY_CAP - 1; index += 1) actions.createNotification({ agentId: null, runId: null, title: `earlier ${index}`, body: "x", severity: "info", now });
     const refs = ["a", "b", "c"].map((name) => pin({ metric: name, label: name, limits: { min: 100 } }));
     setPins(refs);
     collect("s1", ["a", "b", "c"].map((name) => series(name, [month(2, 1)], "USD")));
     const all = sent();
     const monitorOnes = all.filter((item) => item.agentId === null);
-    assert.equal(monitorOnes.filter((item) => item.title !== monitor.SUPPRESSED_TITLE).length, monitor.MONITOR_DAILY_CAP);
+    assert.equal(monitorOnes.filter((item) => item.title !== monitor.SUPPRESSED_TITLE).length, MONITOR_DAILY_CAP);
     assert.equal(monitorOnes.filter((item) => item.title === monitor.SUPPRESSED_TITLE).length, 1);
     assert.equal(monitorOnes.find((item) => item.title === monitor.SUPPRESSED_TITLE)?.severity, "warning");
     collect("s1", ["a", "b", "c"].map((name) => series(name, [month(2, 500)], "USD")));
@@ -387,7 +388,7 @@ describe("daily cap", () => {
   it("counts a new day from zero", () => {
     makeSource();
     const yesterday = clock - 86_400_000;
-    for (let index = 0; index < monitor.MONITOR_DAILY_CAP; index += 1) actions.createNotification({ agentId: null, runId: null, title: `old ${index}`, body: "x", severity: "info", now: yesterday });
+    for (let index = 0; index < MONITOR_DAILY_CAP; index += 1) actions.createNotification({ agentId: null, runId: null, title: `old ${index}`, body: "x", severity: "info", now: yesterday });
     setPins([pin({ limits: { min: 100 } })]);
     collect("s1", revenue(80));
     assert.equal(sent().filter((item) => item.title.startsWith("Alpha:")).length, 1);
@@ -395,7 +396,7 @@ describe("daily cap", () => {
 
   it("does not count notifications of agents", () => {
     makeSource();
-    for (let index = 0; index < monitor.MONITOR_DAILY_CAP; index += 1) actions.createNotification({ agentId: "some-agent", runId: null, title: `agent ${index}`, body: "x", severity: "info", now: clock });
+    for (let index = 0; index < MONITOR_DAILY_CAP; index += 1) actions.createNotification({ agentId: "some-agent", runId: null, title: `agent ${index}`, body: "x", severity: "info", now: clock });
     setPins([pin({ limits: { min: 100 } })]);
     collect("s1", revenue(80));
     assert.equal(sent().filter((item) => item.title.startsWith("Alpha:")).length, 1);
@@ -539,5 +540,54 @@ describe("failure isolation", () => {
     setPins([pin({ limits: { min: 100 } }), pin({ metric: "visits", label: "Visits", limits: { min: 10 } })]);
     collect("s1", [...revenue(80), series("visits", [month(2, 1)], "count")]);
     assert.equal(sent().length, 2);
+  });
+});
+
+describe("pack round trip", () => {
+  const richPin = (): KeyMetricRef => pin({ limits: { criticalMin: 50, min: 100, max: 900, criticalMax: 1000 }, goal: { value: 500, direction: "at-least", by: "2026-12-31" }, showOnHome: false });
+
+  it("exports limits, goals, watches and onBreach and imports them back unchanged", () => {
+    makeSource();
+    setPins([richPin(), pin({ metric: "visits", label: "Visits" })]);
+    store.createAgent(
+      "Watcher",
+      { objective: "Watch", expectedOutcomes: [], projects: ["alpha"], sources: ["s1"], model: null, limits: { maxTurns: 5, maxDurationMin: 2, maxTokensPerRun: null, maxRunsPerDay: null }, audience: null, outputFormat: "markdown", stopConditions: [], schedule: null, instructions: "", triggers: { onSourceChange: [], debounceHours: 3, onBreach: true } },
+      "watcher",
+    );
+    const exported = JSON.parse(JSON.stringify(pack.exportPack())) as { projects: { id: string; keyMetrics: KeyMetricRef[] }[]; agents: { config: { triggers?: { onBreach?: boolean } } }[] };
+    assert.deepEqual(exported.projects.find((entry) => entry.id === "alpha")?.keyMetrics[0], richPin());
+    assert.equal(exported.agents[0]?.config.triggers?.onBreach, true);
+    const same = pack.importPack(exported, { dryRun: true });
+    assert.deepEqual(same.plan.projects.unchanged, ["alpha"]);
+    const changed = JSON.parse(JSON.stringify(exported)) as typeof exported;
+    (changed.projects.find((entry) => entry.id === "alpha") as { keyMetrics: KeyMetricRef[] }).keyMetrics[0] = pin({ limits: { min: 7 }, goal: { value: 3, direction: "at-most" } });
+    assert.deepEqual(pack.importPack(changed, { dryRun: true }).plan.projects.update, ["alpha"]);
+    pack.importPack(changed, { dryRun: false });
+    const stored = store.getProject("alpha")?.keyMetrics[0];
+    assert.deepEqual(stored?.limits, { min: 7 });
+    assert.deepEqual(stored?.goal, { value: 3, direction: "at-most" });
+    assert.equal(stored?.showOnHome, undefined);
+  });
+
+  it("refuses limits that are out of order and more than six pins on Home in a pack", () => {
+    makeSource();
+    const exported = JSON.parse(JSON.stringify(pack.exportPack())) as { projects: { id: string; keyMetrics?: unknown[] }[] };
+    const entry = { id: "alpha", name: "Alpha" };
+    assert.throws(() => pack.importPack({ ...exported, projects: [{ ...entry, keyMetrics: [{ sourceId: "s1", metric: "m", limits: { min: 9, max: 1 } }] }] }, { dryRun: true }), /limits\.min must not be above/);
+    const seven = Array.from({ length: 7 }, (_, index) => ({ sourceId: "s1", metric: `m${index}` }));
+    assert.throws(() => pack.importPack({ ...exported, projects: [{ ...entry, keyMetrics: seven }] }, { dryRun: true }), /at most 6 pins on Home/);
+  });
+
+  it("evaluates the imported limits at once, keeping states out of the pack", () => {
+    makeSource();
+    collect("s1", revenue(80));
+    const exported = JSON.parse(JSON.stringify(pack.exportPack())) as { projects: { id: string; name: string; keyMetrics?: unknown[] }[] };
+    exported.projects = [{ id: "alpha", name: "Alpha", keyMetrics: [pin({ limits: { min: 100 } })] }];
+    assert.equal(JSON.stringify(exported).includes("ops_pin_states"), false);
+    assert.equal(sent().length, 0);
+    store.updateProject("alpha", { keyMetrics: [] });
+    pack.importPack(exported, { dryRun: false });
+    monitor.monitorAllProjects();
+    assert.equal(sent().length, 1);
   });
 });

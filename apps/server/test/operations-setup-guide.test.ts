@@ -62,6 +62,9 @@ describe("setup guide structure", () => {
       "presets",
       "agents",
       "chains-memory-decisions-alerts",
+      "goals-and-limits",
+      "decision-follow-up",
+      "reading-with-the-digest",
       "recommended-order",
       "limits",
       "common-errors",
@@ -113,7 +116,7 @@ describe("setup guide structure", () => {
   });
 
   it("names every Operations tool", () => {
-    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 26);
+    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 27);
     for (const tool of guide.OPERATIONS_MCP_TOOLS) assert.ok(markdown.includes(tool), tool);
   });
 
@@ -281,6 +284,41 @@ describe("setup guide error templates", () => {
     for (const code of ["busy", "paused", "not-active", "archived", "run-limit", "plugin-off"]) assert.ok(markdown.includes(`\`${code}\``), code);
     const runner = readFileSync(join(serverDir, "src", "operations", "runner.ts"), "utf8");
     for (const code of ["plugin-off", "paused", "archived", "not-active", "busy", "run-limit"]) assert.ok(runner.includes(`"${code}"`), code);
+  });
+});
+
+describe("setup guide sections on limits, follow-ups and the digest", () => {
+  const sectionText = (title: string): string => {
+    const start = markdown.indexOf(`## ${title}`);
+    assert.ok(start >= 0, title);
+    const end = markdown.indexOf("\n## ", start + 4);
+    return markdown.slice(start, end < 0 ? markdown.length : end);
+  };
+
+  it("explains goals and limits with the rules the Hub enforces", () => {
+    const text = sectionText("Goals and limits");
+    for (const word of ["criticalMin <= min <= max <= criticalMax", "`showOnHome`", "up to 12 pins and at most 6", "never a breach", "so far", "Monitor", "30 Monitor notifications", "`triggers.onBreach`", "`goal.progressPct`", "Pausing Operations does not stop it", "`counts.breaches`"]) {
+      assert.ok(text.toLowerCase().includes(word.toLowerCase()), word);
+    }
+    assert.ok(guide.GUIDE_LIMITS.monitorDailyCap === 30 && guide.GUIDE_LIMITS.keyMetricsMax === 12 && guide.GUIDE_LIMITS.keyMetricsHomeMax === 6);
+  });
+
+  it("explains decision follow-up and that no tool writes an outcome", () => {
+    const text = sectionText("Decision follow-up");
+    for (const word of ["`followUpInDays` 1-365", "`followUp: due`", "`counts.followUpsDue`", "No tool of this Hub writes an outcome", "follow-up due: check whether it happened", "never writes the outcome itself", "2000 characters"]) assert.ok(text.includes(word), word);
+  });
+
+  it("explains the digest, the order of reading and what it never does", () => {
+    const text = sectionText("Reading cheaply with the digest");
+    for (const word of ["6000 characters", "top 12", "top 8", "top 10", "10th to 90th percentile", "last 12 complete points", "needs 6 points", "14 days or less", "never 0", "`omitted`", "ops_digest, then ops_metrics", "count as used by the run"]) assert.ok(text.includes(word), word);
+  });
+
+  it("mentions the token limit meaning, the breach trigger and pattern env keys where they belong", () => {
+    assert.ok(markdown.includes("does not count cache reads"));
+    assert.ok(markdown.includes("tokensCounted and tokensIn"));
+    assert.ok(markdown.includes("`triggers.onBreach` (true or false, default false)"));
+    assert.ok(markdown.includes("`STRIPE_<ACCOUNT>_API_KEY`"));
+    assert.ok(markdown.includes('the author "Monitor"'));
   });
 });
 

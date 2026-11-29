@@ -136,9 +136,9 @@ after(async () => {
 });
 
 describe("mcp tools follow the hub plugins", () => {
-  it("lists all 51 tools, the same set as the registry, with every plugin on", async () => {
+  it("lists all 52 tools, the same set as the registry, with every plugin on", async () => {
     const { names, instructions } = await listTools(fakeUrl);
-    assert.equal(names.length, 51);
+    assert.equal(names.length, 52);
     assert.deepEqual([...names].sort(), [...registryTools].sort());
     assert.equal(instructions, ORIGINAL_INSTRUCTIONS);
   });
@@ -146,7 +146,7 @@ describe("mcp tools follow the hub plugins", () => {
   it("drops the Share and Workspaces tools when those plugins are off", async () => {
     features = { ...allOn, share: false, workspaces: false };
     const { names, instructions } = await listTools(fakeUrl);
-    assert.equal(names.length, 43);
+    assert.equal(names.length, 44);
     for (const tool of SHARE_AND_WORKSPACE_TOOLS) assert.equal(names.includes(tool), false, tool);
     for (const tool of citedTools(instructions)) assert.ok(names.includes(tool), `instructions cite ${tool}`);
     assert.doesNotMatch(instructions, /hub_share|hub_tunnel|hub_(open|create|delete)_workspace/);
@@ -172,11 +172,11 @@ describe("mcp tools follow the hub plugins", () => {
   it("fails open with all tools when the hub does not answer /delegation/plugins", async () => {
     pluginsStatus = 500;
     const broken = await listTools(fakeUrl);
-    assert.equal(broken.names.length, 51);
+    assert.equal(broken.names.length, 52);
     assert.equal(broken.instructions, ORIGINAL_INSTRUCTIONS);
     const closedPort = await freePort();
     const unreachable = await listTools(`http://127.0.0.1:${closedPort}`);
-    assert.equal(unreachable.names.length, 51);
+    assert.equal(unreachable.names.length, 52);
     assert.deepEqual([...unreachable.names].sort(), [...registryTools].sort());
     assert.equal(unreachable.instructions, ORIGINAL_INSTRUCTIONS);
   });

@@ -170,6 +170,7 @@ export interface KeyMetricRef {
 }
 
 export const MONITOR_AGENT_ID = "@monitor";
+export const MONITOR_DAILY_CAP = 30;
 
 export interface ProjectRecord {
   id: string;

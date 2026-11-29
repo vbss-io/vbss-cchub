@@ -7,9 +7,10 @@ import { countActiveNotes } from "./agent-memory.js";
 import { activeChainRun, listChains } from "./chain-store.js";
 import { chainRunView } from "./chain-runner.js";
 import "./collab-store.js";
-import { revertSnoozed } from "./decision-store.js";
+import { countFollowUpsDue, revertSnoozed } from "./decision-store.js";
 import "./deferred-store.js";
 import "./hub-actions.js";
+import "./pin-state-store.js";
 import { listActiveAgentRuns, listAgentRuns, listAgents, listSources } from "./store.js";
 import type { AgentRecord, ChainRunRecord } from "./types.js";
 import { memoryOf, permissionsOf } from "./validation.js";
@@ -28,6 +29,7 @@ export interface FlowAgent {
   running: { runId: string; status: "waiting" | "analyzing"; trigger: string; startedAt: number } | null;
   lastRun: { status: string; finishedAt: number | null; trigger: string } | null;
   memoryNotes: number;
+  onBreach: boolean;
 }
 
 export interface FlowChain {
@@ -52,7 +54,7 @@ export interface OpsFlow {
   sources: { id: string; name: string; kind: string; mode: string; state: string }[];
   chains: FlowChain[];
   conversations: FlowConversation[];
-  attention: { openDecisions: number; criticalAlerts: number; pendingProposals: number };
+  attention: { openDecisions: number; criticalAlerts: number; pendingProposals: number; followUpsDue: number; breaches: { warning: number; critical: number } };
 }
 
 const RECENT_RUNS = 10;
@@ -76,6 +78,7 @@ function flowAgent(agent: AgentRecord, visible: ReadonlySet<string>, sources: Re
     running: active ? { runId: active.id, status: active.status === "waiting" ? "waiting" : "analyzing", trigger: active.trigger, startedAt: active.startedAt } : null,
     lastRun: last ? { status: last.status, finishedAt: last.finishedAt, trigger: last.trigger } : null,
     memoryNotes: countActiveNotes(agent.id, memoryOf(agent.config), now),
+    onBreach: agent.config.triggers?.onBreach === true,
   };
 }
 
@@ -121,6 +124,11 @@ export function buildFlow(now: number = Date.now()): OpsFlow {
       openDecisions: countOf(`SELECT COUNT(*) AS total FROM ops_decisions WHERE status = 'open'`),
       criticalAlerts: countOf(`SELECT COUNT(*) AS total FROM ops_notifications WHERE severity = 'critical' AND read_at IS NULL`),
       pendingProposals: countOf(`SELECT COUNT(*) AS total FROM ops_proposals WHERE status = 'pending'`),
+      followUpsDue: countFollowUpsDue(now),
+      breaches: {
+        warning: countOf(`SELECT COUNT(*) AS total FROM ops_pin_states WHERE state = 'warning'`),
+        critical: countOf(`SELECT COUNT(*) AS total FROM ops_pin_states WHERE state = 'critical'`),
+      },
     },
   };
 }
