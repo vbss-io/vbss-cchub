@@ -29,16 +29,9 @@ export const PLAIN_WORD_SEQUENCES: readonly (readonly string[])[] = [
   ["AUTHORS"],
   ["MONKEY"],
   ["MONKEYS"],
-  ["PASSPORT"],
-  ["PASSPORTS"],
-  ["COMPASS"],
-  ["BYPASS"],
-  ["PASSIVE"],
-  ["PASSENGER"],
-  ["PASSENGERS"],
 ];
 
-const QUALIFIES_A_KEY = new Set(["API", "ACCESS", "PRIVATE", "SECRET", "SIGNING", "ENCRYPTION", "MASTER", "SSH", "LICENSE", "SERVICE", "ACCOUNT"]);
+const QUALIFIES_A_KEY = new Set(["API", "ACCESS", "PRIVATE", "SECRET", "SIGNING", "ENCRYPTION", "MASTER", "SSH", "LICENSE", "SERVICE", "ACCOUNT", "CLIENT", "STORAGE", "SHARED"]);
 const SNAKE_NAME = /^[A-Za-z0-9_]+$/;
 const PLAIN_SEGMENT = "X";
 
@@ -64,15 +57,18 @@ function withPlainSegmentsBlanked(segments: readonly string[]): string[] {
   return out;
 }
 
+const PLACEHOLDER = /<([^<>]*)>/g;
+
 export function isSecretKeyName(name: string): boolean {
-  const plain = name.replace(/[<>]/g, "");
+  if ([...name.matchAll(PLACEHOLDER)].some((match) => SECRET_NAME.test(match[1] as string))) return true;
+  const plain = name.replace(PLACEHOLDER, PLAIN_SEGMENT).replace(/[<>]/g, "");
   if (!baseSecretName(plain)) return false;
   const singleCase = plain === plain.toUpperCase() || plain === plain.toLowerCase();
   if (!SNAKE_NAME.test(plain) || !singleCase) return true;
   return baseSecretName(withPlainSegmentsBlanked(plain.toUpperCase().split("_")).join("_"));
 }
 
-export const isSecretEnvName = isSecretKeyName;
+export const isSecretEnvName = (name: string): boolean => SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name);
 
 const URL_SCHEME = /[a-z][a-z0-9+.-]*:\/\//gi;
 const CREDENTIAL_JSON = /"(private_key|client_secret)"\s*:/;
