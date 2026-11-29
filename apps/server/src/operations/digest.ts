@@ -124,13 +124,13 @@ function changeOf(series: SnapshotSeries): { value: number; previous: number; de
   return { value: latest.value, previous: before.value, deltaPct: delta.pct, period: { from: latest.from, to: latest.to }, rank, grade };
 }
 
-const isMonotonic = (values: readonly number[]): boolean => values.every((value, index) => index === 0 || value >= (values[index - 1] as number)) || values.every((value, index) => index === 0 || value <= (values[index - 1] as number));
+const isStrictlyMonotonic = (values: readonly number[]): boolean => values.every((value, index) => index === 0 || value > (values[index - 1] as number)) || values.every((value, index) => index === 0 || value < (values[index - 1] as number));
 
 function outlierOf(series: SnapshotSeries): { value: number; typicalLow: number; typicalHigh: number; period: ReadingPeriod; rank: number } | null {
   const complete = [...series.points].filter((point) => point.completeness === "complete" && point.value !== null).sort(byPeriod).slice(-OUTLIER_WINDOW);
   const latest = complete[complete.length - 1];
   if (latest === undefined || latest.value === null || complete.length - 1 < OUTLIER_MIN_POINTS) return null;
-  if (isMonotonic(complete.map((point) => point.value as number))) return null;
+  if (isStrictlyMonotonic(complete.map((point) => point.value as number))) return null;
   const sorted = complete
     .slice(0, -1)
     .map((point) => point.value as number)
@@ -199,7 +199,7 @@ export function digestSource(source: SourceRecord, snapshot: SnapshotRecord | nu
     expiring: expiring.sort((a, b) => a.item.value - b.item.value).slice(0, DIGEST_EXPIRING_MAX).map((entry) => entry.item),
     notes: (snapshot?.notes ?? []).slice(0, DIGEST_NOTES_MAX).map((note) => cut(note, DIGEST_NOTE_CUT)),
   };
-  return snapshot === null ? { ...digest, notes: ["No snapshot has been collected for this source yet."] } : fitDigest(digest);
+  return fitDigest(snapshot === null ? { ...digest, notes: ["No snapshot has been collected for this source yet."] } : digest);
 }
 
 const SHRINK_ORDER = ["notes", "outliers", "expiring", "changes", "pins"] as const;
