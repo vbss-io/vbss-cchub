@@ -9,9 +9,8 @@ import { deletePinState, deletePinStatesExcept, getPinState, savePinState } from
 import { pinnedMetricsOf, type PinnedMetric } from "./overview.js";
 import { OpsRunRefused, runAgent } from "./runner.js";
 import { getProject, getSource, listAgents, listProjects } from "./store.js";
-import type { NotifySeverity, PinState, ProjectRecord } from "./types.js";
+import { MONITOR_DAILY_CAP, type NotifySeverity, type PinState, type ProjectRecord } from "./types.js";
 
-export const MONITOR_DAILY_CAP = 30;
 export const SUPPRESSED_TITLE = "Monitor: more alerts were suppressed today";
 const HOUR_MS = 3_600_000;
 const NAME_CUT = 100;

@@ -98,6 +98,7 @@ const GUIDE_TOOLS = [
   "ops_metrics",
   "ops_reports",
   "ops_agent_ask",
+  "ops_digest",
 ];
 
 let fake: Server;
@@ -199,7 +200,7 @@ after(async () => {
 });
 
 describe("operations tools in the listing", () => {
-  it("lists the 26 tools owned by the Operations plugin, each with a title and annotations", async () => {
+  it("lists the 27 tools owned by the Operations plugin, each with a title and annotations", async () => {
     const { tools, instructions } = await listAll();
     const ops = tools.filter((tool) => tool.name.startsWith("ops_"));
     assert.deepEqual(ops.map((tool) => tool.name).sort(), [...GUIDE_TOOLS].sort());
@@ -727,6 +728,85 @@ describe("ops_project and ops_metrics", () => {
     const tool = tools.find((item) => item.name === "ops_metrics");
     assert.equal(tool?.annotations?.readOnlyHint, true);
     assert.match(tool?.description ?? "", /nextCursor/);
+  });
+});
+
+describe("ops_digest", () => {
+  it("forwards the filters, marks the call for the secret mask and describes how to use it", async () => {
+    route("GET", "/digest", { json: { total: 0, returned: 0, sources: [] } });
+    route("GET", "/digest?projectId=shop&sourceId=s1&limit=3&cursor=3", { json: { total: 9, returned: 1, sources: [{ sourceId: "s1" }] } });
+    assert.deepEqual(jsonOf(await call("ops_digest")), { total: 0, returned: 0, sources: [] });
+    assert.equal(jsonOf<{ total: number }>(await call("ops_digest", { projectId: "shop", sourceId: "s1", limit: 3, cursor: "3" })).total, 9);
+    assert.ok(opsRequests().filter((entry) => entry.path.startsWith(`${OPS}/digest`)).every((entry) => entry.mask === "1"));
+    const { tools } = await listAll();
+    const tool = tools.find((item) => item.name === "ops_digest");
+    assert.equal(tool?.annotations?.readOnlyHint, true);
+    assert.match(tool?.description ?? "", /6,000 characters/);
+    assert.match(tool?.description ?? "", /outliers/);
+    assert.match(tool?.description ?? "", /ops_metrics only for the metrics it points at/);
+    assert.deepEqual(Object.keys(tool?.inputSchema.properties ?? {}).sort(), ["cursor", "limit", "projectId", "sourceId"]);
+  });
+
+  it("says a Hub without the digest does not have it and returns refusals unchanged", async () => {
+    assert.equal(textOf(await call("ops_digest")), "this Hub version does not have the digest yet");
+    route("GET", "/digest?sourceId=ghost", { status: 404, json: { error: "source not found" } });
+    assert.equal(textOf(await call("ops_digest", { sourceId: "ghost" })), "source not found");
+    route("GET", "/digest?cursor=x", { status: 400, json: { error: "cursor must be the nextCursor value of a previous call" } });
+    assert.match(textOf(await call("ops_digest", { cursor: "x" })), /^cursor must be the nextCursor value of a previous call/);
+  });
+
+  it("keeps a huge answer valid JSON within 45,000 characters", async () => {
+    const sources = Array.from({ length: 12 }, (_, index) => ({ sourceId: `s${index}`, notes: ["n".repeat(5000)], changes: Array.from({ length: 30 }, (_, at) => ({ metric: `m${at}`, note: "c".repeat(900) })) }));
+    route("GET", "/digest", { json: { total: 12, returned: 12, sources, nextCursor: null, note: null } });
+    const text = textOf(await call("ops_digest"));
+    assert.ok(text.length <= 45_000, String(text.length));
+    const parsed = JSON.parse(text) as { total: number; truncated?: unknown[] };
+    assert.equal(parsed.total, 12);
+    assert.ok(Array.isArray(parsed.truncated));
+  });
+});
+
+describe("limits, goals and follow-ups on the tools", () => {
+  it("documents limits, goals and watches on ops_save_project and accepts them in keyMetrics", async () => {
+    const { tools } = await listAll();
+    const tool = tools.find((item) => item.name === "ops_save_project");
+    const description = tool?.description ?? "";
+    for (const word of ["limits { min, max, criticalMin, criticalMax }", "goal { value, direction", "showOnHome false", "never a repeat", "criticalMin <= min <= max <= criticalMax", "unknown value is never a breach", "up to 12 pins, at most 6"]) assert.ok(description.includes(word), word);
+    const items = ((tool?.inputSchema.properties.keyMetrics as { items: { properties: Record<string, unknown> }; maxItems: number }) ?? { items: { properties: {} }, maxItems: 0 });
+    assert.equal(items.maxItems, 12);
+    assert.deepEqual(["limits", "goal", "showOnHome"].filter((key) => key in items.items.properties), ["limits", "goal", "showOnHome"]);
+    route("PUT", "/projects/p1", { json: { id: "p1", keyMetrics: [{ sourceId: "s", metric: "m", limits: { min: 1 } }] } });
+    await call("ops_save_project", { id: "p1", keyMetrics: [{ sourceId: "s", metric: "m", limits: { min: 1 }, goal: { value: 5, direction: "at-least" }, showOnHome: false }] });
+    const sent = seen.find((entry) => entry.method === "PUT" && entry.path === `${OPS}/projects/p1`);
+    assert.deepEqual(sent?.body, { keyMetrics: [{ sourceId: "s", metric: "m", limits: { min: 1 }, goal: { value: 5, direction: "at-least" }, showOnHome: false }] });
+  });
+
+  it("explains onBreach on ops_save_agent and the new briefing and project fields", async () => {
+    const { tools } = await listAll();
+    assert.match(tools.find((item) => item.name === "ops_save_agent")?.description ?? "", /onBreach true also runs the agent when a pinned number/);
+    assert.match(tools.find((item) => item.name === "ops_briefing")?.description ?? "", /counts\.breaches/);
+    assert.match(tools.find((item) => item.name === "ops_briefing")?.description ?? "", /followUps and counts\.followUpsDue/);
+    assert.match(tools.find((item) => item.name === "ops_project")?.description ?? "", /state ok, warning, critical or unknown against its limits/);
+  });
+
+  it("lists decisions with the follow-up fields and filters the follow-ups that are due", async () => {
+    const decision = { id: "d1", status: "resolved", followUpAt: 5, outcome: null, outcomeAt: null, question: "q" };
+    route("GET", "/decisions?followUp=due", { json: [decision] });
+    route("GET", "/decisions?status=resolved&followUp=due", { json: [decision] });
+    route("GET", "/decisions/d1", { json: decision });
+    assert.deepEqual(jsonOf<{ items: unknown[] }>(await call("ops_list", { what: "decisions", followUp: "due" })).items, [decision]);
+    assert.deepEqual(jsonOf<{ items: unknown[] }>(await call("ops_list", { what: "decisions", status: "resolved", followUp: "due" })).items, [decision]);
+    assert.deepEqual(jsonOf(await call("ops_get", { what: "decisions", id: "d1" })), decision);
+    const { tools } = await listAll();
+    const list = tools.find((item) => item.name === "ops_list");
+    assert.match(list?.description ?? "", /followUp "due"/);
+    assert.ok("followUp" in (list?.inputSchema.properties ?? {}));
+  });
+
+  it("offers no tool that writes an outcome or resolves a decision", async () => {
+    const { tools } = await listAll();
+    for (const tool of tools.filter((item) => item.name.startsWith("ops_"))) assert.doesNotMatch(tool.name, /outcome|resolve|follow/);
+    assert.ok(!tools.some((tool) => Object.keys(tool.inputSchema.properties ?? {}).some((key) => ["outcome", "followUpInDays"].includes(key))));
   });
 });
 

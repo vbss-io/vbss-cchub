@@ -80,6 +80,15 @@ describe("secret masking of the briefing and the project brief", () => {
     assert.match(briefing.projects[0]?.keyMetrics[0]?.unknown ?? "", /\[redacted\]/);
   });
 
+  it("redacts an env value that a snapshot note echoes in the digest and keeps the answer valid JSON", async () => {
+    makeSource("api", { API_TOKEN: TOKEN }, [nullSeries("visits")], [`visits: upstream refused the call with API_TOKEN=${TOKEN}`], null);
+    assert.ok((await get("/digest", false)).includes(TOKEN), "unmasked carries the value");
+    const masked = await get("/digest", true);
+    assert.ok(!masked.includes(TOKEN));
+    const body = JSON.parse(masked) as { sources: { sourceId: string; notes: string[] }[] };
+    assert.match(body.sources[0]?.notes[0] ?? "", /\[redacted\]/);
+  });
+
   it("does not redact the values of another source", async () => {
     makeSource("one", { DB_PASSWORD: PASSWORD }, [nullSeries("rows")], [], "plain failure");
     makeSource("two", {}, [nullSeries("other")], [], `failure mentioning ${PASSWORD} by accident`);

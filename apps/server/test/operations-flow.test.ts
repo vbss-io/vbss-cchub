@@ -79,7 +79,7 @@ beforeEach(() => {
 
 describe("GET /flow", () => {
   it("is empty on a fresh hub", async () => {
-    assert.deepEqual(await flow(), { agents: [], sources: [], chains: [], conversations: [], attention: { openDecisions: 0, criticalAlerts: 0, pendingProposals: 0 } });
+    assert.deepEqual(await flow(), { agents: [], sources: [], chains: [], conversations: [], attention: { openDecisions: 0, criticalAlerts: 0, pendingProposals: 0, followUpsDue: 0, breaches: { warning: 0, critical: 0 } } });
   });
 
   it("describes agents, sources and chains and leaves out the archived ones", async () => {
@@ -113,6 +113,7 @@ describe("GET /flow", () => {
       running: null,
       lastRun: null,
       memoryNotes: 0,
+      onBreach: false,
     });
     const beta = result.agents.find((agent) => agent.id === b.id);
     assert.equal(beta?.level, "hub-actions");
@@ -195,6 +196,16 @@ describe("GET /flow", () => {
     ]);
   });
 
+  it("counts the pins past their limits, the follow-ups that are due and marks agents that run on a breach", async () => {
+    const { db: handle } = await import("../src/db.js");
+    handle.exec(`INSERT INTO ops_pin_states (project_id, pin_key, state, value, period, partial, since, notified_at) VALUES ('p1', 'a', 'warning', 1, NULL, 0, 1, NULL), ('p1', 'b', 'critical', 1, NULL, 0, 1, NULL), ('p1', 'c', 'critical', 1, NULL, 0, 1, NULL), ('p1', 'd', 'ok', 1, NULL, 0, 1, NULL)`);
+    const agent = store.createAgent("Breach", { ...config(), triggers: { onSourceChange: [], debounceHours: 1, onBreach: true } });
+    const result = await flow();
+    assert.deepEqual(result.attention.breaches, { warning: 1, critical: 2 });
+    assert.equal(result.agents.find((entry) => entry.id === agent.id)?.onBreach, true);
+    handle.exec(`DELETE FROM ops_pin_states`);
+  });
+
   it("counts what needs attention", async () => {
     const a = store.createAgent("Alpha", config(), undefined, "active");
     const report = store.createReport({ agentId: a.id, title: "R", body: "b" });
@@ -213,7 +224,7 @@ describe("GET /flow", () => {
     const proposal = actions.createProposal({ agentId: a.id, runId: null, workspace: "demo", repo: null, title: "Fix", prompt: "do it" });
     actions.createProposal({ agentId: a.id, runId: null, workspace: "demo", repo: null, title: "Fix 2", prompt: "do it" });
     db.prepare(`UPDATE ops_proposals SET status = 'rejected' WHERE id = ?`).run(proposal.id);
-    assert.deepEqual((await flow()).attention, { openDecisions: 3, criticalAlerts: 1, pendingProposals: 1 });
+    assert.deepEqual((await flow()).attention, { openDecisions: 3, criticalAlerts: 1, pendingProposals: 1, followUpsDue: 0, breaches: { warning: 0, critical: 0 } });
   });
 
   it("is hidden when the Operations plugin is off", async () => {
