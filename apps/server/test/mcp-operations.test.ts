@@ -817,12 +817,23 @@ describe("limits, goals and follow-ups on the tools", () => {
     const parsed = JSON.parse(answer) as { actionRun: { status: string }; actions: unknown[] };
     assert.equal(parsed.actionRun.status, "running");
     assert.equal(parsed.actions.length, 5);
+    for (const action of parsed.actions as { prompt: string; truncated: boolean }[]) {
+      assert.equal(action.truncated, true);
+      assert.match(action.prompt, /\.\.\.\[truncated \d+ characters\]$/);
+    }
+    route("GET", "/decisions/d7", { json: { id: "d7", status: "open", question: "q", actions: [{ option: "A", kind: "delegate", workspace: "w", title: "t", prompt: "short prompt", truncated: false, digest: "d" }, { option: "B", kind: "investigate", agentId: "a", question: "short question", truncated: false, digest: "e" }] } });
+    const small = JSON.parse(textOf(await call("ops_get", { what: "decisions", id: "d7" }))) as { actions: { prompt?: string; question?: string; truncated: boolean }[] };
+    assert.deepEqual(small.actions.map((action) => action.truncated), [false, false]);
+    assert.deepEqual([small.actions[0]?.prompt, small.actions[1]?.question], ["short prompt", "short question"]);
     const listed = { id: "d8", status: "open", question: "q", actions: [{ option: "Wait", kind: "investigate", agentId: "a1", question: "x".repeat(300), truncated: false }], actionRun: null };
     route("GET", "/decisions", { json: [listed] });
     assert.deepEqual(jsonOf<{ items: unknown[] }>(await call("ops_list", { what: "decisions" })).items, [listed]);
     const { tools } = await listAll();
     assert.match(tools.find((item) => item.name === "ops_list")?.description ?? "", /actions .*actionRun .*Only a person starts an action, from the Hub app: no tool does/);
-    assert.match(tools.find((item) => item.name === "ops_get")?.description ?? "", /no tool can run or change them/);
+    const getText = tools.find((item) => item.name === "ops_get")?.description ?? "";
+    assert.match(getText, /no tool can run or change them/);
+    assert.match(getText, /long action text may be cut and then says truncated true: the Hub app shows the full text before anything runs/);
+    assert.doesNotMatch(getText, /in full text/);
     const keys = tools.flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
     assert.ok(!keys.some((key) => /runAction|actionOption|actionRun|expectedUpdatedAt/.test(key)));
     assert.ok(!tools.some((tool) => /run_?action|start_?action/i.test(tool.name)));

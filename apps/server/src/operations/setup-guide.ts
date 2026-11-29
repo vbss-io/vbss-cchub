@@ -392,7 +392,7 @@ const decisionActions = (): GuideSection =>
       "The Hub runs it through the code that already exists: `investigate` is a question asked to that agent (a report, costing one run); `delegate` is a delegated task started from the decision with its log, worktree, continue and cancel, prefixed with a fixed preamble that tells the task to do exactly what is described and to stop and report the manual steps when it lacks access.",
       "The Hub refuses to start when Operations is paused (`paused`), the agent is archived, paused or busy (`agent-unavailable`), a daily limit is reached (`run-limit`), the workspace or repo is gone (`workspace-missing`) or an action already ran (`already-ran`); the decision then stays open.",
       "`actionRun` shows the state: `running`, `completed`, `failed` or `cancelled`, with `reportId` or `taskId` and the error. When it finishes the decision becomes a follow-up due with the result attached. Reopening a decision keeps `actionRun` as history; a new run is allowed only when the previous one finished.",
-      `ops_list and ops_get show \`actions\` and \`actionRun\`; in lists the prompt or question is cut at ${GUIDE_LIMITS.actionListCut} characters (\`truncated\` true), ops_get returns it in full.`,
+      `ops_list and ops_get show \`actions\` and \`actionRun\`; in lists the prompt or question is cut at ${GUIDE_LIMITS.actionListCut} characters (\`truncated\` true), ops_get returns more of it and marks any action it still had to cut with \`truncated\` true: the Hub app shows the full text before anything runs.`,
     ),
   );
 
