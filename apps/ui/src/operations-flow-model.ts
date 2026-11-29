@@ -197,13 +197,27 @@ export function chainNext(chain: OpsFlowChain, now: number): string {
   return `Next: ${formatLocalTime(chain.nextRunAt, now)}`;
 }
 
+export function breachCount(breaches: OpsFlow["attention"]["breaches"]): number | null {
+  if (breaches === undefined || breaches === null) return null;
+  const total = typeof breaches === "number" ? breaches : breaches.warning + breaches.critical;
+  return Number.isFinite(total) ? total : null;
+}
+
 export function attentionLines(attention: OpsFlow["attention"]): { label: string; count: number }[] {
+  const breaches = breachCount(attention.breaches);
   return [
     { label: attention.openDecisions === 1 ? "decision to make" : "decisions to make", count: attention.openDecisions },
     { label: attention.criticalAlerts === 1 ? "critical alert" : "critical alerts", count: attention.criticalAlerts },
     { label: attention.pendingProposals === 1 ? "proposal to review" : "proposals to review", count: attention.pendingProposals },
+    ...(breaches === null ? [] : [{ label: breaches === 1 ? "limit breach" : "limit breaches", count: breaches }]),
   ];
 }
+
+export const LIMITS_TAG_W = 48;
+
+export const LIMITS_TAG_GAP = 8;
+
+export const LIMITS_TAG_TITLE = "Also runs when a pinned number crosses a limit";
 
 export const EVERYTHING = "all";
 
