@@ -8,7 +8,7 @@ import { s2Sandbox, s2StartHub, type S2Hub } from "./helpers/s2-env.js";
 const box = s2Sandbox("cch-ops-d4-", { HUB_DELEGATION: "1" });
 
 const { db } = await import("../src/db.js");
-const { isSecretKeyName, envFileSecrets } = await import("../src/secrets.js");
+const { isSecretKeyName, envFileSecrets, baseSecretName } = await import("../src/secrets.js");
 const presets = await import("../src/operations/presets.js");
 const { isSecretVariable } = await import("../src/operations/validation.js");
 
@@ -66,6 +66,30 @@ describe("secret-like key names", () => {
     "BASIC_AUTH",
     "KEY_PASSPHRASE",
     "stripe_token",
+    "keyVaultSecret",
+    "KEYVAULTSECRET",
+    "passportSecret",
+    "authorSecret",
+    "keywordSecret",
+    "KEY_EVENTSECRET",
+    "commonKey",
+    "daemonKey",
+    "standbyPassword",
+    "BYPASSWORD",
+    "ecomPassword",
+    "telecomPassword",
+    "intercomPassword",
+    "COMPASSPHRASE",
+    "AUTHORISATION",
+    "PROXY_AUTHORISATION",
+    "KEYVAULT_SECRET",
+    "AUTHOR_TOKEN",
+    "PASSPORT_KEY",
+    "KEYWORD_API_KEY",
+    "MONKEY_PASSWORD",
+    "AUTH_MODE_SECRET",
+    "X_AUTH_SOURCE_PASSWORD",
+    "BYPASS_TOKEN",
   ];
   const plain = [
     "GA4_KEY_EVENTS_TOP",
@@ -124,6 +148,52 @@ describe("secret-like key names", () => {
     }
     assert.ok(checked > 200, `only ${checked} names checked`);
     for (const name of ["PGPASSWORD", "TS_AUTHKEY", "AUTHORIZATION", "AZURE_STORAGE_KEY1", "STRIPE_KEY_LIVE", "DOCKER_AUTH_CONFIG", "NPM_AUTHTOKEN", "GITHUBTOKEN", "clientSecret", "API_KEYS"]) assert.equal(base(name), true, name);
+  });
+
+  it("matches the base rule for 5,000 generated names unless whole plain words explain the difference", () => {
+    const secretWords = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASS", "PWD", "AUTH", "AUTHORIZATION", "CREDENTIAL", "PASSPHRASE", "PASSWD", "PAT"];
+    const filler = ["HOST", "DATA", "USER", "SITE", "COMMON", "DAEMON", "STANDBY", "ECOM", "TELECOM", "INTERCOM", "ACCOUNT", "STORE", "REGION", "FILE", "URL", "NAME", "PORT", "MODE", "TOP", "LIMIT"];
+    const plainUnits: string[][] = [["KEYVAULT"], ["KEYVAULTS"], ["KEY", "VAULT"], ["KEY", "VAULTS"], ["KEY", "EVENT"], ["KEY", "EVENTS"], ["KEYWORD"], ["KEYWORDS"], ["KEYBOARD"], ["KEYSPACE"], ["AUTH", "SOURCE"], ["AUTH", "MODE"], ["AUTH", "TYPE"], ["AUTH", "URL"], ["AUTH", "METHOD"], ["AUTHOR"], ["AUTHORS"], ["MONKEY"], ["MONKEYS"], ["PASSPORT"], ["PASSPORTS"], ["COMPASS"], ["BYPASS"], ["PASSIVE"], ["PASSENGER"], ["PASSENGERS"]];
+    const base = (name: string): boolean => baseSecretName(name);
+    let seed = 20_260_101;
+    const next = (limit: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % limit;
+    };
+    const pick = <T,>(list: readonly T[]): T => list[next(list.length)] as T;
+    const camel = (words: string[]): string => words.map((word, index) => (index === 0 ? word.toLowerCase() : word[0] + word.slice(1).toLowerCase())).join("");
+    let explained = 0;
+    let secretNames = 0;
+    for (let count = 0; count < 5000; count += 1) {
+      const units: { words: string[]; plain: boolean }[] = [];
+      const length = 1 + next(4);
+      for (let at = 0; at < length; at += 1) {
+        const roll = next(10);
+        if (roll < 4) units.push({ words: [pick(secretWords)], plain: false });
+        else if (roll < 8) units.push({ words: [pick(filler)], plain: false });
+        else units.push({ words: pick(plainUnits), plain: true });
+      }
+      const hasPlain = units.some((unit) => unit.plain);
+      const words = units.flatMap((unit) => unit.words);
+      const forms = hasPlain ? ["snake", "camel"] : ["snake", "camel", "joined"];
+      const form = pick(forms);
+      const name = form === "snake" ? words.join("_") : form === "camel" ? camel(words) : words.join("");
+      const head = isSecretKeyName(name);
+      const kept = units.filter((unit) => !unit.plain).flatMap((unit) => unit.words);
+      const expected = hasPlain ? base(kept.join("_")) || kept.some((word) => base(word)) : base(form === "snake" ? name : form === "camel" ? words.join("_") : name);
+      if (!hasPlain && form === "camel") {
+        assert.equal(head, base(words.join("_")) || words.some((word) => base(word)) || base(name), name);
+      } else {
+        assert.equal(head, expected, `${name} (${form})`);
+      }
+      if (base(name) && !head) {
+        explained += 1;
+        assert.equal(hasPlain, true, `${name} stopped being secret without a plain word`);
+        assert.equal(kept.length === 0 || (!base(kept.join("_")) && !kept.some((word) => base(word))), true, name);
+      }
+      if (head) secretNames += 1;
+    }
+    assert.ok(explained > 50 && secretNames > 1000, `${explained} ${secretNames}`);
   });
 
   it("keeps the value based detection of env files", () => {
