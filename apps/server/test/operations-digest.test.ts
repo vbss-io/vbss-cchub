@@ -168,6 +168,37 @@ describe("digest of one source", () => {
     assert.ok((seven?.typicalHigh as number) < 13, "the 100 itself must not stretch the range");
   });
 
+  it("flags a spike or a drop after a flat series and anything different after a zero-width range", () => {
+    makeSource("s1", [
+      series("spike", [5, 5, 5, 5, 5, 5, 5, 500], {}, "ms"),
+      series("drop", [80, 80, 80, 80, 80, 80, 80, 2], {}, "ms"),
+      series("from_zero", [0, 0, 0, 0, 0, 0, 0, 900], {}, "ms"),
+      series("flat", [7, 7, 7, 7, 7, 7, 7, 7], {}, "ms"),
+      series("rising", [1, 2, 3, 4, 5, 6, 7, 8], {}, "ms"),
+      series("falling", [8, 7, 6, 5, 4, 3, 2, 1], {}, "ms"),
+      series("tiny", [5, 5, 5, 5, 5, 5, 5, 5.5], {}, "ms"),
+    ]);
+    const source = store.getSource("s1") as NonNullable<ReturnType<typeof store.getSource>>;
+    const result = digest.digestSource(source, collectStore.latestSnapshot("s1"), store.listProjects(), null, NOW);
+    assert.deepEqual(result.outliers.map((item) => item.metric).sort(), ["drop", "from_zero", "spike", "tiny"]);
+    const spike = result.outliers.find((item) => item.metric === "spike");
+    assert.deepEqual([spike?.typicalLow, spike?.typicalHigh], [5, 5]);
+  });
+
+  it("fits a source without a snapshot in the cap too", () => {
+    store.createSource({ name: "Never collected", kind: "mcp", projects: ["alpha"], config: { kind: "mcp", serverName: "n", command: "node", args: [], env: {}, envFile: null }, mode: "collect" }, "never");
+    store.updateProject("alpha", { keyMetrics: Array.from({ length: 12 }, (_, index) => ({ sourceId: "never", metric: `m${index}`, label: `Label ${index}`, dimensions: { host: "h".repeat(190), zone: "z".repeat(190) }, showOnHome: index < 6 })) });
+    store.upsertProject("beta2", "Beta Two");
+    for (const id of ["p2", "p3", "p4", "p5", "p6"]) {
+      store.upsertProject(id, `Project ${id}`);
+      store.updateProject(id, { keyMetrics: Array.from({ length: 12 }, (_, index) => ({ sourceId: "never", metric: `m${index}`, label: `Label ${index}`, dimensions: { host: "h".repeat(190), zone: "z".repeat(190) }, showOnHome: index < 6 })) });
+    }
+    const source = store.getSource("never") as NonNullable<ReturnType<typeof store.getSource>>;
+    const result = digest.digestSource(source, null, store.listProjects(), null, NOW);
+    assert.ok(JSON.stringify(result).length <= digest.DIGEST_SOURCE_CHARS, String(JSON.stringify(result).length));
+    assert.ok((result.omitted?.pins ?? 0) > 0);
+  });
+
   it("counts the omitted field inside the 6,000 characters", () => {
     for (let notes = 1; notes <= 12; notes += 1) {
       const huge = Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`dimension${index}`, "v".repeat(190 + notes)]));
