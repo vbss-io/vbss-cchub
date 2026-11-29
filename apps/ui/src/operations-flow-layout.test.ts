@@ -10,6 +10,7 @@ import {
   EMPTY_LAYOUT,
   layoutOf,
   layoutOpsFlow,
+  deferredCount,
   parseTalkId,
   talkId,
   neighbours,
@@ -396,6 +397,14 @@ describe("talkLinks", () => {
     expect(links).toHaveLength(1);
     expect(links[0]).toMatchObject({ id: "talk:a2>a1", live: "answering", deferred: 2 });
     expect(links[0]!.path.startsWith("M ")).toBe(true);
+  });
+
+  test("entries of one pair that each carry the pair's count are not added up", () => {
+    const entry = (id: string) => ({ from: "a2", to: "a1", kind: "deferred" as const, since: 1, count: 2, items: [{ id, question: "q", createdAt: 1 }] });
+    expect(talkLinks(layout, [entry("q1"), entry("q2")])[0]!.deferred).toBe(2);
+    expect(deferredCount([])).toBe(0);
+    expect(deferredCount([{ from: "a2", to: "a1", kind: "asking", since: 1 }])).toBe(0);
+    expect(deferredCount([{ from: "a2", to: "a1", kind: "deferred", since: 1 }, { from: "a2", to: "a1", kind: "deferred", since: 2 }])).toBe(2);
   });
 
   test("a deferred entry that carries a count stands for that many questions, and the pill keeps its size", () => {

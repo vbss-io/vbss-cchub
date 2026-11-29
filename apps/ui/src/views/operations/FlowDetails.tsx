@@ -8,7 +8,7 @@ import { AGENT_STATE_TONE } from "../../operations-model";
 import type { OpsFlow } from "../../operations-types";
 import { describeSchedule } from "../../routine-model";
 import { relativeTime } from "../../time";
-import { parseTalkId } from "../../operations-flow-layout";
+import { deferredCount, parseTalkId } from "../../operations-flow-layout";
 import { DeferredQuestions } from "./DeferredQuestions";
 import { StateChip } from "./parts";
 
@@ -118,7 +118,7 @@ export function FlowDetails({ flow, selected, now, onClose, onOpenAgent, onOpenS
     const toName = agentName(pair.to);
     const target = agents.get(pair.to);
     const live = talk.find((item) => item.kind === "answering") ?? talk.find((item) => item.kind === "asking") ?? null;
-    const waitingCount = talk.filter((item) => item.kind === "deferred").reduce((sum, item) => sum + (item.count ?? 1), 0);
+    const waitingCount = deferredCount(talk);
     const liveQuestion = live?.items?.[0]?.question ?? null;
     return frame(
       `${fromName} asked ${toName}`,
