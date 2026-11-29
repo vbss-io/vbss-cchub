@@ -128,3 +128,16 @@ test("What changed lists the changes of pinned numbers first, marked with a pin,
   expect(within(rows[1]!).queryByRole("img", { name: "Pinned" })).toBeNull();
   expect(within(rows[2]!).queryByRole("img", { name: "Pinned" })).toBeNull();
 });
+
+test("a pin that adds a breakdown shows a small sum mark whose tooltip says how", () => {
+  setup([crowded({ pinned: [{ ...pin("m1", "Generations"), combined: "sum", note: "sum of 2 series by kind" }, pin("m2")] })]);
+  const items = numbersOf("Platform");
+  const mark = within(items[0]!).getByText("sum");
+  expect(mark.getAttribute("title")).toBe("sum of 2 series by kind");
+  expect(within(items[1]!).queryByText("sum")).toBeNull();
+});
+
+test("a sum mark without a note still explains itself", () => {
+  setup([crowded({ pinned: [{ ...pin("m1"), combined: "sum", note: null }] })]);
+  expect(within(numbersOf("Platform")[0]!).getByText("sum").getAttribute("title")).toBe("Adds the series of a breakdown");
+});

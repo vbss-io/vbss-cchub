@@ -4,14 +4,29 @@ export const PIN_LIMIT = 6;
 
 export const PIN_LABEL_MAX = 40;
 
-export const refCovers = (ref: OpsKeyMetricRef, metric: OpsOverviewMetric): boolean =>
-  ref.sourceId === metric.sourceId && ref.metric === metric.metric && Object.entries(ref.dimensions ?? {}).every(([key, value]) => metric.dimensions[key] === value);
+export const MAPPING_DIMENSIONS: readonly string[] = ["project"];
+
+const substantive = (dimensions: Record<string, string>): [string, string][] =>
+  Object.entries(dimensions)
+    .filter(([key]) => !MAPPING_DIMENSIONS.includes(key))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+const sameEntries = (a: readonly [string, string][], b: readonly [string, string][]): boolean => a.length === b.length && a.every(([key, value], index) => b[index]?.[0] === key && b[index]?.[1] === value);
+
+export function refCovers(ref: OpsKeyMetricRef, metric: OpsOverviewMetric): boolean {
+  if (ref.sourceId !== metric.sourceId || ref.metric !== metric.metric) return false;
+  const wanted = substantive(ref.dimensions ?? {});
+  const have = substantive(metric.dimensions);
+  if (ref.aggregate !== "sum") return sameEntries(wanted, have);
+  return have.length === wanted.length + 1 && have.some(([key]) => key === ref.by) && sameEntries(wanted, have.filter(([key]) => key !== ref.by));
+}
 
 export const isPinned = (refs: readonly OpsKeyMetricRef[], metric: OpsOverviewMetric): boolean => refs.some((ref) => refCovers(ref, metric));
 
 export function togglePin(refs: readonly OpsKeyMetricRef[], metric: OpsOverviewMetric): OpsKeyMetricRef[] {
   if (isPinned(refs, metric)) return refs.filter((ref) => !refCovers(ref, metric));
-  const dimensions = Object.keys(metric.dimensions).length === 0 ? {} : { dimensions: { ...metric.dimensions } };
+  const own = Object.fromEntries(substantive(metric.dimensions));
+  const dimensions = Object.keys(own).length === 0 ? {} : { dimensions: own };
   return [...refs, { sourceId: metric.sourceId, metric: metric.metric, ...dimensions }];
 }
 

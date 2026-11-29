@@ -1480,3 +1480,14 @@
   flex: none;
   gap: 8px;
 }
+
+.ops__summark {
+  flex: none;
+  padding: 0 6px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 16px;
+  cursor: help;
+}

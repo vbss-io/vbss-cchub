@@ -106,6 +106,8 @@ export interface OpsKeyMetricRef {
   sourceId: string;
   metric: string;
   dimensions?: Record<string, string>;
+  aggregate?: "sum";
+  by?: string;
   label?: string;
 }
 

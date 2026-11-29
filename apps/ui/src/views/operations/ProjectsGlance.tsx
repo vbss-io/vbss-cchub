@@ -35,6 +35,11 @@ function GlanceName({ number }: { number: KeyNumber }) {
           <IconPin />
         </span>
       )}
+      {number.summed && (
+        <span className="ops__summark" title={number.note ?? "Adds the series of a breakdown"}>
+          sum
+        </span>
+      )}
       {number.label !== null ? (
         <strong className="ops__glancelabel">{number.label}</strong>
       ) : (
