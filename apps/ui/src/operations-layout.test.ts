@@ -163,8 +163,8 @@ describe("limits, goals and follow-ups keep their distance", () => {
 
 describe("decision actions keep their distance and their height", () => {
   test("an option with an action stacks its text over a one-line, truncated action line", () => {
-    expect(rule(operations, ".ops__option")).toMatch(/flex-direction: column/);
-    expect(rule(operations, ".ops__option")).toMatch(/max-width: min\(100%, 420px\)/);
+    expect(rule(operations, ".ops__optionbtns .ops__option")).toMatch(/flex-direction: column/);
+    expect(rule(operations, ".ops__optionbtns .ops__option")).toMatch(/max-width: min\(100%, 420px\)/);
     const line = rule(operations, ".ops__optionline");
     expect(line).toMatch(/text-overflow: ellipsis/);
     expect(line).toMatch(/white-space: nowrap/);
