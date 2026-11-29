@@ -76,3 +76,34 @@ describe("needs you", () => {
     expect(needsYouCount([], [], null)).toBeNull();
   });
 });
+
+describe("follow-ups in needs you", () => {
+  const due = (id: string, followUpAt = NOW - 1000) => decision({ id, status: "resolved", followUpAt, outcome: null });
+
+  test("a due follow-up sits after the open decisions and before proposals and notifications", () => {
+    const items = needsYouItems([decision({ id: "d1" })], [proposal({ id: "p1", createdAt: NOW - 100 })], [notification({ id: "n1", createdAt: NOW - 200 })], [due("f1")], NOW);
+    expect(items.map((item) => item.key)).toEqual(["decision:d1", "followup:f1", "proposal:p1", "notification:n1"]);
+    expect(items[1]).toMatchObject({ kind: "followup", at: NOW - 1000 });
+  });
+
+  test("a critical alert still comes first and a follow-up that is not due yet is left out", () => {
+    const items = needsYouItems([], [], [notification({ id: "n1", severity: "critical" })], [due("f1"), due("later", NOW + 5000)], NOW);
+    expect(items.map((item) => item.key)).toEqual(["notification:n1", "followup:f1"]);
+  });
+
+  test("with no follow-ups the answer is the same as before and the list is cached per loaded list", () => {
+    const decisions = [decision({ id: "d1" })];
+    const proposals = [proposal({ id: "p1", createdAt: NOW - 100 })];
+    const notifications = [notification({ id: "n1", createdAt: NOW - 200 })];
+    expect(needsYouItems(decisions, proposals, notifications, null, NOW).map((item) => item.key)).toEqual(["decision:d1", "proposal:p1", "notification:n1"]);
+    expect(needsYouItems(decisions, proposals, notifications)).toBe(needsYouItems(decisions, proposals, notifications, null));
+    const followUps = [due("f1")];
+    expect(needsYouItems(decisions, proposals, notifications, followUps, NOW)).toBe(needsYouItems(decisions, proposals, notifications, followUps, NOW + 99));
+    expect(needsYouItems(decisions, proposals, notifications, [...followUps], NOW)).not.toBe(needsYouItems(decisions, proposals, notifications, followUps, NOW));
+    expect(needsYouItems(decisions, proposals, notifications, followUps, NOW)).not.toBe(needsYouItems(decisions, proposals, notifications));
+  });
+
+  test("a list that has not loaded yet still gives the follow-ups that are due", () => {
+    expect(needsYouItems(null, [], [], [due("f1")], NOW).map((item) => item.key)).toEqual(["followup:f1"]);
+  });
+});

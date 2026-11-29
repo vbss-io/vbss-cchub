@@ -1,15 +1,16 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { approveOpsProposal, markOpsNotificationRead, mergeOpsDecision, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
-import { pastProposals, pendingProposals, promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE, unreadNotifications } from "../../operations-collab";
-import type { OperationsState } from "../../operations-hooks";
+import { approveOpsProposal, fetchOpsDecisions, markOpsNotificationRead, mergeOpsDecision, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
+import { monitorProject, notificationAuthor, pastProposals, pendingProposals, promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE, unreadNotifications } from "../../operations-collab";
+import { useRemote, type OperationsState } from "../../operations-hooks";
 import { similarQuestion } from "../../operations-decisions";
 import { NEEDS_PREVIEW, needsYouItems, type NeedsItem } from "../../operations-needs";
 import { agentName, dataOf, staleInfo } from "../../operations-model";
-import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsNotification, OpsProposal } from "../../operations-types";
+import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsNotification, OpsProject, OpsProposal } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { DecisionCard, DecisionsInbox } from "./DecisionsInbox";
+import { FollowUpCard } from "./FollowUpCard";
 import { ErrorLine, LoadableBlock, Section, StaleBanners, StateChip } from "./parts";
 import { ProposalCard } from "./ProposalCard";
 
@@ -19,6 +20,7 @@ interface PreviewProps {
   onSeeAll: () => void;
   onOpenReport: (id: string) => void;
   onOpenAgent: (id: string) => void;
+  onOpenProject?: (id: string) => void;
 }
 
 interface AllProps {
@@ -26,6 +28,14 @@ interface AllProps {
   now: number;
   onOpenReport: (id: string) => void;
   onOpenAgent: (id: string) => void;
+  onOpenProject?: (id: string) => void;
+}
+
+export const FOLLOW_UPS_KEY = "followups-due|";
+
+export function useFollowUps(state: OperationsState): readonly OpsDecision[] | null {
+  const found = useRemote(() => fetchOpsDecisions({ followUp: "due" }), FOLLOW_UPS_KEY, state.version, "Could not load the follow-ups.");
+  return dataOf(found.value);
 }
 
 function useNeedsActions(reload: () => Promise<void>) {
@@ -78,20 +88,35 @@ function ApproveDialog({ actions }: { actions: Actions }) {
   );
 }
 
-function NotificationCard({ notification, agents, busy, onMarkRead }: { notification: OpsNotification; agents: OpsAgent[]; busy: boolean; onMarkRead: () => void }) {
+interface NotificationProps {
+  notification: OpsNotification;
+  agents: OpsAgent[];
+  projects: OpsProject[];
+  busy: boolean;
+  onMarkRead: () => void;
+  onOpenProject?: (id: string) => void;
+}
+
+function NotificationCard({ notification, agents, projects, busy, onMarkRead, onOpenProject }: NotificationProps) {
+  const about = onOpenProject === undefined ? null : monitorProject(notification, projects);
   return (
     <li className="ops__card" aria-label={notification.title}>
       <div className="ops__cardhead">
         <StateChip label={SEVERITY_LABEL[notification.severity]} tone={SEVERITY_TONE[notification.severity]} />
         <strong className="ops__name">{notification.title}</strong>
         <span className="spacer" />
+        {about !== null && onOpenProject !== undefined && (
+          <button type="button" className="act" aria-label={`Open project ${about.name}`} onClick={() => onOpenProject(about.id)}>
+            Open project
+          </button>
+        )}
         <button type="button" className="act" disabled={busy} onClick={onMarkRead}>
           Mark read
         </button>
       </div>
       {notification.body.length > 0 && <p className="ops__text ops__preline">{notification.body}</p>}
       <span className="muted small">
-        {agentName(agents, notification.agentId)} · {relativeTime(notification.createdAt)}
+        {notificationAuthor(agents, notification)} · {relativeTime(notification.createdAt)}
       </span>
     </li>
   );
@@ -109,22 +134,27 @@ const otherNotifications = (items: readonly OpsNotification[]): OpsNotification[
 
 const failuresOf = (state: OperationsState): string[] => [state.decisions, state.proposals, state.notifications].flatMap((value) => (value.status === "failed" && value.last === null ? [value.error] : []));
 
-export const needsHidden = (state: OperationsState): boolean => needsYouItems(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications)).length === 0 && failuresOf(state).length === 0;
+export const needsHidden = (state: OperationsState, followUps: readonly OpsDecision[] | null = null, now: number = Date.now()): boolean =>
+  needsYouItems(dataOf(state.decisions), dataOf(state.proposals), dataOf(state.notifications), followUps, now).length === 0 && failuresOf(state).length === 0;
 
-export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: PreviewProps) {
+export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent, onOpenProject }: PreviewProps) {
   const { decisions, proposals, notifications, agents, projects, since } = state;
   const agentList = dataOf(agents) ?? [];
   const projectList = dataOf(projects) ?? [];
   const actions = useNeedsActions(state.reload);
   const [reviewing, setReviewing] = useState<readonly string[]>([]);
 
-  const items = needsYouItems(dataOf(decisions), dataOf(proposals), dataOf(notifications));
+  const followUps = useFollowUps(state);
+  const items = needsYouItems(dataOf(decisions), dataOf(proposals), dataOf(notifications), followUps, now);
   const failures = failuresOf(state);
-  if (needsHidden(state) && actions.error === null) return null;
+  if (needsHidden(state, followUps, now) && actions.error === null) return null;
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
       return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
+    }
+    if (item.kind === "followup") {
+      return <FollowUpCard key={item.key} decision={item.decision} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "proposal") {
       const proposal = item.proposal;
@@ -146,7 +176,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
         </li>
       );
     }
-    return <NotificationCard key={item.key} notification={item.notification} agents={agentList} busy={actions.busy} onMarkRead={() => actions.markRead(item.notification)} />;
+    return <NotificationCard key={item.key} notification={item.notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(item.notification)} onOpenProject={onOpenProject} />;
   };
 
   return (
@@ -179,7 +209,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent }: Pr
   );
 }
 
-export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
+export function NeedsAll({ state, now, onOpenReport, onOpenAgent, onOpenProject }: AllProps) {
   const { proposals, notifications, agents, projects, since, version, reload } = state;
   const agentList = dataOf(agents) ?? [];
   const projectList = dataOf(projects) ?? [];
@@ -195,7 +225,7 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
         <Section title="Critical alerts">
           <ul className="ops__cards" aria-label="Critical alerts">
             {critical.map((notification) => (
-              <NotificationCard key={notification.id} notification={notification} agents={agentList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} />
+              <NotificationCard key={notification.id} notification={notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} onOpenProject={onOpenProject} />
             ))}
           </ul>
         </Section>
@@ -246,7 +276,7 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent }: AllProps) {
             ) : (
               <ul className="ops__cards" aria-label="Unread notifications">
                 {unread.map((notification) => (
-                  <NotificationCard key={notification.id} notification={notification} agents={agentList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} />
+                  <NotificationCard key={notification.id} notification={notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} onOpenProject={onOpenProject} />
                 ))}
               </ul>
             );

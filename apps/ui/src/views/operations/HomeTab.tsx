@@ -5,7 +5,7 @@ import type { HomeView } from "../../operations-nav";
 import { WhatChanged } from "./changes";
 import { History } from "./History";
 import { HomeStatus } from "./HomeStatus";
-import { NeedsAll, needsHidden, NeedsYou } from "./NeedsYou";
+import { NeedsAll, needsHidden, NeedsYou, useFollowUps } from "./NeedsYou";
 import { BackBar, StaleBanner } from "./parts";
 import { ProjectsGlance } from "./ProjectsGlance";
 import { ReportDetail } from "./ReportDetail";
@@ -46,13 +46,14 @@ interface MainProps {
 
 function HomeMain({ state, now, onView, onOpenReport, onOpenAgent, onOpenAgents, onOpenChains, onOpenFlow, onOpenProject, onOpenSources, onOpenAttention, onOpenGaps }: MainProps) {
   const gaps = useRemote(fetchOpsProjectGaps, "gaps", state.version, "Could not load the data gaps.");
+  const followUps = useFollowUps(state);
   return (
     <div className="ops__stack ops__home">
-      <HomeStatus state={state} now={now} onOpenAgents={onOpenAgents} onOpenChains={onOpenChains} onOpenFlow={onOpenFlow} onOpenAttention={onOpenAttention} onOpenSources={onOpenSources} onOpenNeeds={() => onView("needs")} />
-      <NeedsYou state={state} now={now} onSeeAll={() => onView("needs")} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />
+      <HomeStatus state={state} now={now} onOpenAgents={onOpenAgents} onOpenChains={onOpenChains} onOpenFlow={onOpenFlow} onOpenAttention={onOpenAttention} onOpenSources={onOpenSources} onOpenNeeds={() => onView("needs")} onOpenProject={onOpenProject} />
+      <NeedsYou state={state} now={now} onSeeAll={() => onView("needs")} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} onOpenProject={onOpenProject} />
       <ProjectsGlance state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenGaps={onOpenGaps} />
       <WhatChanged state={state} gaps={gaps} onOpenProject={onOpenProject} onOpenSources={onOpenSources} onOpenGaps={onOpenGaps} />
-      <History state={state} onSeeAll={() => onView("history")} onOpenReport={onOpenReport} onOpenNeeds={needsHidden(state) ? () => onView("needs") : null} />
+      <History state={state} onSeeAll={() => onView("history")} onOpenReport={onOpenReport} onOpenNeeds={needsHidden(state, followUps, now) ? () => onView("needs") : null} />
     </div>
   );
 }
@@ -79,7 +80,7 @@ export function HomeTab({ state, now, view, reportId, onView, onBack, onOpenRepo
     return (
       <div className="ops__stack">
         {inlineBack && <BackBar onBack={onBack} />}
-        <NeedsAll state={state} now={now} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} />
+        <NeedsAll state={state} now={now} onOpenReport={onOpenReport} onOpenAgent={onOpenAgent} onOpenProject={onOpenProject} />
       </div>
     );
   }
