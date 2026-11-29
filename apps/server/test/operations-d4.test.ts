@@ -8,7 +8,7 @@ import { s2Sandbox, s2StartHub, type S2Hub } from "./helpers/s2-env.js";
 const box = s2Sandbox("cch-ops-d4-", { HUB_DELEGATION: "1" });
 
 const { db } = await import("../src/db.js");
-const { isSecretKeyName, envFileSecrets, baseSecretName } = await import("../src/secrets.js");
+const { isSecretKeyName, isSecretEnvName, envFileSecrets, baseSecretName } = await import("../src/secrets.js");
 const presets = await import("../src/operations/presets.js");
 const { isSecretVariable } = await import("../src/operations/validation.js");
 
@@ -312,6 +312,23 @@ describe("secret key names relax only whole single-case snake segments", () => {
   it("never calls a name secret that the base rule did not", () => {
     const names = ["HOME", "PORT", "REGION", "KEY_VAULT_SECRET_NAME", "OAUTH_AUTH_URL", "PASSPORT_NUMBER", "DATABASE_URL"];
     assert.deepEqual(names.filter((name) => isSecretKeyName(name) && !baseSecretName(name)), []);
+  });
+
+  it("judges a placeholder by a neutral stand-in, and by its inner text when that names a secret", () => {
+    const secret = ["STRIPE_API_KEY_<NAME>", "AZURE_TOKEN_<NAME>", "DB_PASSWORD_<TYPE>", "SECRET_KEY_<TYPE>", "OAUTH_TOKEN_<URL>", "KEY_<PASSPORT>", "TOKEN_<AUTH_URL>", "STRIPE_<TOKEN>", "<SECRET>_VALUE", "<KEY>", "STRIPE_<ACCOUNT>_API_KEY"];
+    assert.deepEqual(secret.filter((name) => !isSecretKeyName(name)), []);
+    assert.equal(isSecretKeyName("REGION_<NAME>"), false);
+    assert.equal(isSecretKeyName("AZURE_<ORG>_KEYVAULTS"), false);
+  });
+
+  it("keeps the process-environment rule exactly as it was", () => {
+    assert.equal(isSecretEnvName("PWD"), false);
+    assert.equal(isSecretEnvName("GA4_KEY_EVENTS_TOP"), true);
+    assert.equal(isSecretEnvName("API_TOKEN"), true);
+  });
+
+  it("does not free a key that a qualifier makes a credential", () => {
+    assert.deepEqual(["CLIENT_KEY_VAULT", "STORAGE_KEY_EVENTS", "SHARED_KEY_VAULTS"].filter((name) => !isSecretKeyName(name)), []);
   });
 
   it("leaves mixed-case and non-snake names to the base rule", () => {
