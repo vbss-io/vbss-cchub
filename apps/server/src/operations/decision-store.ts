@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
+import { parseDecisionActions } from "./decision-action-parse.js";
 import { resolveProjectRef } from "./project-slug.js";
-import { listProjects } from "./store.js";
+import { getAgent, listProjects } from "./store.js";
 import { bad } from "./validation.js";
-import { DECISION_STATUSES, type DecisionRecord, type DecisionStatus, type OpsReportPayload } from "./types.js";
+import { DECISION_STATUSES, type DecisionAction, type DecisionActionRun, type DecisionRecord, type DecisionStatus, type OpsReportPayload, type RunTrigger } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS ops_decisions (
@@ -37,12 +38,16 @@ if (!decisionTableColumns.has("follow_up_at")) db.exec(`ALTER TABLE ops_decision
 if (!decisionTableColumns.has("outcome")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN outcome TEXT`);
 if (!decisionTableColumns.has("outcome_at")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN outcome_at INTEGER`);
 if (!decisionTableColumns.has("resolved_at")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN resolved_at INTEGER`);
+if (!decisionTableColumns.has("actions")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN actions TEXT NOT NULL DEFAULT '[]'`);
+if (!decisionTableColumns.has("action_run")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN action_run TEXT`);
 
 export const MAX_RESOLUTION = 2000;
 export const MAX_OUTCOME = 2000;
 export const FOLLOW_UP_DAYS_MAX = 365;
 export const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export const DECISION_OPTIONS_MAX = 10;
+export const OPTION_SIMILARITY = 0.6;
+const OPTION_TOKEN_MIN = 4;
 export const SIMILARITY_THRESHOLD = 0.5;
 export const RESOLVED_WINDOW_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -80,12 +85,23 @@ interface DecisionRow {
   outcome: string | null;
   outcome_at: number | null;
   resolved_at: number | null;
+  actions: string;
+  action_run: string | null;
   created_at: number;
   updated_at: number;
 }
 
 const columns = `id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count,
-  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, follow_up_at, outcome, outcome_at, resolved_at, created_at, updated_at`;
+  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, follow_up_at, outcome, outcome_at, resolved_at, actions, action_run, created_at, updated_at`;
+
+const parseJson = <T>(text: string | null, fallback: T): T => {
+  if (text === null) return fallback;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+};
 
 const toDecision = (row: DecisionRow): DecisionRecord => ({
   id: row.id,
@@ -108,6 +124,8 @@ const toDecision = (row: DecisionRow): DecisionRecord => ({
   outcome: row.outcome,
   outcomeAt: row.outcome_at,
   resolvedAt: row.resolved_at,
+  actions: parseJson<DecisionAction[]>(row.actions, []),
+  actionRun: parseJson<DecisionActionRun | null>(row.action_run, null),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -177,6 +195,8 @@ export interface DecisionSource {
   agentId: string;
   projects: string[];
   payload: OpsReportPayload;
+  trigger?: RunTrigger;
+  dropped?: string[];
   now?: number;
 }
 
@@ -192,6 +212,7 @@ export interface RaisedDecision {
   due: string | null;
   topic?: string | null;
   decisionId?: string | null;
+  actions?: DecisionAction[];
   distinct?: boolean;
   source?: "tool" | "report";
   now?: number;
@@ -253,9 +274,14 @@ const projectsOverlap = (left: readonly string[], right: readonly string[]): boo
 
 const union = (current: readonly string[], extra: readonly string[]): string[] => [...new Set([...current, ...extra])];
 
+const optionTokens = (option: string): Set<string> => new Set(questionTokens(option).filter((token) => token.length >= OPTION_TOKEN_MIN));
+
+export const nearDuplicateOption = (left: string, right: string): boolean =>
+  normalizeQuestion(left) === normalizeQuestion(right) || similarity(optionTokens(left), optionTokens(right)) >= OPTION_SIMILARITY;
+
 function mergeOptions(current: readonly string[], extra: readonly string[]): string[] {
   const merged = [...current];
-  for (const option of extra) if (!merged.includes(option) && merged.length < DECISION_OPTIONS_MAX) merged.push(option);
+  for (const option of extra) if (merged.length < DECISION_OPTIONS_MAX && !merged.some((known) => nearDuplicateOption(known, option))) merged.push(option);
   return merged;
 }
 
@@ -298,15 +324,19 @@ const hasDuplicates = (id: string): boolean => db.prepare(`SELECT 1 FROM ops_dec
 
 function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string | null, now: number, landing: boolean): void {
   const same = existing.agentId === input.agentId && !landing && !hasDuplicates(existing.id);
-  db.prepare(`UPDATE ops_decisions SET report_id = ?, projects = ?, question = ?, options = ?, owner = ?, due = ?, topic = ?, raised_count = raised_count + 1, updated_at = ? WHERE id = ?`).run(
+  const replaces = same && input.options.length > 0;
+  const actions = replaces ? (input.actions ?? []) : existing.actions;
+  const stamp = JSON.stringify(actions) === JSON.stringify(existing.actions) ? now : Math.max(now, existing.updatedAt + 1);
+  db.prepare(`UPDATE ops_decisions SET report_id = ?, projects = ?, question = ?, options = ?, actions = ?, owner = ?, due = ?, topic = ?, raised_count = raised_count + 1, updated_at = ? WHERE id = ?`).run(
     input.reportId,
     JSON.stringify(same ? (input.projects.length > 0 ? input.projects : existing.projects) : union(existing.projects, input.projects)),
     same ? input.question : existing.question,
-    JSON.stringify(same ? (input.options.length > 0 ? input.options : existing.options) : mergeOptions(existing.options, input.options)),
+    JSON.stringify(same ? (replaces ? input.options : existing.options) : mergeOptions(existing.options, input.options)),
+    JSON.stringify(actions),
     same ? (input.owner ?? existing.owner) : (existing.owner ?? input.owner),
     same ? (input.due ?? existing.due) : (existing.due ?? input.due),
     same ? (topic ?? existing.topic) : (existing.topic ?? topic),
-    now,
+    stamp,
     existing.id,
   );
 }
@@ -314,9 +344,9 @@ function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string 
 function insertDecision(input: RaisedDecision, topic: string | null, similar: string | null, now: number): string {
   const id = randomUUID();
   db.prepare(
-    `INSERT INTO ops_decisions (id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count, similar_to, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, ?, NULL, NULL, 1, ?, ?, ?)`,
-  ).run(id, input.reportId, input.agentId, JSON.stringify(input.projects), input.question, JSON.stringify(input.options), input.owner, input.due, topic, similar, now, now);
+    `INSERT INTO ops_decisions (id, report_id, agent_id, projects, question, options, actions, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count, similar_to, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL, NULL, ?, NULL, NULL, 1, ?, ?, ?)`,
+  ).run(id, input.reportId, input.agentId, JSON.stringify(input.projects), input.question, JSON.stringify(input.options), JSON.stringify(input.actions ?? []), input.owner, input.due, topic, similar, now, now);
   return id;
 }
 
@@ -394,7 +424,10 @@ export function updateDecisionProjects(id: string, projects: readonly string[], 
 export function recordDecisions(source: DecisionSource): DecisionRecord[] {
   const now = source.now ?? Date.now();
   const stored: DecisionRecord[] = [];
+  const author = getAgent(source.agentId);
   for (const item of source.payload.decisions) {
+    const parsed = author ? parseDecisionActions(item.actions, item.options, { id: author.id, config: author.config, trigger: source.trigger }) : { actions: [], problems: item.actions === undefined ? [] : ["the agent no longer exists"] };
+    for (const problem of parsed.problems) source.dropped?.push(`${item.question.slice(0, 60)}: ${problem}`);
     const result = raiseDecision({
       reportId: source.reportId,
       agentId: source.agentId,
@@ -405,6 +438,7 @@ export function recordDecisions(source: DecisionSource): DecisionRecord[] {
       due: item.due,
       topic: item.topic !== undefined && item.topic !== null && TOPIC_RE.test(item.topic) ? item.topic : null,
       decisionId: item.decisionId ?? null,
+      actions: parsed.actions,
       source: "report",
       now,
     });
@@ -445,7 +479,12 @@ export function parseDecisionStatus(value: unknown, path = "status"): DecisionSt
   return DECISION_STATUSES.find((status) => status === value) ?? bad(`${path} must be one of: ${DECISION_STATUSES.join(", ")}`);
 }
 
-export function updateDecision(id: string, patch: DecisionPatch, now: number = Date.now()): DecisionRecord {
+export interface DecisionUpdatePlan {
+  current: DecisionRecord;
+  apply: (actionRun?: DecisionActionRun) => DecisionRecord;
+}
+
+export function planDecisionUpdate(id: string, patch: DecisionPatch, now: number = Date.now()): DecisionUpdatePlan {
   const current = getDecision(id, now);
   if (!current) throw new NotFoundError("decision not found");
   if (!TRANSITIONS[current.status].includes(patch.status)) throw new DecisionConflictError(`a ${current.status} decision cannot become ${patch.status}`);
@@ -461,14 +500,34 @@ export function updateDecision(id: string, patch: DecisionPatch, now: number = D
   const followUpAt = patch.status === "resolved" ? followUpTime(patch, now) : null;
   const chosenOption = patch.status === "resolved" ? (patch.chosenOption ?? null) : null;
   if (chosenOption !== null && !current.options.includes(chosenOption)) throw new BadRequestError("chosenOption must be one of the options of the decision");
-  db.transaction((): void => {
-    if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current);
-    db.prepare(
-      `UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END,
-         follow_up_at = ?, outcome = NULL, outcome_at = NULL, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = ? WHERE id = ?`,
-    ).run(patch.status, snoozedUntil, resolution, chosenOption, patch.status, followUpAt, patch.status, now, now, id);
-  })();
-  return getDecision(id, now) as DecisionRecord;
+  return {
+    current,
+    apply: (actionRun) => {
+      db.transaction((): void => {
+        if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current);
+        db.prepare(
+          `UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END,
+             follow_up_at = ?, outcome = NULL, outcome_at = NULL, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = ? WHERE id = ?`,
+        ).run(patch.status, snoozedUntil, resolution, chosenOption, patch.status, followUpAt, patch.status, now, now, id);
+        if (actionRun) db.prepare(`UPDATE ops_decisions SET action_run = ? WHERE id = ?`).run(JSON.stringify(actionRun), id);
+      })();
+      return getDecision(id, now) as DecisionRecord;
+    },
+  };
+}
+
+export const updateDecision = (id: string, patch: DecisionPatch, now: number = Date.now()): DecisionRecord => planDecisionUpdate(id, patch, now).apply();
+
+export function storeActionRun(id: string, actionRun: DecisionActionRun, now: number, options: { followUp: boolean } = { followUp: false }): DecisionRecord | null {
+  const current = getDecision(id, now);
+  if (!current) return null;
+  const due = options.followUp && current.status === "resolved" && current.outcome === null;
+  db.prepare(`UPDATE ops_decisions SET action_run = ?, follow_up_at = CASE WHEN ? THEN ? ELSE follow_up_at END, updated_at = ? WHERE id = ?`).run(JSON.stringify(actionRun), due ? 1 : 0, now, now, id);
+  return getDecision(id, now);
+}
+
+export function listRunningActions(): DecisionRecord[] {
+  return (db.prepare(`SELECT ${columns} FROM ops_decisions WHERE action_run IS NOT NULL AND json_extract(action_run, '$.status') = 'running'`).all() as DecisionRow[]).map(toDecision);
 }
 
 export function updateFollowUp(id: string, patch: FollowUpPatch, now: number = Date.now()): DecisionRecord {

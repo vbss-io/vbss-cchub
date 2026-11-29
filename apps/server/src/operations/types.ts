@@ -245,7 +245,7 @@ export interface OpsReportPayload {
   gaps: string[];
   hypotheses: { text: string; confidence: "low" | "medium" | "high" }[];
   recommendations: string[];
-  decisions: { question: string; options: string[]; owner: string | null; due: string | null; topic?: string | null; decisionId?: string | null; projects?: string[] }[];
+  decisions: { question: string; options: string[]; owner: string | null; due: string | null; topic?: string | null; decisionId?: string | null; projects?: string[]; actions?: unknown[] }[];
   sourcesUsed: { sourceId: string; freshness: string | null }[];
 }
 
@@ -288,9 +288,35 @@ export interface DecisionRecord {
   outcome: string | null;
   outcomeAt: number | null;
   resolvedAt: number | null;
+  actions: DecisionAction[];
+  actionRun: DecisionActionRun | null;
   createdAt: number;
   updatedAt: number;
 }
+
+export const DECISION_ACTION_KINDS = ["investigate", "delegate"] as const;
+export type DecisionActionKind = (typeof DECISION_ACTION_KINDS)[number];
+
+export type DecisionAction =
+  | { option: string; kind: "investigate"; agentId: string; question: string }
+  | { option: string; kind: "delegate"; workspace: string; repo?: string; title: string; prompt: string };
+
+export const DECISION_ACTION_RUN_STATUSES = ["running", "completed", "failed", "cancelled"] as const;
+export type DecisionActionRunStatus = (typeof DECISION_ACTION_RUN_STATUSES)[number];
+
+export interface DecisionActionRun {
+  option: string;
+  kind: DecisionActionKind;
+  status: DecisionActionRunStatus;
+  startedAt: number;
+  finishedAt: number | null;
+  agentRunId: string | null;
+  reportId: string | null;
+  taskId: string | null;
+  error: string | null;
+}
+
+export type DecisionActionView = DecisionAction & { truncated: boolean };
 
 export interface Audience {
   id: string;
