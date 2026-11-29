@@ -4,7 +4,7 @@ import {
   neighbours,
   TAG_LINE_H,
   TAG_PX,
-  talkLinks,
+  withTalks,
   type FlowBox,
   type FlowFrame,
   type FlowLayout,
@@ -50,7 +50,7 @@ export function clampPan(view: View, size: { w: number; h: number }, layout: { w
 }
 const MAX_ZOOM = 2.5;
 
-export const FIT_MIN_ZOOM = 0.8;
+export const FIT_MIN_ZOOM = 0.7;
 
 export function startViewFor(size: { w: number; h: number } | null, layout: { width: number; height: number }): View {
   if (size === null || size.w === 0 || size.h === 0 || layout.width === 0 || layout.height === 0) return { ...START_VIEW };
@@ -263,20 +263,22 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
   const member = useMemo(() => memberships(flow.chains), [flow.chains]);
   const waiting = useMemo(() => waitingForAnswers(flow), [flow]);
   const viaChain = useMemo(() => chainNextAts(flow), [flow]);
-  const talks = useMemo(() => talkLinks(layout, flow.conversations), [layout, flow.conversations]);
+  const placed = useMemo(() => withTalks(layout, flow.conversations), [layout, flow.conversations]);
+  const talks = placed.talks;
+  const sized = placed.layout;
   const lit = useMemo(() => (selected === null ? null : neighbours(layout, selected)), [layout, selected]);
 
   const startView = useCallback(() => {
     const rect = svgRef.current?.getBoundingClientRect();
-    setView(startViewFor(rect === undefined ? null : { w: rect.width, h: rect.height }, layout));
-  }, [layout]);
+    setView(startViewFor(rect === undefined ? null : { w: rect.width, h: rect.height }, sized));
+  }, [sized]);
 
   const fitAll = useCallback(() => {
     const rect = svgRef.current?.getBoundingClientRect();
-    if (rect === undefined || rect.width === 0 || layout.width === 0) return;
-    const k = Math.min(1.2, Math.max(MIN_ZOOM, Math.min(rect.width / layout.width, rect.height / layout.height) * 0.94));
-    setView({ x: Math.max(8, (rect.width - layout.width * k) / 2), y: 8, k });
-  }, [layout.width, layout.height]);
+    if (rect === undefined || rect.width === 0 || sized.width === 0) return;
+    const k = Math.min(1.2, Math.max(MIN_ZOOM, Math.min(rect.width / sized.width, rect.height / sized.height) * 0.94));
+    setView({ x: Math.max(8, (rect.width - sized.width * k) / 2), y: 8, k });
+  }, [sized.width, sized.height]);
 
   useEffect(() => {
     if (!touched.current) startView();
@@ -324,8 +326,8 @@ export function FlowMap({ flow, layout, now, selected, onSelect, ref }: Props) {
   zoomRef.current = zoomAt;
   const viewRef = useRef(view);
   viewRef.current = view;
-  const sizeRef = useRef(layout);
-  sizeRef.current = layout;
+  const sizeRef = useRef(sized);
+  sizeRef.current = sized;
 
   useEffect(() => {
     const svg = svgRef.current;
