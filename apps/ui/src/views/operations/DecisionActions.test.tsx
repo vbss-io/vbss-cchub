@@ -447,3 +447,76 @@ test("an action the server marks as whole is not fetched even when its text ends
   expect(dialog.getByLabelText("Prompt").textContent).toBe(text);
   expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(false);
 });
+
+test("the run sends the digest of the action shown, from the list item when nothing was fetched", async () => {
+  const user = userEvent.setup();
+  const shared = renderCard(withActions([{ ...investigate, digest: "digest-list" }]));
+  await user.click(screen.getByRole("button", { name: /Investigate now/ }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve and run" }));
+  expect(shared.onPatch).toHaveBeenCalledWith(expect.objectContaining({ runAction: true, expectedUpdatedAt: NOW - 3_600_000, actionDigest: "digest-list" }));
+});
+
+test("when the full decision was fetched the digest of the fetched action is the one sent", async () => {
+  const user = userEvent.setup();
+  const cut: OpsDecisionAction = { ...delegate, prompt: `${"a".repeat(298)}…`, truncated: true, digest: "digest-list" };
+  api.fetchOpsDecision.mockResolvedValue(withActions([{ ...delegate, truncated: false, digest: "digest-full" }], { updatedAt: 321 }));
+  const shared = renderCard(withActions([cut]));
+  await user.click(screen.getByRole("button", { name: /Force the reissue/ }));
+  const dialog = within(screen.getByRole("dialog"));
+  await waitFor(() => expect(dialog.getByLabelText("Prompt").textContent).toBe(delegatePrompt));
+  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  expect(shared.onPatch).toHaveBeenCalledWith(expect.objectContaining({ expectedUpdatedAt: 321, actionDigest: "digest-full" }));
+});
+
+test("an action without a digest, from an older hub, is run without one", async () => {
+  const user = userEvent.setup();
+  const shared = renderCard(withActions([investigate]));
+  await user.click(screen.getByRole("button", { name: /Investigate now/ }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve and run" }));
+  expect(shared.onPatch.mock.calls[0]?.[0]).not.toHaveProperty("actionDigest");
+});
+
+test("Resolve only never sends a digest", async () => {
+  const user = userEvent.setup();
+  const shared = renderCard(withActions([{ ...investigate, digest: "digest-list" }]));
+  await user.click(screen.getByRole("button", { name: /Investigate now/ }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve only" }));
+  expect(shared.onPatch.mock.calls[0]?.[0]).not.toHaveProperty("actionDigest");
+});
+
+test("after a stale answer the new click sends the new digest", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockRejectedValueOnce(refusal("changed", "stale")).mockResolvedValue({});
+  api.fetchOpsDecision.mockResolvedValue(withActions([{ ...investigate, question: "Changed?", digest: "digest-new" }], { updatedAt: 999 }));
+  inbox(withActions([{ ...investigate, digest: "digest-old" }]));
+  await openAndRun(user);
+  expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", expect.objectContaining({ actionDigest: "digest-old" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await waitFor(() => expect(dialog.getByLabelText("Question").textContent).toBe("Changed?"));
+  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", expect.objectContaining({ expectedUpdatedAt: 999, actionDigest: "digest-new" }));
+});
+
+test("the option is shown literally in quotes so trailing spaces and look-alikes can be told apart", async () => {
+  const user = userEvent.setup();
+  const spaced = "Investigate now  ";
+  renderCard(withActions([{ ...investigate, option: spaced }], { options: [spaced, "Investigate now", "Wait"] }));
+  await user.click(screen.getByRole("button", { name: /Investigates with/ }));
+  const box = within(screen.getByRole("dialog")).getByLabelText("Option exactly as stored");
+  expect(box.tagName).toBe("CODE");
+  expect(box.textContent).toBe("Option: “Investigate now  ”");
+  const prompt = within(screen.getByRole("dialog")).getByLabelText("Question");
+  expect(box.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("a long refusal message sits in the error band and the dialog keeps its buttons", async () => {
+  const user = userEvent.setup();
+  const message = `${"The assistant could not be started because ".repeat(8)}end.`;
+  api.updateOpsDecision.mockRejectedValue(refusal(message, "start-failed"));
+  inbox(withActions([investigate]));
+  await openAndRun(user);
+  const dialog = within(screen.getByRole("dialog"));
+  const alert = await dialog.findByText(message);
+  expect(alert.closest(".ops__actionerr")).not.toBeNull();
+  expect(dialog.getByRole("button", { name: "Resolve and run" })).toBeTruthy();
+});

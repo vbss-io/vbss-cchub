@@ -189,8 +189,8 @@ export const ACTION_RUN_LABEL: Readonly<Record<OpsDecisionActionStatus, string>>
   cancelled: "cancelled",
 };
 
-export function runPatch(resolution: string, option: string, followUpInDays: number | null | undefined, expectedUpdatedAt: number): OpsDecisionPatch {
-  return { ...resolvePatch(resolution, option, followUpInDays), actionOption: option, runAction: true, expectedUpdatedAt };
+export function runPatch(resolution: string, option: string, followUpInDays: number | null | undefined, expectedUpdatedAt: number, actionDigest?: string): OpsDecisionPatch {
+  return { ...resolvePatch(resolution, option, followUpInDays), actionOption: option, runAction: true, expectedUpdatedAt, ...(actionDigest === undefined ? {} : { actionDigest }) };
 }
 
 export const STALE_DECISION_TEXT = "This decision changed since you opened it. Review what will run again.";

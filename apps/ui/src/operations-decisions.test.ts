@@ -242,6 +242,8 @@ test("a text of about 300 characters or ending in an ellipsis may have been cut"
 
 test("the run patch resolves with the option, names it as the action and asks to run", () => {
   expect(runPatch("note", "Go", 7, 123)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go. note", followUpInDays: 7, actionOption: "Go", runAction: true, expectedUpdatedAt: 123 });
+  expect(runPatch("", "Go", null, 5, "abc")).toMatchObject({ actionDigest: "abc", expectedUpdatedAt: 5 });
+  expect(runPatch("", "Go", null, 5, undefined)).not.toHaveProperty("actionDigest");
   expect(runPatch("", "Go", null, 5)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go", actionOption: "Go", runAction: true, expectedUpdatedAt: 5 });
 });
 
