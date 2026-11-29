@@ -50,7 +50,7 @@ import {
   updateSource,
 } from "./store.js";
 import type { AgentConfig } from "./types.js";
-import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseAgentState, parseGlobalLimits, parseName, parseSlug, parseSourceInput } from "./validation.js";
+import { agentSourceIds, assertConsults, bad, object, parseAgentConfig, parseAgentId, parseAgentState, parseGlobalLimits, parseName, parseSlug, parseSourceInput } from "./validation.js";
 
 const REPORTS_BY_PROJECT_DEFAULT = 50;
 
@@ -194,7 +194,12 @@ function agentsRouter(): Router {
       const config = parseAgentConfig(body.config);
       assertSourcesExist(config);
       assertConsults(config, null, consultable);
-      const agent = createAgent(name, config);
+      const wanted = body.id === undefined || body.id === null ? null : parseAgentId(body.id);
+      if (wanted !== null && getAgent(wanted)) {
+        res.status(409).json({ error: `an agent with the id "${wanted}" already exists` });
+        return;
+      }
+      const agent = wanted === null ? createAgent(name, config) : createAgent(name, config, wanted);
       notifyChanged();
       res.status(201).json({ ...agent, revisions: listRevisions(agent.id) });
     }),

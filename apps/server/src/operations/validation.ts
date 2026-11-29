@@ -1,6 +1,6 @@
 import { BadRequestError } from "../delegation-launch.js";
 import { parseSchedule } from "../routine-schedule.js";
-import { isSecretEnvName, NOT_SECRET_NAME } from "../secrets.js";
+import { isSecretKeyName } from "../secrets.js";
 import {
   AGENT_ACCESS_MODES,
   AGENT_STATES,
@@ -78,6 +78,10 @@ export function parseTimezone(value: unknown, path: string): string {
 }
 
 export const parseName = (value: unknown, path: string): string => requiredText(value, path, MAX_NAME).trim();
+
+export function parseAgentId(value: unknown, path = "id"): string {
+  return typeof value === "string" && SERVER_NAME_RE.test(value) ? value : bad(`${path} must match ${SERVER_NAME_RE.source}`);
+}
 
 export function parseId(value: unknown, path: string): string {
   return typeof value === "string" && ID_RE.test(value) ? value : bad(`${path} must match ${ID_RE.source}`);
@@ -326,8 +330,7 @@ export function valueReason(value: string): string | null {
   return null;
 }
 
-export const isSecretVariable = (name: string): boolean =>
-  isSecretEnvName(name) || ((/_PAT$/i.test(name) || /PASSPHRASE/i.test(name)) && !NOT_SECRET_NAME.test(name));
+export const isSecretVariable = isSecretKeyName;
 
 function scanEnv(env: Record<string, string>, baseline: Record<string, string> | undefined): EnvFinding[] {
   const findings: EnvFinding[] = [];

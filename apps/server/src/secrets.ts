@@ -5,6 +5,18 @@ const REDACTED = "[redacted]";
 
 export const isSecretEnvName = (name: string): boolean => SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name);
 
+const SECRET_TOKENS: ReadonlySet<string> = new Set(["TOKEN", "TOKENS", "SECRET", "SECRETS", "PASSWORD", "PASSWD", "PASSPHRASE", "PASS", "PWD", "PAT", "CREDENTIAL", "CREDENTIALS", "APIKEY", "BEARER"]);
+const SECRET_ENDINGS: readonly string[] = ["_KEY", "_APIKEY", "API_KEY", "PRIVATE_KEY", "ACCESS_KEY", "_AUTH"];
+const SECRET_PARTS: readonly string[] = ["CONNECTION_STRING", "PRIVATE_KEY", "ACCESS_KEY"];
+const PLACEHOLDER = /<[A-Za-z][A-Za-z0-9_]*>/g;
+
+export function isSecretKeyName(name: string): boolean {
+  const upper = name.replace(PLACEHOLDER, "X").toUpperCase();
+  if (NOT_SECRET_NAME.test(upper)) return false;
+  const tokens = upper.split("_");
+  return upper === "KEY" || tokens.some((token) => SECRET_TOKENS.has(token)) || SECRET_ENDINGS.some((ending) => upper.endsWith(ending)) || SECRET_PARTS.some((part) => upper.includes(part));
+}
+
 const URL_SCHEME = /[a-z][a-z0-9+.-]*:\/\//gi;
 const ENV_FILE_SECRET_NAME = /(^|_)(PAT|PASS|PWD)$/i;
 const CREDENTIAL_JSON = /"(private_key|client_secret)"\s*:/;
@@ -55,7 +67,7 @@ export function envFileSecrets(entries: Record<string, string>): string[] {
   const found = new Set<string>();
   for (const [key, value] of Object.entries(entries)) {
     if (value === "") continue;
-    if (isSecretEnvName(key) || ENV_FILE_SECRET_NAME.test(key) || holdsCredential(value)) found.add(value);
+    if (isSecretKeyName(key) || ENV_FILE_SECRET_NAME.test(key) || holdsCredential(value)) found.add(value);
     for (const field of credentialFields(value)) found.add(field);
     const passwords = urlPasswords(value);
     if (passwords.length === 0) continue;

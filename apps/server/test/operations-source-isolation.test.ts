@@ -199,7 +199,8 @@ describe("per-run redaction set", () => {
   });
 
   it("redacts passwords inside connection strings under ordinary keys", () => {
-    assert.deepEqual(profile.serverSecrets({ env: { CONNECTION_STRING: "Server=x;Password=hunter2hunter2;Database=y" } }), ["hunter2hunter2"]);
+    assert.deepEqual(profile.serverSecrets({ env: { DB_LINK: "Server=x;Password=hunter2hunter2;Database=y" } }), ["hunter2hunter2"]);
+    assert.deepEqual(profile.serverSecrets({ env: { CONNECTION_STRING: "Server=x;Password=hunter2hunter2;Database=y" } }), ["Server=x;Password=hunter2hunter2;Database=y"]);
     assert.deepEqual(profile.serverSecrets({ env: { DSN: "host=db; pwd = s3cretvalue ;" } }), ["s3cretvalue"]);
     assert.deepEqual(profile.serverSecrets({ env: { REGION: "north", NOTE: "password policy is strict" } }), []);
   });

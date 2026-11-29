@@ -24,7 +24,10 @@ export const MAX_PRESET_BYTES = 64 * 1024;
 export const MAX_PRESETS = 200;
 export const MAX_PRESET_DIRS = 20;
 export const PRESET_ID_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
-export const PRESET_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const PLACEHOLDER_PART = "<[A-Za-z][A-Za-z0-9_]{0,31}>";
+export const PRESET_ENV_KEY_RE = new RegExp(`^(?:[A-Za-z_]|${PLACEHOLDER_PART})(?:[A-Za-z0-9_]|${PLACEHOLDER_PART})*$`);
+export const PRESET_ENV_KEY_MAX = 64;
+export const isPatternEnvKey = (key: string): boolean => key.includes("<");
 export const ENV_TEMPLATE_NAME_RE = /^(?:\.env|[^\x00-\x1f\\/:*?"<>|]+\.env)$/i;
 export const MAX_FILES_PER_DIR = 500;
 export const MAX_PROBLEMS = 50;
@@ -176,7 +179,10 @@ function parseMcp(value: unknown): PresetMcp {
 function parseEnvKey(value: unknown, index: number): PresetEnvKey {
   const path = `env[${index}]`;
   const source = record(value, path, ["key", "description", "required", "secret", "example"]);
-  const key = typeof source.key === "string" && PRESET_ENV_KEY_RE.test(source.key) ? source.key : fail(`${path}.key`, `must match ${PRESET_ENV_KEY_RE.source}`);
+  const key =
+    typeof source.key === "string" && source.key.length <= PRESET_ENV_KEY_MAX && PRESET_ENV_KEY_RE.test(source.key)
+      ? source.key
+      : fail(`${path}.key`, `must match [A-Za-z_][A-Za-z0-9_]{0,${PRESET_ENV_KEY_MAX - 1}}, where a <NAME> placeholder may stand in any part of the key`);
   const required = typeof source.required === "boolean" ? source.required : fail(`${path}.required`, "must be a boolean");
   const secret = typeof source.secret === "boolean" ? source.secret : fail(`${path}.secret`, "must be a boolean");
   if (!secret && isSecretVariable(key)) fail(`${path}.secret`, `must be true because ${key} looks like a secret`);
@@ -335,9 +341,9 @@ export function renderEnvTemplate(preset: SourcePreset): string {
     "",
   ];
   for (const entry of preset.env) {
-    lines.push(`# ${comment(entry.description)} (${entry.required ? "required" : "optional"}${entry.secret ? ", secret" : ""})`);
+    lines.push(`# ${comment(entry.description)} (${entry.required ? "required" : "optional"}${entry.secret ? ", secret" : ""}${isPatternEnvKey(entry.key) ? ", pattern: copy the commented line and replace each <NAME> with a real value" : ""})`);
     if (entry.example !== undefined) lines.push(`# example: ${comment(entry.example)}`);
-    lines.push(`${entry.key}=`, "");
+    lines.push(`${isPatternEnvKey(entry.key) ? "# " : ""}${entry.key}=`, "");
   }
   return lines.join("\n");
 }
