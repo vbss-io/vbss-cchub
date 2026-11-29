@@ -324,7 +324,7 @@ export interface OpsDecisionActionRun {
   error: string | null;
 }
 
-export type OpsActionRefusal = "paused" | "agent-unavailable" | "run-limit" | "workspace-missing" | "already-ran";
+export type OpsActionRefusal = "paused" | "agent-unavailable" | "run-limit" | "workspace-missing" | "already-ran" | "stale" | "start-failed" | "invalid-transition";
 
 export interface OpsDecision {
   id: string;
@@ -362,6 +362,7 @@ export interface OpsDecisionPatch {
   outcome?: string;
   actionOption?: string;
   runAction?: boolean;
+  expectedUpdatedAt?: number;
 }
 
 export interface OpsSnapshotPoint {

@@ -192,6 +192,10 @@ describe("decision actions keep their distance and their height", () => {
     expect(rule(operations, ".ops__fact dd")).toMatch(/text-overflow: ellipsis/);
   });
 
+  test("a refusal inside the dialog sits between the scrolling body and the footer with its own padding", () => {
+    expect(rule(operations, ".ops__actionerr")).toMatch(/padding: 12px 20px 0/);
+  });
+
   test("the action run line wraps with at least 8 px between its parts", () => {
     expect(rule(operations, ".ops__actionrun")).toMatch(/flex-wrap: wrap/);
     expect(rule(operations, ".ops__actionrun")).toMatch(/gap: 8px 12px/);

@@ -13,7 +13,7 @@ import {
   formatElapsed,
   hasActions,
   mayBeCut,
-  refusalText,
+  refusalCode,
   runPatch,
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
@@ -241,8 +241,8 @@ test("a text of about 300 characters or ending in an ellipsis may have been cut"
 });
 
 test("the run patch resolves with the option, names it as the action and asks to run", () => {
-  expect(runPatch("note", "Go", 7)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go. note", followUpInDays: 7, actionOption: "Go", runAction: true });
-  expect(runPatch("", "Go", null)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go", actionOption: "Go", runAction: true });
+  expect(runPatch("note", "Go", 7, 123)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go. note", followUpInDays: 7, actionOption: "Go", runAction: true, expectedUpdatedAt: 123 });
+  expect(runPatch("", "Go", null, 5)).toEqual({ status: "resolved", chosenOption: "Go", resolution: "Chosen: Go", actionOption: "Go", runAction: true, expectedUpdatedAt: 5 });
 });
 
 test("the follow-up default keeps today's value on an older server and starts unticked on a newer one", () => {
@@ -261,20 +261,12 @@ test("elapsed time reads in seconds, minutes and hours and a running action coun
   expect(actionRunOf({})).toBeNull();
 });
 
-class Failure extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
-}
-
-test("only a 409 with a message is a refusal", () => {
-  expect(refusalText(new Failure("Paused.", 409))).toBe("Paused.");
-  expect(refusalText(new Failure("", 409))).toBeNull();
-  expect(refusalText(new Failure("Bad.", 400))).toBeNull();
-  expect(refusalText(new Error("x"))).toBeNull();
+test("a refusal code is read from the response body of a failed request and nothing else", () => {
+  expect(refusalCode({ body: { code: "stale", error: "x" } })).toBe("stale");
+  expect(refusalCode({ body: { code: 3 } })).toBeNull();
+  expect(refusalCode({ body: null })).toBeNull();
+  expect(refusalCode(new Error("x"))).toBeNull();
+  expect(refusalCode(null)).toBeNull();
 });
 
 test("the server's truncated flag decides whether an action was cut, and the length heuristic only applies when it is absent", () => {
