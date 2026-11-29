@@ -6,6 +6,7 @@ import "./hub-actions.js";
 import { resolveProjectRefs } from "./project-slug.js";
 import { listChains } from "./chain-store.js";
 import { listAgents, listProjects, listSources } from "./store.js";
+import { MONITOR_AGENT_ID } from "./types.js";
 
 export const ACTIVITY_KINDS = ["run", "collection", "message", "decision", "notification", "proposal", "chain"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -165,7 +166,7 @@ function notificationItems(scope: Scope): ActivityItem[] {
     kind: "notification",
     id: row.id,
     at: row.created_at,
-    agentId: row.agent_id,
+    agentId: row.agent_id === MONITOR_AGENT_ID ? null : row.agent_id,
     title: clip(row.title),
     status: row.read_at === null ? "unread" : "read",
     investigationId: null,

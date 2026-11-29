@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
+import { deleteProjectPinStates } from "./pin-state-store.js";
 import { slugify, uniqueSlug } from "./project-slug.js";
 import type { SourceInput } from "./validation.js";
 import {
@@ -321,6 +322,7 @@ export function updateProject(id: string, patch: { name?: string; slug?: string;
 
 export function deleteProject(id: string): void {
   if (db.prepare(`DELETE FROM ops_projects WHERE id = ?`).run(id).changes === 0) throw new NotFoundError("project not found");
+  deleteProjectPinStates(id);
 }
 
 const sourceColumns = `id, name, kind, projects, config, mode, state, last_check_at, last_check, last_collected_at, last_collection_status, created_at, updated_at, archived_at`;

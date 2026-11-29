@@ -13,7 +13,7 @@ export type SourceState = (typeof SOURCE_STATES)[number];
 export const AGENT_STATES = ["draft", "active", "paused", "archived"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
-export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask", "request", "answers", "chain"] as const;
+export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask", "request", "answers", "chain", "breach"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export const RUN_STATUSES = ["waiting", "analyzing", "completed", "partial", "failed", "cancelled"] as const;
@@ -82,6 +82,7 @@ export interface AgentLimits {
 export interface AgentTriggers {
   onSourceChange: string[];
   debounceHours: number;
+  onBreach?: boolean;
 }
 
 export const PERMISSION_LEVELS = ["read", "hub-actions"] as const;
@@ -137,6 +138,25 @@ export interface GlobalLimits {
   maxTokensPerDay: number | null;
 }
 
+export interface PinLimits {
+  min?: number;
+  max?: number;
+  criticalMin?: number;
+  criticalMax?: number;
+}
+
+export const GOAL_DIRECTIONS = ["at-least", "at-most"] as const;
+export type GoalDirection = (typeof GOAL_DIRECTIONS)[number];
+
+export interface PinGoal {
+  value: number;
+  direction: GoalDirection;
+  by?: string;
+}
+
+export const PIN_STATES = ["ok", "warning", "critical", "unknown"] as const;
+export type PinState = (typeof PIN_STATES)[number];
+
 export interface KeyMetricRef {
   sourceId: string;
   metric: string;
@@ -144,7 +164,12 @@ export interface KeyMetricRef {
   aggregate?: "sum";
   by?: string;
   label?: string;
+  limits?: PinLimits;
+  goal?: PinGoal;
+  showOnHome?: boolean;
 }
+
+export const MONITOR_AGENT_ID = "@monitor";
 
 export interface ProjectRecord {
   id: string;
@@ -258,6 +283,10 @@ export interface DecisionRecord {
   chosenOption: string | null;
   raisedCount: number;
   similarTo: string | null;
+  followUpAt: number | null;
+  outcome: string | null;
+  outcomeAt: number | null;
+  resolvedAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -328,7 +357,7 @@ export type NotifySeverity = (typeof NOTIFY_SEVERITIES)[number];
 
 export interface NotificationRecord {
   id: string;
-  agentId: string;
+  agentId: string | null;
   runId: string | null;
   title: string;
   body: string;

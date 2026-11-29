@@ -5,7 +5,7 @@ import { desktopNotifier, type DesktopNotifyResult, type DesktopNotifyStatus } f
 import { broadcast } from "../sse.js";
 import { raiseDecision, type RaiseResult } from "./decision-store.js";
 import { opsProposalCreatedBy } from "./profile.js";
-import type { NotificationRecord, NotifySeverity, ProposalRecord, ProposalStatus } from "./types.js";
+import { MONITOR_AGENT_ID, type NotificationRecord, type NotifySeverity, type ProposalRecord, type ProposalStatus } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS ops_notifications (
@@ -77,7 +77,7 @@ interface NotificationRow {
 
 const toNotification = (row: NotificationRow): NotificationRecord => ({
   id: row.id,
-  agentId: row.agent_id,
+  agentId: row.agent_id === MONITOR_AGENT_ID ? null : row.agent_id,
   runId: row.run_id,
   title: row.title,
   body: row.body,
@@ -118,6 +118,12 @@ export function countAgentNotificationsSince(agentId: string, since: number): nu
   return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ?`).get(agentId, since) as { total: number }).total;
 }
 
+export function countMonitorNotificationsSince(since: number, title: string | null = null): number {
+  return title === null
+    ? (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ?`).get(MONITOR_AGENT_ID, since) as { total: number }).total
+    : (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ? AND title = ?`).get(MONITOR_AGENT_ID, since, title) as { total: number }).total;
+}
+
 export function countRunNotifications(runId: string): number {
   return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE run_id = ?`).get(runId) as { total: number }).total;
 }
@@ -150,7 +156,7 @@ export async function deliverDesktop(record: NotificationRecord): Promise<Notifi
 }
 
 export interface NewNotification {
-  agentId: string;
+  agentId: string | null;
   runId: string | null;
   title: string;
   body: string;
@@ -162,7 +168,7 @@ export function createNotification(input: NewNotification): { record: Notificati
   const id = randomUUID();
   db.prepare(`INSERT INTO ops_notifications (${notificationColumns}) VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`).run(
     id,
-    input.agentId,
+    input.agentId ?? MONITOR_AGENT_ID,
     input.runId,
     input.title,
     input.body,
