@@ -92,7 +92,9 @@ export function decisionRouter(): Router {
       if (!current) throw new NotFoundError("decision not found");
       const followOnly = current.status === "resolved" && hasFollowUp(body) && (body.status === undefined || body.status === "resolved");
       if (!followOnly && body.outcome !== undefined && body.outcome !== null) bad("outcome applies to a resolved decision");
-      let decision = followOnly ? updateFollowUp(id, parseFollowUpPatch(body)) : body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
+      const unchanged = (field: "chosenOption" | "resolution"): boolean => body[field] === undefined || body[field] === null || body[field] === current[field];
+      const repeatsResolved = current.status === "resolved" && body.status === "resolved" && !hasFollowUp(body) && unchanged("chosenOption") && unchanged("resolution");
+      let decision = followOnly ? updateFollowUp(id, parseFollowUpPatch(body)) : repeatsResolved ? current : body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
       if (projects !== null) decision = updateDecisionProjects(id, projects);
       broadcast("operations", { changedAt: Date.now() });
       res.json(decision);

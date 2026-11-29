@@ -36,13 +36,14 @@ const startOfLocalDay = (now: number): number => {
 
 const periodText = (reading: MetricReading): string | null => (reading.period === null ? null : `${reading.period.from} to ${reading.period.to}`);
 
-function emit(now: number, severity: NotifySeverity, title: string, body: string): boolean {
+function emit(now: number, projectId: string, severity: NotifySeverity, title: string, body: string): boolean {
   const since = startOfLocalDay(now);
   if (countMonitorNotificationsSince(since) >= MONITOR_DAILY_CAP) {
     if (countMonitorNotificationsSince(since, SUPPRESSED_TITLE) === 0) {
       createNotification({
         agentId: null,
         runId: null,
+        projectId: null,
         title: SUPPRESSED_TITLE,
         body: `The Monitor already sent ${MONITOR_DAILY_CAP} alerts today. Pins that cross their limits are still tracked; open the projects to see their state.`,
         severity: "warning",
@@ -51,7 +52,7 @@ function emit(now: number, severity: NotifySeverity, title: string, body: string
     }
     return false;
   }
-  createNotification({ agentId: null, runId: null, title, body, severity, now });
+  createNotification({ agentId: null, runId: null, projectId, title, body, severity, now });
   return true;
 }
 
@@ -105,10 +106,10 @@ function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number): Pi
     const severity = state === "critical" ? "critical" : "warning";
     const prefix = reading.partial ? PARTIAL_PREFIX : "";
     const title = `${prefix}${cut(project.name, NAME_CUT)}: ${info.label} is ${info.valueText} (limit ${info.limitText ?? "none"})`;
-    if (emit(now, severity, title, info.body.join("\n"))) notifiedAt = now;
+    if (emit(now, project.id, severity, title, info.body.join("\n"))) notifiedAt = now;
     breach = { projectId: project.id, projectName: project.name, label: info.label, value: info.valueText, limit: info.limitText ?? "none", period: info.period, severity };
   } else if (recovered) {
-    if (emit(now, "info", `${cut(project.name, NAME_CUT)}: ${info.label} is back within limits`, info.body.join("\n"))) notifiedAt = now;
+    if (emit(now, project.id, "info", `${cut(project.name, NAME_CUT)}: ${info.label} is back within limits`, info.body.join("\n"))) notifiedAt = now;
   }
   savePinState({ ...base, since: now, notifiedAt });
   return breach;
