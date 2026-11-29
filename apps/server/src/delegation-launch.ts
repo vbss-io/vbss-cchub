@@ -14,7 +14,7 @@ import { endSession, getSession, listClaims, releaseClaimsOfSession } from "./db
 import { SHARE_CREATED_BY_PREFIX, implementGuardrail, implementProfile, type RunProfile, type TrustLevel } from "./share-types.js";
 import { discoverWorkspaces, findRepo, findWorkspace, isDirectory, samePath } from "./workspaces.js";
 import { createRunRedactor, createStreamRedactor, type StreamRedactor, type TextRedactor } from "./secrets.js";
-import { buildOpsProfile, NOT_OPS_RUN, OPS_CREATED_BY_PREFIX, OPS_PROPOSAL_CREATED_BY_PREFIX, OPS_SHARE_LABEL, parseOpsCreatedBy, type OpsRunProfile } from "./operations/profile.js";
+import { buildOpsProfile, NOT_OPS_RUN, OPS_CREATED_BY_PREFIX, OPS_DECISION_CREATED_BY_PREFIX, OPS_PROPOSAL_CREATED_BY_PREFIX, OPS_SHARE_LABEL, parseOpsCreatedBy, type OpsRunProfile } from "./operations/profile.js";
 
 const activeRuns = new Map<string, AbortController>();
 const FLUSH_MS = 400;
@@ -60,7 +60,7 @@ export class BadRequestError extends Error {}
 export class NotFoundError extends Error {}
 
 const ROUTINE_CREATED_BY_PREFIX = "routine:";
-export const reservedCreatedByPrefixes = (): string[] => [OPS_CREATED_BY_PREFIX, OPS_PROPOSAL_CREATED_BY_PREFIX, SHARE_CREATED_BY_PREFIX, ROUTINE_CREATED_BY_PREFIX];
+export const reservedCreatedByPrefixes = (): string[] => [OPS_CREATED_BY_PREFIX, OPS_PROPOSAL_CREATED_BY_PREFIX, OPS_DECISION_CREATED_BY_PREFIX, SHARE_CREATED_BY_PREFIX, ROUTINE_CREATED_BY_PREFIX];
 export const OPS_RERUN_ERROR = "operations runs continue through the Operations plugin";
 
 const normalizedCreatedBy = (value: string | null): string => (value ?? "").trim().toLowerCase();
@@ -74,7 +74,7 @@ export const isOpsTask = (task: Pick<TaskRecord, "createdBy">): boolean => norma
 
 export function isOperationsOwned(createdBy: string | null): boolean {
   const normalized = normalizedCreatedBy(createdBy);
-  return normalized.startsWith(OPS_CREATED_BY_PREFIX) || normalized.startsWith(OPS_PROPOSAL_CREATED_BY_PREFIX);
+  return normalized.startsWith(OPS_CREATED_BY_PREFIX) || normalized.startsWith(OPS_PROPOSAL_CREATED_BY_PREFIX) || normalized.startsWith(OPS_DECISION_CREATED_BY_PREFIX);
 }
 
 const OPS_CHILD_SUFFIX = ":child";
