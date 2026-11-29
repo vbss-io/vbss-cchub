@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { serverDir } from "./helpers.js";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { s2Sandbox, s2StartHub, type S2Hub } from "./helpers/s2-env.js";
 
@@ -32,33 +34,57 @@ beforeEach(() => {
 
 describe("secret-like key names", () => {
   const secret = [
-    "API_TOKEN",
-    "GITHUB_TOKEN",
-    "CLIENT_SECRET",
+    "PGPASSWORD",
+    "TS_AUTHKEY",
+    "AUTHORIZATION",
+    "AUTHORITY_TOKEN",
+    "AZURE_STORAGE_KEY1",
+    "STRIPE_KEY_LIVE",
+    "DOCKER_AUTH_CONFIG",
+    "NPM_AUTHTOKEN",
+    "GITHUBTOKEN",
+    "clientSecret",
+    "API_KEYS",
+    "API_KEY",
+    "X_PRIVATE_KEY",
+    "STRIPE_<ACCOUNT>_API_KEY",
     "DB_PASSWORD",
+    "SESSION_TOKEN",
+    "OAUTH_CLIENT_SECRET",
+    "X_PAT",
+    "KEYSTORE_PASSWORD",
+    "KEYSTORE",
+    "AUTH_URL_TOKEN",
+    "API_TOKEN",
     "DB_PASS",
     "DB_PWD",
-    "GITHUB_PAT",
     "SERVICE_CREDENTIALS",
-    "SERVICE_CREDENTIAL",
-    "STRIPE_API_KEY",
     "OPENAI_APIKEY",
-    "SIGNING_PRIVATE_KEY",
-    "AWS_ACCESS_KEY",
     "AWS_ACCESS_KEY_ID",
-    "SERVICE_KEY",
     "KEY",
-    "AZURE_STORAGE_CONNECTION_STRING",
+    "AZURE_STORAGE_CONNECTION_STRING_KEY",
     "BASIC_AUTH",
     "KEY_PASSPHRASE",
-    "STRIPE_<ACCOUNT>_API_KEY",
     "stripe_token",
   ];
   const plain = [
     "GA4_KEY_EVENTS_TOP",
     "AZURE_X_KEYVAULTS",
+    "AZURE_KEYVAULT_EXCLUDE",
     "MONGO_X_AUTH_SOURCE",
+    "KEYWORDS",
     "SEARCH_KEYWORDS",
+    "MONKEY",
+    "PASSPORT_NUMBER",
+    "AUTHOR",
+    "AUTHORS",
+    "COMPASS",
+    "BYPASS_CACHE",
+    "PASSIVE_CHECK",
+    "KEYBOARD_LAYOUT",
+    "AUTH_MODE",
+    "AUTH_TYPE",
+    "AUTH_METHOD",
     "KEYVAULT_NAME",
     "SITE_ID",
     "REGION",
@@ -77,6 +103,27 @@ describe("secret-like key names", () => {
   it("is the one function used for presets, source env and env files", () => {
     assert.equal(isSecretVariable, isSecretKeyName);
     assert.deepEqual(envFileSecrets({ GA4_KEY_EVENTS_TOP: "5-items-here", STRIPE_API_KEY: "sk_live_value_123" }), ["sk_live_value_123"]);
+  });
+
+  it("never stops treating as secret a name that the base commit treated as secret, unless it holds a known plain word", () => {
+    const base = (name: string): boolean =>
+      ((/(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i.test(name) && !/(URL|PATH|DIR|SOCK|FILE|NAME|SCOPE|LABEL|PORT|TARGET|MODE|SHELL|REGION|TYPE|PROMPTS|SDK|PROJECT_ID)$/i.test(name)) ||
+        ((/_PAT$/i.test(name) || /PASSPHRASE/i.test(name)) && !/(URL|PATH|DIR|SOCK|FILE|NAME|SCOPE|LABEL|PORT|TARGET|MODE|SHELL|REGION|TYPE|PROMPTS|SDK|PROJECT_ID)$/i.test(name)) ||
+        /(^|_)(PAT|PASS|PWD)$/i.test(name));
+    const plainWords = /KEYVAULT|KEY_EVENT|KEYWORD|KEYBOARD|KEYSPACE|AUTH_SOURCE|AUTH_MODE|AUTH_TYPE|AUTH_URL|AUTH_METHOD|AUTHOR(?!IZ|IT)|MONKEY|PASSPORT|COMPASS|BYPASS|PASSIVE|PASSENGER/i;
+    const root = join(serverDir, "..", "..");
+    const files = [...readdirSync(join(serverDir, "test")).map((name) => join(serverDir, "test", name)), ...readdirSync(join(serverDir, "src"), { recursive: true, encoding: "utf8" }).map((name) => join(serverDir, "src", name))].filter((file) => file.endsWith(".ts") && existsSync(file) && statSync(file).isFile());
+    assert.ok(root.length > 0 && files.length > 50);
+    const names = new Set<string>();
+    for (const file of files) for (const match of readFileSync(file, "utf8").matchAll(/[A-Za-z_][A-Za-z0-9_]{2,}/g)) names.add(match[0]);
+    let checked = 0;
+    for (const name of names) {
+      if (!base(name)) continue;
+      checked += 1;
+      if (!isSecretKeyName(name)) assert.match(name, plainWords, `${name} was secret at the base commit`);
+    }
+    assert.ok(checked > 200, `only ${checked} names checked`);
+    for (const name of ["PGPASSWORD", "TS_AUTHKEY", "AUTHORIZATION", "AZURE_STORAGE_KEY1", "STRIPE_KEY_LIVE", "DOCKER_AUTH_CONFIG", "NPM_AUTHTOKEN", "GITHUBTOKEN", "clientSecret", "API_KEYS"]) assert.equal(base(name), true, name);
   });
 
   it("keeps the value based detection of env files", () => {
