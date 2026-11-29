@@ -32,13 +32,13 @@ const quiet = (name: string, overrides: Partial<OpsOverviewMetric> = {}) => metr
 
 const refOf = (name: string, label?: string): OpsKeyMetricRef => ({ sourceId: "s2", metric: name, dimensions: { channel: "web" }, ...(label === undefined ? {} : { label }) });
 
-const pinOf = (name: string, label?: string): OpsPinnedMetric => ({ ref: refOf(name, label), label: label ?? null, matched: 1, combined: "single", note: null, metric: quiet(name) });
+const pinOf = (name: string, label?: string, extra: Partial<OpsPinnedMetric> = {}): OpsPinnedMetric => ({ ref: refOf(name, label), label: label ?? null, matched: 1, combined: "single", note: null, metric: quiet(name), ...extra });
 
 function open(refs: OpsKeyMetricRef[], metrics: string[] = ["alpha", "beta", "gamma"], extra: Partial<OpsProjectDetail> = {}) {
   const detail = projectDetail({
     project: { id: "p1", name: "Platform", slug: "platform", keyMetrics: refs },
     metrics: metrics.map((name) => quiet(name)),
-    pinned: refs.map((ref) => pinOf(ref.metric, ref.label)),
+    pinned: refs.map((ref) => ({ ...pinOf(ref.metric, ref.label), ref })),
     ...extra,
   });
   api.fetchOpsProjectDetail.mockResolvedValue(detail);
@@ -129,14 +129,157 @@ test("the Unpin button of the Pinned section removes that pin", async () => {
   await waitFor(() => expect(api.updateOpsProject).toHaveBeenCalledWith("p1", { keyMetrics: [refOf("beta")] }));
 });
 
-test("a project cannot pin more than six numbers and says why", async () => {
+test("a project cannot pin more than twelve numbers and says why", async () => {
+  const names = Array.from({ length: 12 }, (_, at) => `a${at + 1}`);
+  open(names.map((name, at) => ({ ...refOf(name), ...(at >= 6 ? { showOnHome: false } : {}) })), ["a1", "extra"]);
+  await screen.findByRole("region", { name: "Pinned" });
+  const toggle = rowOf("Extra").getByRole("button", { name: "Pin as watch" }) as HTMLButtonElement;
+  expect(toggle.disabled).toBe(true);
+  expect(toggle.title).toBe("A project can pin at most 12 numbers. Unpin one first.");
+  expect((rowOf("A1").getByRole("button", { name: "Unpin" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("with six pins on Home the next pin is kept as a watch and the button says so", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   const names = ["a1", "a2", "a3", "a4", "a5", "a6"];
   open(names.map((name) => refOf(name)), [...names, "extra"]);
   await screen.findByRole("region", { name: "Pinned" });
-  const toggle = rowOf("Extra").getByRole("button", { name: "Pin to Home" }) as HTMLButtonElement;
-  expect(toggle.disabled).toBe(true);
-  expect(toggle.title).toBe("A project can pin at most 6 numbers. Unpin one first.");
-  expect((rowOf("A1").getByRole("button", { name: "Unpin" }) as HTMLButtonElement).disabled).toBe(false);
+  const toggle = rowOf("Extra").getByRole("button", { name: "Pin as watch" }) as HTMLButtonElement;
+  expect(toggle.disabled).toBe(false);
+  expect(toggle.title).toContain("kept as a watch");
+  await user.click(toggle);
+  await waitFor(() => expect(api.updateOpsProject).toHaveBeenCalledWith("p1", { keyMetrics: [...names.map((name) => refOf(name)), { ...refOf("extra"), showOnHome: false }] }));
+});
+
+test("the Pinned section counts the pins and how many are on Home", async () => {
+  open([refOf("alpha"), { ...refOf("beta"), showOnHome: false }, { ...refOf("gamma"), showOnHome: false }]);
+  await screen.findByRole("region", { name: "Pinned" });
+  expect(within(screen.getByRole("region", { name: "Pinned" })).getByRole("status").textContent).toBe("3 of 12 pins, 1 of 6 on Home");
+});
+
+test("pins that are not shown on Home are listed apart as Watches and can still be moved inside their list", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const refs = [refOf("alpha"), { ...refOf("beta"), showOnHome: false }, refOf("gamma"), { ...refOf("delta"), showOnHome: false }];
+  open(refs, ["alpha", "beta", "gamma", "delta"]);
+  await screen.findByRole("region", { name: "Pinned" });
+  const watches = within(screen.getByRole("list", { name: "Watches" }));
+  expect(watches.getAllByRole("listitem")).toHaveLength(2);
+  expect(pinnedList().getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByRole("heading", { name: "Watches" })).toBeTruthy();
+  expect((watches.getByRole("button", { name: "Move Beta · Channel: web up" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(watches.getByRole("button", { name: "Move Delta · Channel: web up" }));
+  await waitFor(() => expect(api.updateOpsProject).toHaveBeenLastCalledWith("p1", { keyMetrics: [refs[0], refs[3], refs[2], refs[1]] }));
+});
+
+test("no Watches heading when every pin is on Home", async () => {
+  open([refOf("alpha")]);
+  await screen.findByRole("region", { name: "Pinned" });
+  expect(screen.queryByRole("heading", { name: "Watches" })).toBeNull();
+});
+
+test("a pin with limits shows its state as a word and a sentence, and the goal and limits as a summary", async () => {
+  const refs = [{ ...refOf("alpha"), limits: { max: 1000, criticalMax: 2000 }, goal: { value: 5000, direction: "at-least" as const, by: "2026-12-31" } }];
+  open(refs, ["alpha"], { pinned: [pinOf("alpha", undefined, { ref: refs[0]!, state: "warning", since: NOW - 3_600_000, limits: refs[0]!.limits })] });
+  await screen.findByRole("region", { name: "Pinned" });
+  const mark = pinnedList().getByRole("img", { name: /^Warning: / });
+  expect(mark.textContent).toContain("Warning");
+  expect(mark.getAttribute("title")).toBe(mark.getAttribute("aria-label"));
+  expect(pinnedList().getByText(/^Goal: at least \$5,000\.00 by 2026-12-31/)).toBeTruthy();
+});
+
+test("an ok pin with limits says Within limits, an unknown one says Unknown and a pin with no limits shows no state", async () => {
+  const limited = { ...refOf("alpha"), limits: { max: 5 } };
+  open([limited, { ...refOf("beta"), limits: { max: 5 } }, refOf("gamma")], ["alpha", "beta", "gamma"], {
+    pinned: [pinOf("alpha", undefined, { ref: limited, state: "ok", limits: limited.limits }), pinOf("beta", undefined, { ref: { ...refOf("beta"), limits: { max: 5 } }, state: "unknown", limits: { max: 5 } }), pinOf("gamma", undefined, { state: "ok" })],
+  });
+  await screen.findByRole("region", { name: "Pinned" });
+  expect(pinnedList().getAllByRole("img", { name: /^Within limits/ })).toHaveLength(1);
+  expect(pinnedList().getAllByRole("img", { name: /^Unknown:/ })).toHaveLength(1);
+  expect(pinnedList().getAllByRole("img", { name: /limits|Unknown|Warning|Critical/ })).toHaveLength(2);
+});
+
+test("the Edit disclosure opens a form with goal, four limits and Show on Home, and closes with Cancel", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  open([refOf("alpha")]);
+  await screen.findByRole("region", { name: "Pinned" });
+  const edit = pinnedList().getByRole("button", { name: "Edit Alpha · Channel: web" });
+  expect(edit.getAttribute("aria-expanded")).toBe("false");
+  await user.click(edit);
+  expect(edit.getAttribute("aria-expanded")).toBe("true");
+  const form = within(screen.getByRole("group", { name: "Edit Alpha · Channel: web" }));
+  for (const label of ["Value", "Direction", "By (optional)", "Warn below", "Warn above", "Critical below", "Critical above"]) expect(form.getByLabelText(label)).toBeTruthy();
+  expect((form.getByRole("checkbox", { name: "Show on Home" }) as HTMLInputElement).checked).toBe(true);
+  await user.click(form.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("group", { name: "Edit Alpha · Channel: web" })).toBeNull();
+  expect(api.updateOpsProject).not.toHaveBeenCalled();
+});
+
+test("saving the edit form sends the goal and the limits with the pin and closes the form", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const { reload } = open([refOf("alpha"), refOf("beta")]);
+  await screen.findByRole("region", { name: "Pinned" });
+  await user.click(pinnedList().getByRole("button", { name: "Edit Alpha · Channel: web" }));
+  const form = within(screen.getByRole("group", { name: "Edit Alpha · Channel: web" }));
+  await user.type(form.getByLabelText("Value"), "5000");
+  await user.selectOptions(form.getByLabelText("Direction"), "at-most");
+  await user.type(form.getByLabelText("Warn above"), "1000");
+  await user.type(form.getByLabelText("Critical above"), "2000");
+  await user.click(form.getByRole("checkbox", { name: "Show on Home" }));
+  await user.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(api.updateOpsProject).toHaveBeenCalledWith("p1", {
+      keyMetrics: [{ ...refOf("alpha"), limits: { max: 1000, criticalMax: 2000 }, goal: { value: 5000, direction: "at-most" }, showOnHome: false }, refOf("beta")],
+    }),
+  );
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Edit Alpha · Channel: web" })).toBeNull());
+});
+
+test("the edit form starts from what is stored and shows the validation message without saving", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const stored = { ...refOf("alpha"), limits: { min: 10, max: 20 }, goal: { value: 3, direction: "at-least" as const, by: "2026-12-31" } };
+  open([stored]);
+  await screen.findByRole("region", { name: "Pinned" });
+  await user.click(pinnedList().getByRole("button", { name: "Edit Alpha · Channel: web" }));
+  const form = within(screen.getByRole("group", { name: "Edit Alpha · Channel: web" }));
+  expect((form.getByLabelText("Warn below") as HTMLInputElement).value).toBe("10");
+  expect((form.getByLabelText("Warn above") as HTMLInputElement).value).toBe("20");
+  expect((form.getByLabelText("Value") as HTMLInputElement).value).toBe("3");
+  expect((form.getByLabelText("By (optional)") as HTMLInputElement).value).toBe("2026-12-31");
+  await user.clear(form.getByLabelText("Warn above"));
+  await user.type(form.getByLabelText("Warn above"), "5");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(await form.findByRole("alert")).toBeTruthy();
+  expect(form.getByRole("alert").textContent).toBe("Warn below cannot be above warn above.");
+  expect(api.updateOpsProject).not.toHaveBeenCalled();
+  await user.clear(form.getByLabelText("Warn below"));
+  expect(form.queryByRole("alert")).toBeNull();
+});
+
+test("turning Show on Home back on is refused while six other pins are on Home", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const names = ["a1", "a2", "a3", "a4", "a5", "a6"];
+  open([...names.map((name) => refOf(name)), { ...refOf("w"), showOnHome: false }], [...names, "w"]);
+  await screen.findByRole("region", { name: "Pinned" });
+  await user.click(within(screen.getByRole("list", { name: "Watches" })).getByRole("button", { name: "Edit W · Channel: web" }));
+  const form = within(screen.getByRole("group", { name: "Edit W · Channel: web" }));
+  await user.click(form.getByRole("checkbox", { name: "Show on Home" }));
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect((await form.findByRole("alert")).textContent).toBe("Home shows at most 6 pins. Turn another one off first.");
+  expect(api.updateOpsProject).not.toHaveBeenCalled();
+});
+
+test("a failed save keeps the edit form open and shows the error", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  api.updateOpsProject.mockRejectedValue(new Error("limits are out of order"));
+  open([refOf("alpha")]);
+  await screen.findByRole("region", { name: "Pinned" });
+  await user.click(pinnedList().getByRole("button", { name: "Edit Alpha · Channel: web" }));
+  const form = within(screen.getByRole("group", { name: "Edit Alpha · Channel: web" }));
+  await user.type(form.getByLabelText("Warn above"), "1");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("limits are out of order")).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Edit Alpha · Channel: web" })).toBeTruthy();
 });
 
 test("a pin that matches nothing stays listed as unknown with its reason, so it can be unpinned", async () => {

@@ -4,7 +4,7 @@ import { collectOpsSource, fetchOpsDecisions, fetchOpsProjectDetail, updateOpsPr
 import { dimensionChips, formatMetricValue, formatPointPeriod, isCollectSource, metricLabel, periodText } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { agentName, dataOf, sourceName, sourceViewOf } from "../../operations-model";
-import { isPinned, PIN_LIMIT, togglePin } from "../../operations-pins";
+import { homeIsFull, isPinned, PIN_LIMIT, togglePin } from "../../operations-pins";
 import type { OpsKeyMetricRef, OpsOverviewMetric, OpsProjectOverview, OpsProjectSnapshot } from "../../operations-types";
 import { overviewFailureReason } from "../../operations-problems";
 import { relativeTime } from "../../time";
@@ -120,14 +120,16 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
     }
   };
 
-  const savePins = async (next: OpsKeyMetricRef[]) => {
+  const savePins = async (next: OpsKeyMetricRef[]): Promise<boolean> => {
     setPinBusy(true);
     setError(null);
     try {
       await updateOpsProject(id, { keyMetrics: next });
       await reload();
+      return true;
     } catch (err) {
       setError(errorText(err, "Could not save the pinned numbers."));
+      return false;
     } finally {
       setPinBusy(false);
     }
@@ -139,6 +141,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
   const pin: PinControl = {
     isPinned: (metric: OpsOverviewMetric) => isPinned(refs, metric),
     canPin: refs.length < PIN_LIMIT,
+    homeFull: homeIsFull(refs),
     busy: pinBusy,
     toggle: (metric: OpsOverviewMetric) => void savePins(togglePin(refs, metric)),
   };
@@ -163,7 +166,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         </p>
       )}
 
-      <PinnedNumbers pinned={current.pinned ?? []} refs={refs} busy={pinBusy} onChange={(next) => void savePins(next)} />
+      <PinnedNumbers pinned={current.pinned ?? []} refs={refs} busy={pinBusy} onChange={savePins} />
 
       <KeyNumbers overview={current} sources={sources} pin={pin} />
 

@@ -10,7 +10,7 @@ export type OpsSourceState = "not-configured" | "waiting-file" | "ready" | "degr
 
 export type OpsAgentState = "draft" | "active" | "paused" | "archived";
 
-export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask" | "request" | "answers" | "chain";
+export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask" | "request" | "answers" | "chain" | "breach";
 
 export type OpsCollectionStatus = "ok" | "unchanged" | "failed";
 
@@ -102,6 +102,23 @@ export interface OpsSourceInput {
   mode: OpsSourceMode;
 }
 
+export interface OpsPinLimits {
+  min?: number;
+  max?: number;
+  criticalMin?: number;
+  criticalMax?: number;
+}
+
+export type OpsGoalDirection = "at-least" | "at-most";
+
+export interface OpsPinGoal {
+  value: number;
+  direction: OpsGoalDirection;
+  by?: string;
+}
+
+export type OpsPinState = "ok" | "warning" | "critical" | "unknown";
+
 export interface OpsKeyMetricRef {
   sourceId: string;
   metric: string;
@@ -109,10 +126,21 @@ export interface OpsKeyMetricRef {
   aggregate?: "sum";
   by?: string;
   label?: string;
+  limits?: OpsPinLimits;
+  goal?: OpsPinGoal;
+  showOnHome?: boolean;
+}
+
+export interface OpsPinnedGoal {
+  value: number;
+  direction: OpsGoalDirection;
+  by: string | null;
+  met: boolean;
+  progressPct: number | null;
 }
 
 export interface OpsBriefing {
-  counts: { criticalAlerts: number; openDecisions: number; overdueDecisions: number };
+  counts: { criticalAlerts: number; openDecisions: number; overdueDecisions: number; followUpsDue?: number; breaches?: { warning: number; critical: number } };
   reports: { agentName: string; title: string; createdAt: number }[];
 }
 
@@ -135,6 +163,7 @@ export interface OpsAgentLimits {
 export interface OpsAgentTriggers {
   onSourceChange: string[];
   debounceHours: number;
+  onBreach?: boolean;
 }
 
 export type OpsPermissionLevel = "read" | "hub-actions";
@@ -220,6 +249,7 @@ export interface OpsRun {
   durationMs: number | null;
   tokensIn: number | null;
   tokensOut: number | null;
+  tokensCounted?: number | null;
   costUsd: number | null;
   sourcesUsed: string[];
 }
@@ -295,6 +325,9 @@ export interface OpsDecision {
   chosenOption?: string | null;
   raisedCount?: number;
   similarTo?: string | null;
+  followUpAt?: number | null;
+  outcome?: string | null;
+  outcomeAt?: number | null;
 }
 
 export interface OpsDecisionPatch {
@@ -302,6 +335,9 @@ export interface OpsDecisionPatch {
   snoozedUntil?: number;
   resolution?: string;
   chosenOption?: string;
+  followUpInDays?: number;
+  followUpAt?: number;
+  outcome?: string;
 }
 
 export interface OpsSnapshotPoint {
@@ -509,6 +545,11 @@ export interface OpsPinnedMetric {
   combined: "single" | "sum" | "first" | "none";
   note: string | null;
   metric: OpsOverviewMetric;
+  state?: OpsPinState;
+  since?: number | null;
+  partial?: boolean;
+  limits?: OpsPinLimits | null;
+  goal?: OpsPinnedGoal | null;
 }
 
 export interface OpsProjectOverview {
@@ -604,7 +645,8 @@ export type OpsNotifySeverity = "info" | "warning" | "critical";
 
 export interface OpsNotification {
   id: string;
-  agentId: string;
+  agentId: string | null;
+  projectId?: string | null;
   runId: string | null;
   title: string;
   body: string;
@@ -789,6 +831,7 @@ export interface OpsFlowAgent {
   running: OpsFlowRunning | null;
   lastRun: { status: string; finishedAt: number | null; trigger: string } | null;
   memoryNotes: number;
+  onBreach?: boolean;
 }
 
 export interface OpsFlowSource {
@@ -823,7 +866,7 @@ export interface OpsFlow {
   sources: OpsFlowSource[];
   chains: OpsFlowChain[];
   conversations: OpsFlowConversation[];
-  attention: { openDecisions: number; criticalAlerts: number; pendingProposals: number };
+  attention: { openDecisions: number; criticalAlerts: number; pendingProposals: number; breaches?: number | { warning: number; critical: number } };
 }
 
 export interface OpsFlowSummary {

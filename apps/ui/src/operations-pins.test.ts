@@ -61,7 +61,7 @@ test("renaming trims and bounds the label and an empty label removes it", () => 
   expect(renamePin(list, 0, "   ")[0]).toEqual({ sourceId: "s1", metric: "a" });
   expect(renamePin(list, 1, "x".repeat(60))[1]?.label).toHaveLength(PIN_LABEL_MAX);
   expect(renamePin(list, 1, "Kept")[0]).toBe(list[0]);
-  expect(PIN_LIMIT).toBe(6);
+  expect(PIN_LIMIT).toBe(12);
 });
 
 test("the Home numbers are exactly the pins, in order and with their labels, up to six", () => {

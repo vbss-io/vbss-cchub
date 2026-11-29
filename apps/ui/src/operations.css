@@ -1392,7 +1392,7 @@
 .ops__glancename {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1478,6 +1478,7 @@
 .ops__pinactions {
   display: inline-flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -1490,4 +1491,208 @@
   font-size: 10px;
   line-height: 16px;
   cursor: help;
+}
+
+.ops__pinstate {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ops__pindot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: var(--ended);
+  border-radius: 50%;
+}
+
+.ops__pinstate--ok .ops__pindot {
+  background: var(--ok);
+}
+
+.ops__pinstate--warning .ops__pindot {
+  background: var(--amber);
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.ops__pinstate--critical .ops__pindot {
+  background: var(--hold);
+  border-radius: 2px;
+}
+
+.ops__pinstate--unknown .ops__pindot {
+  background: transparent;
+  border: 2px solid var(--ended);
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+}
+
+.ops__pinstate--warning .ops__pinstateword {
+  color: var(--amber);
+}
+
+.ops__pinstate--critical .ops__pinstateword {
+  color: var(--hold);
+}
+
+.ops__glancerow--critical {
+  border-left: 4px solid var(--hold);
+}
+
+.ops__glancerow--warning {
+  border-left: 4px solid var(--amber);
+}
+
+.ops__goal {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 26px;
+  min-width: 0;
+}
+
+.ops__goalbar {
+  height: 4px;
+  overflow: hidden;
+  background: var(--panel-3);
+  border-radius: 2px;
+}
+
+.ops__goalfill {
+  display: block;
+  height: 100%;
+  background: var(--go);
+  border-radius: 2px;
+}
+
+.ops__goalfill--met {
+  background: var(--ok);
+}
+
+.ops__goaltext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops__pincount {
+  margin: 0;
+}
+
+.ops__pinsummary {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ops__pinedit {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  min-width: 0;
+  padding: 12px 0 4px;
+}
+
+.ops__pinedit > .ops__pincheck,
+.ops__pinedit > .error,
+.ops__pinedit > .actions {
+  grid-column: 1 / -1;
+}
+
+.ops__pinfield {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ops__pinfield legend {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ops__pingrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.ops__pingrid .in,
+.ops__pingrid .select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.ops__pinwide {
+  grid-column: 1 / -1;
+}
+
+.ops__pincheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.ops__followup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.ops__followup .in {
+  flex: none;
+  width: 72px;
+}
+
+.ops__followactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .ops__pinedit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ops__tokencounted {
+  display: block;
+  margin-top: 4px;
+}
+
+.ops-flow__limits rect {
+  fill: none;
+  stroke: var(--border-2);
+  stroke-width: 1;
+}
+
+.ops-flow__limits text {
+  fill: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
 }
