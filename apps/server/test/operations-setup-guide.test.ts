@@ -310,7 +310,7 @@ describe("setup guide sections on limits, follow-ups and the digest", () => {
 
   it("explains the digest, the order of reading and what it never does", () => {
     const text = sectionText("Reading cheaply with the digest");
-    for (const word of ["6000 characters", "top 12", "top 8", "top 10", "10th to 90th percentile", "last 12 complete points", "needs 6 points", "14 days or less", "never 0", "`omitted`", "ops_digest, then ops_metrics", "count as used by the run"]) assert.ok(text.includes(word), word);
+    for (const word of ["6000 characters", "top 12", "top 8", "top 10", "10th to 90th percentile", "at most 11", "needs 6 of them", "only rises or only falls", "renewal", "14 days or less", "never 0", "`omitted`", "ops_digest, then ops_metrics", "count as used by the run"]) assert.ok(text.includes(word), word);
   });
 
   it("mentions the token limit meaning, the breach trigger and pattern env keys where they belong", () => {
