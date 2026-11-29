@@ -2,15 +2,17 @@ import { onSnapshotStored, type SnapshotStoredEvent } from "./collector.js";
 import { lastTriggerRunAt } from "./collect-store.js";
 import { countMonitorNotificationsSince, createNotification } from "./hub-actions.js";
 import { pinKeyOf } from "./key-metrics.js";
-import { readingOf, type MetricReading } from "./metric-reading.js";
-import { crossedLimit, formatValue } from "./pin-limits.js";
-import { deletePinState, deletePinStatesExcept, getPinState, savePinState } from "./pin-state-store.js";
-import { pinnedMetricsOf, type PinnedMetric } from "./overview.js";
+import { latestIsUnknown, readingIsOlder, readingOf, type MetricReading } from "./metric-reading.js";
+import { crossedLimit, formatValue, stateOf } from "./pin-limits.js";
+import { type SentLog, deletePinState, deletePinStatesExcept, getPinState, listUnannouncedPinStates, savePinState } from "./pin-state-store.js";
+import { pinnedMetricsOf, RECOVERY_EVALUATIONS, type PinnedMetric } from "./overview.js";
 import { OpsRunRefused, runAgent } from "./runner.js";
 import { getProject, getSource, listAgents, listProjects } from "./store.js";
 import { MONITOR_DAILY_CAP, type NotifySeverity, type PinState, type ProjectRecord } from "./types.js";
 
 export const SUPPRESSED_TITLE = "Monitor: more alerts were suppressed today";
+export const CRITICAL_SUPPRESSED_TITLE = "Monitor: more critical alerts were suppressed today";
+export const QUIET_WINDOW_MS = 6 * 3_600_000;
 const HOUR_MS = 3_600_000;
 const NAME_CUT = 100;
 const PARTIAL_PREFIX = "So far: ";
@@ -35,25 +37,35 @@ const startOfLocalDay = (now: number): number => {
 
 const periodText = (reading: MetricReading): string | null => (reading.period === null ? null : `${reading.period.from} to ${reading.period.to}`);
 
-function emit(now: number, projectId: string, severity: NotifySeverity, title: string, body: string): boolean {
+function capReached(now: number, severity: NotifySeverity): boolean {
+  const critical = severity === "critical";
   const since = startOfLocalDay(now);
-  if (countMonitorNotificationsSince(since) >= MONITOR_DAILY_CAP) {
-    if (countMonitorNotificationsSince(since, SUPPRESSED_TITLE) === 0) {
-      createNotification({
-        agentId: null,
-        runId: null,
-        projectId: null,
-        title: SUPPRESSED_TITLE,
-        body: `The Monitor already sent ${MONITOR_DAILY_CAP} alerts today. Pins that cross their limits are still tracked; open the projects to see their state.`,
-        severity: "warning",
-        now,
-      });
-    }
-    return false;
+  if (countMonitorNotificationsSince(since, critical ? "critical" : "other") < MONITOR_DAILY_CAP) return false;
+  const title = critical ? CRITICAL_SUPPRESSED_TITLE : SUPPRESSED_TITLE;
+  if (countMonitorNotificationsSince(since, "other", title) === 0) {
+    createNotification({
+      agentId: null,
+      runId: null,
+      projectId: null,
+      title,
+      body: `The Monitor already sent ${MONITOR_DAILY_CAP} ${critical ? "critical " : ""}alerts today. Pins that cross their limits are still tracked and announced when the daily limit allows; open the projects to see their state.`,
+      severity: "warning",
+      now,
+    });
   }
+  return true;
+}
+
+function emit(now: number, projectId: string, severity: NotifySeverity, title: string, body: string): boolean {
+  if (capReached(now, severity)) return false;
   createNotification({ agentId: null, runId: null, projectId, title, body, severity, now });
   return true;
 }
+
+const inQuietWindow = (sentLog: SentLog | undefined, severity: NotifySeverity, now: number): boolean => {
+  const last = sentLog?.[severity];
+  return last !== undefined && now - last < QUIET_WINDOW_MS;
+};
 
 interface Described {
   label: string;
@@ -81,44 +93,78 @@ function describe(project: ProjectRecord, pin: PinnedMetric, reading: MetricRead
   return { label, valueText, limitText: crossed?.text ?? null, body, period };
 }
 
-function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number): PinBreach | null {
+const isBreach = (state: PinState): state is "warning" | "critical" => state === "warning" || state === "critical";
+
+function breachOf(project: ProjectRecord, info: Described, severity: "warning" | "critical"): PinBreach {
+  return { projectId: project.id, projectName: project.name, label: info.label, value: info.valueText, limit: info.limitText ?? "none", period: info.period, severity };
+}
+
+function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number, immediate: boolean): PinBreach | null {
   const key = pinKeyOf(pin.ref);
   if (pin.ref.limits === undefined || pin.combined === "none") {
     deletePinState(project.id, key);
     return null;
   }
   const reading = readingOf(pin.metric);
-  const state = pin.state;
-  const previous = getPinState(project.id, key);
-  const base = { projectId: project.id, pinKey: key, state, value: reading.value, period: periodText(reading), partial: reading.partial };
-  if (previous !== null && previous.state === state) {
-    savePinState({ ...base, since: previous.since, notifiedAt: previous.notifiedAt });
+  const stored = getPinState(project.id, key);
+  if (latestIsUnknown(pin.metric, reading) || readingIsOlder(reading, stored?.periodEnd ?? null)) return null;
+  const live = stateOf(pin.ref.limits, reading.value);
+  const prefix = reading.partial ? PARTIAL_PREFIX : "";
+  const info = describe(project, pin, reading, live, stored?.value ?? null);
+  const alert = { title: `${prefix}${cut(project.name, NAME_CUT)}: ${info.label} is ${info.valueText} (limit ${info.limitText ?? "none"})`, body: info.body.join("\n") };
+  const base = { projectId: project.id, pinKey: key, value: reading.value, period: periodText(reading), partial: reading.partial, periodEnd: reading.period?.to ?? null };
+  const keep = { notifiedAt: stored?.notifiedAt ?? null, sentLog: stored?.sentLog ?? {} };
+
+  if (stored === null) {
+    savePinState({ ...base, ...keep, state: live, since: now, okStreak: 0, announced: !isBreach(live), pending: isBreach(live) ? alert : null });
+    return isBreach(live) ? breachOf(project, info, live) : null;
+  }
+
+  let okStreak = 0;
+  let effective = live;
+  if (isBreach(stored.state) && live === "ok") {
+    okStreak = stored.okStreak + 1;
+    if (!immediate && okStreak < RECOVERY_EVALUATIONS) effective = stored.state;
+  }
+  if (effective === stored.state) {
+    const pending = !stored.announced && isBreach(effective) ? alert : stored.pending;
+    savePinState({ ...base, ...keep, state: effective, since: stored.since, okStreak, announced: stored.announced, pending });
     return null;
   }
-  const from: PinState | "none" = previous?.state ?? "none";
-  const entering = (state === "warning" || state === "critical") && (from === "none" || from === "ok" || from === "unknown" || (from === "warning" && state === "critical"));
-  const recovered = state === "ok" && (from === "warning" || from === "critical");
-  let notifiedAt = previous?.notifiedAt ?? null;
-  let breach: PinBreach | null = null;
-  const info = describe(project, pin, reading, state, previous?.value ?? null);
-  if (entering) {
-    const severity = state === "critical" ? "critical" : "warning";
-    const prefix = reading.partial ? PARTIAL_PREFIX : "";
-    const title = `${prefix}${cut(project.name, NAME_CUT)}: ${info.label} is ${info.valueText} (limit ${info.limitText ?? "none"})`;
-    if (emit(now, project.id, severity, title, info.body.join("\n"))) notifiedAt = now;
-    breach = { projectId: project.id, projectName: project.name, label: info.label, value: info.valueText, limit: info.limitText ?? "none", period: info.period, severity };
-  } else if (recovered) {
-    if (emit(now, project.id, "info", `${cut(project.name, NAME_CUT)}: ${info.label} is back within limits`, info.body.join("\n"))) notifiedAt = now;
+
+  const entering = isBreach(effective) && !(stored.state === "critical" && effective === "warning");
+  const recovered = effective === "ok" && isBreach(stored.state);
+  const announced = isBreach(effective) && !entering ? stored.announced : !isBreach(effective);
+  let notified = keep;
+  if (recovered && stored.announced && !inQuietWindow(stored.sentLog, "info", now)) {
+    const recovery = describe(project, pin, reading, "ok", stored.value);
+    if (emit(now, project.id, "info", `${cut(project.name, NAME_CUT)}: ${recovery.label} is back within limits`, recovery.body.join("\n"))) notified = { notifiedAt: now, sentLog: { ...stored.sentLog, info: now } };
   }
-  savePinState({ ...base, since: now, notifiedAt });
-  return breach;
+  savePinState({ ...base, ...notified, state: effective, since: now, okStreak: 0, announced, pending: isBreach(effective) && !announced ? alert : null });
+  return entering && isBreach(effective) ? breachOf(project, info, effective) : null;
 }
 
-export function evaluateProject(project: ProjectRecord, now: number, sourceIds: readonly string[] | null): PinBreach[] {
+export function announcePending(now: number): number {
+  let sent = 0;
+  const capped = new Set<NotifySeverity>();
+  for (const row of listUnannouncedPinStates()) {
+    const severity: NotifySeverity = row.state === "critical" ? "critical" : "warning";
+    if (capped.has(severity) || row.pending === null || inQuietWindow(row.sentLog, severity, now)) continue;
+    if (!emit(now, row.projectId, severity, row.pending.title, row.pending.body)) {
+      capped.add(severity);
+      continue;
+    }
+    savePinState({ ...row, announced: true, pending: null, notifiedAt: now, sentLog: { ...row.sentLog, [severity]: now } });
+    sent += 1;
+  }
+  return sent;
+}
+
+export function evaluateProject(project: ProjectRecord, now: number, sourceIds: readonly string[] | null, immediate = false): PinBreach[] {
   const breaches: PinBreach[] = [];
   for (const pin of pinnedMetricsOf(project, now, sourceIds)) {
     try {
-      const breach = evaluatePin(project, pin, now);
+      const breach = evaluatePin(project, pin, now, immediate);
       if (breach !== null) breaches.push(breach);
     } catch (err) {
       console.error(`operations monitor could not evaluate a pin of project ${project.id}: ${err instanceof Error ? err.message : String(err)}`);
@@ -170,6 +216,7 @@ export function monitorSource(event: Pick<SnapshotStoredEvent, "sourceId" | "col
       if (!project.keyMetrics.some((ref) => ref.sourceId === event.sourceId)) continue;
       guarded(() => void breaches.push(...evaluateProject(project, event.collectedAt, [event.sourceId])));
     }
+    guarded(() => void announcePending(event.collectedAt));
     guarded(() => void triggerAgentsOnBreach(breaches, event.collectedAt));
   });
 }
@@ -179,8 +226,9 @@ export function monitorProject(projectId: string, now: number = Date.now()): voi
     const project = getProject(projectId);
     if (!project) return;
     const sources = [...new Set(project.keyMetrics.map((ref) => ref.sourceId))];
-    const breaches = evaluateProject(project, now, sources);
+    const breaches = evaluateProject(project, now, sources, true);
     deletePinStatesExcept(project.id, project.keyMetrics.map(pinKeyOf));
+    announcePending(now);
     triggerAgentsOnBreach(breaches, now);
   });
 }

@@ -123,10 +123,13 @@ export function countAgentNotificationsSince(agentId: string, since: number): nu
   return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ?`).get(agentId, since) as { total: number }).total;
 }
 
-export function countMonitorNotificationsSince(since: number, title: string | null = null): number {
+export type MonitorCapScope = "critical" | "other";
+
+export function countMonitorNotificationsSince(since: number, scope: MonitorCapScope, title: string | null = null): number {
+  const severity = scope === "critical" ? "severity = 'critical'" : "severity != 'critical'";
   return title === null
-    ? (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ?`).get(MONITOR_AGENT_ID, since) as { total: number }).total
-    : (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ? AND title = ?`).get(MONITOR_AGENT_ID, since, title) as { total: number }).total;
+    ? (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ? AND ${severity}`).get(MONITOR_AGENT_ID, since) as { total: number }).total
+    : (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ? AND ${severity} AND title = ?`).get(MONITOR_AGENT_ID, since, title) as { total: number }).total;
 }
 
 export function countRunNotifications(runId: string): number {

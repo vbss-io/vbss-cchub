@@ -68,8 +68,8 @@ function makeSource(id = "s1"): string {
   return id;
 }
 
-function collect(sourceId: string, items: SnapshotSeries[]): number {
-  clock += 3_600_000;
+function collect(sourceId: string, items: SnapshotSeries[], hours = 1): number {
+  clock += hours * 3_600_000;
   const stored = collectStore.insertSnapshot(sourceId, snapshot(items), clock);
   collectStore.insertCollectionRun({ sourceId, startedAt: clock, finishedAt: clock + 1, status: "ok", snapshotId: stored.id, error: null, changes: null });
   store.recordSourceCollection(sourceId, clock, "ok");
@@ -199,9 +199,11 @@ describe("state machine and notifications", () => {
         { value: 40, expect: { severity: "critical", title: /^Alpha: Revenue is 40 USD \(limit critical minimum 50\)$/ } },
         { value: 30, expect: null },
         { value: 60, expect: null },
-        { value: 150, expect: { severity: "info", title: /^Alpha: Revenue is back within limits$/ } },
+        { value: 150, expect: null },
+        { value: 160, expect: { severity: "info", title: /^Alpha: Revenue is back within limits$/ } },
         { value: 160, expect: null },
         { value: 40, expect: { severity: "critical", title: /is 40 USD/ } },
+        { value: 150, expect: null },
         { value: 150, expect: { severity: "info", title: /back within limits/ } },
       ],
     ],
@@ -234,6 +236,7 @@ describe("state machine and notifications", () => {
         { value: 250, expect: { severity: "critical", title: /critical maximum 200/ } },
         { value: 260, expect: null },
         { value: 120, expect: null },
+        { value: 90, expect: null },
         { value: 90, expect: { severity: "info", title: /back within limits/ } },
       ],
     ],
@@ -246,7 +249,7 @@ describe("state machine and notifications", () => {
       setPins([pin({ limits })]);
       let total = actions.listNotifications({ limit: 500 }).length;
       steps.forEach((step, index) => {
-        collect("s1", revenue(step.value));
+        collect("s1", revenue(step.value), 7);
         const all = sent();
         const created = all.slice(total);
         total = all.length;
@@ -641,5 +644,182 @@ describe("breach counts and stale rows", () => {
     assert.equal(pinStates.listPinStates("alpha").length, 0);
     pinStates.savePinState({ projectId: "alpha", pinKey: "ghost", state: "critical", value: 1, period: null, partial: false, since: 1, notifiedAt: null });
     assert.deepEqual((await counts()).flow, { warning: 0, critical: 0 });
+  });
+});
+
+describe("stale readings never change a state", () => {
+  const two = (jan: number | null, feb: number | null): SnapshotSeries[] => [series("revenue", [month(0, jan), month(1, feb)])];
+
+  it("keeps a warning and sends no recovery when the breaching period turns unknown and an older one is fine", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", two(110, 90));
+    assert.equal(sent().length, 1);
+    collect("s1", two(110, null));
+    assert.equal(sent().length, 1, "no all-clear on data loss");
+    assert.equal(pinStates.listPinStates("alpha")[0]?.state, "warning");
+    const [held] = overview.projectOverview("alpha").pinned;
+    assert.equal(held?.state, "warning");
+    assert.equal(held?.stale, true);
+    collect("s1", two(110, null));
+    collect("s1", two(110, null));
+    assert.equal(sent().length, 1);
+  });
+
+  it("recovers from a reading of the same or a newer period", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", two(110, 90));
+    collect("s1", two(110, null));
+    collect("s1", two(110, 120));
+    collect("s1", two(110, 120));
+    const all = sent();
+    assert.equal(all.length, 2);
+    assert.match(all[1]?.title ?? "", /back within limits/);
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.stale, false);
+  });
+
+  it("ignores an older breaching period that resurfaces after a newer reading", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", two(110, 120));
+    assert.equal(sent().length, 0);
+    collect("s1", [series("revenue", [month(0, 90)])]);
+    assert.equal(sent().length, 0, "the older period must not alert");
+    assert.equal(pinStates.listPinStates("alpha")[0]?.state, "ok");
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.stale, true);
+    assert.equal(pinStates.listPinStates("alpha")[0]?.periodEnd, "2026-02-28");
+  });
+
+  it("evaluates a first reading that has an unknown latest period as nothing", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", two(50, null));
+    assert.equal(sent().length, 0);
+    assert.equal(pinStates.listPinStates("alpha").length, 0);
+  });
+});
+
+describe("daily cap never loses a breach", () => {
+  const many = (value: number): SnapshotSeries[] => {
+    const out: SnapshotSeries[] = [];
+    for (const project of ["p1", "p2", "p3"]) for (let index = 0; index < 12; index += 1) out.push(series(`m${index}`, [month(2, value)], "count", { project }));
+    return out;
+  };
+
+  it("announces 36 breaching pins across evaluations, never twice", () => {
+    makeSource();
+    for (const project of ["p1", "p2", "p3"]) {
+      store.upsertProject(project, project.toUpperCase());
+      store.updateProject(project, { keyMetrics: Array.from({ length: 12 }, (_, index) => ({ sourceId: "s1", metric: `m${index}`, label: `M${index}`, limits: { min: 100 }, showOnHome: index < 6 })) });
+    }
+    collect("s1", many(1));
+    const first = sent();
+    assert.equal(first.filter((item) => item.title !== monitor.SUPPRESSED_TITLE).length, MONITOR_DAILY_CAP);
+    assert.equal(first.filter((item) => item.title === monitor.SUPPRESSED_TITLE).length, 1);
+    collect("s1", many(1), 24);
+    collect("s1", many(1), 1);
+    const titles = sent()
+      .filter((item) => item.title !== monitor.SUPPRESSED_TITLE)
+      .map((item) => `${item.projectId}:${item.title}`);
+    assert.equal(titles.length, 36);
+    assert.equal(new Set(titles).size, 36);
+    assert.equal(pinStates.listUnannouncedPinStates().length, 0);
+  });
+
+  it("never silences a critical because warnings used the cap", () => {
+    makeSource();
+    for (let index = 0; index < MONITOR_DAILY_CAP; index += 1) actions.createNotification({ agentId: null, runId: null, title: `warn ${index}`, body: "x", severity: "warning", now: clock });
+    setPins([pin({ limits: { min: 100, criticalMin: 50 } })]);
+    collect("s1", revenue(10), 0);
+    const mine = sent().filter((item) => item.title.startsWith("Alpha:"));
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0]?.severity, "critical");
+  });
+
+  it("caps criticals on their own and announces the rest later", () => {
+    makeSource();
+    for (let index = 0; index < MONITOR_DAILY_CAP; index += 1) actions.createNotification({ agentId: null, runId: null, title: `crit ${index}`, body: "x", severity: "critical", now: clock });
+    setPins([pin({ limits: { min: 100, criticalMin: 50 } })]);
+    collect("s1", revenue(10), 0);
+    assert.equal(sent().filter((item) => item.title.startsWith("Alpha:")).length, 0);
+    assert.equal(sent().filter((item) => item.title === monitor.CRITICAL_SUPPRESSED_TITLE).length, 1);
+    assert.equal(pinStates.listUnannouncedPinStates().length, 1);
+    collect("s1", revenue(10), 24);
+    assert.equal(sent().filter((item) => item.title.startsWith("Alpha:")).length, 1);
+  });
+
+  it("announces criticals before warnings when the cap allows only some", () => {
+    makeSource();
+    for (let index = 0; index < MONITOR_DAILY_CAP - 1; index += 1) actions.createNotification({ agentId: null, runId: null, title: `warn ${index}`, body: "x", severity: "warning", now: clock });
+    setPins([pin({ metric: "a", label: "A", limits: { min: 100 } }), pin({ metric: "b", label: "B", limits: { min: 100, criticalMin: 50 } })]);
+    collect("s1", [series("a", [month(2, 80)], "USD"), series("b", [month(2, 10)], "USD")], 0);
+    const titles = sent().map((item) => item.title);
+    assert.ok(titles.some((title) => title.startsWith("Alpha: B is 10")));
+    assert.ok(titles.some((title) => title.startsWith("Alpha: A is 80")), "the warning still fits in its own cap");
+  });
+
+  it("does not announce a pin that recovered before its alert was sent", () => {
+    makeSource();
+    for (let index = 0; index < MONITOR_DAILY_CAP; index += 1) actions.createNotification({ agentId: null, runId: null, title: `info ${index}`, body: "x", severity: "info", now: clock });
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", revenue(80), 0);
+    collect("s1", revenue(150), 0);
+    collect("s1", revenue(150), 0);
+    collect("s1", revenue(150), 24);
+    assert.equal(sent().filter((item) => item.title.startsWith("Alpha:")).length, 0);
+  });
+});
+
+describe("flapping", () => {
+  it("sends at most two notifications for 20 collections alternating around a limit", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    for (let index = 0; index < 20; index += 1) collect("s1", revenue(index % 2 === 0 ? 99 : 101));
+    assert.ok(sent().length <= 2, String(sent().length));
+    assert.ok(sent().length >= 1);
+  });
+
+  it("declares a recovery only after two evaluations inside the limits", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", revenue(80), 7);
+    collect("s1", revenue(150), 7);
+    assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "warning", "held while the recovery is not confirmed");
+    collect("s1", revenue(80), 7);
+    collect("s1", revenue(150), 7);
+    assert.equal(sent().length, 1);
+    collect("s1", revenue(150), 7);
+    assert.equal(sent().length, 2);
+    assert.match(sent()[1]?.title ?? "", /back within limits/);
+  });
+
+  it("sends criticals at least six hours apart when a pin swings between critical and warning", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100, criticalMin: 50 } })]);
+    for (let index = 0; index < 24; index += 1) collect("s1", revenue(index % 2 === 0 ? 40 : 90));
+    const criticals = sent().filter((item) => item.severity === "critical");
+    assert.ok(criticals.length >= 2 && criticals.length <= 4, String(criticals.length));
+    criticals.slice(1).forEach((item, index) => assert.ok(item.createdAt - (criticals[index] as NotificationRecord).createdAt >= 6 * 3_600_000));
+  });
+
+  it("announces a breach once when the quiet window ends and it is still unannounced", () => {
+    makeSource();
+    setPins([pin({ limits: { min: 100 } })]);
+    collect("s1", revenue(80), 1);
+    collect("s1", revenue(150), 1);
+    collect("s1", revenue(150), 1);
+    assert.equal(sent().length, 2);
+    collect("s1", revenue(70), 1);
+    assert.equal(sent().length, 2, "same severity within six hours is held back");
+    assert.equal(pinStates.listUnannouncedPinStates().length, 1);
+    collect("s1", revenue(70), 1);
+    assert.equal(sent().length, 2);
+    collect("s1", revenue(70), 3);
+    const all = sent();
+    assert.equal(all.length, 3);
+    assert.match(all[2]?.title ?? "", /is 70 USD/);
+    collect("s1", revenue(70), 7);
+    assert.equal(sent().length, 3);
   });
 });

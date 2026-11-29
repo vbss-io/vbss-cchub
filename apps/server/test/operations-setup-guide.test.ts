@@ -297,7 +297,7 @@ describe("setup guide sections on limits, follow-ups and the digest", () => {
 
   it("explains goals and limits with the rules the Hub enforces", () => {
     const text = sectionText("Goals and limits");
-    for (const word of ["criticalMin <= min <= max <= criticalMax", "`showOnHome`", "up to 12 pins and at most 6", "never a breach", "so far", "Monitor", "30 Monitor notifications", "`triggers.onBreach`", "`goal.progressPct`", "Pausing Operations does not stop it", "`counts.breaches`"]) {
+    for (const word of ["criticalMin <= min <= max <= criticalMax", "`showOnHome`", "up to 12 pins and at most 6", "never a breach", "so far", "Monitor", "2 evaluations in a row", "within 6 hours", "`stale`", "never lost", "30 warning or info notifications", "`triggers.onBreach`", "`goal.progressPct`", "Pausing Operations does not stop it", "`counts.breaches`"]) {
       assert.ok(text.toLowerCase().includes(word.toLowerCase()), word);
     }
     assert.ok(guide.GUIDE_LIMITS.monitorDailyCap === 30 && guide.GUIDE_LIMITS.keyMetricsMax === 12 && guide.GUIDE_LIMITS.keyMetricsHomeMax === 6);

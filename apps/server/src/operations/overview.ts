@@ -5,7 +5,7 @@ import { collectSettingsOf, isCollectSource } from "./collector.js";
 import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
 import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
 import { combineMatches, NO_PIN_MATCH, pinKeyOf, refMatches, SOURCE_ARCHIVED, SOURCE_MISSING, type CombineMode } from "./key-metrics.js";
-import { readingOf } from "./metric-reading.js";
+import { latestIsUnknown, readingIsOlder, readingOf } from "./metric-reading.js";
 import { goalView, stateOf, type PinGoalView } from "./pin-limits.js";
 import { listPinStates } from "./pin-state-store.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
@@ -104,6 +104,7 @@ export interface PinnedMetric {
   limits: PinLimits | null;
   goal: PinGoalView | null;
   showOnHome: boolean;
+  stale: boolean;
 }
 
 export interface ProjectOverview {
@@ -262,7 +263,9 @@ function sourceData(projects: readonly ProjectRecord[], now: number, only: reado
     });
 }
 
-type PinBase = Omit<PinnedMetric, "state" | "since" | "partial" | "limits" | "goal" | "showOnHome">;
+type PinBase = Omit<PinnedMetric, "state" | "since" | "partial" | "limits" | "goal" | "showOnHome" | "stale">;
+
+export const RECOVERY_EVALUATIONS = 2;
 
 function unknownPin(ref: KeyMetricRef, detail: string, entry: SourceData | undefined): PinBase {
   const empty: SnapshotSeries = { metric: ref.metric, unit: "", dimensions: ref.dimensions ?? {}, points: [] };
@@ -285,11 +288,16 @@ function pinnedOf(project: ProjectRecord, data: SourceData[]): PinnedMetric[] {
   return project.keyMetrics.map((ref) => {
     const base = resolvePin(project, ref, data);
     const reading = readingOf(base.metric);
-    const state = stateOf(ref.limits, reading.value);
+    const live = stateOf(ref.limits, reading.value);
     const previous = stored.get(pinKeyOf(ref));
+    const stale = ref.limits !== undefined && (latestIsUnknown(base.metric, reading) || readingIsOlder(reading, previous?.periodEnd ?? null));
+    const breached = previous !== undefined && (previous.state === "warning" || previous.state === "critical");
+    const held = previous !== undefined && (stale || (breached && live === "ok"));
+    const state = held && previous !== undefined ? previous.state : live;
     return {
       ...base,
       state,
+      stale,
       since: previous !== undefined && previous.state === state ? previous.since : null,
       partial: reading.partial,
       limits: ref.limits ?? null,
