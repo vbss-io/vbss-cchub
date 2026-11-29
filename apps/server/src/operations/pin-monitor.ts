@@ -102,10 +102,12 @@ function breachOf(project: ProjectRecord, info: Described, severity: "warning" |
 
 function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number, immediate: boolean): PinBreach | null {
   const key = pinKeyOf(pin.ref);
-  if (pin.ref.limits === undefined || pin.combined === "none") {
+  const source = getSource(pin.ref.sourceId);
+  if (pin.ref.limits === undefined || source === null || source.archivedAt !== null) {
     deletePinState(project.id, key);
     return null;
   }
+  if (pin.combined === "none") return null;
   const reading = readingOf(pin.metric);
   const stored = getPinState(project.id, key);
   if (readingIsStale(pin.metric, reading, stored)) return null;
