@@ -307,8 +307,8 @@ export interface OpsReport {
 }
 
 export type OpsDecisionAction =
-  | { option: string; kind: "investigate"; agentId: string; question: string; truncated?: boolean }
-  | { option: string; kind: "delegate"; workspace: string; repo?: string; title: string; prompt: string; truncated?: boolean };
+  | { option: string; kind: "investigate"; agentId: string; question: string; truncated?: boolean; digest?: string }
+  | { option: string; kind: "delegate"; workspace: string; repo?: string; title: string; prompt: string; truncated?: boolean; digest?: string };
 
 export type OpsDecisionActionStatus = "running" | "completed" | "failed" | "cancelled";
 
@@ -363,6 +363,7 @@ export interface OpsDecisionPatch {
   actionOption?: string;
   runAction?: boolean;
   expectedUpdatedAt?: number;
+  actionDigest?: string;
 }
 
 export interface OpsSnapshotPoint {

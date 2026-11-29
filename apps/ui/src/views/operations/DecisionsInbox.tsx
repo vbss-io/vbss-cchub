@@ -327,8 +327,8 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
             await sendStrict(resolvePatch(choice.note, running, choice.followUpInDays));
             setRunning(null);
           }}
-          onRun={async (choice: ActionChoice, seenUpdatedAt: number) => {
-            await sendStrict(runPatch(choice.note, running, choice.followUpInDays, seenUpdatedAt));
+          onRun={async (choice: ActionChoice, seenUpdatedAt: number, digest: string | undefined) => {
+            await sendStrict(runPatch(choice.note, running, choice.followUpInDays, seenUpdatedAt, digest));
             setRunning(null);
           }}
         />

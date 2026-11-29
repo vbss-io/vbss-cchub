@@ -192,8 +192,16 @@ describe("decision actions keep their distance and their height", () => {
     expect(rule(operations, ".ops__fact dd")).toMatch(/text-overflow: ellipsis/);
   });
 
+  test("the option is shown literally in a monospace box that keeps its spaces and breaks long runs", () => {
+    const box = rule(operations, ".ops__optionbox");
+    expect(box).toMatch(/white-space: pre-wrap/);
+    expect(box).toMatch(/overflow-wrap: anywhere/);
+    expect(box).toMatch(/padding: 8px 12px/);
+    expect(box).toMatch(/monospace/);
+  });
+
   test("a refusal inside the dialog sits between the scrolling body and the footer with its own padding", () => {
-    expect(rule(operations, ".ops__actionerr")).toMatch(/padding: 12px 20px 0/);
+    expect(rule(operations, ".ops__actionerr")).toMatch(/padding: 12px 20px;/);
   });
 
   test("the action run line wraps with at least 8 px between its parts", () => {

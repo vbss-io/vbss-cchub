@@ -19,7 +19,7 @@ interface Props {
   initialNote: string;
   onCancel: () => void;
   onResolveOnly: (choice: ActionChoice) => Promise<void>;
-  onRun: (choice: ActionChoice, seenUpdatedAt: number) => Promise<void>;
+  onRun: (choice: ActionChoice, seenUpdatedAt: number, digest: string | undefined) => Promise<void>;
 }
 
 interface Seen {
@@ -144,6 +144,7 @@ export function DecisionActionDialog({ decision, option, action, agents, initial
                 </>
               )}
             </dl>
+            <code className="ops__optionbox" aria-label="Option exactly as stored">{`Option: “${option}”`}</code>
             <span className="ops__factlabel" id="ops-action-text-label">
               {shown.kind === "investigate" ? "Question" : "Prompt"}
             </span>
@@ -189,7 +190,7 @@ export function DecisionActionDialog({ decision, option, action, agents, initial
           <button type="button" className="act" disabled={invalid || starting} onClick={() => void submit("only", () => onResolveOnly(choice))}>
             {pending === "only" ? "Resolving..." : "Resolve only"}
           </button>
-          <button type="button" className="act act--focus" disabled={!canRun} onClick={() => void submit("run", () => onRun(choice, (seen as Seen).updatedAt))}>
+          <button type="button" className="act act--focus" disabled={!canRun} onClick={() => void submit("run", () => onRun(choice, (seen as Seen).updatedAt, (seen as Seen).action.digest))}>
             {pending === "run" ? "Starting..." : "Resolve and run"}
           </button>
         </footer>
