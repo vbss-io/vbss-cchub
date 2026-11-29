@@ -176,23 +176,23 @@ describe("GET /flow", () => {
     const b = store.createAgent("Beta", config(), undefined, "active");
     const c = store.createAgent("Gamma", config(), undefined, "active");
     const gone = store.createAgent("Gone", config(), undefined, "archived");
-    request(a.id, b.id, "pending", 1000);
-    request(a.id, c.id, "queued", 2000);
-    request(b.id, c.id, "running", 3000);
+    const asking = request(a.id, b.id, "pending", 1000);
+    const queued = request(a.id, c.id, "queued", 2000);
+    const answering = request(b.id, c.id, "running", 3000);
     request(c.id, a.id, "answered", 4000);
     request(c.id, b.id, "failed", 5000);
     request(a.id, gone.id, "pending", 6000);
-    deferred.insertDeferred({ askerAgentId: c.id, targetAgentId: a.id, projectId: null, question: "Later?", askerRunId: null, now: 7000 });
+    const pending = deferred.insertDeferred({ askerAgentId: c.id, targetAgentId: a.id, projectId: null, question: "Later?", askerRunId: null, now: 7000 });
     const handled = deferred.insertDeferred({ askerAgentId: b.id, targetAgentId: a.id, projectId: null, question: "Done?", askerRunId: null, now: 8000 });
     deferred.markDelivered([handled.id], "run-1");
     deferred.answerDelivered("run-1", "report-1", 9000);
     deferred.insertDeferred({ askerAgentId: gone.id, targetAgentId: a.id, projectId: null, question: "Hidden", askerRunId: null, now: 9500 });
 
     assert.deepEqual((await flow()).conversations, [
-      { from: a.id, to: b.id, kind: "asking", since: 1000 },
-      { from: a.id, to: c.id, kind: "asking", since: 2000 },
-      { from: b.id, to: c.id, kind: "answering", since: 3000 },
-      { from: c.id, to: a.id, kind: "deferred", since: 7000 },
+      { from: a.id, to: b.id, kind: "asking", since: 1000, count: 1, items: [{ id: asking.id, question: "How is it?", createdAt: 1000 }] },
+      { from: a.id, to: c.id, kind: "asking", since: 2000, count: 1, items: [{ id: queued.id, question: "How is it?", createdAt: 2000 }] },
+      { from: b.id, to: c.id, kind: "answering", since: 3000, count: 1, items: [{ id: answering.id, question: "How is it?", createdAt: 3000 }] },
+      { from: c.id, to: a.id, kind: "deferred", since: 7000, count: 1, items: [{ id: pending.id, question: "Later?", createdAt: 7000 }] },
     ]);
   });
 
@@ -231,5 +231,122 @@ describe("GET /flow", () => {
     } finally {
       delegation.updateSettings({ features: { operations: true } });
     }
+  });
+});
+
+describe("conversation questions", () => {
+  const trio = () => ({ a: store.createAgent("Alpha", config(), undefined, "active"), b: store.createAgent("Beta", config(), undefined, "active"), gone: store.createAgent("Gone", config(), undefined, "archived") });
+
+  it("lists the pending deferred questions of a pair oldest first with their count, and cuts long text at 300 characters", async () => {
+    const { a, b } = trio();
+    const first = deferred.insertDeferred({ askerAgentId: a.id, targetAgentId: b.id, projectId: null, question: "x".repeat(450), askerRunId: null, now: 1000 });
+    const second = deferred.insertDeferred({ askerAgentId: a.id, targetAgentId: b.id, projectId: null, question: "Second question?", askerRunId: null, now: 2000 });
+    const other = deferred.insertDeferred({ askerAgentId: b.id, targetAgentId: a.id, projectId: null, question: "Reverse question?", askerRunId: null, now: 3000 });
+    const { conversations } = await flow();
+    const forward = conversations.filter((item) => item.from === a.id && item.to === b.id);
+    assert.equal(forward.length, 2);
+    for (const item of forward) {
+      assert.equal(item.kind, "deferred");
+      assert.equal(item.count, 2);
+      assert.deepEqual(item.items, [
+        { id: first.id, question: `${"x".repeat(300)}...`, createdAt: 1000 },
+        { id: second.id, question: "Second question?", createdAt: 2000 },
+      ]);
+    }
+    const reverse = conversations.find((item) => item.from === b.id && item.to === a.id);
+    assert.deepEqual(reverse?.items, [{ id: other.id, question: "Reverse question?", createdAt: 3000 }]);
+    assert.equal(reverse?.count, 1);
+  });
+
+  it("carries the question of a live ask and never lists more than 5 items", async () => {
+    const { a, b } = trio();
+    for (let index = 0; index < 7; index += 1) request(a.id, b.id, "pending", 1000 + index);
+    const { conversations } = await flow();
+    const asking = conversations.filter((item) => item.kind === "asking");
+    assert.equal(asking.length, 7);
+    assert.equal(asking[0]?.count, 7);
+    assert.equal(asking[0]?.items.length, 5);
+    assert.deepEqual(asking[0]?.items.map((item) => item.createdAt), [1000, 1001, 1002, 1003, 1004]);
+    assert.equal(asking[0]?.items[0]?.question, "How is it?");
+  });
+});
+
+describe("deferred question routes", () => {
+  const pair = () => ({ a: store.createAgent("Alpha", config(), undefined, "active"), b: store.createAgent("Beta", config(), undefined, "active"), c: store.createAgent("Gamma", config(), undefined, "active"), gone: store.createAgent("Gone", config(), undefined, "archived") });
+  const add = (from: string, to: string, question: string, now: number) => deferred.insertDeferred({ askerAgentId: from, targetAgentId: to, projectId: null, question, askerRunId: null, now });
+
+  it("lists pending questions in full, oldest first, filtered by from and to, among visible agents only", async () => {
+    const { a, b, c, gone } = pair();
+    const long = "q".repeat(500);
+    const one = add(a.id, b.id, long, 1000);
+    const two = add(c.id, b.id, "From gamma?", 2000);
+    add(a.id, gone.id, "To an archived agent?", 3000);
+    const answered = add(a.id, c.id, "Already answered?", 4000);
+    deferred.markDelivered([answered.id], "run-1");
+    deferred.answerDelivered("run-1", "report-1", 5000);
+    const all = await s1Request(web.base, "GET", "/ops/deferred-questions");
+    assert.equal(all.status, 200, all.text);
+    assert.deepEqual(all.json, [
+      { id: one.id, fromAgentId: a.id, toAgentId: b.id, question: long, createdAt: 1000 },
+      { id: two.id, fromAgentId: c.id, toAgentId: b.id, question: "From gamma?", createdAt: 2000 },
+    ]);
+    assert.deepEqual(((await s1Request(web.base, "GET", `/ops/deferred-questions?from=${a.id}`)).json as { id: string }[]).map((item) => item.id), [one.id]);
+    assert.deepEqual(((await s1Request(web.base, "GET", `/ops/deferred-questions?to=${b.id}`)).json as { id: string }[]).map((item) => item.id), [one.id, two.id]);
+    assert.deepEqual(((await s1Request(web.base, "GET", `/ops/deferred-questions?from=${c.id}&to=${b.id}`)).json as { id: string }[]).map((item) => item.id), [two.id]);
+    assert.deepEqual((await s1Request(web.base, "GET", `/ops/deferred-questions?from=${b.id}`)).json, []);
+  });
+
+  it("returns at most 50 questions", async () => {
+    const { a, b, c } = pair();
+    for (let index = 0; index < 55; index += 1) add(index % 2 === 0 ? a.id : c.id, b.id, `Question ${index}?`, 1000 + index);
+    const rows = (await s1Request(web.base, "GET", "/ops/deferred-questions")).json as { id: string }[];
+    assert.equal(rows.length, 50);
+  });
+
+  it("lets the owner dismiss a pending question, broadcasts the change and refuses an unknown or handled one", async () => {
+    const { a, b } = pair();
+    const question = add(a.id, b.id, "Dismiss me?", 1000);
+    const events: string[] = [];
+    const sse = await import("../src/sse.js");
+    const off = sse.onBroadcast((event) => events.push(event));
+    try {
+      const res = await s1Request(web.base, "DELETE", `/ops/deferred-questions/${question.id}`);
+      assert.equal(res.status, 200, res.text);
+      assert.deepEqual(res.json, { dismissed: question.id });
+      assert.ok(events.includes("operations"));
+    } finally {
+      off();
+    }
+    assert.equal(deferred.getDeferred(question.id), null);
+    assert.equal((await s1Request(web.base, "DELETE", `/ops/deferred-questions/${question.id}`)).status, 404);
+    const handled = add(a.id, b.id, "Handled?", 2000);
+    deferred.markDelivered([handled.id], "run-2");
+    deferred.answerDelivered("run-2", "report-2", 3000);
+    assert.equal((await s1Request(web.base, "DELETE", `/ops/deferred-questions/${handled.id}`)).status, 404);
+    assert.ok(deferred.getDeferred(handled.id));
+    assert.equal((await flow()).conversations.length, 0);
+  });
+
+  it("refuses run tokens with 403 and answers 404 while the plugin is off", async () => {
+    const { a, b } = pair();
+    const question = add(a.id, b.id, "Private?", 1000);
+    const headers = { "X-Ops-Run-Token": "A".repeat(43) };
+    assert.equal((await s1Request(web.base, "GET", "/ops/deferred-questions", undefined, headers)).status, 403);
+    assert.equal((await s1Request(web.base, "DELETE", `/ops/deferred-questions/${question.id}`, undefined, headers)).status, 403);
+    assert.ok(deferred.getDeferred(question.id));
+    delegation.updateSettings({ features: { operations: false, delegated: true } });
+    try {
+      assert.equal((await s1Request(web.base, "GET", "/ops/deferred-questions")).status, 404);
+      assert.equal((await s1Request(web.base, "DELETE", `/ops/deferred-questions/${question.id}`)).status, 404);
+    } finally {
+      delegation.updateSettings({ features: { operations: true, delegated: true } });
+    }
+  });
+
+  it("goes through the output mask like the other routes", async () => {
+    const { a, b } = pair();
+    const question = add(a.id, b.id, "Masked?", 1000);
+    const res = await s1Request(web.base, "GET", "/ops/deferred-questions", undefined, { "x-cchub-mask-secrets": "1" });
+    assert.deepEqual((res.json as { id: string }[]).map((item) => item.id), [question.id]);
   });
 });

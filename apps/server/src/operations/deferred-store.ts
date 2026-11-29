@@ -121,3 +121,24 @@ export function markDelivered(ids: readonly string[], runId: string): void {
 export function answerDelivered(runId: string, reportId: string, now: number): number {
   return db.prepare(`UPDATE ops_deferred_questions SET status = 'answered', report_id = ?, answered_at = ? WHERE delivered_run_id = ? AND status = 'pending'`).run(reportId, now, runId).changes;
 }
+
+export const DEFERRED_LIST_MAX = 50;
+
+export function listPendingDeferred(filter: { from?: string | null; to?: string | null } = {}): DeferredQuestion[] {
+  const where = [`status = 'pending'`];
+  const params: string[] = [];
+  if (filter.from) {
+    where.push(`asker_agent_id = ?`);
+    params.push(filter.from);
+  }
+  if (filter.to) {
+    where.push(`target_agent_id = ?`);
+    params.push(filter.to);
+  }
+  const rows = db.prepare(`SELECT ${columns} FROM ops_deferred_questions WHERE ${where.join(" AND ")} ORDER BY created_at, rowid`).all(...params) as DeferredRow[];
+  return rows.map(toDeferred);
+}
+
+export function dismissDeferred(id: string): boolean {
+  return db.prepare(`DELETE FROM ops_deferred_questions WHERE id = ? AND status = 'pending'`).run(id).changes > 0;
+}

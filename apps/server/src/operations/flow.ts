@@ -42,11 +42,19 @@ export interface FlowChain {
   activeRun: ChainRunRecord | null;
 }
 
+export interface FlowConversationItem {
+  id: string;
+  question: string;
+  createdAt: number;
+}
+
 export interface FlowConversation {
   from: string;
   to: string;
   kind: "asking" | "answering" | "deferred";
   since: number;
+  count: number;
+  items: FlowConversationItem[];
 }
 
 export interface OpsFlow {
@@ -58,6 +66,10 @@ export interface OpsFlow {
 }
 
 const RECENT_RUNS = 10;
+export const FLOW_ITEMS_MAX = 5;
+export const FLOW_QUESTION_CUT = 300;
+
+const cutQuestion = (text: string): string => (text.length > FLOW_QUESTION_CUT ? `${text.slice(0, FLOW_QUESTION_CUT)}...` : text);
 
 function flowAgent(agent: AgentRecord, visible: ReadonlySet<string>, sources: ReadonlySet<string>, now: number): FlowAgent {
   const permissions = permissionsOf(agent.config);
@@ -82,17 +94,32 @@ function flowAgent(agent: AgentRecord, visible: ReadonlySet<string>, sources: Re
   };
 }
 
+interface Raw {
+  id: string;
+  from: string;
+  to: string;
+  kind: FlowConversation["kind"];
+  since: number;
+  question: string;
+}
+
 function conversations(visible: ReadonlySet<string>): FlowConversation[] {
   const live = db
-    .prepare(`SELECT from_agent, to_agent, status, created_at FROM ops_messages WHERE kind = 'request' AND status IN ('pending', 'queued', 'running') AND from_agent IS NOT NULL AND to_agent IS NOT NULL ORDER BY created_at, rowid`)
-    .all() as { from_agent: string; to_agent: string; status: string; created_at: number }[];
+    .prepare(`SELECT id, from_agent, to_agent, status, created_at, body FROM ops_messages WHERE kind = 'request' AND status IN ('pending', 'queued', 'running') AND from_agent IS NOT NULL AND to_agent IS NOT NULL ORDER BY created_at, rowid`)
+    .all() as { id: string; from_agent: string; to_agent: string; status: string; created_at: number; body: string }[];
   const deferred = db
-    .prepare(`SELECT asker_agent_id, target_agent_id, created_at FROM ops_deferred_questions WHERE status = 'pending' ORDER BY created_at, rowid`)
-    .all() as { asker_agent_id: string; target_agent_id: string; created_at: number }[];
-  return [
-    ...live.map((row): FlowConversation => ({ from: row.from_agent, to: row.to_agent, kind: row.status === "running" ? "answering" : "asking", since: row.created_at })),
-    ...deferred.map((row): FlowConversation => ({ from: row.asker_agent_id, to: row.target_agent_id, kind: "deferred", since: row.created_at })),
+    .prepare(`SELECT id, asker_agent_id, target_agent_id, created_at, question FROM ops_deferred_questions WHERE status = 'pending' ORDER BY created_at, rowid`)
+    .all() as { id: string; asker_agent_id: string; target_agent_id: string; created_at: number; question: string }[];
+  const raws: Raw[] = [
+    ...live.map((row): Raw => ({ id: row.id, from: row.from_agent, to: row.to_agent, kind: row.status === "running" ? "answering" : "asking", since: row.created_at, question: row.body })),
+    ...deferred.map((row): Raw => ({ id: row.id, from: row.asker_agent_id, to: row.target_agent_id, kind: "deferred", since: row.created_at, question: row.question })),
   ].filter((item) => visible.has(item.from) && visible.has(item.to));
+  const groups = new Map<string, Raw[]>();
+  for (const raw of raws) groups.set(`${raw.kind}|${raw.from}|${raw.to}`, [...(groups.get(`${raw.kind}|${raw.from}|${raw.to}`) ?? []), raw]);
+  return raws.map((raw): FlowConversation => {
+    const group = groups.get(`${raw.kind}|${raw.from}|${raw.to}`) as Raw[];
+    return { from: raw.from, to: raw.to, kind: raw.kind, since: raw.since, count: group.length, items: group.slice(0, FLOW_ITEMS_MAX).map((item) => ({ id: item.id, question: cutQuestion(item.question), createdAt: item.since })) };
+  });
 }
 
 const countOf = (sql: string): number => (db.prepare(sql).get() as { total: number }).total;
