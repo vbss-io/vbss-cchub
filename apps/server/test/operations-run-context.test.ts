@@ -227,7 +227,7 @@ describe("run context", () => {
     assert.ok(prompt.includes(`- ${open?.decision.id} topic=hosting status=open due=2026-12-01: Renew the hosting plan?`));
     assert.match(prompt, /resolved: Move the backups\? => Moved already/);
     assert.doesNotMatch(prompt, /Unrelated beta matter/);
-    assert.match(prompt, /Read the collected snapshots through the Hub tools first/);
+    assert.match(prompt, /Start with ops_digest for your sources or projects\. Open ops_snapshots only for the metrics the digest points at, filtered by source and metric\. Call a source's own MCP tools only for what the Hub does not have\./);
     assert.match(prompt, /which data came from a snapshot \(with its collection time\) and which came from a live query/);
   });
 

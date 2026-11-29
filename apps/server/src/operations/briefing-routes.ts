@@ -4,6 +4,7 @@ import { asString, sendError } from "../route-helpers.js";
 import { parseCursor } from "./agent-output.js";
 import { snapshotsResponse, type SnapshotScope } from "./agent-api.js";
 import { buildBriefing } from "./briefing.js";
+import { digestResponse } from "./digest.js";
 import { projectBrief } from "./project-brief.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { getSource, listProjects, listSources } from "./store.js";
@@ -43,6 +44,13 @@ export function briefingRouter(): Router {
     "/briefing",
     handle((req, res) => {
       res.json(buildBriefing({ agentId: asString(req.query.agentId), projectsCursor: parseCursor(req.query.projectsCursor) }));
+    }),
+  );
+
+  router.get(
+    "/digest",
+    handle((req, res) => {
+      res.json(digestResponse({ sourceId: asString(req.query.sourceId), projectId: asString(req.query.projectId), cursor: req.query.cursor, limit: req.query.limit }, hubScope()));
     }),
   );
 
