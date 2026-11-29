@@ -1,6 +1,6 @@
-import { PIN_LIMIT } from "./operations-pins";
+import { HOME_PIN_LIMIT, onHome, pinStateShown } from "./operations-pins";
 import { averagePeriodLabel, humanPeriod, readMetric } from "./operations-readable";
-import type { OpsMetricDelta, OpsOverviewMetric, OpsOverviewSource, OpsProjectOverview, OpsSourceState } from "./operations-types";
+import type { OpsMetricDelta, OpsOverviewMetric, OpsOverviewSource, OpsPinLimits, OpsPinnedGoal, OpsPinState, OpsProjectOverview, OpsSourceState } from "./operations-types";
 
 export const CHANGE_LIMIT = 6;
 
@@ -130,6 +130,11 @@ export interface KeyNumber {
   pinned: boolean;
   note: string | null;
   summed: boolean;
+  state: OpsPinState | null;
+  since: number | null;
+  partial: boolean;
+  limits: OpsPinLimits | null;
+  goal: OpsPinnedGoal | null;
 }
 
 export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): OpsOverviewMetric[] {
@@ -148,7 +153,20 @@ export function keyNumbersOf(overview: OpsProjectOverview, limit: number = KEY_N
 }
 
 export function glanceNumbersOf(overview: OpsProjectOverview, limit: number = KEY_NUMBER_LIMIT): KeyNumber[] {
-  const pins = overview.pinned ?? [];
-  if (pins.length > 0) return pins.slice(0, PIN_LIMIT).map((pin) => ({ metric: pin.metric, label: pin.label, pinned: true, note: pin.note, summed: pin.combined === "sum" }));
-  return keyNumbersOf(overview, limit).map((metric) => ({ metric, label: null, pinned: false, note: null, summed: false }));
+  const pins = (overview.pinned ?? []).filter((pin) => onHome(pin.ref));
+  if (pins.length > 0) {
+    return pins.slice(0, HOME_PIN_LIMIT).map((pin) => ({
+      metric: pin.metric,
+      label: pin.label,
+      pinned: true,
+      note: pin.note,
+      summed: pin.combined === "sum",
+      state: pinStateShown(pin),
+      since: pin.since ?? null,
+      partial: pin.partial === true,
+      limits: pin.limits ?? null,
+      goal: pin.goal ?? null,
+    }));
+  }
+  return keyNumbersOf(overview, limit).map((metric) => ({ metric, label: null, pinned: false, note: null, summed: false, state: null, since: null, partial: false, limits: null, goal: null }));
 }
