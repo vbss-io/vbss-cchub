@@ -200,6 +200,13 @@ describe("decision actions keep their distance and their height", () => {
     expect(box).toMatch(/monospace/);
   });
 
+  test("every box of the dialog that shows stored text renders it in logical order, as stored", () => {
+    for (const selector of [".ops__promptbox", ".ops__optionbox", ".ops__fact dd"]) {
+      expect(rule(operations, selector), selector).toMatch(/unicode-bidi: plaintext/);
+      expect(rule(operations, selector), selector).toMatch(/white-space: pre-wrap/);
+    }
+  });
+
   test("a refusal inside the dialog sits between the scrolling body and the footer with its own padding", () => {
     expect(rule(operations, ".ops__actionerr")).toMatch(/padding: 12px 20px;/);
   });

@@ -744,6 +744,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
 }
 
 .ops__whatruns {
@@ -765,6 +767,7 @@
 .ops__optionbox {
   display: block;
   padding: 8px 12px;
+  unicode-bidi: plaintext;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
@@ -780,6 +783,7 @@
   padding: 12px;
   max-height: 240px;
   overflow: auto;
+  unicode-bidi: plaintext;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
