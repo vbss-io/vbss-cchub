@@ -18,6 +18,7 @@ const keyMetrics = await import("../src/operations/key-metrics.js");
 const limitsLib = await import("../src/operations/pin-limits.js");
 const monitor = await import("../src/operations/pin-monitor.js");
 const pack = await import("../src/operations/pack.js");
+const { formatMetricValue } = await import("../src/operations/metric-format.js");
 const overview = await import("../src/operations/overview.js");
 const pinStates = await import("../src/operations/pin-state-store.js");
 const collector = await import("../src/operations/collector.js");
@@ -155,10 +156,10 @@ describe("limits and goal arithmetic", () => {
   for (const [name, limits, value, expected] of states) it(`states ${name} as ${expected}`, () => assert.equal(limitsLib.stateOf(limits, value), expected));
 
   it("names the limit that was crossed", () => {
-    assert.equal(limitsLib.crossedLimit({ min: 10 }, 5, "warning")?.text, "minimum 10");
-    assert.equal(limitsLib.crossedLimit({ max: 10 }, 15, "warning")?.text, "maximum 10");
-    assert.equal(limitsLib.crossedLimit({ min: 10, criticalMin: 5 }, 1, "critical")?.text, "critical minimum 5");
-    assert.equal(limitsLib.crossedLimit({ max: 10, criticalMax: 20 }, 25, "critical")?.text, "critical maximum 20");
+    assert.equal(limitsLib.crossedLimit({ min: 10 }, 5, "warning")?.text, "below the minimum of 10");
+    assert.equal(limitsLib.crossedLimit({ max: 10 }, 15, "warning")?.text, "above the maximum of 10");
+    assert.equal(limitsLib.crossedLimit({ min: 10, criticalMin: 5 }, 1, "critical")?.text, "below the critical minimum of 5");
+    assert.equal(limitsLib.crossedLimit({ max: 10, criticalMax: 20 }, 25, "critical")?.text, "above the critical maximum of 20");
     assert.equal(limitsLib.crossedLimit({ min: 10 }, 50, "ok"), null);
     assert.equal(limitsLib.crossedLimit(undefined, 50, "warning"), null);
   });
@@ -194,26 +195,26 @@ describe("state machine and notifications", () => {
       { min: 100, criticalMin: 50 },
       [
         { value: 150, expect: null },
-        { value: 80, expect: { severity: "warning", title: /^Alpha: Revenue is 80 USD \(limit minimum 100\)$/ } },
+        { value: 80, expect: { severity: "warning", title: /^Alpha: Revenue is \$80\.00 \(below the minimum of \$100\.00\)$/ } },
         { value: 75, expect: null },
-        { value: 40, expect: { severity: "critical", title: /^Alpha: Revenue is 40 USD \(limit critical minimum 50\)$/ } },
+        { value: 40, expect: { severity: "critical", title: /^Alpha: Revenue is \$40\.00 \(below the critical minimum of \$50\.00\)$/ } },
         { value: 30, expect: null },
         { value: 60, expect: null },
         { value: 150, expect: null },
         { value: 160, expect: { severity: "info", title: /^Alpha: Revenue is back within limits$/ } },
         { value: 160, expect: null },
-        { value: 40, expect: { severity: "critical", title: /is 40 USD/ } },
+        { value: 40, expect: { severity: "critical", title: /is \$40\.00/ } },
         { value: 150, expect: null },
         { value: 150, expect: { severity: "info", title: /back within limits/ } },
       ],
     ],
-    ["notifies on a breach found at the first evaluation", { max: 100 }, [{ value: 120, expect: { severity: "warning", title: /Revenue is 120 USD \(limit maximum 100\)/ } }]],
+    ["notifies on a breach found at the first evaluation", { max: 100 }, [{ value: 120, expect: { severity: "warning", title: /Revenue is \$120\.00 \(above the maximum of \$100\.00\)/ } }]],
     ["stays silent when the first evaluation is ok", { max: 100 }, [{ value: 90, expect: null }, { value: 95, expect: null }]],
     [
       "never breaches on an unknown value and does not announce recovery from it",
       { min: 100 },
       [
-        { value: 80, expect: { severity: "warning", title: /is 80 USD/ } },
+        { value: 80, expect: { severity: "warning", title: /is \$80\.00/ } },
         { value: null, expect: null },
         { value: null, expect: null },
         { value: 120, expect: null },
@@ -223,7 +224,7 @@ describe("state machine and notifications", () => {
       "does not alert again for a breach that comes back after a gap in the data",
       { min: 100 },
       [
-        { value: 80, expect: { severity: "warning", title: /is 80 USD/ } },
+        { value: 80, expect: { severity: "warning", title: /is \$80\.00/ } },
         { value: null, expect: null },
         { value: 70, expect: null },
       ],
@@ -232,15 +233,15 @@ describe("state machine and notifications", () => {
       "does not repeat a critical alert and escalates a warning once",
       { max: 100, criticalMax: 200 },
       [
-        { value: 120, expect: { severity: "warning", title: /maximum 100/ } },
-        { value: 250, expect: { severity: "critical", title: /critical maximum 200/ } },
+        { value: 120, expect: { severity: "warning", title: /above the maximum of \$100\.00/ } },
+        { value: 250, expect: { severity: "critical", title: /above the critical maximum of \$200\.00/ } },
         { value: 260, expect: null },
         { value: 120, expect: null },
         { value: 90, expect: null },
         { value: 90, expect: { severity: "info", title: /back within limits/ } },
       ],
     ],
-    ["goes straight from ok to critical", { max: 100, criticalMax: 200 }, [{ value: 50, expect: null }, { value: 300, expect: { severity: "critical", title: /critical maximum 200/ } }]],
+    ["goes straight from ok to critical", { max: 100, criticalMax: 200 }, [{ value: 50, expect: null }, { value: 300, expect: { severity: "critical", title: /above the critical maximum of \$200\.00/ } }]],
   ];
 
   for (const [name, limits, steps] of sequences) {
@@ -287,7 +288,7 @@ describe("state machine and notifications", () => {
     collect("s1", revenue(80));
     const [note] = sent();
     const lines = (note?.body ?? "").split("\n");
-    assert.deepEqual(lines.slice(0, 4), ["Value: 80 USD (period 2026-03-01 to 2026-03-31)", "Previous value: 110 USD", "Limit crossed: minimum 100", "Source: Source s1"]);
+    assert.deepEqual(lines.slice(0, 4), ["Value: $80.00 (period 2026-03-01 to 2026-03-31)", "Previous value: $110.00", "Limit crossed: below the minimum of $100.00", "Source: Source s1"]);
     assert.equal(lines.at(-1), "Project: Alpha");
   });
 
@@ -296,7 +297,7 @@ describe("state machine and notifications", () => {
     setPins([pin({ limits: { min: 100 } })]);
     collect("s1", [series("revenue", [month(2, 40, "partial")])]);
     const [note] = sent();
-    assert.match(note?.title ?? "", /^So far: Alpha: Revenue is 40 USD \(limit minimum 100\)$/);
+    assert.match(note?.title ?? "", /^So far: Alpha: Revenue is \$40\.00 \(below the minimum of \$100\.00\)$/);
     assert.match(note?.body ?? "", /The period is not complete yet/);
     const [resolved] = overview.projectOverview("alpha").pinned;
     assert.equal(resolved?.partial, true);
@@ -379,7 +380,7 @@ describe("state machine and notifications", () => {
     assert.equal(second.status, "ok", second.error ?? "");
     const [note] = sent();
     assert.equal(sent().length, 1);
-    assert.match(note?.title ?? "", /^Alpha: Orders is [0-9.]+ count \(limit maximum 100\)$/);
+    assert.match(note?.title ?? "", /^Alpha: Orders is [0-9.]+ \(above the maximum of 100\)$/);
     assert.equal(note?.severity, "warning");
   });
 });
@@ -755,8 +756,8 @@ describe("daily cap never loses a breach", () => {
     setPins([pin({ metric: "a", label: "A", limits: { min: 100 } }), pin({ metric: "b", label: "B", limits: { min: 100, criticalMin: 50 } })]);
     collect("s1", [series("a", [month(2, 80)], "USD"), series("b", [month(2, 10)], "USD")], 0);
     const titles = sent().map((item) => item.title);
-    assert.ok(titles.some((title) => title.startsWith("Alpha: B is 10")));
-    assert.ok(titles.some((title) => title.startsWith("Alpha: A is 80")), "the warning still fits in its own cap");
+    assert.ok(titles.some((title) => title.startsWith("Alpha: B is $10.00")));
+    assert.ok(titles.some((title) => title.startsWith("Alpha: A is $80.00")), "the warning still fits in its own cap");
   });
 
   it("does not announce a pin that recovered before its alert was sent", () => {
@@ -818,7 +819,7 @@ describe("flapping", () => {
     collect("s1", revenue(70), 3);
     const all = sent();
     assert.equal(all.length, 3);
-    assert.match(all[2]?.title ?? "", /is 70 USD/);
+    assert.match(all[2]?.title ?? "", /is \$70\.00/);
     collect("s1", revenue(70), 7);
     assert.equal(sent().length, 3);
   });
@@ -840,7 +841,7 @@ describe("a held alert only goes out while the pin is still breaching", () => {
     collect("s1", revenue(150), 8);
     const titles = sent().map((item) => item.title);
     assert.equal(titles.length, 2, titles.join(" | "));
-    assert.equal(titles.some((title) => title.includes("limit none")), false);
+    assert.equal(titles.some((title) => title.includes("(within limits)")), false);
     assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "ok");
   });
 
@@ -854,8 +855,8 @@ describe("a held alert only goes out while the pin is still breaching", () => {
     collect("s1", revenue(60), 1);
     collect("s1", revenue(65), 6);
     const last = sent().at(-1);
-    assert.match(last?.title ?? "", /^Alpha: Revenue is 65 USD \(/);
-    assert.match(last?.body ?? "", /Limit crossed: minimum 100/);
+    assert.match(last?.title ?? "", /^Alpha: Revenue is \$65\.00 \(/);
+    assert.match(last?.body ?? "", /Limit crossed: below the minimum of \$100\.00/);
   });
 });
 
@@ -892,5 +893,50 @@ describe("a pin with no known value at all", () => {
     collect("s1", only(null));
     assert.equal(overview.projectOverview("alpha").pinned[0]?.stale, true);
     assert.equal(overview.projectOverview("alpha").pinned[0]?.state, "ok");
+  });
+});
+
+describe("how a monitor notification reads", () => {
+  it("formats values and limits like the Hub does for people, and phrases the limit plainly", () => {
+    makeSource();
+    store.upsertProject("beta", "Beta");
+    store.updateProject("alpha", {
+      keyMetrics: [
+        { sourceId: "s1", metric: "signups", label: "Sign-ups", limits: { criticalMin: 4, min: 5 } },
+        { sourceId: "s1", metric: "net", label: "Net revenue", limits: { min: 100 } },
+        { sourceId: "s1", metric: "rate", label: "Rate", limits: { max: 90 } },
+        { sourceId: "s1", metric: "latency", label: "Latency", limits: { max: 200 } },
+        { sourceId: "s1", metric: "euro", label: "Euro", limits: { min: 100 } },
+      ],
+    });
+    collect("s1", [
+      series("signups", [month(2, 3)], "count"),
+      series("net", [month(2, 24.6)], "BRL"),
+      series("rate", [month(2, 99.5)], "%"),
+      series("latency", [month(2, 250)], "ms"),
+      series("euro", [month(2, 24.6)], "EUR"),
+    ]);
+    const titles = sent().map((item) => item.title);
+    assert.deepEqual(
+      titles.sort(),
+      [
+        "Alpha: Euro is €24.60 (below the minimum of €100.00)",
+        "Alpha: Latency is 250 ms (above the maximum of 200 ms)",
+        "Alpha: Net revenue is R$24.60 (below the minimum of R$100.00)",
+        "Alpha: Rate is 99.5% (above the maximum of 90%)",
+        "Alpha: Sign-ups is 3 (below the critical minimum of 4)",
+      ],
+    );
+    const bodies = sent().map((item) => item.body);
+    assert.ok(bodies.some((body) => body.includes("Limit crossed: below the critical minimum of 4")));
+  });
+
+  it("falls back to the number and the unit for units the Hub does not know", () => {
+    assert.equal(formatMetricValue(12.345, "widgets"), "12.35 widgets");
+    assert.equal(formatMetricValue(12, ""), "12");
+    assert.equal(formatMetricValue(12, "count"), "12");
+    assert.equal(formatMetricValue(24.6, "USD"), "$24.60");
+    assert.equal(formatMetricValue(null, "USD"), "unknown");
+    assert.equal(formatMetricValue(2048, "bytes"), "2 KB");
   });
 });
