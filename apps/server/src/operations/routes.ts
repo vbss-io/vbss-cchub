@@ -13,6 +13,7 @@ import { alertsRouter, collabRouter } from "./collab-routes.js";
 import { collectRouter } from "./collect-routes.js";
 import { ensureCoordinator } from "./coordinator.js";
 import { decisionRouter } from "./decision-routes.js";
+import { deferredRouter } from "./deferred-routes.js";
 import { flowRouter } from "./flow.js";
 import { parseKeyMetrics } from "./key-metrics.js";
 import { memoryRouter } from "./memory-routes.js";
@@ -373,6 +374,7 @@ export function operationsRouter(): Router {
   router.use(memoryRouter());
   router.use(chainRouter());
   router.use(flowRouter());
+  router.use(deferredRouter());
   router.use(reportsRouter());
   router.use(settingsRouter());
   router.use(packRouter());

@@ -2,10 +2,19 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
+import { actionViews } from "./decision-action-parse.js";
+import { DecisionActionRefused, ensureDecisionActions, resolveAndRunAction } from "./decision-actions.js";
 import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch } from "./decision-store.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { listProjects } from "./store.js";
+import type { DecisionRecord } from "./types.js";
 import { bad, object } from "./validation.js";
+
+type ViewedDecision = Omit<DecisionRecord, "actions"> & { actions: ReturnType<typeof actionViews> };
+
+export const decisionListView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: actionViews(decision.actions) });
+
+export const decisionFullView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: decision.actions.map((action) => ({ ...action, truncated: false })) });
 
 const handle =
   (action: (req: Request, res: Response) => void): RequestHandler =>
@@ -13,6 +22,10 @@ const handle =
     try {
       action(req, res);
     } catch (err) {
+      if (err instanceof DecisionActionRefused) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
       if (err instanceof DecisionConflictError) {
         res.status(err.status).json({ error: err.message, code: "invalid-transition" });
         return;
@@ -45,6 +58,20 @@ function parseFollowUpPatch(body: Record<string, unknown>): FollowUpPatch {
   return { ...parseFollowUpFields(body), outcome: body.outcome as string | null | undefined };
 }
 
+function parseRunAction(body: Record<string, unknown>): { option: string; expectedUpdatedAt: number } | null {
+  const run = body.runAction;
+  if (run === undefined || run === null || run === false) return null;
+  if (run !== true) return bad("runAction must be a boolean");
+  if (body.status !== "resolved") bad("runAction needs status resolved");
+  const chosen = body.chosenOption;
+  if (typeof chosen !== "string" || chosen === "") bad("runAction needs chosenOption");
+  if (body.actionOption !== chosen) bad("actionOption must equal chosenOption");
+  if (typeof body.expectedUpdatedAt !== "number" || !Number.isInteger(body.expectedUpdatedAt)) bad("runAction needs expectedUpdatedAt, the updatedAt of the decision as it was shown");
+  if (body.projects !== undefined) bad("runAction cannot be combined with projects");
+  if (body.outcome !== undefined && body.outcome !== null) bad("outcome applies to a resolved decision");
+  return { option: chosen as string, expectedUpdatedAt: body.expectedUpdatedAt as number };
+}
+
 const FOLLOW_UP_FIELDS = ["followUpInDays", "followUpAt", "outcome"];
 const hasFollowUp = (body: Record<string, unknown>): boolean => FOLLOW_UP_FIELDS.some((field) => body[field] !== undefined && body[field] !== null);
 
@@ -61,6 +88,7 @@ function parseProjects(value: unknown): string[] {
 }
 
 export function decisionRouter(): Router {
+  ensureDecisionActions();
   const router = Router();
 
   router.get(
@@ -69,7 +97,7 @@ export function decisionRouter(): Router {
       const status = asString(req.query.status);
       const followUp = asString(req.query.followUp);
       if (followUp !== null && followUp !== "due") bad('followUp must be "due"');
-      res.json(listDecisions({ status: status === null ? null : parseDecisionStatus(status, "status"), projectId: asString(req.query.projectId), followUpDue: followUp === "due" }));
+      res.json(listDecisions({ status: status === null ? null : parseDecisionStatus(status, "status"), projectId: asString(req.query.projectId), followUpDue: followUp === "due" }).map(decisionListView));
     }),
   );
 
@@ -78,7 +106,7 @@ export function decisionRouter(): Router {
     handle((req, res) => {
       const decision = getDecision(String(req.params.id));
       if (!decision) throw new NotFoundError("decision not found");
-      res.json(decision);
+      res.json(decisionFullView(decision));
     }),
   );
 
@@ -87,6 +115,13 @@ export function decisionRouter(): Router {
     handle((req, res) => {
       const body = object(req.body ?? {}, "body");
       const id = String(req.params.id);
+      const run = parseRunAction(body);
+      if (run !== null) {
+        const decision = resolveAndRunAction({ id, patch: parsePatch(body), option: run.option, expectedUpdatedAt: run.expectedUpdatedAt });
+        broadcast("operations", { changedAt: Date.now() });
+        res.json(decisionFullView(decision));
+        return;
+      }
       const projects = body.projects === undefined ? null : parseProjects(body.projects);
       const current = getDecision(id);
       if (!current) throw new NotFoundError("decision not found");
@@ -97,7 +132,7 @@ export function decisionRouter(): Router {
       let decision = followOnly ? updateFollowUp(id, parseFollowUpPatch(body)) : repeatsResolved ? current : body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
       if (projects !== null) decision = updateDecisionProjects(id, projects);
       broadcast("operations", { changedAt: Date.now() });
-      res.json(decision);
+      res.json(decision === null ? decision : decisionFullView(decision));
     }),
   );
 
@@ -108,7 +143,7 @@ export function decisionRouter(): Router {
       if (typeof body.into !== "string" || body.into.trim() === "") bad("into must be the id of the decision to merge into");
       const decision = mergeDecision(String(req.params.id), (body.into as string).trim());
       broadcast("operations", { changedAt: Date.now() });
-      res.json(decision);
+      res.json(decisionFullView(decision));
     }),
   );
 

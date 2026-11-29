@@ -64,6 +64,7 @@ describe("setup guide structure", () => {
       "chains-memory-decisions-alerts",
       "goals-and-limits",
       "decision-follow-up",
+      "decision-actions",
       "reading-with-the-digest",
       "recommended-order",
       "limits",
@@ -306,6 +307,11 @@ describe("setup guide sections on limits, follow-ups and the digest", () => {
   it("explains decision follow-up and that no tool writes an outcome", () => {
     const text = sectionText("Decision follow-up");
     for (const word of ["`followUpInDays` 1-365", "`followUp: due`", "`counts.followUpsDue`", "No tool of this Hub writes an outcome", "follow-up due: check whether it happened", "never writes the outcome itself", "2000 characters"]) assert.ok(text.includes(word), word);
+  });
+
+  it("explains the actions on decision options, who can run them and why a run can be refused", () => {
+    const text = sectionText("Actions on decision options");
+    for (const word of ["`investigate`", "`delegate`", "`hub-actions` level", "At most one action per option and 5 per decision", "Options that mean waiting, accepting or doing nothing carry no action", "Never put a credential", "an invalid action is dropped", "only a person can start an action", "No tool of this Hub starts or marks an action", "exactly the text stored", "`paused`", "`agent-unavailable`", "`run-limit`", "`workspace-missing`", "`already-ran`", "`actionRun`", "follow-up due", "cut at 300 characters", "a near duplicate of an existing option is not added"]) assert.ok(text.includes(word), word);
   });
 
   it("explains the digest, the order of reading and what it never does", () => {

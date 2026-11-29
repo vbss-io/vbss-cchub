@@ -6,7 +6,7 @@ import "./hub-actions.js";
 import { resolveProjectRefs } from "./project-slug.js";
 import { listChains } from "./chain-store.js";
 import { listAgents, listProjects, listSources } from "./store.js";
-import { MONITOR_AGENT_ID } from "./types.js";
+import { MONITOR_AGENT_ID, type DecisionActionRun } from "./types.js";
 
 export const ACTIVITY_KINDS = ["run", "collection", "message", "decision", "notification", "proposal", "chain"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -150,7 +150,25 @@ function decisionItems(scope: Scope): ActivityItem[] {
     "created_at",
     scope.limit,
   );
-  return rows.map((row) => ({ kind: "decision", id: row.id, at: row.created_at, agentId: row.agent_id, title: clip(row.question), status: row.status, investigationId: null, refs: { reportId: row.report_id } }));
+  const created = rows.map((row): ActivityItem => ({ kind: "decision", id: row.id, at: row.created_at, agentId: row.agent_id, title: clip(row.question), status: row.status, investigationId: null, refs: { reportId: row.report_id } }));
+  return [...created, ...decisionActionItems(scope, where, params)];
+}
+
+function decisionActionItems(scope: Scope, where: (string | null)[], params: (string | number)[]): ActivityItem[] {
+  const rows = select<{ id: string; agent_id: string; question: string; action_run: string }>(
+    `SELECT id, agent_id, question, action_run FROM ops_decisions`,
+    [...where, "action_run IS NOT NULL"],
+    params,
+    "updated_at",
+    scope.limit,
+  );
+  return rows.flatMap((row): ActivityItem[] => {
+    const run = JSON.parse(row.action_run) as DecisionActionRun;
+    const refs = { decisionId: row.id, actionKind: run.kind, option: run.option, agentRunId: run.agentRunId, reportId: run.reportId, taskId: run.taskId };
+    const started: ActivityItem = { kind: "decision", id: `${row.id}:action-started`, at: run.startedAt, agentId: row.agent_id, title: clip(`Decision action started: ${row.question}`), status: "running", investigationId: null, refs };
+    if (run.finishedAt === null) return [started];
+    return [started, { kind: "decision", id: `${row.id}:action-finished`, at: run.finishedAt, agentId: row.agent_id, title: clip(`Decision action finished: ${row.question}`), status: run.status, investigationId: null, refs }];
+  });
 }
 
 function notificationItems(scope: Scope): ActivityItem[] {

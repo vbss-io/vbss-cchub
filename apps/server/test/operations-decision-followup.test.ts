@@ -268,7 +268,7 @@ describe("briefing follow-ups", () => {
     assert.equal(body.counts.followUpsDue, 12);
     assert.equal(body.followUps.length, 10);
     const [first] = body.followUps;
-    assert.deepEqual(Object.keys(first ?? {}).sort(), ["chosenOption", "followUpAt", "id", "projects", "question", "resolution", "resolvedAt"]);
+    assert.deepEqual(Object.keys(first ?? {}).sort(), ["actionRun", "actions", "chosenOption", "followUpAt", "id", "projects", "question", "resolution", "resolvedAt"]);
     assert.equal(first?.question, "Question number 0 about a topic?");
     assert.deepEqual(first?.projects, ["Beta"]);
     assert.equal(first?.chosenOption, "no");

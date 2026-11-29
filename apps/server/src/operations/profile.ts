@@ -14,6 +14,7 @@ import { credentialArgValues, credentialCommandValues, ID_RE, isRemoteMcpEntry, 
 
 export const OPS_CREATED_BY_PREFIX = "ops:";
 export const OPS_PROPOSAL_CREATED_BY_PREFIX = "ops-proposal:";
+export const OPS_DECISION_CREATED_BY_PREFIX = "ops-decision:";
 export const OPS_SHARE_LABEL = "operations";
 export const NOT_OPS_RUN = "not an operations run";
 export const OPS_RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,6 +32,8 @@ export interface OpsTaskRef {
 export const opsCreatedBy = (ref: OpsTaskRef): string => `${OPS_CREATED_BY_PREFIX}${ref.agentId}:${ref.revision}:${ref.opsRunId}`;
 
 export const opsProposalCreatedBy = (proposalId: string): string => `${OPS_PROPOSAL_CREATED_BY_PREFIX}${proposalId}`;
+
+export const opsDecisionCreatedBy = (decisionId: string): string => `${OPS_DECISION_CREATED_BY_PREFIX}${decisionId}`;
 
 export function parseOpsCreatedBy(createdBy: string | null): OpsTaskRef | null {
   if (!createdBy || !createdBy.startsWith(OPS_CREATED_BY_PREFIX)) return null;
