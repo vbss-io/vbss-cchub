@@ -12,9 +12,9 @@ import { bad, object } from "./validation.js";
 
 type ViewedDecision = Omit<DecisionRecord, "actions"> & { actions: ReturnType<typeof actionViews> };
 
-export const decisionListView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: actionViews(decision.actions) });
+export const decisionListView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: actionViews(decision.actions, decision.question) });
 
-export const decisionFullView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: decision.actions.map((action) => ({ ...action, truncated: false, digest: actionDigest(action) })) });
+export const decisionFullView = (decision: DecisionRecord): ViewedDecision => ({ ...decision, actions: decision.actions.map((action) => ({ ...action, truncated: false, digest: actionDigest(action, decision.question) })) });
 
 const handle =
   (action: (req: Request, res: Response) => void): RequestHandler =>

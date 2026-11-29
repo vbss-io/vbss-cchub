@@ -379,7 +379,7 @@ describe("options must be distinguishable", () => {
       const runToken = analyzing(cast.author.id);
       const res = await create(runToken, { options: ["Plain", option] });
       assert.equal(res.status, 400, res.text);
-      assert.match(res.text, /control or zero-width/);
+      assert.match(res.text, /control, zero-width or bidi/);
       assert.equal(stored().length, 0);
     });
   }
@@ -407,7 +407,7 @@ describe("options must be distinguishable", () => {
     assert.equal(decision?.actions.length, 1);
     assert.equal(dropped.length, 2);
     assert.match(dropped.join(" "), /repeats options\[0\]/);
-    assert.match(dropped.join(" "), /control or zero-width/);
+    assert.match(dropped.join(" "), /control, zero-width or bidi/);
   });
 
   it("stores at most 10 options on every path", () => {
@@ -452,9 +452,9 @@ describe("credentials in action text", () => {
     ["a client secret assignment", "client_secret=abcdEFGH1234ijkl", /secret-like name client_secret/],
     ["a PEM private key header", "Use this key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIE", /private key/],
     ["an OpenSSH private key header", "-----BEGIN OPENSSH PRIVATE KEY-----", /private key/],
-    ["a token split by a zero-width character", `Use ghp_${"a".repeat(10)}​${"a".repeat(14)} please`, /looks like a GitHub token/],
-    ["a PEM header split by a zero-width character", "-----BEGIN PRIV​ATE KEY-----", /private key/],
-    ["an assignment whose name is split by a zero-width character", "DB_PASS​WORD=hunter2hunter2", /secret-like name/],
+    ["a token split by a zero-width character", `Use ghp_${"a".repeat(10)}​${"a".repeat(14)} please`, /invisible, bidi or control character/],
+    ["a PEM header split by a zero-width character", "-----BEGIN PRIV​ATE KEY-----", /invisible, bidi or control character/],
+    ["an assignment whose name is split by a zero-width character", "DB_PASS​WORD=hunter2hunter2", /invisible, bidi or control character/],
   ];
   for (const [name, prompt, message] of refused) {
     it(`refuses ${name}`, async () => {
@@ -509,5 +509,170 @@ describe("repositories of a delegate action", () => {
     assert.equal(res.status, 400, res.text);
     assert.match(res.text, /the repo is not a git repository root/);
     assert.equal(stored().length, 0);
+  });
+});
+
+describe("invisible and bidi characters in action text, options and questions", () => {
+  const hiddenChars: [string, string][] = [
+    ["a bidi override", "‮"],
+    ["a bidi isolate", "⁦"],
+    ["a left-to-right mark", "‎"],
+    ["a zero-width space", "​"],
+    ["a zero-width joiner", "‍"],
+    ["a soft hyphen", "­"],
+    ["a byte order mark", "﻿"],
+    ["a word joiner", "⁠"],
+    ["a combining grapheme joiner", "͏"],
+    ["a hangul choseong filler", "ᅟ"],
+    ["a hangul jungseong filler", "ᅠ"],
+    ["a hangul filler", "ㅤ"],
+    ["a halfwidth hangul filler", "ﾠ"],
+    ["a variation selector", "️"],
+    ["a variation selector of the supplement", "\u{e0100}"],
+    ["a tag character", "\u{e0041}"],
+    ["a carriage return", "\r"],
+    ["a bell", "\u0007"],
+    ["an escape", "\u001b"],
+  ];
+
+  for (const [name, char] of hiddenChars) {
+    it(`refuses ${name} in a prompt, a question and a title on the tool path`, async () => {
+      const runToken = analyzing(cast.author.id);
+      for (const actions of [
+        [delegate("Reissue now", { prompt: `Deploy${char} the fix and report back` })],
+        [delegate("Reissue now", { title: `Reissue${char} the cert` })],
+        [investigate("DNS only", cast.peer.id, `Which${char} records changed?`)],
+      ]) {
+        const res = await create(runToken, { actions });
+        assert.equal(res.status, 400, `${name}: ${res.text}`);
+        assert.match(res.text, /invisible, bidi or control character/);
+      }
+      assert.equal(stored().length, 0);
+    });
+  }
+
+  it("shows the reversed-text trick as refused and still allows newlines, tabs and plain text", async () => {
+    const runToken = analyzing(cast.author.id);
+    assert.equal((await create(runToken, { actions: [delegate("Reissue now", { prompt: "Deploy ‮kcab llor‬ the fix" })] })).status, 400);
+    assert.equal((await create(runToken, { actions: [delegate("Reissue now", { prompt: "Step one:\n\t- rotate the certificate\n\t- report the new expiry date" })] })).status, 201);
+  });
+
+  it("drops an action whose text carries a hidden character on the report path and notes it", () => {
+    const dropped: string[] = [];
+    const [decision] = decisions.recordDecisions({
+      reportId: "r1",
+      agentId: cast.author.id,
+      projects: [],
+      payload: {
+        title: "w",
+        period: { from: null, to: null },
+        summary: "s",
+        facts: [],
+        gaps: [],
+        hypotheses: [],
+        recommendations: [],
+        decisions: [{ question: "Should the platform fee change next month?", options: ["Hold", "Escalate"], owner: null, due: null, actions: [delegate("Hold", { prompt: "Deploy‮ the fix" }), investigate("Escalate", cast.peer.id)] }],
+        sourcesUsed: [],
+      },
+      dropped,
+    });
+    assert.deepEqual(decision?.actions.map((action) => action.option), ["Escalate"]);
+    assert.match(dropped.join(" "), /invisible, bidi or control character/);
+  });
+
+  const hiddenOptions: [string, string][] = [
+    ["U+034F", "Wa͏it"],
+    ["U+FE0F", "Wait️"],
+    ["U+3164", "Waitㅤ"],
+    ["U+115F", "Waitᅟ"],
+    ["U+FFA0", "Waitﾠ"],
+    ["a supplement variation selector", "Wait\u{e0101}"],
+  ];
+  for (const [name, option] of hiddenOptions) {
+    it(`refuses an option with ${name}`, async () => {
+      const res = await create(analyzing(cast.author.id), { options: ["Plain", option] });
+      assert.equal(res.status, 400, res.text);
+      assert.match(res.text, /control, zero-width or bidi/);
+      assert.equal(stored().length, 0);
+    });
+  }
+
+  it("refuses a decision question with a hidden character on the tool path and strips it on the report path with a note", async () => {
+    const res = await create(analyzing(cast.author.id), { question: "Should we renew‮ the plan?" });
+    assert.equal(res.status, 400, res.text);
+    assert.match(res.text, /question contains an invisible, bidi or control character/);
+    const dropped: string[] = [];
+    const [decision] = decisions.recordDecisions({
+      reportId: "r1",
+      agentId: cast.author.id,
+      projects: [],
+      payload: { title: "w", period: { from: null, to: null }, summary: "s", facts: [], gaps: [], hypotheses: [], recommendations: [], decisions: [{ question: "Should we renew‮ the​ plan?", options: ["Yes", "No"], owner: null, due: null }], sourcesUsed: [] },
+      dropped,
+    });
+    assert.equal(decision?.question, "Should we renew the plan?");
+    assert.match(dropped.join(" "), /invisible or control characters, which were removed/);
+  });
+});
+
+describe("credential filter balance", () => {
+  const refusedText = [
+    "password: hunter2hunter2X9",
+    "password=<hunter2hunter2",
+    "PASSWORD=redactedhunter2abc",
+    "api_key=your-hunter2hunter2 and more",
+    "token: Ab3dEf9hIj1k",
+    "secret：hunter2hunter2X9",
+    "ＤＢ＿ＰＡＳＳＷＯＲＤ=hunter2hunter2",
+    "DB_PASSWORD＝hunter2hunter2",
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+    "PuTTY-User-Key-File-3: ssh-rsa",
+    "DB_PASS​WORD=hunter2hunter2",
+    `Use ghp_${"a".repeat(10)}​${"a".repeat(14)}`,
+    "client_secret: abcdef/ghijkl+mnop==",
+  ];
+  for (const text of refusedText) {
+    it(`refuses: ${text.slice(0, 44).replace(/[^\x20-\x7e]/g, "?")}`, () => {
+      assert.notEqual(parse.credentialReason(text), null);
+    });
+  }
+
+  const passingText = [
+    "password: investigate why login fails",
+    "the SECRET_KEY: configured in vault",
+    "check that api_key: missing-in-prod",
+    "the token: refreshed hourly by the job",
+    "password: rotate",
+    "secret: Wednesday",
+    "API_KEY=<your key>",
+    "API_KEY=<your-api-key-here>",
+    "TOKEN=changeme",
+    "SECRET=xxxxxxxx",
+    "PASSWORD=********",
+    "api_key: REDACTED",
+    "Use ${DB_PASSWORD} from the environment.",
+    "PASSWORD=[hidden-value]",
+    "PASSWORD=short",
+    "Set the PASSWORD variable in the dashboard.",
+    "timeout=30s retries=5",
+  ];
+  for (const text of passingText) {
+    it(`lets through: ${text.slice(0, 44)}`, () => {
+      assert.equal(parse.credentialReason(text), null);
+    });
+  }
+
+  it("refuses at creation what the filter flags and accepts what it lets through", async () => {
+    const runToken = analyzing(cast.author.id);
+    assert.equal((await create(runToken, { actions: [delegate("Reissue now", { prompt: "Rotate it: password: hunter2hunter2X9" })] })).status, 400);
+    assert.equal((await create(runToken, { actions: [delegate("Reissue now", { prompt: "Find out why login fails: password: investigate why login fails" })] })).status, 201);
+  });
+});
+
+describe("options cut to 10 keep only the actions whose option survived", () => {
+  it("drops an action on an option that was cut", () => {
+    const options = Array.from({ length: 12 }, (_, index) => `Distinct choice number ${String.fromCharCode(97 + index).repeat(3)}`);
+    const result = decisions.raiseDecision({ reportId: "r1", agentId: cast.author.id, projects: [], question: "A long list of choices with actions on the tail?", options, owner: null, due: null, actions: [investigate(options[2] as string, cast.peer.id), investigate(options[10] as string, cast.peer.id), delegate(options[11] as string)] });
+    assert.equal(result?.decision.options.length, 10);
+    assert.deepEqual(result?.decision.actions.map((action) => action.option), [options[2]]);
   });
 });

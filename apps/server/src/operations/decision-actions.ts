@@ -108,7 +108,7 @@ export function resolveAndRunAction(input: ResolveAndRun): DecisionRecord {
   if (current.updatedAt !== input.expectedUpdatedAt) throw new DecisionActionRefused("stale", "the decision changed after it was shown; reload it and read the action again before running it");
   const action = current.actions.find((item) => item.option === input.option);
   if (!action) throw new BadRequestError("the chosen option has no action");
-  if (actionDigest(action) !== input.actionDigest) throw new DecisionActionRefused("stale", "the action of this option is not the one that was shown; reload the decision and read it again before running it");
+  if (actionDigest(action, current.question) !== input.actionDigest) throw new DecisionActionRefused("stale", "the action of this option is not the one that was shown; reload the decision and read it again before running it");
   const plan = planDecisionUpdate(input.id, input.patch, now);
   checkActionGates(plan.current, action, now);
   return plan.apply(startAction(plan.current, action, now));
