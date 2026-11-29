@@ -808,6 +808,25 @@ describe("limits, goals and follow-ups on the tools", () => {
     for (const tool of tools.filter((item) => item.name.startsWith("ops_"))) assert.doesNotMatch(tool.name, /outcome|resolve|follow/);
     assert.ok(!tools.some((tool) => Object.keys(tool.inputSchema.properties ?? {}).some((key) => ["outcome", "followUpInDays"].includes(key))));
   });
+
+  it("tells the model what a decision action is, returns it as the Hub stores it and offers no tool that runs one", async () => {
+    const big = { id: "d9", status: "open", question: "Investigate the drop now or wait?", options: ["Investigate now", "Wait"], actions: Array.from({ length: 5 }, (_, index) => ({ option: `Option ${index}`, kind: "delegate", workspace: "w", title: "t", prompt: `${index}`.repeat(20_000) })), actionRun: { option: "Option 0", kind: "delegate", status: "running", startedAt: 1, finishedAt: null, agentRunId: null, reportId: null, taskId: "t1", error: null } };
+    route("GET", "/decisions/d9", { json: big });
+    const answer = textOf(await call("ops_get", { what: "decisions", id: "d9" }));
+    assert.ok(answer.length <= 45_000, `${answer.length}`);
+    const parsed = JSON.parse(answer) as { actionRun: { status: string }; actions: unknown[] };
+    assert.equal(parsed.actionRun.status, "running");
+    assert.equal(parsed.actions.length, 5);
+    const listed = { id: "d8", status: "open", question: "q", actions: [{ option: "Wait", kind: "investigate", agentId: "a1", question: "x".repeat(300), truncated: false }], actionRun: null };
+    route("GET", "/decisions", { json: [listed] });
+    assert.deepEqual(jsonOf<{ items: unknown[] }>(await call("ops_list", { what: "decisions" })).items, [listed]);
+    const { tools } = await listAll();
+    assert.match(tools.find((item) => item.name === "ops_list")?.description ?? "", /actions .*actionRun .*Only a person starts an action, from the Hub app: no tool does/);
+    assert.match(tools.find((item) => item.name === "ops_get")?.description ?? "", /no tool can run or change them/);
+    const keys = tools.flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
+    assert.ok(!keys.some((key) => /runAction|actionOption|actionRun|expectedUpdatedAt/.test(key)));
+    assert.ok(!tools.some((tool) => /run_?action|start_?action/i.test(tool.name)));
+  });
 });
 
 describe("ops_reports and ops_get reports", () => {

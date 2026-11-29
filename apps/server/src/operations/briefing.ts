@@ -1,10 +1,12 @@
 import { NotFoundError } from "../delegation-launch.js";
 import { listNextRuns } from "./chain-runner.js";
+import { actionViews } from "./decision-action-parse.js";
 import { countFollowUpsDue, listDecisions } from "./decision-store.js";
 import { listNotifications } from "./hub-actions.js";
 import { breachCounts, projectGaps, projectsOverview } from "./overview.js";
 import { pinReadings, type PinReading } from "./project-brief.js";
 import { getAgent, listAgents, listReports, listSources } from "./store.js";
+import type { DecisionActionRun, DecisionActionView } from "./types.js";
 import { permissionsOf } from "./validation.js";
 
 export const BRIEFING_CRITICAL_MAX = 20;
@@ -61,6 +63,8 @@ export interface BriefingDecision {
   due: string | null;
   raisedCount: number;
   overdue: boolean;
+  actions: DecisionActionView[];
+  actionRun: DecisionActionRun | null;
 }
 
 export interface BriefingFollowUp {
@@ -71,6 +75,8 @@ export interface BriefingFollowUp {
   resolvedAt: number;
   followUpAt: number;
   projects: string[];
+  actions: DecisionActionView[];
+  actionRun: DecisionActionRun | null;
 }
 
 export interface BriefingReport {
@@ -131,6 +137,8 @@ function openDecisions(now: number, projectNames: ReadonlyMap<string, string>): 
         due: item.due,
         raisedCount: item.raisedCount,
         overdue: due !== null && due < startOfToday,
+        actions: actionViews(item.actions),
+        actionRun: item.actionRun,
       },
     };
   });
@@ -148,6 +156,8 @@ function followUpsDue(now: number, projectNames: ReadonlyMap<string, string>): B
       resolvedAt: item.resolvedAt ?? item.updatedAt,
       followUpAt: item.followUpAt as number,
       projects: item.projects.slice(0, 5).map((id) => cut(projectNames.get(id) ?? id, NAME_CUT)),
+      actions: actionViews(item.actions),
+      actionRun: item.actionRun,
     }));
 }
 

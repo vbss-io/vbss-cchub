@@ -1,0 +1,181 @@
+import { BadRequestError, isTaskActive, NotFoundError, onRunFinished, resolveWorkspaceTarget, type RunFinishedInfo } from "../delegation-launch.js";
+import { getTask } from "../delegation-store.js";
+import { broadcast } from "../sse.js";
+import { DecisionConflictError, getDecision, listRunningActions, planDecisionUpdate, storeActionRun, type DecisionPatch } from "./decision-store.js";
+import { startOpsTask } from "./hub-actions.js";
+import { OPS_DECISION_CREATED_BY_PREFIX, opsDecisionCreatedBy } from "./profile.js";
+import { addOpsRunHooks, agentGate, askAgent, limitBreach, OpsRunRefused } from "./runner.js";
+import { getAgent, getAgentRun, isPaused } from "./store.js";
+import type { AgentRunRecord, DecisionAction, DecisionActionRun, DecisionActionRunStatus, DecisionRecord } from "./types.js";
+
+export const DELEGATE_PREAMBLE =
+  "This task was started by the owner from an Operations decision. Do exactly what is described. If you lack the access to do it, stop and report the manual steps instead of trying alternatives.";
+const DECISION_QUESTION_CUT = 300;
+const RESTART_ERROR = "the hub restarted while the action was running";
+
+export const ACTION_REFUSAL_CODES = ["paused", "agent-unavailable", "run-limit", "workspace-missing", "already-ran", "stale", "start-failed"] as const;
+export type ActionRefusalCode = (typeof ACTION_REFUSAL_CODES)[number];
+
+export class DecisionActionRefused extends Error {
+  readonly status = 409;
+
+  constructor(
+    readonly code: ActionRefusalCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const notifyChanged = (): void => broadcast("operations", { changedAt: Date.now() });
+
+const oneLine = (text: string, max: number): string => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max)}...` : flat;
+};
+
+export const investigateQuestion = (decision: Pick<DecisionRecord, "id" | "question">, action: Extract<DecisionAction, { kind: "investigate" }>): string =>
+  `From decision ${decision.id}: ${oneLine(decision.question, DECISION_QUESTION_CUT)}\n${action.question}`;
+
+function checkAgentAction(action: Extract<DecisionAction, { kind: "investigate" }>, now: number): void {
+  const agent = getAgent(action.agentId);
+  if (!agent) throw new DecisionActionRefused("agent-unavailable", `agent "${action.agentId}" no longer exists`);
+  const refusal = agentGate(agent, "ask");
+  if (refusal) throw new DecisionActionRefused(refusal.code === "paused" ? "paused" : "agent-unavailable", refusal.message);
+  const breach = limitBreach(agent, now);
+  if (breach) throw new DecisionActionRefused("run-limit", breach);
+}
+
+function checkDelegateAction(action: Extract<DecisionAction, { kind: "delegate" }>): void {
+  try {
+    resolveWorkspaceTarget(action.workspace, action.repo ?? null);
+  } catch (err) {
+    throw new DecisionActionRefused("workspace-missing", err instanceof Error ? err.message : "the workspace is not available");
+  }
+}
+
+export function checkActionGates(decision: DecisionRecord, action: DecisionAction, now: number): void {
+  if (isPaused()) throw new DecisionActionRefused("paused", "Operations are paused");
+  if (decision.actionRun?.status === "running") throw new DecisionActionRefused("already-ran", "an action of this decision is still running");
+  if (action.kind === "investigate") checkAgentAction(action, now);
+  else checkDelegateAction(action);
+}
+
+function startInvestigation(decision: DecisionRecord, action: Extract<DecisionAction, { kind: "investigate" }>, now: number): DecisionActionRun {
+  try {
+    const { run } = askAgent(action.agentId, investigateQuestion(decision, action), null, now);
+    return { option: action.option, kind: "investigate", status: "running", startedAt: now, finishedAt: null, agentRunId: run.id, reportId: null, taskId: null, error: null };
+  } catch (err) {
+    if (err instanceof OpsRunRefused) throw new DecisionActionRefused(err.code === "paused" ? "paused" : err.code === "run-limit" ? "run-limit" : "agent-unavailable", err.message);
+    throw err;
+  }
+}
+
+function startDelegation(decision: DecisionRecord, action: Extract<DecisionAction, { kind: "delegate" }>, now: number): DecisionActionRun {
+  try {
+    const detail = startOpsTask({ prompt: `${DELEGATE_PREAMBLE}\n\n${action.prompt}`, workspace: action.workspace, repo: action.repo ?? null, title: action.title, source: opsDecisionCreatedBy(decision.id) });
+    return { option: action.option, kind: "delegate", status: "running", startedAt: now, finishedAt: null, agentRunId: null, reportId: null, taskId: detail.task.id, error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "the task could not be started";
+    throw new DecisionActionRefused(err instanceof NotFoundError || err instanceof BadRequestError ? "workspace-missing" : "start-failed", message);
+  }
+}
+
+export const startAction = (decision: DecisionRecord, action: DecisionAction, now: number): DecisionActionRun =>
+  action.kind === "investigate" ? startInvestigation(decision, action, now) : startDelegation(decision, action, now);
+
+export interface ResolveAndRun {
+  id: string;
+  patch: DecisionPatch;
+  option: string;
+  expectedUpdatedAt: number;
+  now?: number;
+}
+
+export function resolveAndRunAction(input: ResolveAndRun): DecisionRecord {
+  const now = input.now ?? Date.now();
+  const current = getDecision(input.id, now);
+  if (!current) throw new NotFoundError("decision not found");
+  if (current.status === "resolved") {
+    if (current.actionRun !== null) throw new DecisionActionRefused("already-ran", "this decision is already resolved and an action ran for it; reopen it to run an action again");
+    throw new DecisionConflictError("a resolved decision cannot run an action; reopen it first");
+  }
+  if (current.updatedAt !== input.expectedUpdatedAt) throw new DecisionActionRefused("stale", "the decision changed after it was shown; reload it and read the action again before running it");
+  const action = current.actions.find((item) => item.option === input.option);
+  if (!action) throw new BadRequestError("the chosen option has no action");
+  const plan = planDecisionUpdate(input.id, input.patch, now);
+  checkActionGates(plan.current, action, now);
+  return plan.apply(startAction(plan.current, action, now));
+}
+
+function settle(decision: DecisionRecord, status: DecisionActionRunStatus, patch: Partial<DecisionActionRun>, now: number): void {
+  const run = decision.actionRun;
+  if (!run || run.status !== "running") return;
+  storeActionRun(decision.id, { ...run, ...patch, status, finishedAt: now }, now, { followUp: true });
+  notifyChanged();
+}
+
+function agentRunOutcome(run: AgentRunRecord): { status: DecisionActionRunStatus; reportId: string | null; error: string | null } {
+  if (run.status === "completed" || run.status === "partial") return { status: "completed", reportId: run.reportId, error: run.status === "partial" ? run.error : null };
+  if (run.status === "cancelled") return { status: "cancelled", reportId: null, error: run.error };
+  return { status: "failed", reportId: null, error: run.error ?? "the run failed" };
+}
+
+const FINAL_RUN_STATUSES: readonly string[] = ["completed", "partial", "failed", "cancelled"];
+
+export function settleAgentRun(run: AgentRunRecord, now: number = Date.now()): number {
+  if (!FINAL_RUN_STATUSES.includes(run.status)) return 0;
+  const waiting = listRunningActions().filter((decision) => decision.actionRun?.agentRunId === run.id);
+  for (const decision of waiting) {
+    const outcome = agentRunOutcome(run);
+    settle(decision, outcome.status, { reportId: outcome.reportId, error: outcome.error }, now);
+  }
+  return waiting.length;
+}
+
+function taskOutcome(status: string, error: string | null): { status: DecisionActionRunStatus; error: string | null } {
+  if (status === "completed" || status === "attention") return { status: "completed", error: null };
+  if (status === "cancelled") return { status: "cancelled", error };
+  return { status: "failed", error: error ?? "the task did not finish" };
+}
+
+export function settleTask(info: Pick<RunFinishedInfo, "task" | "status" | "error">, now: number = Date.now()): boolean {
+  const marker = info.task.createdBy;
+  if (marker === null || !marker.startsWith(OPS_DECISION_CREATED_BY_PREFIX)) return false;
+  const decision = getDecision(marker.slice(OPS_DECISION_CREATED_BY_PREFIX.length), now);
+  if (!decision?.actionRun || decision.actionRun.taskId !== info.task.id) return false;
+  const outcome = taskOutcome(info.status, info.error);
+  settle(decision, outcome.status, { error: outcome.error }, now);
+  return true;
+}
+
+export function recoverDecisionActions(now: number = Date.now()): number {
+  let settled = 0;
+  for (const decision of listRunningActions()) {
+    const run = decision.actionRun as DecisionActionRun;
+    if (run.kind === "delegate") {
+      const task = run.taskId === null ? null : getTask(run.taskId);
+      if (run.taskId !== null && isTaskActive(run.taskId)) continue;
+      const outcome = task === null ? { status: "failed" as const, error: "the task no longer exists" } : task.status === "pending" || task.status === "running" ? { status: "failed" as const, error: RESTART_ERROR } : taskOutcome(task.status, null);
+      settle(decision, outcome.status, { error: outcome.error }, now);
+      settled += 1;
+      continue;
+    }
+    const agentRun = run.agentRunId === null ? null : getAgentRun(run.agentRunId);
+    if (agentRun !== null && FINAL_RUN_STATUSES.includes(agentRun.status)) settled += settleAgentRun(agentRun, now);
+    else if (agentRun === null) {
+      settle(decision, "failed", { error: "the run no longer exists" }, now);
+      settled += 1;
+    }
+  }
+  return settled;
+}
+
+let hooked = false;
+
+export function ensureDecisionActions(): void {
+  if (hooked) return;
+  hooked = true;
+  addOpsRunHooks({ finished: (run) => void settleAgentRun(run), recovered: () => void recoverDecisionActions() });
+  onRunFinished((info) => void settleTask(info));
+}
