@@ -1,3 +1,4 @@
+import { MONITOR_NAME } from "../operations-collab";
 import type { OpsNotification } from "../operations-types";
 import { relativeTime } from "../time";
 
@@ -14,7 +15,7 @@ export function CriticalAlertBanner({ alerts, agentNames, busy, error, onOpen, o
   const newest = [...alerts].sort((a, b) => b.createdAt - a.createdAt)[0];
   if (newest === undefined) return null;
   const more = alerts.length - 1;
-  const agent = agentNames[newest.agentId] ?? "An agent";
+  const agent = newest.agentId === null ? MONITOR_NAME : (agentNames[newest.agentId] ?? "An agent");
 
   return (
     <div className="critical-banner" role="alert">

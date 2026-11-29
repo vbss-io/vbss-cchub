@@ -584,7 +584,7 @@ test("a decision acknowledged on Home is resolved later from See all, and one wi
   await user.click(decisions.getByRole("button", { name: /^Acknowledged/ }));
   await user.click(within(await screen.findByRole("listitem", { name: "Keep the item?" })).getByRole("button", { name: "Resolve" }));
   await user.click(screen.getByRole("button", { name: "Confirm resolved" }));
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", followUpInDays: 7 }));
   expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "acknowledged" });
 });
 

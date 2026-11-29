@@ -135,8 +135,9 @@ export const fetchOpsSnapshot = (id: string): Promise<OpsSnapshotRecord> => hubR
 
 export const uploadOpsSourceFile = (id: string, input: OpsUploadInput): Promise<OpsUploadResult> => hubRequest("POST", `${root}/sources/${enc(id)}/upload`, input);
 
-export function fetchOpsDecisions(filter: { status?: OpsDecisionStatus; projectId?: string } = {}): Promise<OpsDecision[]> {
+export function fetchOpsDecisions(filter: { status?: OpsDecisionStatus; projectId?: string; followUp?: "due" } = {}): Promise<OpsDecision[]> {
   const query = new URLSearchParams();
+  if (filter.followUp !== undefined) query.set("followUp", filter.followUp);
   if (filter.status !== undefined) query.set("status", filter.status);
   if (filter.projectId !== undefined) query.set("projectId", filter.projectId);
   const text = query.toString();

@@ -66,11 +66,54 @@ export const reopenPatch = (): OpsDecisionPatch => ({ status: "open" });
 
 export const snoozePatch = (now: number, days: number): OpsDecisionPatch => ({ status: "snoozed", snoozedUntil: snoozeUntil(now, days) });
 
-export function resolvePatch(resolution: string, chosenOption?: string): OpsDecisionPatch {
+export function resolvePatch(resolution: string, chosenOption?: string, followUpInDays?: number | null): OpsDecisionPatch {
   const text = resolution.trim();
-  if (chosenOption !== undefined) return { status: "resolved", chosenOption, resolution: choiceNote(chosenOption, text) };
-  return { status: "resolved", ...(text.length > 0 ? { resolution: text } : {}) };
+  const follow = followUpInDays === undefined || followUpInDays === null ? {} : { followUpInDays };
+  if (chosenOption !== undefined) return { status: "resolved", chosenOption, resolution: choiceNote(chosenOption, text), ...follow };
+  return { status: "resolved", ...(text.length > 0 ? { resolution: text } : {}), ...follow };
 }
+
+export const FOLLOW_UP_DEFAULT_DAYS = "7";
+
+export const FOLLOW_UP_MAX_DAYS = 365;
+
+export const OUTCOME_MAX = 2000;
+
+export const LATER_OPTIONS: readonly { key: string; label: string; days: number }[] = [
+  { key: "1", label: "1 day", days: 1 },
+  { key: "3", label: "3 days", days: 3 },
+  { key: "7", label: "7 days", days: 7 },
+  { key: "14", label: "14 days", days: 14 },
+];
+
+export const DEFAULT_LATER_KEY = "7";
+
+export function followUpDays(raw: string): number | null {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number(text);
+  return value >= 1 && value <= FOLLOW_UP_MAX_DAYS ? value : null;
+}
+
+export const followUpDaysProblem = (raw: string): string | null => (followUpDays(raw) === null ? `Days must be a whole number from 1 to ${FOLLOW_UP_MAX_DAYS}.` : null);
+
+export const outcomeProblem = (text: string): string | null => lengthProblem(text.trim(), "The outcome", OUTCOME_MAX);
+
+export const isFollowUpDue = (decision: Pick<OpsDecision, "status" | "followUpAt" | "outcome">, now: number): boolean =>
+  decision.status === "resolved" && typeof decision.followUpAt === "number" && decision.followUpAt <= now && (decision.outcome ?? null) === null;
+
+export const followUpsDue = (decisions: readonly OpsDecision[] | null, now: number): OpsDecision[] =>
+  (decisions ?? []).filter((decision) => isFollowUpDue(decision, now)).sort((a, b) => (a.followUpAt as number) - (b.followUpAt as number));
+
+const keepResolution = (decision: OpsDecision): OpsDecisionPatch => ({
+  status: "resolved",
+  ...(decision.chosenOption === undefined || decision.chosenOption === null ? {} : { chosenOption: decision.chosenOption }),
+  ...(decision.resolution === null ? {} : { resolution: decision.resolution }),
+});
+
+export const outcomePatch = (decision: OpsDecision, outcome: string): OpsDecisionPatch => ({ ...keepResolution(decision), outcome: outcome.trim() });
+
+export const postponePatch = (decision: OpsDecision, days: number): OpsDecisionPatch => ({ ...keepResolution(decision), followUpInDays: days });
 
 export function resolutionNote(decision: Pick<OpsDecision, "resolution" | "chosenOption">): string | null {
   const resolution = decision.resolution;

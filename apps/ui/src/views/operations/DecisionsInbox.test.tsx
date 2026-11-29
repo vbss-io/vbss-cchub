@@ -5,7 +5,7 @@ import type { OpsDecision, OpsDecisionStatus } from "../../operations-types";
 import { agent, decision, NOW, project } from "../../test-support/operations-fixtures";
 import { DecisionsInbox } from "./DecisionsInbox";
 
-type Filter = { status?: OpsDecisionStatus; projectId?: string };
+type Filter = { status?: OpsDecisionStatus; projectId?: string; followUp?: "due" };
 
 const api = vi.hoisted(() => ({
   updateOpsDecision: vi.fn<(id: string, patch: unknown) => Promise<unknown>>(),
@@ -29,7 +29,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   api.updateOpsDecision.mockReset().mockResolvedValue(decision());
   api.mergeOpsDecision.mockReset().mockResolvedValue(decision());
-  api.fetchOpsDecisions.mockReset().mockImplementation(async (filter = {}) => all.filter((item) => (filter.status === undefined || item.status === filter.status) && (filter.projectId === undefined || item.projects.includes(filter.projectId))));
+  api.fetchOpsDecisions.mockReset().mockImplementation(async (filter = {}) => (filter.followUp !== undefined ? [] : all).filter((item) => (filter.status === undefined || item.status === filter.status) && (filter.projectId === undefined || item.projects.includes(filter.projectId))));
 });
 
 afterEach(() => {
@@ -53,8 +53,9 @@ const openTab = async (user: ReturnType<typeof userEvent.setup>, name: RegExp, l
 
 test("the inbox asks the hub for one status at a time, starting on open, and counts the tab on screen", async () => {
   await setup();
-  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(1);
+  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(2);
   expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open" });
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ followUp: "due" });
   const filter = within(screen.getByRole("group", { name: "Decision status" }));
   expect(filter.getByRole("button", { name: /^Open/ }).textContent).toBe("Open2");
   expect(filter.getByRole("button", { name: /^Acknowledged/ }).textContent).toBe("Acknowledged");
@@ -89,7 +90,8 @@ test("a tab shows a loading line while its request is in flight", async () => {
 test("a project inbox sends the project filter with every status", async () => {
   const user = userEvent.setup();
   await setup({ projectId: "p1" });
-  expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "open", projectId: "p1" });
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "open", projectId: "p1" });
+  expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ followUp: "due", projectId: "p1" });
   expect(screen.queryByText("Raise the limit?")).toBeNull();
   await openTab(user, /^Acknowledged/, "Acknowledged decisions");
   expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "acknowledged", projectId: "p1" });
@@ -100,11 +102,11 @@ test("a new version refetches the active tab", async () => {
   api.fetchOpsDecisions.mockResolvedValue([decision({ id: "fresh", question: "Fresh one?" })]);
   view.rerender(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={2} onChanged={onChanged} onOpenReport={onOpenReport} />);
   expect(await screen.findByText("Fresh one?")).toBeTruthy();
-  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(2);
+  expect(api.fetchOpsDecisions).toHaveBeenCalledTimes(4);
 });
 
 test("a failed fetch shows the message and keeps the tabs usable", async () => {
-  api.fetchOpsDecisions.mockRejectedValueOnce(new Error("hub down")).mockRejectedValueOnce("nope");
+  api.fetchOpsDecisions.mockRejectedValueOnce(new Error("hub down")).mockResolvedValueOnce([]).mockRejectedValueOnce("nope");
   const user = userEvent.setup();
   await setup();
   expect((await screen.findByRole("alert")).textContent).toBe("hub down");
@@ -179,7 +181,7 @@ test("Resolve asks for an optional note and sends it trimmed", async () => {
   await user.click(first.getByRole("button", { name: "Resolve" }));
   await user.type(first.getByLabelText("Resolution note (optional)"), "  Kept for now ");
   await user.click(first.getByRole("button", { name: "Confirm resolved" }));
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Kept for now" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Kept for now", followUpInDays: 7 }));
 });
 
 test("a resolution note over 2000 characters is refused before sending, 2000 is accepted, for a decision without options", async () => {
@@ -236,7 +238,7 @@ test("a very long option never disables every button: it is sent whole as chosen
   expect(buttons().map((button) => button.disabled)).toEqual([false, true]);
   expect(item.getByText(/too long to go with/)).toBeTruthy();
   await user.click(buttons()[0]!);
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d30", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. a short reason" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d30", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. a short reason", followUpInDays: 7 }));
   all.pop();
 });
 
@@ -264,7 +266,7 @@ test("Resolve without a note sends no resolution, and Cancel backs out", async (
   expect(first.queryByLabelText("Resolution note (optional)")).toBeNull();
   await user.click(first.getByRole("button", { name: "Resolve" }));
   await user.click(first.getByRole("button", { name: "Confirm resolved" }));
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", followUpInDays: 7 }));
 });
 
 test("an acknowledged decision can be snoozed, resolved or reopened but not acknowledged again", async () => {
@@ -398,7 +400,7 @@ test("each option is a button that resolves the decision with that option", asyn
   const options = within(card("Keep the item?").getByRole("group", { name: "Resolve with an option" }));
   expect(options.getAllByRole("button").map((button) => button.textContent)).toEqual(["Keep", "Remove"]);
   await user.click(options.getByRole("button", { name: "Remove" }));
-  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Remove", resolution: "Chosen: Remove" });
+  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Remove", resolution: "Chosen: Remove", followUpInDays: 7 });
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
 });
 
@@ -409,7 +411,7 @@ test("the optional note goes along with the chosen option, trimmed", async () =>
   await user.click(item.getByRole("button", { name: "Resolve" }));
   await user.type(item.getByLabelText("Resolution note (optional)"), "  Cheaper this way  ");
   await user.click(item.getByRole("button", { name: "Keep" }));
-  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Cheaper this way" });
+  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Cheaper this way", followUpInDays: 7 });
 });
 
 test("a note over the limit also blocks the option buttons", async () => {
