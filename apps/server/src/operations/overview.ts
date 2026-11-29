@@ -5,7 +5,7 @@ import { collectSettingsOf, isCollectSource } from "./collector.js";
 import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageComparison, type CurrentPeriod, type MetricDelta, type OverviewPoint, type SeriesKind } from "./metric-compare.js";
 import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
 import { combineMatches, NO_PIN_MATCH, pinKeyOf, refMatches, SOURCE_ARCHIVED, SOURCE_MISSING, type CombineMode } from "./key-metrics.js";
-import { latestIsUnknown, readingIsOlder, readingOf } from "./metric-reading.js";
+import { readingIsStale, readingOf } from "./metric-reading.js";
 import { goalView, stateOf, type PinGoalView } from "./pin-limits.js";
 import { listPinStates } from "./pin-state-store.js";
 import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
@@ -290,7 +290,7 @@ function pinnedOf(project: ProjectRecord, data: SourceData[]): PinnedMetric[] {
     const reading = readingOf(base.metric);
     const live = stateOf(ref.limits, reading.value);
     const previous = stored.get(pinKeyOf(ref));
-    const stale = ref.limits !== undefined && (latestIsUnknown(base.metric, reading) || readingIsOlder(reading, previous?.periodEnd ?? null));
+    const stale = ref.limits !== undefined && readingIsStale(base.metric, reading, previous);
     const breached = previous !== undefined && (previous.state === "warning" || previous.state === "critical");
     const held = previous !== undefined && (stale || (breached && live === "ok"));
     const state = held && previous !== undefined ? previous.state : live;

@@ -2,7 +2,7 @@ import { onSnapshotStored, type SnapshotStoredEvent } from "./collector.js";
 import { lastTriggerRunAt } from "./collect-store.js";
 import { countMonitorNotificationsSince, createNotification } from "./hub-actions.js";
 import { pinKeyOf } from "./key-metrics.js";
-import { latestIsUnknown, readingIsOlder, readingOf, type MetricReading } from "./metric-reading.js";
+import { readingIsStale, readingOf, type MetricReading } from "./metric-reading.js";
 import { crossedLimit, formatValue, stateOf } from "./pin-limits.js";
 import { type SentLog, deletePinState, deletePinStatesExcept, getPinState, listUnannouncedPinStates, savePinState } from "./pin-state-store.js";
 import { pinnedMetricsOf, RECOVERY_EVALUATIONS, type PinnedMetric } from "./overview.js";
@@ -107,7 +107,7 @@ function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number, imm
   }
   const reading = readingOf(pin.metric);
   const stored = getPinState(project.id, key);
-  if (latestIsUnknown(pin.metric, reading) || readingIsOlder(reading, stored?.periodEnd ?? null)) return null;
+  if (readingIsStale(pin.metric, reading, stored)) return null;
   const live = stateOf(pin.ref.limits, reading.value);
   const prefix = reading.partial ? PARTIAL_PREFIX : "";
   const info = describe(project, pin, reading, live, stored?.value ?? null);
@@ -127,7 +127,7 @@ function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number, imm
     if (!immediate && okStreak < RECOVERY_EVALUATIONS) effective = stored.state;
   }
   if (effective === stored.state) {
-    const pending = !stored.announced && isBreach(effective) ? alert : stored.pending;
+    const pending = !stored.announced && isBreach(live) && live === effective ? alert : null;
     savePinState({ ...base, ...keep, state: effective, since: stored.since, okStreak, announced: stored.announced, pending });
     return null;
   }

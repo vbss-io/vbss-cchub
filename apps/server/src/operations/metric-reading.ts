@@ -21,6 +21,17 @@ export function latestIsUnknown(metric: OverviewMetric, reading: MetricReading):
   return latest !== null && latest.value === null && reading.period !== null && latest.to > reading.period.to;
 }
 
+export interface StoredReading {
+  periodEnd: string | null;
+  state: string;
+}
+
+export function readingIsStale(metric: OverviewMetric, reading: MetricReading, stored: StoredReading | null | undefined): boolean {
+  if (latestIsUnknown(metric, reading)) return true;
+  if (stored === null || stored === undefined) return false;
+  return readingIsOlder(reading, stored.periodEnd) || (reading.value === null && stored.state !== "unknown");
+}
+
 export function readingIsOlder(reading: MetricReading, storedPeriodEnd: string | null): boolean {
   return storedPeriodEnd !== null && reading.period !== null && reading.period.to < storedPeriodEnd;
 }
