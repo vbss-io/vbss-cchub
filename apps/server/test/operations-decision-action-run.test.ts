@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import express from "express";
 import { fixtures, freePort } from "./helpers.js";
@@ -23,7 +24,9 @@ const launch = await import("../src/delegation-launch.js");
 const store = await import("../src/operations/store.js");
 const decisions = await import("../src/operations/decision-store.js");
 const runs = await import("../src/operations/decision-actions.js");
+const parse = await import("../src/operations/decision-action-parse.js");
 const runner = await import("../src/operations/runner.js");
+const hubActions = await import("../src/operations/hub-actions.js");
 const activity = await import("../src/operations/activity.js");
 const { operationsRouter } = await import("../src/operations/routes.js");
 const { db } = await import("../src/db.js");
@@ -59,6 +62,16 @@ const actionDone = (id: string): Promise<DecisionRecord> =>
     return decision?.actionRun && decision.actionRun.status !== "running" ? decision : null;
   }, 30_000);
 
+const enclosingRepoState = (): string | null => {
+  try {
+    const git = (...args: string[]): string => execFileSync("git", ["-C", box.tmp, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return `${git("rev-parse", "--show-toplevel")}|${git("worktree", "list", "--porcelain")}|${git("branch", "--list", "hub/*")}`;
+  } catch {
+    return null;
+  }
+};
+const enclosingBefore = enclosingRepoState();
+
 before(async () => {
   s2InitRepo(box.repoA);
   delegation.updateSettings({ workspacesRoot: box.root, features: { operations: true, delegated: true } });
@@ -70,6 +83,7 @@ before(async () => {
 
 after(async () => {
   await idle().catch(() => true);
+  assert.equal(enclosingRepoState(), enclosingBefore, "a worktree or branch appeared in the repository that encloses the test folder");
   await web.close();
   if (db.open) db.close();
   rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
@@ -107,7 +121,11 @@ function open(actions: DecisionAction[] = [investigate("Investigate now", cast.t
   return result.decision;
 }
 
-const body = (decision: DecisionRecord, option: string, extra: Record<string, unknown> = {}) => ({ status: "resolved", resolution: `chose ${option}`, chosenOption: option, actionOption: option, runAction: true, expectedUpdatedAt: decision.updatedAt, ...extra });
+const digestOf = (decision: DecisionRecord, option: string): string | undefined => {
+  const action = decision.actions.find((item) => item.option === option);
+  return action ? parse.actionDigest(action) : undefined;
+};
+const body = (decision: DecisionRecord, option: string, extra: Record<string, unknown> = {}) => ({ status: "resolved", resolution: `chose ${option}`, chosenOption: option, actionOption: option, runAction: true, expectedUpdatedAt: decision.updatedAt, actionDigest: digestOf(decision, option), ...extra });
 const patch = (id: string, payload: unknown) => s1Request(web.base, "PATCH", `${OPS}/decisions/${id}`, payload);
 const get = (id: string): DecisionRecord => decisions.getDecision(id) as DecisionRecord;
 const counts = (): number => store.listAgentRuns(cast.target.id).length + delegation.listTasks({ limit: 100, includeArchived: true }).length;
@@ -251,8 +269,10 @@ describe("what the PATCH must carry", () => {
     ["an actionOption that differs from chosenOption", (decision) => body(decision, "Investigate now", { actionOption: "Apply the fix" }), /actionOption must equal chosenOption/],
     ["no expectedUpdatedAt", (decision) => body(decision, "Investigate now", { expectedUpdatedAt: undefined }), /needs expectedUpdatedAt/],
     ["a fractional expectedUpdatedAt", (decision) => body(decision, "Investigate now", { expectedUpdatedAt: 1.5 }), /needs expectedUpdatedAt/],
-    ["an option that is not one of the options", (decision) => body(decision, "Nope", {}), /chosenOption must be one of the options|has no action/],
-    ["an option with no action", (decision) => body(decision, "Wait one more week"), /has no action/],
+    ["an option that is not one of the options", (decision) => body(decision, "Nope", { actionDigest: "0".repeat(32) }), /chosenOption must be one of the options|has no action/],
+    ["an option with no action", (decision) => body(decision, "Wait one more week", { actionDigest: "0".repeat(32) }), /has no action/],
+    ["no actionDigest", (decision) => body(decision, "Investigate now", { actionDigest: undefined }), /needs actionDigest/],
+    ["an actionDigest that is not text", (decision) => body(decision, "Investigate now", { actionDigest: 12 }), /needs actionDigest/],
     ["projects together with runAction", (decision) => body(decision, "Investigate now", { projects: ["alpha"] }), /cannot be combined with projects/],
     ["an outcome together with runAction", (decision) => body(decision, "Investigate now", { outcome: "done" }), /outcome applies to a resolved decision/],
     ["a bad follow-up", (decision) => body(decision, "Investigate now", { followUpInDays: 0 }), /followUpInDays/],
@@ -345,9 +365,9 @@ describe("gates that refuse without resolving", () => {
     const decision = open();
     const rewrite = (action: DecisionAction): void => void db.prepare(`UPDATE ops_decisions SET actions = ? WHERE id = ?`).run(JSON.stringify([action]), decision.id);
     rewrite(delegate("Apply the fix", { workspace: "removed" }));
-    await refuses("workspace-missing", decision, "Apply the fix");
+    await refuses("workspace-missing", get(decision.id), "Apply the fix");
     rewrite(delegate("Apply the fix", { repo: "removed-repo" }));
-    await refuses("workspace-missing", decision, "Apply the fix");
+    await refuses("workspace-missing", get(decision.id), "Apply the fix");
   });
 
   it("already-ran when an action of the decision is still running, or when it was already resolved with a run", async () => {
@@ -547,7 +567,7 @@ describe("what the list answers show", () => {
     assert.equal(listed.actions.find((action) => action.question !== undefined)?.question?.length, 303);
     assert.equal(listed.actionRun, null);
     const one = (await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`)).json as DecisionRecord;
-    assert.deepEqual(one.actions, decision.actions.map((action) => ({ ...action, truncated: false })));
+    assert.deepEqual(one.actions, decision.actions.map((action) => ({ ...action, truncated: false, digest: parse.actionDigest(action) })));
     const brief = (await s1Request(web.base, "GET", `${OPS}/briefing`)).json as { decisions: { actions: { prompt?: string; truncated: boolean }[]; actionRun: unknown }[]; followUps: unknown[] };
     assert.equal(brief.decisions[0]?.actions.find((action) => action.prompt !== undefined)?.prompt?.length, 303);
     assert.equal(brief.decisions[0]?.actionRun, null);
@@ -569,7 +589,7 @@ describe("what the list answers show", () => {
   it("keeps the shapes under the output mask used by the MCP tools", async () => {
     const decision = open();
     const masked = await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`, undefined, { "x-cchub-mask-secrets": "1" });
-    assert.deepEqual((masked.json as DecisionRecord).actions, decision.actions.map((action) => ({ ...action, truncated: false })));
+    assert.deepEqual((masked.json as DecisionRecord).actions, decision.actions.map((action) => ({ ...action, truncated: false, digest: parse.actionDigest(action) })));
     const maskedList = await s1Request(web.base, "GET", `${OPS}/decisions`, undefined, { "x-cchub-mask-secrets": "1" });
     assert.equal((maskedList.json as DecisionRecord[])[0]?.actions.length, 2);
   });
@@ -578,5 +598,144 @@ describe("what the list answers show", () => {
     open();
     const pack = (await s1Request(web.base, "GET", `${OPS}/pack/export`)).text;
     assert.doesNotMatch(pack, /Apply the fix|actionRun|Investigate the 95/);
+  });
+});
+
+describe("the version token of a decision", () => {
+  const T = 5_000_000;
+
+  it("moves updatedAt strictly forward on every write path even when the clock stands still or goes back", () => {
+    const first = open(undefined, { now: T });
+    const stamps: number[] = [first.updatedAt];
+    const step = (record: DecisionRecord | null): void => void stamps.push((record as DecisionRecord).updatedAt);
+    step(decisions.raiseDecision({ reportId: "r2", agentId: cast.author.id, projects: ["alpha"], question: first.question, options: OPTIONS, owner: null, due: null, decisionId: first.id, actions: first.actions, now: T - 10 })?.decision ?? null);
+    step(decisions.updateDecisionProjects(first.id, [], T - 10));
+    const other = open(undefined, { question: "Another distinct decision about the renewal budget?", now: T });
+    decisions.mergeDecision(other.id, first.id, T - 10);
+    step(get(first.id));
+    step(decisions.updateDecision(first.id, { status: "resolved", resolution: "x", chosenOption: "Wait one more week" }, T - 10));
+    step(decisions.updateFollowUp(first.id, { followUpInDays: 2 }, T - 10));
+    step(decisions.storeActionRun(first.id, { option: "Apply the fix", kind: "delegate", status: "running", startedAt: T, finishedAt: null, agentRunId: null, reportId: null, taskId: "t", error: null }, T - 10));
+    step(decisions.updateFollowUp(first.id, { outcome: "done" }, T - 10));
+    db.prepare(`UPDATE ops_decisions SET report_id = 'r2' WHERE id = ?`).run(first.id);
+    assert.equal(hubActions.relinkRunDecisions("r2", "r3"), 1);
+    step(get(first.id));
+    for (let index = 1; index < stamps.length; index += 1) assert.ok((stamps[index] as number) > (stamps[index - 1] as number), `step ${index}: ${stamps.join(", ")}`);
+    const snoozed = open(undefined, { question: "A decision that will be snoozed and come back?", now: T });
+    decisions.updateDecision(snoozed.id, { status: "snoozed", snoozedUntil: T + 1000 }, T - 10);
+    const stamp = (): number => (db.prepare(`SELECT updated_at FROM ops_decisions WHERE id = ?`).get(snoozed.id) as { updated_at: number }).updated_at;
+    const afterSnooze = stamp();
+    assert.equal(decisions.revertSnoozed(T + 5000), 1);
+    assert.ok(stamp() > afterSnooze);
+  });
+
+  it("does not run different text when a re-raise lands on the same stamp the owner saw", async () => {
+    const shown = open([investigate("Investigate now", cast.target.id, "The question the owner read?")], { now: T });
+    const request = body(shown, "Investigate now");
+    decisions.raiseDecision({ reportId: "r2", agentId: cast.author.id, projects: ["alpha"], question: shown.question, options: OPTIONS, owner: null, due: null, decisionId: shown.id, actions: [investigate("Investigate now", cast.target.id, "A different question nobody read?")], now: T - 1000 });
+    assert.notEqual(get(shown.id).updatedAt, shown.updatedAt);
+    const before = counts();
+    const stale = await patch(shown.id, request);
+    assert.equal(stale.status, 409, stale.text);
+    assert.equal((stale.json as { code: string }).code, "stale");
+    db.prepare(`UPDATE ops_decisions SET updated_at = ? WHERE id = ?`).run(shown.updatedAt, shown.id);
+    const forged = await patch(shown.id, request);
+    assert.equal(forged.status, 409, "the old stamp alone no longer authorizes the new text");
+    assert.equal((forged.json as { code: string }).code, "stale");
+    assert.equal(get(shown.id).status, "open");
+    assert.equal(counts(), before);
+  });
+
+  it("refuses an actionDigest that is not the one of the stored action and runs nothing", async () => {
+    const decision = open();
+    const before = counts();
+    const wrong = await patch(decision.id, body(decision, "Apply the fix", { actionDigest: digestOf(decision, "Investigate now") }));
+    assert.equal(wrong.status, 409, wrong.text);
+    assert.equal((wrong.json as { code: string }).code, "stale");
+    const flipped = await patch(decision.id, body(decision, "Apply the fix", { actionDigest: `${(digestOf(decision, "Apply the fix") as string).slice(0, 31)}0` }));
+    assert.equal(flipped.status, 409, flipped.text);
+    assert.equal(get(decision.id).status, "open");
+    assert.equal(counts(), before);
+    assert.equal((await patch(decision.id, body(decision, "Apply the fix"))).status, 200);
+  });
+
+  it("gives the same digest to a cut list item and to the full item, made of the stored text", async () => {
+    const decision = open([delegate("Apply the fix", { prompt: "p".repeat(900), repo: "repo-a" }), investigate("Investigate now", cast.target.id, "q".repeat(800))]);
+    type View = { actions: { option: string; digest: string; truncated: boolean }[] };
+    const list = (await s1Request(web.base, "GET", `${OPS}/decisions`)).json as (View & { id: string })[];
+    const full = (await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`)).json as View;
+    const brief = (await s1Request(web.base, "GET", `${OPS}/briefing`)).json as { decisions: (View & { id: string })[] };
+    for (const action of decision.actions) {
+      const stored = parse.actionDigest(action);
+      assert.match(stored, /^[0-9a-f]{32}$/);
+      const cut = list.find((item) => item.id === decision.id)?.actions.find((item) => item.option === action.option);
+      assert.equal(cut?.truncated, true);
+      assert.equal(cut?.digest, stored);
+      assert.equal(full.actions.find((item) => item.option === action.option)?.digest, stored);
+      assert.equal(brief.decisions.find((item) => item.id === decision.id)?.actions.find((item) => item.option === action.option)?.digest, stored);
+    }
+    assert.ok(full.actions.every((action) => action.truncated === false));
+  });
+
+  it("changes the digest when any field of the action changes", () => {
+    const base = delegate("Apply the fix", { repo: "repo-a" }) as Extract<DecisionAction, { kind: "delegate" }>;
+    const digest = parse.actionDigest(base);
+    const variants: DecisionAction[] = [{ ...base, option: "Other" }, { ...base, title: "Other" }, { ...base, prompt: "Other" }, { ...base, workspace: "other" }, { ...base, repo: "repo-b" }, investigate("Apply the fix", "a1", "Other")];
+    for (const variant of variants) assert.notEqual(parse.actionDigest(variant), digest);
+    assert.notEqual(parse.actionDigest(delegate("Apply the fix")), digest);
+  });
+});
+
+describe("repositories of a delegated task", () => {
+  const nested = (): { outer: string; inner: string } => {
+    const outer = join(box.tmp, "outer");
+    const inner = join(outer, "inner");
+    if (!existsSync(outer)) s2InitRepo(outer);
+    mkdirSync(inner, { recursive: true });
+    writeFileSync(join(box.root, "nested.code-workspace"), JSON.stringify({ folders: [{ name: "inner", path: "../outer/inner" }] }));
+    return { outer, inner };
+  };
+  const gitState = (outer: string): string => [["worktree", "list", "--porcelain"], ["branch", "--list", "hub/*"]].map((args) => execFileSync("git", ["-C", outer, ...args], { encoding: "utf8" })).join("|");
+
+  it("refuses a repo that is not a git root when the action is created", () => {
+    nested();
+    const author = store.getAgent(cast.author.id) as NonNullable<ReturnType<typeof store.getAgent>>;
+    const parsed = parse.parseDecisionActions([delegate("Apply the fix", { workspace: "nested", repo: "inner" })], OPTIONS, { id: author.id, config: author.config });
+    assert.deepEqual(parsed.actions, []);
+    assert.match(parsed.problems.join(" "), /the repo is not a git repository root/);
+    assert.equal(parse.parseDecisionActions([delegate("Apply the fix", { repo: "repo-a" })], OPTIONS, { id: author.id, config: author.config }).problems.length, 0);
+  });
+
+  it("refuses at run with start-failed and prepares no worktree or branch in the enclosing repository", async () => {
+    const { outer } = nested();
+    const decision = open();
+    db.prepare(`UPDATE ops_decisions SET actions = ? WHERE id = ?`).run(JSON.stringify([delegate("Apply the fix", { workspace: "nested", repo: "inner" })]), decision.id);
+    const before = gitState(outer);
+    const res = await patch(decision.id, body(get(decision.id), "Apply the fix"));
+    assert.equal(res.status, 409, res.text);
+    assert.equal((res.json as { code: string }).code, "start-failed");
+    assert.match((res.json as { error: string }).error, /the repo is not a git repository root/);
+    assert.equal(get(decision.id).status, "open");
+    assert.equal(gitState(outer), before);
+  });
+
+  it("refuses the same repo when a proposal is approved and creates nothing", async () => {
+    const { outer } = nested();
+    const proposal = hubActions.createProposal({ agentId: cast.author.id, runId: null, workspace: "nested", repo: "inner", title: "Tidy", prompt: "Tidy the folder" });
+    const before = gitState(outer);
+    const res = await s1Request(web.base, "POST", `${OPS}/proposals/${proposal.id}/approve`, {});
+    assert.equal(res.status, 400, res.text);
+    assert.match(res.text, /the repo is not a git repository root/);
+    assert.equal(gitState(outer), before);
+  });
+
+  it("only ever creates a worktree inside the temp folder of the test", async () => {
+    const decision = open([delegate("Apply the fix", { repo: "repo-a" })]);
+    const res = await patch(decision.id, body(decision, "Apply the fix"));
+    assert.equal(res.status, 200, res.text);
+    const task = delegation.getTask((res.json as DecisionRecord).actionRun?.taskId as string) as TaskRecord;
+    assert.ok(task.worktreePath);
+    assert.ok(realpathSync.native(resolve(task.worktreePath as string)).toLowerCase().startsWith(realpathSync.native(box.tmp).toLowerCase()), task.worktreePath as string);
+    await actionDone(decision.id);
   });
 });

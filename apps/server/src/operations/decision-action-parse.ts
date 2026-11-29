@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { getSettings } from "../delegation-store.js";
 import { findRepo, findWorkspace } from "../workspaces.js";
+import { isGitRoot, REPO_ROOT_PROBLEM } from "./repo-root.js";
 import { getAgent } from "./store.js";
 import { DECISION_ACTION_KINDS, type AgentConfig, type DecisionAction, type DecisionActionView, type PermissionLevel, type RunTrigger } from "./types.js";
-import { isObject, permissionsOf, valueReason } from "./validation.js";
+import { isObject, isSecretVariable, permissionsOf, valueReason } from "./validation.js";
 
 export const DECISION_ACTIONS_MAX = 5;
 export const ACTION_QUESTION_MAX = 1000;
@@ -10,6 +12,14 @@ export const ACTION_TITLE_MAX = 120;
 export const ACTION_PROMPT_MAX = 20_000;
 export const ACTION_LIST_CUT = 300;
 const NAME_ECHO_MAX = 80;
+export const OPTIONS_MAX = 10;
+const DIGEST_LENGTH = 32;
+const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
+const INVISIBLE_ALL = /[\p{Cc}\p{Cf}]/gu;
+const FORMAT_ALL = /\p{Cf}/gu;
+const PEM_KEY = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const ASSIGNMENT = /(?:^|[^A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]{1,63})["']?[ 	]*[:=][ 	]*["']?([^\s"']{8,})/g;
+const PLACEHOLDER_VALUE = /^(?:<.*|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\*+|x{4,}|\.{3,}|redacted.*|changeme.*|your[-_].*|\[.*\])$/i;
 
 export interface ActionAuthor {
   id: string;
@@ -29,10 +39,63 @@ const pass = <T>(value: T): Parsed<T> => ({ ok: true, value });
 
 const authorLevel = (author: ActionAuthor): PermissionLevel => (author.trigger === "request" ? "read" : permissionsOf(author.config).level);
 
+export function credentialReason(value: string): string | null {
+  const stripped = value.replace(FORMAT_ALL, "");
+  const generic = valueReason(value) ?? valueReason(stripped);
+  if (generic !== null) return generic;
+  if (PEM_KEY.test(stripped)) return "looks like a private key";
+  for (const match of stripped.matchAll(ASSIGNMENT)) {
+    const name = match[1] as string;
+    const secret = (match[2] as string).replace(/[.,;)]+$/, "");
+    if (secret.length >= 8 && !PLACEHOLDER_VALUE.test(secret) && isSecretVariable(name)) return `assigns a value to the secret-like name ${name.slice(0, NAME_ECHO_MAX)}`;
+  }
+  return null;
+}
+
+const optionKey = (option: string): string => option.normalize("NFKC").replace(/\s+/g, " ").replace(INVISIBLE_ALL, "").trim().toLowerCase();
+
+export interface CleanedOptions {
+  options: string[];
+  problems: string[];
+}
+
+export function cleanOptions(raw: readonly string[]): CleanedOptions {
+  const options: string[] = [];
+  const problems: string[] = [];
+  const seen = new Map<string, number>();
+  raw.forEach((option, index) => {
+    const key = optionKey(option);
+    const twin = seen.get(key);
+    if (INVISIBLE.test(option)) problems.push(`options[${index}] contains a control or zero-width character`);
+    else if (key === "") problems.push(`options[${index}] is empty`);
+    else if (twin !== undefined) problems.push(`options[${index}] repeats options[${twin}] once case, spacing and look-alike forms are normalized`);
+    else if (options.length >= OPTIONS_MAX) problems.push(`options[${index}]: at most ${OPTIONS_MAX} options per decision`);
+    else {
+      seen.set(key, index);
+      options.push(option);
+    }
+  });
+  return { options, problems };
+}
+
+export function actionDigest(action: DecisionAction): string {
+  const canonical = {
+    option: action.option,
+    kind: action.kind,
+    agentId: action.kind === "investigate" ? action.agentId : null,
+    question: action.kind === "investigate" ? action.question : null,
+    workspace: action.kind === "delegate" ? action.workspace : null,
+    repo: action.kind === "delegate" ? (action.repo ?? null) : null,
+    title: action.kind === "delegate" ? action.title : null,
+    prompt: action.kind === "delegate" ? action.prompt : null,
+  };
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex").slice(0, DIGEST_LENGTH);
+}
+
 function plainText(value: unknown, name: string, max: number): Parsed<string> {
   if (typeof value !== "string" || value.trim() === "") return fail(`${name} is required`);
   if (value.length > max) return fail(`${name} must be at most ${max} characters`);
-  const reason = valueReason(value);
+  const reason = credentialReason(value);
   return reason === null ? pass(value) : fail(`${name} ${reason}; a credential never goes into an action`);
 }
 
@@ -56,6 +119,7 @@ function delegate(option: string, entry: Record<string, unknown>, author: Action
   if (repoName === undefined) return fail("repo must be a string");
   const repo = repoName === null ? null : findRepo(workspace, repoName);
   if (repoName !== null && !repo) return fail(`repo "${repoName.slice(0, NAME_ECHO_MAX)}" is not in workspace "${workspace.name}"`);
+  if (repo && !isGitRoot(repo.path)) return fail(REPO_ROOT_PROBLEM);
   const title = plainText(entry.title, "title", ACTION_TITLE_MAX);
   if (!title.ok) return title;
   const prompt = plainText(entry.prompt, "prompt", ACTION_PROMPT_MAX);
@@ -99,11 +163,12 @@ const cutText = (text: string): { text: string; truncated: boolean } => (text.le
 
 export function actionViews(actions: readonly DecisionAction[]): DecisionActionView[] {
   return actions.map((action): DecisionActionView => {
+    const digest = actionDigest(action);
     if (action.kind === "investigate") {
       const cut = cutText(action.question);
-      return { ...action, question: cut.text, truncated: cut.truncated };
+      return { ...action, question: cut.text, truncated: cut.truncated, digest };
     }
     const cut = cutText(action.prompt);
-    return { ...action, prompt: cut.text, truncated: cut.truncated };
+    return { ...action, prompt: cut.text, truncated: cut.truncated, digest };
   });
 }

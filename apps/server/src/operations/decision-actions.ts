@@ -3,7 +3,9 @@ import { getTask } from "../delegation-store.js";
 import { broadcast } from "../sse.js";
 import { DecisionConflictError, getDecision, listRunningActions, planDecisionUpdate, storeActionRun, type DecisionPatch } from "./decision-store.js";
 import { startOpsTask } from "./hub-actions.js";
+import { actionDigest } from "./decision-action-parse.js";
 import { OPS_DECISION_CREATED_BY_PREFIX, opsDecisionCreatedBy } from "./profile.js";
+import { isGitRoot, NotRepoRootError, REPO_ROOT_PROBLEM } from "./repo-root.js";
 import { addOpsRunHooks, agentGate, askAgent, limitBreach, OpsRunRefused } from "./runner.js";
 import { getAgent, getAgentRun, isPaused } from "./store.js";
 import type { AgentRunRecord, DecisionAction, DecisionActionRun, DecisionActionRunStatus, DecisionRecord } from "./types.js";
@@ -47,11 +49,13 @@ function checkAgentAction(action: Extract<DecisionAction, { kind: "investigate" 
 }
 
 function checkDelegateAction(action: Extract<DecisionAction, { kind: "delegate" }>): void {
+  let repoPath: string | null;
   try {
-    resolveWorkspaceTarget(action.workspace, action.repo ?? null);
+    repoPath = resolveWorkspaceTarget(action.workspace, action.repo ?? null).repoPath;
   } catch (err) {
     throw new DecisionActionRefused("workspace-missing", err instanceof Error ? err.message : "the workspace is not available");
   }
+  if (repoPath !== null && !isGitRoot(repoPath)) throw new DecisionActionRefused("start-failed", REPO_ROOT_PROBLEM);
 }
 
 export function checkActionGates(decision: DecisionRecord, action: DecisionAction, now: number): void {
@@ -77,7 +81,7 @@ function startDelegation(decision: DecisionRecord, action: Extract<DecisionActio
     return { option: action.option, kind: "delegate", status: "running", startedAt: now, finishedAt: null, agentRunId: null, reportId: null, taskId: detail.task.id, error: null };
   } catch (err) {
     const message = err instanceof Error ? err.message : "the task could not be started";
-    throw new DecisionActionRefused(err instanceof NotFoundError || err instanceof BadRequestError ? "workspace-missing" : "start-failed", message);
+    throw new DecisionActionRefused(err instanceof NotRepoRootError ? "start-failed" : err instanceof NotFoundError || err instanceof BadRequestError ? "workspace-missing" : "start-failed", message);
   }
 }
 
@@ -89,6 +93,7 @@ export interface ResolveAndRun {
   patch: DecisionPatch;
   option: string;
   expectedUpdatedAt: number;
+  actionDigest: string;
   now?: number;
 }
 
@@ -103,6 +108,7 @@ export function resolveAndRunAction(input: ResolveAndRun): DecisionRecord {
   if (current.updatedAt !== input.expectedUpdatedAt) throw new DecisionActionRefused("stale", "the decision changed after it was shown; reload it and read the action again before running it");
   const action = current.actions.find((item) => item.option === input.option);
   if (!action) throw new BadRequestError("the chosen option has no action");
+  if (actionDigest(action) !== input.actionDigest) throw new DecisionActionRefused("stale", "the action of this option is not the one that was shown; reload the decision and read it again before running it");
   const plan = planDecisionUpdate(input.id, input.patch, now);
   checkActionGates(plan.current, action, now);
   return plan.apply(startAction(plan.current, action, now));

@@ -316,7 +316,7 @@ export interface DecisionActionRun {
   error: string | null;
 }
 
-export type DecisionActionView = DecisionAction & { truncated: boolean };
+export type DecisionActionView = DecisionAction & { truncated: boolean; digest: string };
 
 export interface Audience {
   id: string;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
-import { parseDecisionActions } from "./decision-action-parse.js";
+import { cleanOptions, parseDecisionActions } from "./decision-action-parse.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { getAgent, listProjects } from "./store.js";
 import { bad } from "./validation.js";
@@ -141,7 +141,7 @@ export function normalizeQuestion(question: string): string {
 
 export function revertSnoozed(now: number): number {
   return db
-    .prepare(`UPDATE ops_decisions SET status = 'open', snoozed_until = NULL, updated_at = ? WHERE status = 'snoozed' AND snoozed_until IS NOT NULL AND snoozed_until <= ?`)
+    .prepare(`UPDATE ops_decisions SET status = 'open', snoozed_until = NULL, updated_at = MAX(?, updated_at + 1) WHERE status = 'snoozed' AND snoozed_until IS NOT NULL AND snoozed_until <= ?`)
     .run(now, now).changes;
 }
 
@@ -326,8 +326,7 @@ function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string 
   const same = existing.agentId === input.agentId && !landing && !hasDuplicates(existing.id);
   const replaces = same && input.options.length > 0;
   const actions = replaces ? (input.actions ?? []) : existing.actions;
-  const stamp = JSON.stringify(actions) === JSON.stringify(existing.actions) ? now : Math.max(now, existing.updatedAt + 1);
-  db.prepare(`UPDATE ops_decisions SET report_id = ?, projects = ?, question = ?, options = ?, actions = ?, owner = ?, due = ?, topic = ?, raised_count = raised_count + 1, updated_at = ? WHERE id = ?`).run(
+  db.prepare(`UPDATE ops_decisions SET report_id = ?, projects = ?, question = ?, options = ?, actions = ?, owner = ?, due = ?, topic = ?, raised_count = raised_count + 1, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(
     input.reportId,
     JSON.stringify(same ? (input.projects.length > 0 ? input.projects : existing.projects) : union(existing.projects, input.projects)),
     same ? input.question : existing.question,
@@ -336,7 +335,7 @@ function reraise(existing: DecisionRecord, input: RaisedDecision, topic: string 
     same ? (input.owner ?? existing.owner) : (existing.owner ?? input.owner),
     same ? (input.due ?? existing.due) : (existing.due ?? input.due),
     same ? (topic ?? existing.topic) : (existing.topic ?? topic),
-    stamp,
+    now,
     existing.id,
   );
 }
@@ -350,7 +349,8 @@ function insertDecision(input: RaisedDecision, topic: string | null, similar: st
   return id;
 }
 
-export function raiseDecision(input: RaisedDecision): RaiseResult | null {
+export function raiseDecision(given: RaisedDecision): RaiseResult | null {
+  const input = given.options.length > DECISION_OPTIONS_MAX ? { ...given, options: given.options.slice(0, DECISION_OPTIONS_MAX) } : given;
   const key = normalizeQuestion(input.question);
   if (key === "") return null;
   const now = input.now ?? Date.now();
@@ -417,7 +417,7 @@ export function resolveDecisionProjects(references: readonly string[], allowed: 
 
 export function updateDecisionProjects(id: string, projects: readonly string[], now: number = Date.now()): DecisionRecord {
   if (!getDecision(id, now)) throw new NotFoundError("decision not found");
-  db.prepare(`UPDATE ops_decisions SET projects = ?, updated_at = ? WHERE id = ?`).run(JSON.stringify(projects), now, id);
+  db.prepare(`UPDATE ops_decisions SET projects = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(JSON.stringify(projects), now, id);
   return getDecision(id, now) as DecisionRecord;
 }
 
@@ -426,14 +426,16 @@ export function recordDecisions(source: DecisionSource): DecisionRecord[] {
   const stored: DecisionRecord[] = [];
   const author = getAgent(source.agentId);
   for (const item of source.payload.decisions) {
-    const parsed = author ? parseDecisionActions(item.actions, item.options, { id: author.id, config: author.config, trigger: source.trigger }) : { actions: [], problems: item.actions === undefined ? [] : ["the agent no longer exists"] };
+    const cleaned = cleanOptions(item.options);
+    for (const problem of cleaned.problems) source.dropped?.push(`${item.question.slice(0, 60)}: ${problem}`);
+    const parsed = author ? parseDecisionActions(item.actions, cleaned.options, { id: author.id, config: author.config, trigger: source.trigger }) : { actions: [], problems: item.actions === undefined ? [] : ["the agent no longer exists"] };
     for (const problem of parsed.problems) source.dropped?.push(`${item.question.slice(0, 60)}: ${problem}`);
     const result = raiseDecision({
       reportId: source.reportId,
       agentId: source.agentId,
       projects: resolveDecisionProjects(item.projects ?? [], source.projects),
       question: item.question,
-      options: item.options,
+      options: cleaned.options,
       owner: item.owner,
       due: item.due,
       topic: item.topic !== undefined && item.topic !== null && TOPIC_RE.test(item.topic) ? item.topic : null,
@@ -507,7 +509,7 @@ export function planDecisionUpdate(id: string, patch: DecisionPatch, now: number
         if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current);
         db.prepare(
           `UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END,
-             follow_up_at = ?, outcome = NULL, outcome_at = NULL, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = ? WHERE id = ?`,
+             follow_up_at = ?, outcome = NULL, outcome_at = NULL, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = MAX(?, updated_at + 1) WHERE id = ?`,
         ).run(patch.status, snoozedUntil, resolution, chosenOption, patch.status, followUpAt, patch.status, now, now, id);
         if (actionRun) db.prepare(`UPDATE ops_decisions SET action_run = ? WHERE id = ?`).run(JSON.stringify(actionRun), id);
       })();
@@ -522,7 +524,7 @@ export function storeActionRun(id: string, actionRun: DecisionActionRun, now: nu
   const current = getDecision(id, now);
   if (!current) return null;
   const due = options.followUp && current.status === "resolved" && current.outcome === null;
-  db.prepare(`UPDATE ops_decisions SET action_run = ?, follow_up_at = CASE WHEN ? THEN ? ELSE follow_up_at END, updated_at = ? WHERE id = ?`).run(JSON.stringify(actionRun), due ? 1 : 0, now, now, id);
+  db.prepare(`UPDATE ops_decisions SET action_run = ?, follow_up_at = CASE WHEN ? THEN ? ELSE follow_up_at END, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(JSON.stringify(actionRun), due ? 1 : 0, now, now, id);
   return getDecision(id, now);
 }
 
@@ -540,13 +542,13 @@ export function updateFollowUp(id: string, patch: FollowUpPatch, now: number = D
     const text = outcome.trim();
     if (text === "" || text.length > MAX_OUTCOME) throw new BadRequestError(`outcome must be a non-empty text of at most ${MAX_OUTCOME} characters`);
     if (((patch.followUpInDays ?? null) !== null) || ((patch.followUpAt ?? null) !== null)) throw new BadRequestError("record an outcome or move the follow-up, not both");
-    db.prepare(`UPDATE ops_decisions SET outcome = ?, outcome_at = ?, follow_up_at = NULL, updated_at = ? WHERE id = ?`).run(text, now, now, id);
+    db.prepare(`UPDATE ops_decisions SET outcome = ?, outcome_at = ?, follow_up_at = NULL, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(text, now, now, id);
     return getDecision(id, now) as DecisionRecord;
   }
   const next = followUpTime(patch, now);
   if (next === null) throw new BadRequestError("send an outcome, followUpInDays or followUpAt");
   if (current.outcome !== null) throw new DecisionConflictError("the outcome is already recorded; there is nothing left to follow up");
-  db.prepare(`UPDATE ops_decisions SET follow_up_at = ?, updated_at = ? WHERE id = ?`).run(next, now, id);
+  db.prepare(`UPDATE ops_decisions SET follow_up_at = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(next, now, id);
   return getDecision(id, now) as DecisionRecord;
 }
 
@@ -574,8 +576,8 @@ export function mergeDecision(id: string, intoId: string, now: number = Date.now
     if (!target) throw new NotFoundError("target decision not found");
     if (source.status === "resolved") throw new DecisionConflictError("a resolved decision cannot be merged");
     if (target.status === "resolved") throw new DecisionConflictError("a decision cannot be merged into a resolved decision");
-    db.prepare(`UPDATE ops_decisions SET raised_count = raised_count + ?, options = ?, updated_at = ? WHERE id = ?`).run(source.raisedCount, JSON.stringify(mergeOptions(target.options, source.options)), now, target.id);
-    db.prepare(`UPDATE ops_decisions SET status = 'resolved', snoozed_until = NULL, resolution = ?, duplicate_of = ?, chosen_option = NULL, similar_to = NULL, contributed = ?, follow_up_at = NULL, outcome = NULL, outcome_at = NULL, resolved_at = ?, updated_at = ? WHERE id = ?`).run(`Duplicate of ${target.id}`, target.id, source.raisedCount, now, now, source.id);
+    db.prepare(`UPDATE ops_decisions SET raised_count = raised_count + ?, options = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(source.raisedCount, JSON.stringify(mergeOptions(target.options, source.options)), now, target.id);
+    db.prepare(`UPDATE ops_decisions SET status = 'resolved', snoozed_until = NULL, resolution = ?, duplicate_of = ?, chosen_option = NULL, similar_to = NULL, contributed = ?, follow_up_at = NULL, outcome = NULL, outcome_at = NULL, resolved_at = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(`Duplicate of ${target.id}`, target.id, source.raisedCount, now, now, source.id);
   });
   apply();
   return getDecision(id, now) as DecisionRecord;

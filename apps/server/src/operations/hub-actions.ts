@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
-import { delegateTask, NotFoundError } from "../delegation-launch.js";
+import { delegateTask, NotFoundError, resolveWorkspaceTarget } from "../delegation-launch.js";
 import type { TaskDetail } from "../delegation-types.js";
 import { desktopNotifier, type DesktopNotifyResult, type DesktopNotifyStatus } from "../desktop-notify.js";
 import { broadcast } from "../sse.js";
 import { raiseDecision, type RaiseResult } from "./decision-store.js";
 import { opsProposalCreatedBy } from "./profile.js";
+import { isGitRoot, NotRepoRootError, REPO_ROOT_PROBLEM } from "./repo-root.js";
 import { MONITOR_AGENT_ID, type DecisionAction, type NotificationRecord, type NotifySeverity, type ProposalRecord, type ProposalStatus } from "./types.js";
 
 db.exec(`
@@ -226,7 +227,7 @@ export function createAgentDecision(input: NewAgentDecision): RaiseResult | null
 }
 
 export function relinkRunDecisions(runId: string, reportId: string): number {
-  return db.prepare(`UPDATE ops_decisions SET report_id = ? WHERE report_id = ?`).run(reportId, runId).changes;
+  return db.prepare(`UPDATE ops_decisions SET report_id = ?, updated_at = MAX(?, updated_at + 1) WHERE report_id = ?`).run(reportId, Date.now(), runId).changes;
 }
 
 export function countRunDecisions(runId: string): number {
@@ -321,6 +322,10 @@ export interface OpsTaskInput {
 }
 
 export function startOpsTask(input: OpsTaskInput): TaskDetail {
+  if (input.repo) {
+    const target = resolveWorkspaceTarget(input.workspace, input.repo);
+    if (target.repoPath !== null && !isGitRoot(target.repoPath)) throw new NotRepoRootError(REPO_ROOT_PROBLEM);
+  }
   return delegateTask({
     prompt: input.prompt,
     workspace: input.workspace,
