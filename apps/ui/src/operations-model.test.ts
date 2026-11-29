@@ -408,7 +408,7 @@ describe("F2 forms", () => {
   });
 
   test("run triggers have friendly labels", () => {
-    expect(TRIGGER_LABEL).toEqual({ manual: "Manual", schedule: "Schedule", "catch-up": "Catch-up", "source-change": "Source change", "follow-up": "Follow-up", ask: "Question", request: "Request", answers: "Answers", chain: "Chain" });
+    expect(TRIGGER_LABEL).toEqual({ manual: "Manual", schedule: "Schedule", "catch-up": "Catch-up", "source-change": "Source change", "follow-up": "Follow-up", ask: "Question", request: "Request", answers: "Answers", chain: "Chain", breach: "Limit crossed" });
   });
 
   test("a waiting run reads as queued", () => {
