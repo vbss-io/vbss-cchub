@@ -25,8 +25,16 @@ import { ErrorLine } from "./parts";
 
 export type ActMode = "investigate" | "delegate";
 
+export interface ActPreset {
+  option: string;
+  note: string;
+  follow: boolean;
+  days: string;
+}
+
 interface Props {
   mode: ActMode;
+  preset?: ActPreset;
   decision: OpsDecision;
   onCancel: () => void;
   onAct: (body: OpsActBody) => Promise<void>;
@@ -120,10 +128,10 @@ function ResolveBlock({ decision, state, disabled, onChange }: ResolveBlockProps
     <div className="ops__alsoresolve">
       <label className="ops__pincheck">
         <input type="checkbox" checked={state.on} disabled={disabled} onChange={(event) => set({ on: event.target.checked })} />
-        <span>Also resolve this decision</span>
+        <span>Also decide this now</span>
       </label>
       {state.on && (
-        <div className="ops__ask" role="group" aria-label="Resolve this decision">
+        <div className="ops__ask" role="group" aria-label="Decide this now">
           <label className="field">
             <span>Chosen option</span>
             <select className="select" value={state.option} disabled={disabled} onChange={(event) => set({ option: event.target.value })}>
@@ -156,7 +164,9 @@ function ResolveBlock({ decision, state, disabled, onChange }: ResolveBlockProps
   );
 }
 
-function ActForm({ mode, decision, options, onCancel, onAct }: FormProps) {
+const presetState = (preset: ActPreset | undefined): ResolveState => (preset === undefined ? RESOLVE_INITIAL : { on: true, option: preset.option, note: preset.note, follow: preset.follow, days: preset.days });
+
+function ActForm({ mode, preset, decision, options, onCancel, onAct }: FormProps) {
   const agents = orderedActAgents(options.agents);
   const [agentId, setAgentId] = useState(agents[0]?.id ?? "");
   const [question, setQuestion] = useState(options.suggestedQuestion);
@@ -164,7 +174,7 @@ function ActForm({ mode, decision, options, onCancel, onAct }: FormProps) {
   const [repo, setRepo] = useState("");
   const [title, setTitle] = useState(options.suggestedTitle);
   const [prompt, setPrompt] = useState(options.suggestedPrompt);
-  const [resolve, setResolve] = useState<ResolveState>(RESOLVE_INITIAL);
+  const [resolve, setResolve] = useState<ResolveState>(presetState(preset));
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const live = useRef(true);

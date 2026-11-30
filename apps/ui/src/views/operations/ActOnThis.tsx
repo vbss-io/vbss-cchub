@@ -24,9 +24,9 @@ export function ActOnThis({ decision, busy, onAct }: Props) {
   if (!canActOn(decision)) return null;
   return (
     <>
-      <div className="ops__actrow" role="group" aria-label="Act on this">
-        <span className="ops__actlabel">Act on this</span>
-        <button type="button" className="act act--ghost" disabled={busy} onClick={() => setActing("investigate")}>
+      <div className="ops__actrow" role="group" aria-label="Run something first">
+        <span className="ops__actlabel">Run something first</span>
+        <button type="button" className="act act--focus" disabled={busy} onClick={() => setActing("investigate")}>
           Investigate...
         </button>
         <button type="button" className="act act--ghost" disabled={busy} onClick={() => setActing("delegate")}>

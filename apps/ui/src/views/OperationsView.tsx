@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import type { WorkspaceRecord } from "../delegation";
+import { updateOpsDecision } from "../operations-api";
+import { reopenPatch } from "../operations-decisions";
 import { usePauseControls, useOperations } from "../operations-hooks";
 import { dataOf, isStale } from "../operations-model";
 import {
@@ -28,6 +30,7 @@ import {
 import { needsYouCount } from "../operations-needs";
 import { RemoteProvider, RemoteStore } from "../operations-remote";
 import { TaskLinkProvider } from "../operations-task-link";
+import { DecisionUndoProvider } from "../operations-undo";
 import type { OpsSubscribe } from "../operations-types";
 import { HomeTab } from "./operations/HomeTab";
 import { BackBar, ErrorLine, Figure } from "./operations/parts";
@@ -43,7 +46,12 @@ interface Props {
   subscribe: OpsSubscribe;
   enabled: boolean;
   onOpenTask?: (taskId: string) => void;
+  onToast?: (text: string, action: { label: string; run: () => void }, title?: string) => void;
 }
+
+export const UNDO_STARTED_TEXT = "Decided and started · Undo decision";
+export const UNDO_PLAIN_TEXT = "Decided.";
+export const UNDO_STARTED_TITLE = "Undo only reopens the decision. It does not cancel the run that was started.";
 
 const NOW_TICK_MS = 60_000;
 
@@ -52,8 +60,17 @@ interface Step {
   crossed: boolean;
 }
 
-export function OperationsView({ workspaces, subscribe, enabled, onOpenTask }: Props) {
+export function OperationsView({ workspaces, subscribe, enabled, onOpenTask, onToast }: Props) {
   const state = useOperations(subscribe, enabled);
+  const reload = state.reload;
+  const offerUndo = useCallback(
+    (decisionId: string, started: boolean) => {
+      if (onToast === undefined) return;
+      const undo = () => void updateOpsDecision(decisionId, reopenPatch()).then(() => reload(), () => reload());
+      onToast(started ? UNDO_STARTED_TEXT : UNDO_PLAIN_TEXT, { label: "Undo", run: undo }, started ? UNDO_STARTED_TITLE : undefined);
+    },
+    [onToast, reload],
+  );
   const pause = usePauseControls(dataOf(state.overview)?.paused ?? null, state.reload);
   const [place, setPlace] = useState<Place>(START);
   const [trail, setTrail] = useState<readonly Step[]>([]);
@@ -114,6 +131,7 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask }: P
   return (
     <RemoteProvider value={remotes}>
     <TaskLinkProvider value={onOpenTask ?? null}>
+    <DecisionUndoProvider value={onToast === undefined ? null : offerUndo}>
     <div className="view ops">
       <div className="ops__tabs" role="tablist" aria-label="Operations sections">
         {AREAS.map((item) => (
@@ -205,6 +223,7 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask }: P
         />
       )}
     </div>
+    </DecisionUndoProvider>
     </TaskLinkProvider>
     </RemoteProvider>
   );

@@ -119,9 +119,9 @@ export function DecisionActionDialog({ decision, option, action, agents, initial
 
   return (
     <div className="modal__overlay" onClick={starting ? undefined : onCancel}>
-      <div className="modal modal--wide ops__actiondialog" role="dialog" aria-modal="true" aria-label="Resolve and run" aria-busy={starting} onClick={(event) => event.stopPropagation()}>
+      <div className="modal modal--wide ops__actiondialog" role="dialog" aria-modal="true" aria-label="Decide and run" aria-busy={starting} onClick={(event) => event.stopPropagation()}>
         <header className="modal__header">
-          <h2>Resolve and run</h2>
+          <h2>Decide and run</h2>
         </header>
         <div className="modal__body">
           <dl className="ops__facts">
@@ -157,7 +157,7 @@ export function DecisionActionDialog({ decision, option, action, agents, initial
                 {actionText(shown)}
               </pre>
             )}
-            <ErrorLine text={loadError === null ? null : `${loadError} The text above may be cut or out of date, so Resolve and run is unavailable.`} />
+            <ErrorLine text={loadError === null ? null : `${loadError} The text above may be cut or out of date, so Decide and run is unavailable.`} />
             <p className="hint">{ACTION_COST_NOTE[shown.kind]}</p>
           </section>
           <label className="field">
@@ -188,10 +188,10 @@ export function DecisionActionDialog({ decision, option, action, agents, initial
             Cancel
           </button>
           <button type="button" className="act" disabled={invalid || starting} onClick={() => void submit("only", () => onResolveOnly(choice))}>
-            {pending === "only" ? "Resolving..." : "Resolve only"}
+            {pending === "only" ? "Deciding..." : "Decide only"}
           </button>
           <button type="button" className="act act--focus" disabled={!canRun} onClick={() => void submit("run", () => onRun(choice, (seen as Seen).updatedAt, (seen as Seen).action.digest))}>
-            {pending === "run" ? "Starting..." : "Resolve and run"}
+            {pending === "run" ? "Starting..." : "Decide and run"}
           </button>
         </footer>
       </div>

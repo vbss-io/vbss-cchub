@@ -71,9 +71,9 @@ test("each tab fetches its own status and shows a loading line until it answers"
   expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "acknowledged" });
   await openTab(user, /^Snoozed/, "Snoozed decisions");
   expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "snoozed" });
-  await openTab(user, /^Resolved/, "Resolved decisions");
+  await openTab(user, /^Decided/, "Decided decisions");
   expect(api.fetchOpsDecisions).toHaveBeenLastCalledWith({ status: "resolved" });
-  expect(screen.getByRole("button", { name: /^Resolved/ }).textContent).toBe("Resolved2");
+  expect(screen.getByRole("button", { name: /^Decided/ }).textContent).toBe("Decided2");
 });
 
 test("a tab shows a loading line while its request is in flight", async () => {
@@ -121,8 +121,8 @@ test("an answer that arrives after the tab changed is ignored", async () => {
   api.fetchOpsDecisions.mockImplementationOnce(() => new Promise<OpsDecision[]>((resolve) => (release = resolve)));
   const onChanged = vi.fn(async () => undefined);
   render(<DecisionsInbox agents={[agent()]} projects={[project()]} now={NOW} version={1} onChanged={onChanged} onOpenReport={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: /^Resolved/ }));
-  await screen.findByRole("list", { name: "Resolved decisions" });
+  await user.click(screen.getByRole("button", { name: /^Decided/ }));
+  await screen.findByRole("list", { name: "Decided decisions" });
   release([decision({ id: "late", question: "Late open one?" })]);
   await Promise.resolve();
   expect(screen.queryByText("Late open one?")).toBeNull();
@@ -151,8 +151,8 @@ test("each status has its own empty message", async () => {
   expect(await screen.findByText("No open decisions. Agents raise them in their reports.")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /^Acknowledged/ }));
   expect(await screen.findByText("No acknowledged decisions.")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: /^Resolved/ }));
-  expect(await screen.findByText("No resolved decisions.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Decided/ }));
+  expect(await screen.findByText("No decisions have been decided yet.")).toBeTruthy();
 });
 
 test("Acknowledge sends only the status and reloads", async () => {
@@ -178,9 +178,9 @@ test("Resolve asks for an optional note and sends it trimmed", async () => {
   const user = userEvent.setup();
   await setup();
   const first = card("Keep the item?");
-  await user.click(first.getByRole("button", { name: "Resolve" }));
+  await user.click(first.getByRole("button", { name: "Decide" }));
   await user.type(first.getByLabelText("Resolution note (optional)"), "  Kept for now ");
-  await user.click(first.getByRole("button", { name: "Confirm resolved" }));
+  await user.click(first.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Kept for now", followUpInDays: 7 }));
 });
 
@@ -188,35 +188,36 @@ test("a resolution note over 2000 characters is refused before sending, 2000 is 
   const user = userEvent.setup();
   await setup();
   const first = card("Raise the limit?");
-  await user.click(first.getByRole("button", { name: "Resolve" }));
+  await user.click(first.getByRole("button", { name: "Decide" }));
   const note = first.getByLabelText("Resolution note (optional)");
   await user.click(note);
   await user.paste("x".repeat(2001));
   expect(first.getByRole("alert").textContent).toBe("The resolution note can have up to 2000 characters. It has 2001.");
   expect(first.getByText("2001 of 2000 characters")).toBeTruthy();
-  expect((first.getByRole("button", { name: "Confirm resolved" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((first.getByRole("button", { name: "Decide" }) as HTMLButtonElement).disabled).toBe(true);
   await user.type(note, "{Backspace}");
   expect(first.queryByRole("alert")).toBeNull();
-  await user.click(first.getByRole("button", { name: "Confirm resolved" }));
+  await user.click(first.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d2", { status: "resolved", resolution: "x".repeat(2000) }));
 });
+
+const chooseDialog = () => within(screen.getByRole("dialog", { name: "Choose this option" }));
 
 test("with options the note is checked per option, so the combined text never passes 2000", async () => {
   const user = userEvent.setup();
   await setup();
   const first = card("Keep the item?");
-  await user.click(first.getByRole("button", { name: "Resolve" }));
-  const note = first.getByLabelText("Resolution note (optional)");
+  await user.click(first.getByRole("button", { name: "Remove" }));
+  const dialog = chooseDialog();
+  const note = dialog.getByLabelText("Resolution note (optional)");
   await user.click(note);
   await user.paste("x".repeat(1985));
-  expect(first.queryByRole("alert")).toBeNull();
-  expect(first.getByText("1985 of 2000 characters")).toBeTruthy();
-  expect((first.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(false);
-  expect((first.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(first.getByText(/too long to go with: Remove/)).toBeTruthy();
+  expect(dialog.getByText("1985 of 2000 characters")).toBeTruthy();
+  expect(dialog.getByText("The note is too long to go with this option. Shorten it.")).toBeTruthy();
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
   await user.type(note, "{Backspace}");
-  expect((first.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(false);
-  await user.click(first.getByRole("button", { name: "Remove" }));
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(false);
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledTimes(1));
   const sent = api.updateOpsDecision.mock.calls[0]![1] as { resolution: string; chosenOption: string };
   expect(sent.chosenOption).toBe("Remove");
@@ -224,48 +225,61 @@ test("with options the note is checked per option, so the combined text never pa
   expect(sent.resolution.length).toBe(2000);
 });
 
-test("a very long option never disables every button: it is sent whole as chosenOption and cut with an ellipsis in the note", async () => {
+test("a very long option never disables the option buttons: the dialog sends it whole as chosenOption and cuts it with an ellipsis in the note", async () => {
   const user = userEvent.setup();
   const huge = "y".repeat(1995);
   all.push(decision({ id: "d30", question: "Pick one?", options: ["Keep", huge] }));
-  await setup();
-  const item = card("Pick one?");
-  const buttons = () => item.getAllByRole("button").filter((button) => button.closest("[aria-label='Resolve with an option']") !== null) as HTMLButtonElement[];
-  expect(buttons().map((button) => button.disabled)).toEqual([false, false]);
-  await user.click(item.getByRole("button", { name: "Resolve" }));
-  await user.click(item.getByLabelText("Resolution note (optional)"));
-  await user.paste("a short reason");
-  expect(buttons().map((button) => button.disabled)).toEqual([false, true]);
-  expect(item.getByText(/too long to go with/)).toBeTruthy();
-  await user.click(buttons()[0]!);
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d30", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. a short reason", followUpInDays: 7 }));
-  all.pop();
+  try {
+    await setup();
+    const item = card("Pick one?");
+    const buttons = () => item.getAllByRole("button").filter((button) => button.closest("[aria-label='Resolve with an option']") !== null) as HTMLButtonElement[];
+    expect(buttons().map((button) => button.disabled)).toEqual([false, false]);
+    await user.click(buttons()[1]!);
+    let dialog = chooseDialog();
+    await user.click(dialog.getByLabelText("Resolution note (optional)"));
+    await user.paste("a short reason");
+    expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(dialog.getByText(/too long to go with this option/)).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await user.click(buttons()[0]!);
+    dialog = chooseDialog();
+    await user.click(dialog.getByLabelText("Resolution note (optional)"));
+    await user.paste("a short reason");
+    await user.click(dialog.getByRole("button", { name: "Decide only" }));
+    await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d30", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. a short reason" }));
+  } finally {
+    all.pop();
+  }
 });
 
-test("a very long option with no note resolves with the option cut so the text is exactly 2000", async () => {
+test("a very long option with no note is decided with the option cut so the text is exactly 2000", async () => {
   const user = userEvent.setup();
   const huge = "y".repeat(2500);
   all.push(decision({ id: "d31", question: "Pick big?", options: [huge] }));
-  await setup();
-  await user.click(card("Pick big?").getByRole("button", { name: new RegExp(`^y{20}`) }));
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledTimes(1));
-  const sent = api.updateOpsDecision.mock.calls[0]![1] as { resolution: string; chosenOption: string };
-  expect(sent.chosenOption).toBe(huge);
-  expect(sent.resolution.length).toBe(2000);
-  expect(sent.resolution.startsWith("Chosen: yyy")).toBe(true);
-  expect(sent.resolution.endsWith("…")).toBe(true);
-  all.pop();
+  try {
+    await setup();
+    await user.click(card("Pick big?").getByRole("button", { name: new RegExp(`^y{20}`) }));
+    await user.click(chooseDialog().getByRole("button", { name: "Decide only" }));
+    await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledTimes(1));
+    const sent = api.updateOpsDecision.mock.calls[0]![1] as { resolution: string; chosenOption: string };
+    expect(sent.chosenOption).toBe(huge);
+    expect(sent.resolution.length).toBe(2000);
+    expect(sent.resolution.startsWith("Chosen: yyy")).toBe(true);
+    expect(sent.resolution.endsWith("…")).toBe(true);
+  } finally {
+    all.pop();
+  }
 });
 
 test("Resolve without a note sends no resolution, and Cancel backs out", async () => {
   const user = userEvent.setup();
   await setup();
   const first = card("Keep the item?");
-  await user.click(first.getByRole("button", { name: "Resolve" }));
+  await user.click(first.getByRole("button", { name: "Decide" }));
   await user.click(first.getByRole("button", { name: "Cancel" }));
   expect(first.queryByLabelText("Resolution note (optional)")).toBeNull();
-  await user.click(first.getByRole("button", { name: "Resolve" }));
-  await user.click(first.getByRole("button", { name: "Confirm resolved" }));
+  await user.click(first.getByRole("button", { name: "Decide" }));
+  await user.click(first.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", followUpInDays: 7 }));
 });
 
@@ -276,7 +290,7 @@ test("an acknowledged decision can be snoozed, resolved or reopened but not ackn
   const item = card("Switch vendor?");
   expect(item.queryByRole("button", { name: "Acknowledge" })).toBeNull();
   expect(item.getByRole("button", { name: "Snooze" })).toBeTruthy();
-  expect(item.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(item.getByRole("button", { name: "Decide" })).toBeTruthy();
   await user.click(item.getByRole("button", { name: "Reopen" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d3", { status: "open" }));
 });
@@ -288,7 +302,7 @@ test("a snoozed decision shows until when, and can be resolved or reopened", asy
   const item = card("Pause the campaign?");
   expect(item.getByText(/Snoozed until/)).toBeTruthy();
   expect(item.queryByRole("button", { name: "Snooze" })).toBeNull();
-  expect(item.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(item.getByRole("button", { name: "Decide" })).toBeTruthy();
   expect(item.getByRole("button", { name: "Reopen" })).toBeTruthy();
   expect(card("Wake me later?").getByText("Snoozed until unknown")).toBeTruthy();
 });
@@ -296,11 +310,11 @@ test("a snoozed decision shows until when, and can be resolved or reopened", asy
 test("a resolved decision shows its note or says there is none, and can only be reopened", async () => {
   const user = userEvent.setup();
   await setup();
-  await openTab(user, /^Resolved/, "Resolved decisions");
+  await openTab(user, /^Decided/, "Decided decisions");
   expect(card("Drop the report?").getByText("Dropped it")).toBeTruthy();
   expect(card("Archive the folder?").getByText("No resolution note.")).toBeTruthy();
   const item = card("Drop the report?");
-  expect(item.queryByRole("button", { name: "Resolve" })).toBeNull();
+  expect(item.queryByRole("button", { name: "Decide" })).toBeNull();
   expect(item.queryByRole("button", { name: "Snooze" })).toBeNull();
   await user.click(item.getByRole("button", { name: "Reopen" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d5", { status: "open" }));
@@ -394,45 +408,53 @@ test("a decision that lists exactly three projects names them all", async () => 
   for (const name of ["Project a", "Project b", "Project c"]) expect((await screen.findByText(name)).className).toBe("chip");
 });
 
-test("each option is a button that resolves the decision with that option", async () => {
+test("clicking an option never decides on its own: it opens the Choose this option dialog", async () => {
   const user = userEvent.setup();
   const { onChanged } = await setup();
   const options = within(card("Keep the item?").getByRole("group", { name: "Resolve with an option" }));
   expect(options.getAllByRole("button").map((button) => button.textContent)).toEqual(["Keep", "Remove"]);
   await user.click(options.getByRole("button", { name: "Remove" }));
-  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Remove", resolution: "Chosen: Remove", followUpInDays: 7 });
+  expect(api.updateOpsDecision).not.toHaveBeenCalled();
+  const dialog = chooseDialog();
+  expect(dialog.getByText("Keep the item?")).toBeTruthy();
+  expect(dialog.getByText("Nothing runs for this option.")).toBeTruthy();
+  expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" }));
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Remove", resolution: "Chosen: Remove" }));
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("the optional note goes along with the chosen option, trimmed", async () => {
   const user = userEvent.setup();
   await setup();
-  const item = card("Keep the item?");
-  await user.click(item.getByRole("button", { name: "Resolve" }));
-  await user.type(item.getByLabelText("Resolution note (optional)"), "  Cheaper this way  ");
-  await user.click(item.getByRole("button", { name: "Keep" }));
-  expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Cheaper this way", followUpInDays: 7 });
+  await user.click(card("Keep the item?").getByRole("button", { name: "Keep" }));
+  const dialog = chooseDialog();
+  await user.type(dialog.getByLabelText("Resolution note (optional)"), "  Cheaper this way  ");
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Cheaper this way" }));
 });
 
-test("a note over the limit also blocks the option buttons", async () => {
+test("a note over the limit blocks Decide only in the dialog", async () => {
   const user = userEvent.setup();
   await setup();
-  const item = card("Keep the item?");
-  await user.click(item.getByRole("button", { name: "Resolve" }));
-  fireEvent.change(item.getByLabelText("Resolution note (optional)"), { target: { value: "x".repeat(2001) } });
-  expect((item.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(card("Keep the item?").getByRole("button", { name: "Keep" }));
+  const dialog = chooseDialog();
+  fireEvent.change(dialog.getByLabelText("Resolution note (optional)"), { target: { value: "x".repeat(2001) } });
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(dialog.getByText("The resolution note can have up to 2000 characters. It has 2001.")).toBeTruthy();
 });
 
 test("a decision without options has no option buttons", async () => {
   await setup();
-  expect(within(card("Raise the limit?").getByRole("button", { name: "Resolve" }).closest("li") as HTMLElement).queryByRole("group", { name: "Resolve with an option" })).toBeNull();
+  expect(within(card("Raise the limit?").getByRole("button", { name: "Decide" }).closest("li") as HTMLElement).queryByRole("group", { name: "Resolve with an option" })).toBeNull();
 });
 
 test("a resolved decision lists its options as text and shows the chosen one", async () => {
   const user = userEvent.setup();
   all.push(decision({ id: "d8", question: "Pick a plan?", status: "resolved", options: ["Basic", "Pro"], chosenOption: "Pro", resolution: "Needs the API" }));
   await setup();
-  await openTab(user, /^Resolved/, "Resolved decisions");
+  await openTab(user, /^Decided/, "Decided decisions");
   const item = card("Pick a plan?");
   expect(item.queryByRole("group", { name: "Resolve with an option" })).toBeNull();
   expect(item.getByText("Pro", { selector: "strong" })).toBeTruthy();
@@ -449,7 +471,7 @@ test("a hub that keeps the choice does not show Chosen twice, and one that does 
     decision({ id: "d14", question: "Plain note?", status: "resolved", options: ["Basic", "Pro"], chosenOption: "Pro", resolution: "Because it is cheaper" }),
   );
   await setup();
-  await openTab(user, /^Resolved/, "Resolved decisions");
+  await openTab(user, /^Decided/, "Decided decisions");
   const newer = card("Newer hub?");
   expect(newer.getAllByText(/Chosen/)).toHaveLength(1);
   expect(newer.getByText("Needs the API")).toBeTruthy();
@@ -546,7 +568,7 @@ test("a merged decision reads Duplicate of the question it went into", async () 
   const user = userEvent.setup();
   all.push(decision({ id: "d11", question: "Keep that item?", status: "resolved", resolution: "Duplicate of d1", duplicateOf: "d1" }), decision({ id: "d12", question: "Lost target?", status: "resolved", resolution: "Duplicate of gone", duplicateOf: "gone" }));
   await setup();
-  await openTab(user, /^Resolved/, "Resolved decisions");
+  await openTab(user, /^Decided/, "Decided decisions");
   await waitFor(() => expect(card("Keep that item?").getByText("Duplicate of Keep the item?")).toBeTruthy());
   expect(card("Lost target?").getByText("Duplicate of another decision")).toBeTruthy();
   all.splice(-2);
