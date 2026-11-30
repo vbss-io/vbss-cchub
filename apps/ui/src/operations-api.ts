@@ -17,6 +17,8 @@ import type {
   OpsChainState,
   OpsCollectionRun,
   OpsCollectStarted,
+  OpsActBody,
+  OpsActOptions,
   OpsDecision,
   OpsDeferredQuestion,
   OpsDecisionPatch,
@@ -154,6 +156,14 @@ async function alertsMayHaveChanged<T>(change: Promise<T>): Promise<T> {
 export const updateOpsDecision = (id: string, patch: OpsDecisionPatch): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("PATCH", `${root}/decisions/${enc(id)}`, patch));
 
 export const fetchOpsDecision = (id: string): Promise<OpsDecision> => hubRequest("GET", `${root}/decisions/${enc(id)}`);
+
+export const fetchOpsActOptions = (id: string): Promise<OpsActOptions | null> =>
+  hubRequest<OpsActOptions>("GET", `${root}/decisions/${enc(id)}/act-options`).catch((err: unknown) => {
+    if (err instanceof HubRequestError && err.status === 404 && isMissingRoute(err.message)) return null;
+    throw err;
+  });
+
+export const actOnOpsDecision = (id: string, body: OpsActBody): Promise<OpsDecision> => alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/act`, body));
 
 export const mergeOpsDecision = (id: string, into: string): Promise<OpsDecision> =>
   alertsMayHaveChanged(hubRequest<OpsDecision>("POST", `${root}/decisions/${enc(id)}/merge`, { into })).catch((err: unknown) => {
