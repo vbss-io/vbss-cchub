@@ -537,3 +537,20 @@ test("a follow-up card without support shows no row", () => {
   );
   expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
 });
+
+test("a decision question with its own Task: line does not confuse the check of the template's Task line", async () => {
+  const user = userEvent.setup();
+  const tricky = `Context: an Operations decision.\nQuestion: Handle it?\nTask: rotate the key by hand\nOptions: Wait a week; Force the reissue\nChosen: not chosen yet\n\nTask: ${PLACEHOLDER}\n\nReport back what you changed and what you could not do.`;
+  api.fetchOpsActOptions.mockResolvedValue(actOptions({ suggestedPrompt: tricky }));
+  renderCard(item());
+  const dialog = await openDelegate(user);
+  await user.selectOptions(dialog.getByLabelText("Workspace"), "infra");
+  const start = dialog.getByRole("button", { name: "Start task" }) as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  expect(dialog.getByText("Replace the line after “Task:” with what the task must do.")).toBeTruthy();
+  const edited = tricky.replace(`Task: ${PLACEHOLDER}`, "Task: Reissue the certificate");
+  await fill(user, dialog.getByLabelText("Prompt"), edited);
+  expect(start.disabled).toBe(false);
+  await fill(user, dialog.getByLabelText("Prompt"), tricky.replace(`Task: ${PLACEHOLDER}`, "Task: "));
+  expect(start.disabled).toBe(true);
+});

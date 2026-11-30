@@ -228,9 +228,16 @@ export const orderedActAgents = (agents: readonly OpsActAgent[]): OpsActAgent[] 
 
 export const actAgentLabel = (agent: OpsActAgent): string => `${agent.name}${agent.area === null ? "" : ` · ${agent.area}`}${agent.state === "draft" ? " (draft)" : ""}${agent.suggested ? " (suggested)" : ""}`;
 
-const TASK_PREFIX = /^Task:[ \t]*(.*)$/m;
+const TASK_PREFIX = /^Task:[ \t]*(.*)$/;
 
-export const taskLineOf = (text: string): string | null => TASK_PREFIX.exec(text)?.[1]?.trim() ?? null;
+export function taskLineOf(text: string): string | null {
+  const lines = text.split("\n");
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const found = TASK_PREFIX.exec(lines[index] as string);
+    if (found !== null) return (found[1] as string).trim();
+  }
+  return null;
+}
 
 export const taskLineUntouched = (prompt: string, suggested: string): boolean => {
   const current = taskLineOf(prompt);
