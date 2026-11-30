@@ -5,7 +5,7 @@ import { broadcast } from "../sse.js";
 import { actionDigest, actionViews } from "./decision-action-parse.js";
 import { actOptions, parseActBody } from "./decision-act.js";
 import { actOnDecision, DecisionActionRefused, ensureDecisionActions, resolveAndRunAction } from "./decision-actions.js";
-import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch } from "./decision-store.js";
+import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, recordVerdict, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch, type Verdict } from "./decision-store.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { listProjects } from "./store.js";
 import type { DecisionRecord } from "./types.js";
@@ -74,6 +74,15 @@ function parseRunAction(body: Record<string, unknown>): { option: string; expect
   return { option: chosen as string, expectedUpdatedAt: body.expectedUpdatedAt as number, actionDigest: body.actionDigest as string };
 }
 
+function parseVerdict(body: Record<string, unknown>): Verdict | null {
+  if (body.worked === undefined) return null;
+  if (typeof body.worked !== "boolean") bad("worked must be a boolean");
+  if (body.status !== undefined && body.status !== "resolved") bad("worked applies to a decided decision");
+  if (body.outcome !== undefined && body.outcome !== null && typeof body.outcome !== "string") bad("outcome must be a string");
+  for (const field of ["followUpInDays", "followUpAt", "projects", "runAction", "snoozedUntil"]) if (body[field] !== undefined && body[field] !== null) bad(`worked cannot be combined with ${field}`);
+  return { worked: body.worked as boolean, outcome: (body.outcome ?? null) as string | null };
+}
+
 const FOLLOW_UP_FIELDS = ["followUpInDays", "followUpAt", "outcome"];
 const hasFollowUp = (body: Record<string, unknown>): boolean => FOLLOW_UP_FIELDS.some((field) => body[field] !== undefined && body[field] !== null);
 
@@ -117,6 +126,14 @@ export function decisionRouter(): Router {
     handle((req, res) => {
       const body = object(req.body ?? {}, "body");
       const id = String(req.params.id);
+      const verdict = parseVerdict(body);
+      if (verdict !== null) {
+        if (!verdict.worked && getDecision(id)?.actionRun?.status === "running") throw new DecisionActionRefused("already-ran", "the action is still running");
+        const judged = recordVerdict(id, verdict);
+        broadcast("operations", { changedAt: Date.now() });
+        res.json(decisionFullView(judged));
+        return;
+      }
       const run = parseRunAction(body);
       if (run !== null) {
         const decision = resolveAndRunAction({ id, patch: parsePatch(body), option: run.option, expectedUpdatedAt: run.expectedUpdatedAt, actionDigest: run.actionDigest });

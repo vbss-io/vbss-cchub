@@ -144,6 +144,9 @@ function scopeOverview<T extends ProjectOverview>(overview: T, caller: Caller): 
   };
 }
 
+const ATTEMPT_TEXT_MAX = 300;
+const cutText = (text: string | null): string | null => (text !== null && text.length > ATTEMPT_TEXT_MAX ? `${text.slice(0, ATTEMPT_TEXT_MAX)}...` : text);
+
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n[truncated]` : text);
 
 function cap(count: number, max: number, what: string): void {
@@ -553,7 +556,7 @@ function readRouter(router: Router): void {
       const projects = new Set(caller.config.projects);
       const rows = listDecisions({ status: status === null ? null : parseDecisionStatus(status) })
         .filter((decision) => caller.visible.has(decision.agentId) || decision.projects.some((project) => projects.has(project)))
-        .map(({ actions, actionRun: _hidden, actionHistory: _history, ...decision }) => ({ ...decision, actions: actions.map(({ option, kind }) => ({ option, kind })) }));
+        .map(({ actions, actionRun: _hidden, actionHistory: _history, attempts, ...decision }) => ({ ...decision, attempts: attempts.map((attempt) => ({ ...attempt, resolution: cutText(attempt.resolution), outcome: cutText(attempt.outcome) })), actions: actions.map(({ option, kind }) => ({ option, kind })) }));
       const cursor = parseCursor(req.query.cursor);
       const page = pageOf(rows, { limit: queryLimit(req.query.limit, DECISIONS_LIMIT_DEFAULT, DECISIONS_LIMIT_MAX), cursor });
       res.json(composePage(page, cursor, (items, meta) => ({ ...meta, decisions: items })));
