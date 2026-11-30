@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { BadRequestError } from "../delegation-launch.js";
 import { samePath } from "../workspaces.js";
 
@@ -16,3 +17,5 @@ export function isGitRoot(path: string): boolean {
     return false;
   }
 }
+
+export const hasGitEntry = (path: string): boolean => existsSync(join(path, ".git"));
