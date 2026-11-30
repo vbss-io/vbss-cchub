@@ -1,6 +1,6 @@
 import { getSettings } from "../delegation-store.js";
 import { discoverWorkspaces } from "../workspaces.js";
-import { isGitRoot } from "./repo-root.js";
+import { hasGitEntry } from "./repo-root.js";
 import { parseOwnerAction } from "./decision-action-parse.js";
 import type { OwnerActInput } from "./decision-actions.js";
 import { getAgent, listAgents } from "./store.js";
@@ -36,7 +36,7 @@ export function actOptions(decision: DecisionRecord): ActOptions {
   const suggested = suggestedAgentIds(decision);
   return {
     agents: listAgents().map((agent) => ({ id: agent.id, name: agent.name, area: agent.config.area ?? null, state: agent.state, suggested: suggested.has(agent.id) })),
-    workspaces: discoverWorkspaces(getSettings().workspacesRoot).map((workspace) => ({ name: workspace.name, repos: workspace.repos.filter((repo) => isGitRoot(repo.path)).map((repo) => repo.name) })),
+    workspaces: discoverWorkspaces(getSettings().workspacesRoot).map((workspace) => ({ name: workspace.name, repos: workspace.repos.filter((repo) => hasGitEntry(repo.path)).map((repo) => repo.name) })),
     suggestedQuestion: decision.question,
     suggestedTitle: decision.question.slice(0, SUGGESTED_TITLE_MAX),
     suggestedPrompt: suggestedPrompt(decision),
