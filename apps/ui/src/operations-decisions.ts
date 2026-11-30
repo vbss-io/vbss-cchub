@@ -1,6 +1,6 @@
 import { parseDue } from "./operations-due";
 import type { Tone } from "./operations-model";
-import type { OpsActAgent, OpsDecision, OpsDecisionAction, OpsDecisionActionRun, OpsDecisionActionStatus, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
+import type { OpsActAgent, OpsDecision, OpsDecisionAttempt, OpsDecisionAction, OpsDecisionActionRun, OpsDecisionActionStatus, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
 
 export const DECISION_STATUSES: readonly OpsDecisionStatus[] = ["open", "acknowledged", "snoozed", "resolved"];
 
@@ -8,7 +8,7 @@ export const DECISION_STATUS_LABEL: Readonly<Record<OpsDecisionStatus, string>> 
   open: "Open",
   acknowledged: "Acknowledged",
   snoozed: "Snoozed",
-  resolved: "Resolved",
+  resolved: "Decided",
 };
 
 export const DECISION_STATUS_TONE: Readonly<Record<OpsDecisionStatus, Tone>> = {
@@ -46,8 +46,26 @@ const DAY_MS = 86_400_000;
 
 export const snoozeUntil = (now: number, days: number): number => now + days * DAY_MS;
 
+export const isDone = (decision: Pick<OpsDecision, "done">): boolean => decision.done === true;
+
 export const decisionsWithStatus = (decisions: readonly OpsDecision[], status: OpsDecisionStatus): OpsDecision[] =>
-  decisions.filter((decision) => decision.status === status).sort((a, b) => b.updatedAt - a.updatedAt);
+  decisions.filter((decision) => decision.status === status && !(status === "resolved" && isDone(decision))).sort((a, b) => b.updatedAt - a.updatedAt);
+
+export const doneDecisions = (decisions: readonly OpsDecision[]): OpsDecision[] =>
+  decisions.filter((decision) => decision.status === "resolved" && isDone(decision)).sort((a, b) => b.updatedAt - a.updatedAt);
+
+export const attemptsOf = (decision: Pick<OpsDecision, "attempts">): readonly OpsDecisionAttempt[] => decision.attempts ?? [];
+
+export const VERDICT_NOTE_MIN = 3;
+
+export const verdictProblem = (worked: boolean, note: string): string | null => {
+  const text = note.trim();
+  if (!worked && text.length < VERDICT_NOTE_MIN) return `Say what happened, at least ${VERDICT_NOTE_MIN} characters.`;
+  return outcomeProblem(note);
+};
+
+export const canJudge = (decision: Pick<OpsDecision, "status" | "outcome" | "duplicateOf">): boolean =>
+  decision.status === "resolved" && (decision.outcome ?? null) === null && (decision.duplicateOf ?? null) === null;
 
 export function decisionsByDue(decisions: readonly OpsDecision[]): OpsDecision[] {
   return [...decisions].sort((a, b) => {
@@ -112,6 +130,8 @@ const keepResolution = (decision: OpsDecision): OpsDecisionPatch => ({
 });
 
 export const outcomePatch = (decision: OpsDecision, outcome: string): OpsDecisionPatch => ({ ...keepResolution(decision), outcome: outcome.trim() });
+
+export const verdictPatch = (worked: boolean, note: string): OpsDecisionPatch => ({ status: "resolved", worked, ...(note.trim().length > 0 ? { outcome: note.trim() } : {}) });
 
 export const postponePatch = (decision: OpsDecision, days: number): OpsDecisionPatch => ({ ...keepResolution(decision), followUpInDays: days });
 

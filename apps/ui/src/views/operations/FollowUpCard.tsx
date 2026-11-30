@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { DEFAULT_LATER_KEY, LATER_OPTIONS, OUTCOME_MAX, outcomePatch, outcomeProblem, postponePatch, resolutionNote } from "../../operations-decisions";
+import { DEFAULT_LATER_KEY, LATER_OPTIONS, postponePatch, resolutionNote } from "../../operations-decisions";
 import { projectName } from "../../operations-model";
 import { projectsSummary } from "../../operations-readable";
 import type { OpsActBody, OpsDecision, OpsDecisionPatch, OpsProject } from "../../operations-types";
@@ -7,7 +7,8 @@ import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { ActionRunLine } from "./ActionRunLine";
 import { ActOnThis } from "./ActOnThis";
-import { ErrorLine, StateChip } from "./parts";
+import { StateChip } from "./parts";
+import { VerdictControls } from "./VerdictControls";
 
 interface Props {
   decision: OpsDecision;
@@ -21,13 +22,10 @@ interface Props {
 }
 
 export function FollowUpCard({ decision, projects, now, busy, canAct = false, onAct, onPatch, onOpenReport }: Props) {
-  const [recording, setRecording] = useState(false);
-  const [outcome, setOutcome] = useState("");
   const [laterKey, setLaterKey] = useState(DEFAULT_LATER_KEY);
   const days = LATER_OPTIONS.find((option) => option.key === laterKey)?.days ?? 7;
   const chosen = decision.chosenOption ?? null;
   const note = resolutionNote(decision);
-  const problem = outcomeProblem(outcome);
   const projectsLabel = projectsSummary(decision.projects.map((id) => projectName(projects, id)));
 
   return (
@@ -47,7 +45,7 @@ export function FollowUpCard({ decision, projects, now, busy, canAct = false, on
       )}
       {note !== null && note.length > 0 && <p className="ops__text">{note}</p>}
       <p className="ops__meta">
-        Resolved {relativeTime(decision.updatedAt)} · Follow-up was due {decision.followUpAt === null || decision.followUpAt === undefined ? "earlier" : formatLocalTime(decision.followUpAt, now)}
+        Decided {relativeTime(decision.updatedAt)} · Follow-up was due {decision.followUpAt === null || decision.followUpAt === undefined ? "earlier" : formatLocalTime(decision.followUpAt, now)}
         {decision.projects.length > 0 && (
           <>
             {" · "}
@@ -59,42 +57,18 @@ export function FollowUpCard({ decision, projects, now, busy, canAct = false, on
       </p>
       <ActionRunLine decision={decision} now={now} followUp onOpenReport={onOpenReport} />
       {canAct && onAct !== undefined && <ActOnThis decision={decision} busy={busy} onAct={onAct} />}
-      {recording ? (
-        <div className="ops__ask">
-          <label className="field">
-            <span>What happened</span>
-            <textarea className="in area" value={outcome} onChange={(event) => setOutcome(event.target.value)} />
-          </label>
-          <small className="hint">
-            {outcome.trim().length} of {OUTCOME_MAX} characters
-          </small>
-          <ErrorLine text={problem} />
-          <div className="actions">
-            <button type="button" className="act act--ghost" onClick={() => setRecording(false)}>
-              Cancel
-            </button>
-            <button type="button" className="act act--focus" disabled={busy || problem !== null || outcome.trim().length === 0} onClick={() => onPatch(outcomePatch(decision, outcome))}>
-              Save outcome
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="ops__followactions">
-          <button type="button" className="act act--focus" disabled={busy} onClick={() => setRecording(true)}>
-            Record outcome
-          </button>
-          <select className="select" aria-label="Ask me again in" value={laterKey} onChange={(event) => setLaterKey(event.target.value)}>
-            {LATER_OPTIONS.map((option) => (
-              <option key={option.key} value={option.key}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="act" disabled={busy} onClick={() => onPatch(postponePatch(decision, days))}>
-            Ask me later
-          </button>
-        </div>
-      )}
+      <VerdictControls busy={busy} onPatch={onPatch}>
+        <select className="select" aria-label="Ask me again in" value={laterKey} onChange={(event) => setLaterKey(event.target.value)}>
+          {LATER_OPTIONS.map((option) => (
+            <option key={option.key} value={option.key}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="act" disabled={busy} onClick={() => onPatch(postponePatch(decision, days))}>
+          Ask me later
+        </button>
+      </VerdictControls>
     </li>
   );
 }

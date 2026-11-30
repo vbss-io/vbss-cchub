@@ -354,6 +354,17 @@ export interface OpsDecision {
   actions?: OpsDecisionAction[];
   actionRun?: OpsDecisionActionRun | null;
   actionHistory?: OpsDecisionActionRun[];
+  done?: boolean;
+  attempts?: OpsDecisionAttempt[];
+}
+
+export interface OpsDecisionAttempt {
+  at: number;
+  chosenOption: string | null;
+  resolution: string | null;
+  outcome: string | null;
+  actionKind: "investigate" | "delegate" | null;
+  actionStatus: OpsDecisionActionStatus | null;
 }
 
 export interface OpsActAgent {
@@ -396,6 +407,7 @@ export interface OpsDecisionPatch {
   followUpInDays?: number;
   followUpAt?: number;
   outcome?: string;
+  worked?: boolean;
   actionOption?: string;
   runAction?: boolean;
   expectedUpdatedAt?: number;

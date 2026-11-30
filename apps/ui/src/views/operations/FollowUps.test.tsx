@@ -99,33 +99,49 @@ test("a decision that is not due, or already has an outcome, or that an older hu
   expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
 });
 
-test("Record outcome saves the text and keeps the choice and the note in the same patch", async () => {
+test("It worked sends the verdict with the note trimmed and keeps nothing else", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   stored = [settled()];
   needs(operationsState({ projects: [project()], decisions: [], proposals: [], notifications: [] }));
   const item = await waitFor(() => card("Follow up: Roll out the new plan?"));
-  await user.click(item.getByRole("button", { name: "Record outcome" }));
-  const save = item.getByRole("button", { name: "Save outcome" }) as HTMLButtonElement;
-  expect(save.disabled).toBe(true);
-  await user.type(item.getByLabelText("What happened"), "  It shipped on Monday  ");
+  expect(item.queryByRole("button", { name: "Record outcome" })).toBeNull();
+  await user.type(item.getByPlaceholderText("What happened?"), "  It shipped on Monday  ");
   expect(item.getByText("20 of 2000 characters")).toBeTruthy();
-  await user.click(save);
-  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("f1", { status: "resolved", chosenOption: "Roll out", resolution: "Chosen: Roll out", outcome: "It shipped on Monday" }));
+  await user.click(item.getByRole("button", { name: "It worked" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("f1", { status: "resolved", worked: true, outcome: "It shipped on Monday" }));
 });
 
-test("Record outcome can be cancelled and refuses a text over 2000 characters", async () => {
+test("It worked needs no note and It did not work needs at least 3 characters and says it reopens the decision", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   stored = [settled()];
   needs(operationsState({ projects: [project()], decisions: [], proposals: [], notifications: [] }));
   const item = await waitFor(() => card("Follow up: Roll out the new plan?"));
-  await user.click(item.getByRole("button", { name: "Record outcome" }));
-  const area = item.getByLabelText("What happened") as HTMLTextAreaElement;
-  await user.click(area);
+  const bad = item.getByRole("button", { name: "It did not work" }) as HTMLButtonElement;
+  expect(item.getByText("Reopens the decision")).toBeTruthy();
+  expect(bad.disabled).toBe(true);
+  expect((item.getByRole("button", { name: "It worked" }) as HTMLButtonElement).disabled).toBe(false);
+  await user.type(item.getByPlaceholderText("What happened?"), "no");
+  expect(item.getByRole("alert").textContent).toBe("Say what happened, at least 3 characters.");
+  expect(bad.disabled).toBe(true);
+  await user.type(item.getByPlaceholderText("What happened?"), "pe");
+  expect(item.queryByRole("alert")).toBeNull();
+  expect(bad.disabled).toBe(false);
+  await user.click(bad);
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("f1", { status: "resolved", worked: false, outcome: "nope" }));
+  await user.click(item.getByRole("button", { name: "It worked" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenLastCalledWith("f1", { status: "resolved", worked: true, outcome: "nope" }));
+});
+
+test("a note over 2000 characters blocks both verdict buttons", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  stored = [settled()];
+  needs(operationsState({ projects: [project()], decisions: [], proposals: [], notifications: [] }));
+  const item = await waitFor(() => card("Follow up: Roll out the new plan?"));
+  await user.click(item.getByPlaceholderText("What happened?"));
   await user.paste("x".repeat(2001));
   expect(item.getByRole("alert").textContent).toBe("The outcome can have up to 2000 characters. It has 2001.");
-  expect((item.getByRole("button", { name: "Save outcome" }) as HTMLButtonElement).disabled).toBe(true);
-  await user.click(item.getByRole("button", { name: "Cancel" }));
-  expect(item.getByRole("button", { name: "Record outcome" })).toBeTruthy();
+  expect((item.getByRole("button", { name: "It worked" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((item.getByRole("button", { name: "It did not work" }) as HTMLButtonElement).disabled).toBe(true);
   expect(api.updateOpsDecision).not.toHaveBeenCalled();
 });
 
@@ -206,8 +222,8 @@ test("a resolved decision shows its outcome and the date, or the date of its fol
     settled({ id: "o3", question: "Plain?", followUpAt: null, chosenOption: null, resolution: "Done" }),
   ];
   await inbox();
-  await user.click(screen.getByRole("button", { name: /^Resolved/ }));
-  await screen.findByRole("list", { name: "Resolved decisions" });
+  await user.click(screen.getByRole("button", { name: /^Decided/ }));
+  await screen.findByRole("list", { name: "Decided decisions" });
   const withOutcome = card("With outcome?");
   expect(withOutcome.getByText("Rolled out in week 3")).toBeTruthy();
   expect(withOutcome.getByText(/^Outcome on /)).toBeTruthy();
@@ -219,44 +235,58 @@ test("a resolved decision shows its outcome and the date, or the date of its fol
 
 const openCard = (overrides: Partial<OpsDecision> = {}) => decision({ id: "d1", question: "Keep the item?", options: ["Keep", "Remove"], ...overrides });
 
-test("an option with the follow-up box on sends followUpInDays 7 with the choice", async () => {
+const chooseDialog = () => within(screen.getByRole("dialog", { name: "Choose this option" }));
+
+test("the Choose this option dialog has the follow-up box off and sends followUpInDays 7 once it is ticked", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   stored = [openCard()];
   await inbox();
   const item = within(await screen.findByRole("listitem", { name: "Keep the item?" }));
-  const box = item.getByRole("checkbox", { name: "Check the result in" }) as HTMLInputElement;
-  expect(box.checked).toBe(true);
-  expect((item.getByLabelText("Days until the follow-up") as HTMLInputElement).value).toBe("7");
+  expect(item.queryByRole("checkbox", { name: "Check the result in" })).toBeNull();
   await user.click(item.getByRole("button", { name: "Keep" }));
+  const dialog = chooseDialog();
+  const box = dialog.getByRole("checkbox", { name: "Check the result in" }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  expect((dialog.getByLabelText("Days until the follow-up") as HTMLInputElement).disabled).toBe(true);
+  await user.click(box);
+  expect((dialog.getByLabelText("Days until the follow-up") as HTMLInputElement).value).toBe("7");
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep", followUpInDays: 7 }));
 });
 
-test("the number of days can be changed, and turning the box off sends no follow-up", async () => {
+test("the number of days can be changed in the dialog, and leaving the box off sends no follow-up", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   stored = [openCard()];
   await inbox();
   const item = within(await screen.findByRole("listitem", { name: "Keep the item?" }));
-  const days = item.getByLabelText("Days until the follow-up");
+  await user.click(item.getByRole("button", { name: "Remove" }));
+  let dialog = chooseDialog();
+  await user.click(dialog.getByRole("checkbox", { name: "Check the result in" }));
+  const days = dialog.getByLabelText("Days until the follow-up");
   await user.clear(days);
   await user.type(days, "30");
-  await user.click(item.getByRole("button", { name: "Remove" }));
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", { status: "resolved", chosenOption: "Remove", resolution: "Chosen: Remove", followUpInDays: 30 }));
-  await user.click(item.getByRole("checkbox", { name: "Check the result in" }));
-  expect((days as HTMLInputElement).disabled).toBe(true);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(item.getByRole("button", { name: "Keep" }));
+  dialog = chooseDialog();
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep" }));
 });
 
-test("days outside 1 to 365 are refused and the options wait", async () => {
+test("days outside 1 to 365 are refused in the dialog and Decide only waits", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   stored = [openCard()];
   await inbox();
   const item = within(await screen.findByRole("listitem", { name: "Keep the item?" }));
-  const days = item.getByLabelText("Days until the follow-up");
+  await user.click(item.getByRole("button", { name: "Keep" }));
+  const dialog = chooseDialog();
+  await user.click(dialog.getByRole("checkbox", { name: "Check the result in" }));
+  const days = dialog.getByLabelText("Days until the follow-up");
   await user.clear(days);
   await user.type(days, "400");
-  expect(item.getByRole("alert").textContent).toBe("Days must be a whole number from 1 to 365.");
-  expect((item.getByRole("button", { name: "Keep" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(dialog.getByRole("alert").textContent).toBe("Days must be a whole number from 1 to 365.");
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("a decision with no options has the box off until the resolve form opens, and then confirm sends the days only when ticked", async () => {
@@ -265,13 +295,13 @@ test("a decision with no options has the box off until the resolve form opens, a
   await inbox();
   const item = within(await screen.findByRole("listitem", { name: "Keep the item?" }));
   expect(item.queryByRole("checkbox", { name: "Check the result in" })).toBeNull();
-  await user.click(item.getByRole("button", { name: "Resolve" }));
+  await user.click(item.getByRole("button", { name: "Decide" }));
   const box = item.getByRole("checkbox", { name: "Check the result in" }) as HTMLInputElement;
   expect(box.checked).toBe(false);
-  await user.click(item.getByRole("button", { name: "Confirm resolved" }));
+  await user.click(item.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", { status: "resolved" }));
   await user.click(box);
-  await user.click(item.getByRole("button", { name: "Confirm resolved" }));
+  await user.click(item.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", { status: "resolved", followUpInDays: 7 }));
 });
 
