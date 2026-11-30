@@ -79,30 +79,33 @@ test("the action line is reserved only in decisions that have an action, and a l
   expect(document.querySelector(".ops__optionline")).toBeNull();
 });
 
-test("a decision from an older server, with no actions, renders and resolves exactly as before", async () => {
+test("a decision from an older server, with no actions, renders and a click on an option opens the choose dialog", async () => {
   const user = userEvent.setup();
   const shared = renderCard(decision({ id: "d9", question: "Keep it?", options: ["Keep", "Drop"] }));
   expect(document.querySelector(".ops__optionline")).toBeNull();
-  expect((screen.getByRole("checkbox", { name: /Check the result in/ }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByRole("checkbox", { name: /Check the result in/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Keep" }));
-  expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep", followUpInDays: 7 });
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(shared.onPatch).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole("dialog", { name: "Choose this option" }));
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
+  await waitFor(() => expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep" }));
 });
 
-test("on a server with actions the card-level follow-up starts unticked, and a plain option resolves directly", async () => {
+test("on a server with actions a plain option opens the choose dialog and nothing resolves before Decide only", async () => {
   const user = userEvent.setup();
   const shared = renderCard(withActions([investigate]));
-  expect((screen.getByRole("checkbox", { name: /Check the result in/ }) as HTMLInputElement).checked).toBe(false);
   await user.click(screen.getByRole("button", { name: "Wait a week" }));
-  expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Wait a week", resolution: "Chosen: Wait a week" });
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(shared.onPatch).not.toHaveBeenCalled();
+  expect(screen.getByRole("dialog", { name: "Choose this option" })).toBeTruthy();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide only" }));
+  await waitFor(() => expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Wait a week", resolution: "Chosen: Wait a week" }));
 });
 
 test("clicking an option with an action opens a dialog with everything that will run and starts on Cancel", async () => {
   const user = userEvent.setup();
   const shared = renderCard(withActions([investigate, delegate]));
   await user.click(screen.getByRole("button", { name: /Force the reissue/ }));
-  const dialog = within(screen.getByRole("dialog", { name: "Resolve and run" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Decide and run" }));
   expect(dialog.getByText("Handle the expiring certificate?")).toBeTruthy();
   expect(dialog.getByText("Chosen option")).toBeTruthy();
   const what = within(dialog.getByRole("region", { name: "What will run" }));
@@ -128,10 +131,10 @@ test("the prompt box comes before the buttons in keyboard order and the run butt
   const box = nodes.findIndex((node) => node.tagName === "PRE");
   const names = nodes.filter((node) => node.tagName === "BUTTON").map((node) => node.textContent);
   expect(box).toBe(0);
-  expect(names).toEqual(["Cancel", "Resolve only", "Resolve and run"]);
+  expect(names).toEqual(["Cancel", "Decide only", "Decide and run"]);
   const buttons = within(dialog);
-  expect(buttons.getByRole("button", { name: "Resolve and run" }).className).toContain("act--focus");
-  expect(buttons.getByRole("button", { name: "Resolve only" }).className).not.toContain("act--focus");
+  expect(buttons.getByRole("button", { name: "Decide and run" }).className).toContain("act--focus");
+  expect(buttons.getByRole("button", { name: "Decide only" }).className).not.toContain("act--focus");
 });
 
 test("Resolve and run sends the chosen option, the same option as the action and runAction", async () => {
@@ -144,7 +147,7 @@ test("Resolve and run sends the chosen option, the same option as the action and
   expect(dialog.getByText("Runs an assistant: costs like one run.")).toBeTruthy();
   expect((dialog.getByRole("checkbox", { name: /Check the result in/ }) as HTMLInputElement).checked).toBe(true);
   await user.type(dialog.getByRole("textbox", { name: /Resolution note/ }), "Go");
-  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  await user.click(dialog.getByRole("button", { name: "Decide and run" }));
   expect(shared.onPatch).toHaveBeenCalledTimes(1);
   expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Investigate now", resolution: "Chosen: Investigate now. Go", followUpInDays: 7, actionOption: "Investigate now", runAction: true, expectedUpdatedAt: NOW - 3_600_000 });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -156,7 +159,7 @@ test("Resolve only resolves without running, and unticking the follow-up drops t
   await user.click(screen.getByRole("button", { name: /Investigate now/ }));
   const dialog = within(screen.getByRole("dialog"));
   await user.click(dialog.getByRole("checkbox", { name: /Check the result in/ }));
-  await user.click(dialog.getByRole("button", { name: "Resolve only" }));
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
   expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Investigate now", resolution: "Chosen: Investigate now" });
   expect(shared.onPatch.mock.calls[0]?.[0]).not.toHaveProperty("expectedUpdatedAt");
 });
@@ -170,8 +173,8 @@ test("a bad number of days blocks both resolve buttons", async () => {
   await user.clear(days);
   await user.type(days, "0");
   expect(dialog.getByRole("alert").textContent).toMatch(/Days must be/);
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((dialog.getByRole("button", { name: "Resolve only" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("a prompt cut in the list is loaded in full from the decision before Resolve and run can be used", async () => {
@@ -185,11 +188,11 @@ test("a prompt cut in the list is loaded in full from the decision before Resolv
   const dialog = within(screen.getByRole("dialog"));
   expect(api.fetchOpsDecision).toHaveBeenCalledWith("d1");
   expect(dialog.getByText("Loading the full text...")).toBeTruthy();
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(true);
   release(withActions([{ ...delegate, prompt: fullPrompt }], { updatedAt: 777 }));
   await waitFor(() => expect(dialog.getByLabelText("Prompt").textContent).toBe(fullPrompt));
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(false);
-  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(false);
+  await user.click(dialog.getByRole("button", { name: "Decide and run" }));
   expect(shared.onPatch).toHaveBeenCalledTimes(1);
   expect(shared.onPatch).toHaveBeenCalledWith(expect.objectContaining({ runAction: true, expectedUpdatedAt: 777 }));
 });
@@ -207,9 +210,9 @@ test("when the full text cannot be loaded Resolve and run stays unavailable and 
   const shared = renderCard(withActions([{ ...delegate, prompt: `${"a".repeat(298)}…` }]));
   await user.click(screen.getByRole("button", { name: /Force the reissue/ }));
   const dialog = within(screen.getByRole("dialog"));
-  expect((await dialog.findByRole("alert")).textContent).toMatch(/boom.*Resolve and run is unavailable/);
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
-  await user.click(dialog.getByRole("button", { name: "Resolve only" }));
+  expect((await dialog.findByRole("alert")).textContent).toMatch(/boom.*Decide and run is unavailable/);
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(dialog.getByRole("button", { name: "Decide only" }));
   expect(shared.onPatch).toHaveBeenCalledWith(expect.not.objectContaining({ runAction: true }));
 });
 
@@ -219,7 +222,7 @@ test("the action is gone from the full decision: the dialog says so and keeps th
   renderCard(withActions([{ ...delegate, prompt: `${"a".repeat(298)}…` }]));
   await user.click(screen.getByRole("button", { name: /Force the reissue/ }));
   expect((await screen.findByRole("alert")).textContent).toMatch(/no longer attached/);
-  expect((screen.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("a resolved card shows the running action with its elapsed time", () => {
@@ -276,7 +279,7 @@ const refusal = (message: string, code: string, status = 409) => new HubRequestE
 
 const openAndRun = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole("button", { name: /Investigate now/ }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve and run" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide and run" }));
 };
 
 test("the dialog stays open and disabled while the request is in flight, and closes only on success", async () => {
@@ -287,7 +290,7 @@ test("the dialog stays open and disabled while the request is in flight, and clo
   await openAndRun(user);
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByRole("button", { name: "Starting..." })).toBeTruthy();
-  for (const name of ["Cancel", "Resolve only", "Starting..."]) expect((dialog.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  for (const name of ["Cancel", "Decide only", "Starting..."]) expect((dialog.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
   await user.keyboard("{Escape}");
   expect(screen.getByRole("dialog")).toBeTruthy();
   finish({});
@@ -301,8 +304,8 @@ test("Resolve only shows its own busy label while it is in flight", async () => 
   api.updateOpsDecision.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
   inbox(withActions([investigate]));
   await user.click(await screen.findByRole("button", { name: /Investigate now/ }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve only" }));
-  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolving..." })).toBeTruthy();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide only" }));
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Deciding..." })).toBeTruthy();
   finish({});
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
@@ -323,7 +326,7 @@ test.each([
   const dialog = within(screen.getByRole("dialog"));
   const alert = await dialog.findByText(message);
   expect(alert.getAttribute("role")).toBe("alert");
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(false);
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(false);
   expect((dialog.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(false);
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   await user.click(dialog.getByRole("button", { name: "Cancel" }));
@@ -358,7 +361,7 @@ test("a stale answer reloads the decision, keeps the dialog open, shows the new 
   expect((await dialog.findByText("This decision changed since you opened it. Review what will run again.")).getAttribute("role")).toBe("alert");
   await waitFor(() => expect(dialog.getByLabelText("Question").textContent).toBe("A different question after the change"));
   expect(api.updateOpsDecision).toHaveBeenCalledTimes(1);
-  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  await user.click(dialog.getByRole("button", { name: "Decide and run" }));
   expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", expect.objectContaining({ runAction: true, expectedUpdatedAt: 999 }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
@@ -371,7 +374,7 @@ test("a stale answer where the action is gone blocks the run and says so", async
   await openAndRun(user);
   const dialog = within(screen.getByRole("dialog"));
   await waitFor(() => expect(dialog.getAllByRole("alert").map((node) => node.textContent).join(" ")).toMatch(/no longer attached/));
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("a stale answer when the reload fails also blocks the run", async () => {
@@ -382,7 +385,7 @@ test("a stale answer when the reload fails also blocks the run", async () => {
   await openAndRun(user);
   const dialog = within(screen.getByRole("dialog"));
   await waitFor(() => expect(dialog.getAllByRole("alert").map((node) => node.textContent).join(" ")).toMatch(/offline/));
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("Resolve only that is refused also stays inside the dialog", async () => {
@@ -390,7 +393,7 @@ test("Resolve only that is refused also stays inside the dialog", async () => {
   api.updateOpsDecision.mockRejectedValue(refusal("Already resolved.", "invalid-transition"));
   inbox(withActions([investigate]));
   await user.click(await screen.findByRole("button", { name: /Investigate now/ }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve only" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide only" }));
   expect(await within(screen.getByRole("dialog")).findByText("Already resolved.")).toBeTruthy();
 });
 
@@ -405,7 +408,7 @@ test("a reload that fails after a successful run does not undo the run", async (
   expect((await screen.findByText("reload down")).getAttribute("role")).toBe("alert");
 });
 
-test("a follow-up whose action finished says so above Record outcome", () => {
+test("a follow-up whose action finished says so above the verdict buttons", () => {
   const item = withActions([investigate], { status: "resolved", chosenOption: "Investigate now", resolution: "Chosen: Investigate now", followUpAt: NOW - 1000, actionRun: run({ status: "completed", finishedAt: NOW - 1000, reportId: "rep2" }) });
   render(
     <ul>
@@ -414,7 +417,7 @@ test("a follow-up whose action finished says so above Record outcome", () => {
   );
   const line = screen.getByRole("group", { name: "Action" });
   expect(line.textContent).toContain("Action finished: completed");
-  const record = screen.getByRole("button", { name: "Record outcome" });
+  const record = screen.getByRole("button", { name: "It worked" });
   expect(line.compareDocumentPosition(record) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -445,14 +448,14 @@ test("an action the server marks as whole is not fetched even when its text ends
   expect(api.fetchOpsDecision).not.toHaveBeenCalled();
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByLabelText("Prompt").textContent).toBe(text);
-  expect((dialog.getByRole("button", { name: "Resolve and run" }) as HTMLButtonElement).disabled).toBe(false);
+  expect((dialog.getByRole("button", { name: "Decide and run" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 test("the run sends the digest of the action shown, from the list item when nothing was fetched", async () => {
   const user = userEvent.setup();
   const shared = renderCard(withActions([{ ...investigate, digest: "digest-list" }]));
   await user.click(screen.getByRole("button", { name: /Investigate now/ }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve and run" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide and run" }));
   expect(shared.onPatch).toHaveBeenCalledWith(expect.objectContaining({ runAction: true, expectedUpdatedAt: NOW - 3_600_000, actionDigest: "digest-list" }));
 });
 
@@ -464,7 +467,7 @@ test("when the full decision was fetched the digest of the fetched action is the
   await user.click(screen.getByRole("button", { name: /Force the reissue/ }));
   const dialog = within(screen.getByRole("dialog"));
   await waitFor(() => expect(dialog.getByLabelText("Prompt").textContent).toBe(delegatePrompt));
-  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  await user.click(dialog.getByRole("button", { name: "Decide and run" }));
   expect(shared.onPatch).toHaveBeenCalledWith(expect.objectContaining({ expectedUpdatedAt: 321, actionDigest: "digest-full" }));
 });
 
@@ -472,7 +475,7 @@ test("an action without a digest, from an older hub, is run without one", async 
   const user = userEvent.setup();
   const shared = renderCard(withActions([investigate]));
   await user.click(screen.getByRole("button", { name: /Investigate now/ }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve and run" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide and run" }));
   expect(shared.onPatch.mock.calls[0]?.[0]).not.toHaveProperty("actionDigest");
 });
 
@@ -480,7 +483,7 @@ test("Resolve only never sends a digest", async () => {
   const user = userEvent.setup();
   const shared = renderCard(withActions([{ ...investigate, digest: "digest-list" }]));
   await user.click(screen.getByRole("button", { name: /Investigate now/ }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Resolve only" }));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Decide only" }));
   expect(shared.onPatch.mock.calls[0]?.[0]).not.toHaveProperty("actionDigest");
 });
 
@@ -493,7 +496,7 @@ test("after a stale answer the new click sends the new digest", async () => {
   expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", expect.objectContaining({ actionDigest: "digest-old" }));
   const dialog = within(screen.getByRole("dialog"));
   await waitFor(() => expect(dialog.getByLabelText("Question").textContent).toBe("Changed?"));
-  await user.click(dialog.getByRole("button", { name: "Resolve and run" }));
+  await user.click(dialog.getByRole("button", { name: "Decide and run" }));
   expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", expect.objectContaining({ expectedUpdatedAt: 999, actionDigest: "digest-new" }));
 });
 
@@ -518,5 +521,5 @@ test("a long refusal message sits in the error band and the dialog keeps its but
   const dialog = within(screen.getByRole("dialog"));
   const alert = await dialog.findByText(message);
   expect(alert.closest(".ops__actionerr")).not.toBeNull();
-  expect(dialog.getByRole("button", { name: "Resolve and run" })).toBeTruthy();
+  expect(dialog.getByRole("button", { name: "Decide and run" })).toBeTruthy();
 });

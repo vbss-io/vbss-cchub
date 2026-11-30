@@ -349,7 +349,7 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("hub.theme", theme);
   }, [theme]);
-  const [toasts, setToasts] = useState<{ id: number; kind: "ok" | "error"; text: string; action?: ToastAction }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; kind: "ok" | "error"; text: string; action?: ToastAction; title?: string }[]>([]);
   const toastSeq = useRef(0);
   const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
   const notifRef = useRef(notifSettings);
@@ -827,9 +827,9 @@ export function App() {
     }
   };
 
-  const pushToast = useCallback((kind: "ok" | "error", text: string, action?: ToastAction) => {
+  const pushToast = useCallback((kind: "ok" | "error", text: string, action?: ToastAction, title?: string) => {
     const id = (toastSeq.current += 1);
-    setToasts((current) => [...current, { id, kind, text, ...(action ? { action } : {}) }]);
+    setToasts((current) => [...current, { id, kind, text, ...(action ? { action } : {}), ...(title ? { title } : {}) }]);
     window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), kind === "error" || action ? 8_000 : 4_000);
   }, []);
   const dismissToast = useCallback((id: number) => setToasts((current) => current.filter((toast) => toast.id !== id)), []);
@@ -1466,7 +1466,7 @@ export function App() {
               />
             )}
             {effectiveView === "reports" && <ReportsView reports={reports} enabled={hubEnabled} onOpenTask={(id) => navigate("tasks", id)} />}
-            {effectiveView === "operations" && operationsEnabled && <OperationsView workspaces={workspaces} subscribe={subscribeOperations} enabled={hubEnabled && !isMock} onOpenTask={delegatedEnabled ? (id) => navigate("tasks", id) : undefined} />}
+            {effectiveView === "operations" && operationsEnabled && <OperationsView workspaces={workspaces} subscribe={subscribeOperations} enabled={hubEnabled && !isMock} onOpenTask={delegatedEnabled ? (id) => navigate("tasks", id) : undefined} onToast={(text, action, title) => pushToast("ok", text, action, title)} />}
             {effectiveView === "share" && (
               <ShareView
                 enabled={hubEnabled}
@@ -1617,7 +1617,7 @@ export function App() {
         {toasts.length > 0 && (
           <div className="toasts" aria-live="polite">
             {toasts.map((toast) => (
-              <div key={toast.id} className={`toast toast--${toast.kind}`} role="status">
+              <div key={toast.id} className={`toast toast--${toast.kind}`} role="status" title={toast.title}>
                 <span className="toast__text">{toast.text}</span>
                 {toast.action && (
                   <button

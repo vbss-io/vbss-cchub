@@ -585,8 +585,8 @@ test("a decision acknowledged on Home is resolved later from See all, and one wi
   const decisions = within(screen.getByRole("region", { name: "Decisions" }));
   expect(await decisions.findByText("Loose one?")).toBeTruthy();
   await user.click(decisions.getByRole("button", { name: /^Acknowledged/ }));
-  await user.click(within(await screen.findByRole("listitem", { name: "Keep the item?" })).getByRole("button", { name: "Resolve" }));
-  await user.click(screen.getByRole("button", { name: "Confirm resolved" }));
+  await user.click(within(await screen.findByRole("listitem", { name: "Keep the item?" })).getByRole("button", { name: "Decide" }));
+  await user.click(screen.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", followUpInDays: 7 }));
   expect(api.fetchOpsDecisions).toHaveBeenCalledWith({ status: "acknowledged" });
 });
@@ -863,4 +863,42 @@ test("after the operations stream says something changed, returning to Home show
   await user.click(screen.getByRole("tab", { name: /^Home/ }));
   expect(screen.getByRole("region", { name: "What changed" })).toBeTruthy();
   await waitFor(() => expect(api.fetchOpsProjectGaps.mock.calls.length).toBeGreaterThan(before));
+});
+
+test("deciding from Needs you raises an undo toast that reopens the decision, and says so when an action started", async () => {
+  const user = userEvent.setup();
+  const onToast = vi.fn();
+  const items = [decision({ id: "d1", question: "Keep the item?", actions: [{ option: "Keep", kind: "investigate", agentId: "a1", question: "Why?" }] })];
+  api.fetchOpsDecisions.mockImplementation(async (filter?: unknown) => byStatus(items)(filter as { status?: string }));
+  api.updateOpsDecision.mockResolvedValue({});
+  setup({ onToast });
+  await loaded();
+  const needs = within(await screen.findByRole("region", { name: "Needs you" }));
+  await user.click(within(needs.getByRole("listitem", { name: "Keep the item?" })).getByRole("button", { name: "Remove" }));
+  await user.click(within(screen.getByRole("dialog", { name: "Choose this option" })).getByRole("button", { name: "Decide only" }));
+  await waitFor(() => expect(onToast).toHaveBeenCalledTimes(1));
+  expect(onToast.mock.calls[0]?.[0]).toBe("Decided.");
+  expect(onToast.mock.calls[0]?.[1].label).toBe("Undo");
+  expect(onToast.mock.calls[0]?.[2]).toBeUndefined();
+  const fetched = api.fetchOpsDecisions.mock.calls.length;
+  onToast.mock.calls[0]?.[1].run();
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenLastCalledWith("d1", { status: "open" }));
+  await waitFor(() => expect(api.fetchOpsDecisions.mock.calls.length).toBeGreaterThan(fetched));
+  onToast.mockClear();
+  await user.click(within(screen.getByRole("region", { name: "Needs you" })).getByRole("button", { name: /Keep/ }));
+  await user.click(await within(screen.getByRole("dialog")).findByRole("button", { name: "Decide and run" }));
+  await waitFor(() => expect(onToast).toHaveBeenCalledTimes(1));
+  expect(onToast.mock.calls[0]?.[0]).toBe("Decided and started · Undo decision");
+  expect(onToast.mock.calls[0]?.[2]).toBe("Undo only reopens the decision. It does not cancel the run that was started.");
+});
+
+test("without a toast handler deciding still works and offers no undo", async () => {
+  const user = userEvent.setup();
+  api.updateOpsDecision.mockResolvedValue({});
+  setup();
+  await loaded();
+  const needs = within(await screen.findByRole("region", { name: "Needs you" }));
+  await user.click(within(needs.getByRole("listitem", { name: "Keep the item?" })).getByRole("button", { name: "Keep" }));
+  await user.click(within(screen.getByRole("dialog", { name: "Choose this option" })).getByRole("button", { name: "Decide only" }));
+  await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledTimes(1));
 });

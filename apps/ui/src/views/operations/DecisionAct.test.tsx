@@ -94,10 +94,10 @@ const fill = async (user: ReturnType<typeof userEvent.setup>, field: HTMLElement
 
 test("a card gets a quiet Act on this row with Investigate and Delegate when the server supports it", () => {
   renderCard(item());
-  const row = within(screen.getByRole("group", { name: "Act on this" }));
-  expect(row.getByText("Act on this")).toBeTruthy();
+  const row = within(screen.getByRole("group", { name: "Run something first" }));
+  expect(row.getByText("Run something first")).toBeTruthy();
   expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual(["Investigate...", "Delegate..."]);
-  expect(row.getByRole("button", { name: "Investigate..." }).className).toContain("act--ghost");
+  expect(row.getByRole("button", { name: "Investigate..." }).className).toContain("act--focus");
 });
 
 test("the row is missing without server support, on a merged duplicate and without a handler", () => {
@@ -106,10 +106,10 @@ test("the row is missing without server support, on a merged duplicate and witho
       <DecisionCard decision={item()} {...props()} />
     </ul>,
   );
-  expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Run something first" })).toBeNull();
   unmount();
   renderCard(item({ status: "resolved", duplicateOf: "d9", resolution: "Duplicate of d9" }));
-  expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Run something first" })).toBeNull();
 });
 
 test("the row shows on every status except a merged duplicate", () => {
@@ -119,14 +119,14 @@ test("the row shows on every status except a merged duplicate", () => {
         <DecisionCard decision={item({ status, chosenOption: status === "resolved" ? "Wait a week" : null, resolution: status === "resolved" ? "Chosen: Wait a week" : null, snoozedUntil: status === "snoozed" ? NOW + 86_400_000 : null })} {...props()} canAct onAct={vi.fn()} />
       </ul>,
     );
-    expect(screen.getByRole("group", { name: "Act on this" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Run something first" })).toBeTruthy();
     unmount();
   }
 });
 
 test("the inbox shows the row once the support probe answers", async () => {
   inbox([item()]);
-  expect(await screen.findByRole("group", { name: "Act on this" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "Run something first" })).toBeTruthy();
   expect(api.fetchOpsActOptions).toHaveBeenCalledWith("d1");
 });
 
@@ -135,7 +135,7 @@ test("the inbox hides the row when the server has no act-options route", async (
   inbox([item()]);
   await screen.findByRole("list", { name: "Open decisions" });
   await waitFor(() => expect(api.fetchOpsActOptions).toHaveBeenCalled());
-  expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Run something first" })).toBeNull();
 });
 
 test("the inbox hides the row when the probe fails", async () => {
@@ -143,7 +143,7 @@ test("the inbox hides the row when the probe fails", async () => {
   inbox([item()]);
   await screen.findByRole("list", { name: "Open decisions" });
   await waitFor(() => expect(api.fetchOpsActOptions).toHaveBeenCalled());
-  expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Run something first" })).toBeNull();
 });
 
 test("the investigate dialog is prefilled, orders the suggested assistants first and marks them", async () => {
@@ -196,7 +196,7 @@ test("Also resolve is off by default, reveals the option, note and follow-up, an
   const shared = renderCard(item());
   const dialog = await openInvestigate(user);
   await dialog.findByLabelText("Question");
-  const checkbox = dialog.getByRole("checkbox", { name: "Also resolve this decision" }) as HTMLInputElement;
+  const checkbox = dialog.getByRole("checkbox", { name: "Also decide this now" }) as HTMLInputElement;
   expect(checkbox.checked).toBe(false);
   expect(dialog.queryByLabelText("Chosen option")).toBeNull();
   await user.click(checkbox);
@@ -218,7 +218,7 @@ test("resolving with no option and no follow-up sends only resolve", async () =>
   const shared = renderCard(item());
   const dialog = await openInvestigate(user);
   await dialog.findByLabelText("Question");
-  await user.click(dialog.getByRole("checkbox", { name: "Also resolve this decision" }));
+  await user.click(dialog.getByRole("checkbox", { name: "Also decide this now" }));
   await user.click(dialog.getByRole("checkbox", { name: "Check the result in" }));
   await user.click(dialog.getByRole("button", { name: "Run investigation" }));
   await waitFor(() => expect(shared.onAct).toHaveBeenCalled());
@@ -230,7 +230,7 @@ test("a bad follow-up or a long note blocks the run while Also resolve is on", a
   renderCard(item());
   const dialog = await openInvestigate(user);
   await dialog.findByLabelText("Question");
-  await user.click(dialog.getByRole("checkbox", { name: "Also resolve this decision" }));
+  await user.click(dialog.getByRole("checkbox", { name: "Also decide this now" }));
   await fill(user, dialog.getByLabelText("Days until the follow-up"), "0");
   expect(dialog.getByText("Days must be a whole number from 1 to 365.")).toBeTruthy();
   expect((dialog.getByRole("button", { name: "Run investigation" }) as HTMLButtonElement).disabled).toBe(true);
@@ -246,13 +246,13 @@ test("on a resolved decision the Also resolve block is not shown", async () => {
   renderCard(item({ status: "resolved", chosenOption: "Wait a week", resolution: "Chosen: Wait a week" }));
   const dialog = await openInvestigate(user);
   await dialog.findByLabelText("Question");
-  expect(dialog.queryByRole("checkbox", { name: "Also resolve this decision" })).toBeNull();
+  expect(dialog.queryByRole("checkbox", { name: "Also decide this now" })).toBeNull();
   const delegate = within(document.body);
   await user.click(dialog.getByRole("button", { name: "Cancel" }));
   await user.click(delegate.getByRole("button", { name: "Delegate..." }));
   const second = within(await screen.findByRole("dialog", { name: "Delegate" }));
   await second.findByLabelText("Prompt");
-  expect(second.queryByRole("checkbox", { name: "Also resolve this decision" })).toBeNull();
+  expect(second.queryByRole("checkbox", { name: "Also decide this now" })).toBeNull();
 });
 
 test("the dialog says so and offers to try again when the options cannot be loaded", async () => {
@@ -338,7 +338,7 @@ test("delegating sends the workspace, repo, title and the edited prompt, and res
   await fill(user, dialog.getByLabelText("Title"), "  Reissue it  ");
   const edited = suggestedPrompt.replace(PLACEHOLDER, "Reissue the certificate");
   await fill(user, dialog.getByLabelText("Prompt"), edited);
-  await user.click(dialog.getByRole("checkbox", { name: "Also resolve this decision" }));
+  await user.click(dialog.getByRole("checkbox", { name: "Also decide this now" }));
   await user.selectOptions(dialog.getByLabelText("Chosen option"), "Wait a week");
   await user.click(dialog.getByRole("button", { name: "Start task" }));
   await waitFor(() => expect(shared.onAct).toHaveBeenCalled());
@@ -424,7 +424,7 @@ test("a refusal from the inbox keeps the dialog open, reloads the list and the c
   const user = userEvent.setup();
   api.actOnOpsDecision.mockRejectedValue(new HubRequestError("Operations is paused.", 409, { error: "Operations is paused.", code: "paused" }));
   const onChanged = inbox([item()]);
-  await screen.findByRole("group", { name: "Act on this" });
+  await screen.findByRole("group", { name: "Run something first" });
   const dialog = await openInvestigate(user);
   await dialog.findByLabelText("Question");
   await user.click(dialog.getByRole("button", { name: "Run investigation" }));
@@ -436,7 +436,7 @@ test("a refusal from the inbox keeps the dialog open, reloads the list and the c
 test("a success from the inbox posts the body, reloads the list and closes the dialog", async () => {
   const user = userEvent.setup();
   const onChanged = inbox([item()]);
-  await screen.findByRole("group", { name: "Act on this" });
+  await screen.findByRole("group", { name: "Run something first" });
   const dialog = await openInvestigate(user);
   await dialog.findByLabelText("Question");
   await user.click(dialog.getByRole("button", { name: "Run investigation" }));
@@ -524,7 +524,7 @@ test("a follow-up card offers the same row and sends the action through its hand
   );
   const dialog = await openInvestigate(user);
   await dialog.findByLabelText("Question");
-  expect(dialog.queryByRole("checkbox", { name: "Also resolve this decision" })).toBeNull();
+  expect(dialog.queryByRole("checkbox", { name: "Also decide this now" })).toBeNull();
   await user.click(dialog.getByRole("button", { name: "Run investigation" }));
   await waitFor(() => expect(onAct).toHaveBeenCalledWith({ kind: "investigate", agentId: "a3", question: "Handle the expiring certificate?" }));
 });
@@ -535,7 +535,7 @@ test("a follow-up card without support shows no row", () => {
       <FollowUpCard decision={item({ status: "resolved", followUpAt: NOW - 1000 })} projects={[project()]} now={NOW} busy={false} onPatch={vi.fn()} onOpenReport={vi.fn()} />
     </ul>,
   );
-  expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Run something first" })).toBeNull();
 });
 
 test("a decision question with its own Task: line does not confuse the check of the template's Task line", async () => {

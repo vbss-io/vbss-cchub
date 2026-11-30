@@ -19,6 +19,9 @@ import {
   followUpDays,
   followUpDaysProblem,
   hasActions,
+  canJudge,
+  doneDecisions,
+  isDone,
   FOLLOW_UP_DEFAULT_DAYS,
   followUpsDue,
   hasSimilar,
@@ -40,10 +43,15 @@ import { projectsSummary } from "../../operations-readable";
 import type { OpsActBody, OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
+import { useDecisionUndo } from "../../operations-undo";
 import { ActionRunLine } from "./ActionRunLine";
 import { ActOnThis, useActSupport } from "./ActOnThis";
+import { ChooseOptionDialog } from "./ChooseOptionDialog";
+import { DecisionActDialog, type ActMode, type ActPreset } from "./DecisionActDialog";
 import { DecisionActionDialog, type ActionChoice } from "./DecisionActionDialog";
+import { EarlierAttempts } from "./EarlierAttempts";
 import { FollowUpCard } from "./FollowUpCard";
+import { VerdictControls } from "./VerdictControls";
 import { ErrorLine, Figure, LoadableBlock, StateChip } from "./parts";
 
 interface Shared {
@@ -59,7 +67,7 @@ interface InboxProps extends Shared {
   projectId?: string;
 }
 
-export type InboxView = OpsDecisionStatus | "followup";
+export type InboxView = OpsDecisionStatus | "followup" | "done";
 
 interface ListProps extends Shared {
   items: OpsDecision[];
@@ -133,6 +141,9 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const [follow, setFollow] = useState<boolean | null>(null);
   const [followDays, setFollowDays] = useState(FOLLOW_UP_DEFAULT_DAYS);
   const [running, setRunning] = useState<string | null>(null);
+  const [switching, setSwitching] = useState<{ mode: ActMode; preset: ActPreset } | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const offerUndo = useDecisionUndo();
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
   const noteProblem = resolutionProblem(note);
@@ -147,6 +158,14 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const lined = hasActions(decision);
   const sendStrict = (patch: OpsDecisionPatch): Promise<void> => (onPatchStrict === undefined ? Promise.resolve(onPatch(patch)) : onPatchStrict(patch));
   const pendingAction = running === null ? null : actionFor(decision, running);
+  const decided = (started: boolean): void => offerUndo?.(decision.id, started);
+  const actAndUndo =
+    onAct === undefined
+      ? undefined
+      : async (body: OpsActBody): Promise<void> => {
+          await onAct(body);
+          if (body.resolve === true) decided(true);
+        };
   const daysProblem = followOn ? followUpDaysProblem(followDays) : null;
   const followValue = followOn ? followUpDays(followDays) : null;
   const outcome = decision.outcome ?? null;
@@ -157,6 +176,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
       <div className="ops__cardhead">
         <strong className="ops__name">{decision.question}</strong>
         <StateChip label={DECISION_STATUS_LABEL[status]} tone={DECISION_STATUS_TONE[status]} />
+        {isDone(decision) && <span className="chip">Done</span>}
         {topic !== null && topic.length > 0 && <span className="chip">{topic}</span>}
         {raised !== null && <span className="chip">{raised}</span>}
         {!settled && isOverdue(decision.due, now) && <StateChip label="Overdue" tone="hold" />}
@@ -207,7 +227,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
                 );
               }
               return (
-                <button key={option} type="button" className={`act ${lined ? "ops__option" : ""}`} disabled={busy || noteProblem !== null || daysProblem !== null || !noteFitsOption(note, option)} onClick={() => onPatch(resolvePatch(note, option, followValue))}>
+                <button key={option} type="button" className={`act ${lined ? "ops__option" : ""}`} disabled={busy} onClick={() => setRunning(option)}>
                   {lined ? <span className="ops__optiontext">{option}</span> : option}
                   {lined && <span className="ops__optionline" aria-hidden="true" />}
                 </button>
@@ -215,17 +235,8 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
             })}
           </div>
         ))}
-      {!settled && (decision.options.length > 0 || resolving) && (
-        <div className="ops__followup" role="group" aria-label="Follow-up">
-          <label className="ops__pincheck">
-            <input type="checkbox" checked={followOn} onChange={(event) => setFollow(event.target.checked)} />
-            <span>Check the result in</span>
-          </label>
-          <input className="in" inputMode="numeric" aria-label="Days until the follow-up" value={followDays} disabled={!followOn} onChange={(event) => setFollowDays(event.target.value)} />
-          <span>days</span>
-        </div>
-      )}
-      <ErrorLine text={daysProblem} />
+      {!settled && decision.options.length > 0 && <p className="ops__decidehint">Deciding records your choice. Nothing runs unless an option shows ▶ or you use the buttons below.</p>}
+      {canAct && actAndUndo !== undefined && <ActOnThis decision={decision} busy={busy} onAct={actAndUndo} />}
       <p className="ops__meta">
         {agentName(agents, decision.agentId)}
         {" · "}
@@ -251,6 +262,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
         </p>
       )}
       <ActionRunLine decision={decision} now={now} onOpenReport={onOpenReport} />
+      <EarlierAttempts decision={decision} />
       {settled && outcome !== null && (
         <>
           <p className="ops__meta">Outcome{decision.outcomeAt === null || decision.outcomeAt === undefined ? "" : ` on ${formatLocalTime(decision.outcomeAt, now)}`}</p>
@@ -258,9 +270,8 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
         </>
       )}
       {settled && outcome === null && followUpAt !== null && <p className="ops__meta">Follow-up on {formatLocalTime(followUpAt, now)}</p>}
+      {settled && canJudge(decision) && <VerdictControls busy={busy} onPatch={onPatch} />}
       {settled && (decision.resolution === null ? <p className="ops__text">No resolution note.</p> : settledNote !== null && settledNote.length > 0 ? <p className="ops__text">{settledNote}</p> : null)}
-
-      {canAct && onAct !== undefined && <ActOnThis decision={decision} busy={busy} onAct={onAct} />}
 
       {resolving ? (
         <div className="ops__ask">
@@ -272,14 +283,35 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
             {note.trim().length} of {RESOLUTION_MAX} characters
           </small>
           {tooLongFor.length > 0 && noteProblem === null && <small className="hint">The note is too long to go with: {tooLongFor.map((option) => cutQuestion(option, 40)).join(", ")}. Shorten it to pick {tooLongFor.length === 1 ? "that option" : "those options"}.</small>}
-          {decision.options.length > 0 && <small className="hint">Pick an option above to resolve with it, or confirm to resolve without one.</small>}
+          {decision.options.length > 0 && <small className="hint">Pick an option above to decide with it, or confirm to decide without one.</small>}
           <ErrorLine text={noteProblem} />
+          <div className="ops__followup" role="group" aria-label="Follow-up">
+            <label className="ops__pincheck">
+              <input type="checkbox" checked={followOn} onChange={(event) => setFollow(event.target.checked)} />
+              <span>Check the result in</span>
+            </label>
+            <input className="in" inputMode="numeric" aria-label="Days until the follow-up" value={followDays} disabled={!followOn} onChange={(event) => setFollowDays(event.target.value)} />
+            <span>days</span>
+          </div>
+          <ErrorLine text={daysProblem} />
+          <ErrorLine text={inlineError} />
           <div className="actions">
             <button type="button" className="act act--ghost" onClick={() => setResolving(false)}>
               Cancel
             </button>
-            <button type="button" className="act act--focus" disabled={busy || noteProblem !== null || daysProblem !== null} onClick={() => onPatch(resolvePatch(note, undefined, followValue))}>
-              Confirm resolved
+            <button
+              type="button"
+              className="act act--focus"
+              disabled={busy || noteProblem !== null || daysProblem !== null}
+              onClick={() => {
+                setInlineError(null);
+                sendStrict(resolvePatch(note, undefined, followValue)).then(
+                  () => decided(false),
+                  (err: unknown) => setInlineError(errorText(err, "Could not update the decision.")),
+                );
+              }}
+            >
+              Decide
             </button>
           </div>
         </div>
@@ -306,7 +338,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           )}
           {!settled && (
             <button type="button" className="act act--focus" disabled={busy} onClick={() => setResolving(true)}>
-              Resolve
+              Decide
             </button>
           )}
           {!settled && (
@@ -332,10 +364,42 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           onResolveOnly={async (choice: ActionChoice) => {
             await sendStrict(resolvePatch(choice.note, running, choice.followUpInDays));
             setRunning(null);
+            decided(false);
           }}
           onRun={async (choice: ActionChoice, seenUpdatedAt: number, digest: string | undefined) => {
             await sendStrict(runPatch(choice.note, running, choice.followUpInDays, seenUpdatedAt, digest));
             setRunning(null);
+            decided(true);
+          }}
+        />
+      )}
+      {running !== null && pendingAction === null && (
+        <ChooseOptionDialog
+          decision={decision}
+          option={running}
+          initialNote={note}
+          canAct={canAct && onAct !== undefined}
+          onCancel={() => setRunning(null)}
+          onDecide={async (choice: ActionChoice) => {
+            await sendStrict(resolvePatch(choice.note, running, choice.followUpInDays));
+            setRunning(null);
+            decided(false);
+          }}
+          onSwitch={(mode, preset) => {
+            setRunning(null);
+            setSwitching({ mode, preset });
+          }}
+        />
+      )}
+      {switching !== null && actAndUndo !== undefined && (
+        <DecisionActDialog
+          mode={switching.mode}
+          preset={switching.preset}
+          decision={decision}
+          onCancel={() => setSwitching(null)}
+          onAct={async (body: OpsActBody) => {
+            await actAndUndo(body);
+            setSwitching(null);
           }}
         />
       )}
@@ -354,7 +418,7 @@ export const duplicateQuestion = (decision: OpsDecision, everyDecision: readonly
 function DecisionList({ items, shown, everyDecision, agents, projects, now, onChanged, onOpenReport }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const visible = shown === "followup" ? followUpsDue(items, now) : shown === "resolved" ? decisionsWithStatus(items, shown) : decisionsByDue(decisionsWithStatus(items, shown));
+  const visible = shown === "followup" ? followUpsDue(items, now) : shown === "done" ? doneDecisions(items) : shown === "resolved" ? decisionsWithStatus(items, shown) : decisionsByDue(decisionsWithStatus(items, shown));
 
   const run = async (decision: OpsDecision, action: () => Promise<unknown>) => {
     setBusy(decision.id);
@@ -413,9 +477,9 @@ function DecisionList({ items, shown, everyDecision, agents, projects, now, onCh
     <>
       <ErrorLine text={error} />
       {visible.length === 0 ? (
-        <p className="hint">{shown === "open" ? "No open decisions. Agents raise them in their reports." : shown === "followup" ? "No follow-ups are due." : `No ${DECISION_STATUS_LABEL[shown].toLowerCase()} decisions.`}</p>
+        <p className="hint">{shown === "open" ? "No open decisions. Agents raise them in their reports." : shown === "followup" ? "No follow-ups are due." : shown === "done" ? "No decisions are done yet." : shown === "resolved" ? "No decisions have been decided yet." : `No ${DECISION_STATUS_LABEL[shown].toLowerCase()} decisions.`}</p>
       ) : (
-        <ul className="ops__cards" aria-label={shown === "followup" ? "Follow-ups due" : `${DECISION_STATUS_LABEL[shown]} decisions`}>
+        <ul className="ops__cards" aria-label={shown === "followup" ? "Follow-ups due" : shown === "done" ? "Done decisions" : `${DECISION_STATUS_LABEL[shown]} decisions`}>
           {visible.map((decision) =>
             shown === "followup" ? (
               <FollowUpCard key={decision.id} decision={decision} projects={projects} now={now} busy={busy !== null} onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))} onOpenReport={onOpenReport} />
@@ -448,7 +512,7 @@ const mergedAway = (items: readonly OpsDecision[] | null): boolean => (items ?? 
 
 export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
   const [view, setView] = useState<InboxView>("open");
-  const status: OpsDecisionStatus = view === "followup" ? "resolved" : view;
+  const status: OpsDecisionStatus = view === "followup" || view === "done" ? "resolved" : view;
   const scope = projectId === undefined ? {} : { projectId };
   const key = `${view}|${projectId ?? ""}`;
   const primary = useRemote(() => (view === "followup" ? Promise.resolve<OpsDecision[]>([]) : fetchOpsDecisions({ status, ...scope })), key, version, "Could not load the decisions.");
@@ -467,11 +531,19 @@ export function DecisionsInbox({ version, projectId, ...shared }: InboxProps) {
             {DECISION_STATUS_LABEL[item]}
             {view === item && (
               <span className="pill__count">
-                <Figure count={items === null ? null : items.length} stale={isStale(value)} />
+                <Figure count={items === null ? null : item === "resolved" ? decisionsWithStatus(items, "resolved").length : items.length} stale={isStale(value)} />
               </span>
             )}
           </button>
         ))}
+        <button type="button" className={`pill ${view === "done" ? "pill--on" : ""}`} aria-pressed={view === "done"} onClick={() => setView("done")}>
+          Done
+          {view === "done" && (
+            <span className="pill__count">
+              <Figure count={items === null ? null : doneDecisions(items).length} stale={isStale(value)} />
+            </span>
+          )}
+        </button>
         {(dueCount > 0 || view === "followup") && (
           <button type="button" className={`pill ${view === "followup" ? "pill--on" : ""}`} aria-pressed={view === "followup"} onClick={() => setView("followup")}>
             Follow-up due ({dueCount})

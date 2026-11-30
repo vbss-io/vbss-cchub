@@ -157,7 +157,7 @@ test("a refused act keeps the dialog open with the server message and still relo
 test("a decision without the route on the server shows no Act on this", async () => {
   setup(operationsState({ decisions: [decision()] }));
   await waitFor(() => expect(api.fetchOpsActOptions).toHaveBeenCalledWith("d1"));
-  expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Run something first" })).toBeNull();
 });
 
 test("a refused decision update shows the server message, then a fallback", async () => {
@@ -390,7 +390,7 @@ test("Decisions is the full inbox: Open by default, then Acknowledged, Snoozed a
   for (const [pill, question] of [
     [/^Acknowledged/, "Seen one?"],
     [/^Snoozed/, "Later one?"],
-    [/^Resolved/, "Done one?"],
+    [/^Decided/, "Done one?"],
   ] as const) {
     await user.click(part("Decisions").getByRole("button", { name: pill }));
     expect(await part("Decisions").findByText(question)).toBeTruthy();
@@ -403,7 +403,7 @@ test("a decision with no project is reachable and can be reopened from Resolved"
   const { state } = setupAll(operationsState({ projects: [project()] }));
   expect(await part("Decisions").findByText("Loose one?")).toBeTruthy();
   expect(api.fetchOpsDecisions).not.toHaveBeenCalledWith(expect.objectContaining({ projectId: expect.anything() }));
-  await user.click(part("Decisions").getByRole("button", { name: /^Resolved/ }));
+  await user.click(part("Decisions").getByRole("button", { name: /^Decided/ }));
   await user.click(await within(await screen.findByRole("listitem", { name: "Done one?" })).findByRole("button", { name: "Reopen" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d4", { status: "open" }));
   expect(state.reload).toHaveBeenCalled();
