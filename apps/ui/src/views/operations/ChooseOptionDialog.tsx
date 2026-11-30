@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../hub-request";
-import { fetchOpsActOptions } from "../../operations-api";
 import { FOLLOW_UP_DEFAULT_DAYS, followUpDays, followUpDaysProblem, noteFitsOption, orderedActAgents, resolutionProblem, RESOLUTION_MAX } from "../../operations-decisions";
-import type { OpsActOptions, OpsDecision } from "../../operations-types";
+import type { OpsDecision } from "../../operations-types";
+import type { ActAvailability } from "./ActOnThis";
 import type { ActMode, ActPreset } from "./DecisionActDialog";
 import type { ActionChoice } from "./DecisionActionDialog";
 import { ErrorLine } from "./parts";
@@ -11,14 +11,13 @@ interface Props {
   decision: OpsDecision;
   option: string;
   initialNote: string;
-  canAct: boolean;
+  act: ActAvailability;
   onCancel: () => void;
   onDecide: (choice: ActionChoice) => Promise<void>;
   onSwitch: (mode: ActMode, preset: ActPreset) => void;
 }
 
-export function ChooseOptionDialog({ decision, option, initialNote, canAct, onCancel, onDecide, onSwitch }: Props) {
-  const [options, setOptions] = useState<OpsActOptions | null>(null);
+export function ChooseOptionDialog({ decision, option, initialNote, act, onCancel, onDecide, onSwitch }: Props) {
   const [note, setNote] = useState(initialNote);
   const [follow, setFollow] = useState(false);
   const [days, setDays] = useState(FOLLOW_UP_DEFAULT_DAYS);
@@ -36,16 +35,6 @@ export function ChooseOptionDialog({ decision, option, initialNote, canAct, onCa
   }, []);
 
   useEffect(() => {
-    if (!canAct) return;
-    fetchOpsActOptions(decision.id).then(
-      (loaded) => {
-        if (live.current) setOptions(loaded);
-      },
-      () => undefined,
-    );
-  }, [decision.id, canAct]);
-
-  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !pending) onCancel();
     };
@@ -55,8 +44,9 @@ export function ChooseOptionDialog({ decision, option, initialNote, canAct, onCa
 
   const noteProblem = resolutionProblem(note) ?? (noteFitsOption(note, option) ? null : "The note is too long to go with this option. Shorten it.");
   const daysProblem = follow ? followUpDaysProblem(days) : null;
-  const invalid = noteProblem !== null || daysProblem !== null;
-  const assistant = options === null ? null : (orderedActAgents(options.agents)[0] ?? null);
+  const checking = act.status === "loading";
+  const invalid = noteProblem !== null || daysProblem !== null || checking;
+  const assistant = act.status === "ready" ? (orderedActAgents(act.options.agents)[0] ?? null) : null;
   const preset: ActPreset = { option, note, follow, days };
 
   const decideOnly = async () => {
@@ -89,23 +79,30 @@ export function ChooseOptionDialog({ decision, option, initialNote, canAct, onCa
             </div>
           </dl>
           <p className="hint">Nothing runs for this option.</p>
-          {options !== null && (
-            <section className="ops__whatruns" aria-label="Want something to run?">
+          {(act.status === "loading" || act.status === "ready") && (
+            <section className="ops__whatruns ops__wantrun" aria-label="Want something to run?">
               <h3 className="ops__subhead">Want something to run?</h3>
-              <div className="ops__actrow">
-                {assistant !== null && (
-                  <button type="button" className="act act--focus" disabled={pending} onClick={() => onSwitch("investigate", preset)}>
-                    Investigate with {assistant.name}...
+              {checking && (
+                <p className="hint" role="status">
+                  Checking what can run...
+                </p>
+              )}
+              {act.status === "ready" && (
+                <div className="ops__actrow">
+                  {assistant !== null && (
+                    <button type="button" className="act act--focus" disabled={pending} onClick={() => onSwitch("investigate", preset)}>
+                      Investigate with {assistant.name}...
+                    </button>
+                  )}
+                  <button type="button" className="act" disabled={pending} onClick={() => onSwitch("delegate", preset)}>
+                    Delegate...
                   </button>
-                )}
-                <button type="button" className="act" disabled={pending} onClick={() => onSwitch("delegate", preset)}>
-                  Delegate...
-                </button>
-              </div>
+                </div>
+              )}
             </section>
           )}
           <label className="field">
-            <span>Resolution note (optional)</span>
+            <span>Note (optional)</span>
             <textarea className="in area" value={note} disabled={pending} onChange={(event) => setNote(event.target.value)} />
           </label>
           <small className="hint">

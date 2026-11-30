@@ -179,7 +179,7 @@ test("Resolve asks for an optional note and sends it trimmed", async () => {
   await setup();
   const first = card("Keep the item?");
   await user.click(first.getByRole("button", { name: "Decide" }));
-  await user.type(first.getByLabelText("Resolution note (optional)"), "  Kept for now ");
+  await user.type(first.getByLabelText("Note (optional)"), "  Kept for now ");
   await user.click(first.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", resolution: "Kept for now", followUpInDays: 7 }));
 });
@@ -189,7 +189,7 @@ test("a resolution note over 2000 characters is refused before sending, 2000 is 
   await setup();
   const first = card("Raise the limit?");
   await user.click(first.getByRole("button", { name: "Decide" }));
-  const note = first.getByLabelText("Resolution note (optional)");
+  const note = first.getByLabelText("Note (optional)");
   await user.click(note);
   await user.paste("x".repeat(2001));
   expect(first.getByRole("alert").textContent).toBe("The resolution note can have up to 2000 characters. It has 2001.");
@@ -209,7 +209,7 @@ test("with options the note is checked per option, so the combined text never pa
   const first = card("Keep the item?");
   await user.click(first.getByRole("button", { name: "Remove" }));
   const dialog = chooseDialog();
-  const note = dialog.getByLabelText("Resolution note (optional)");
+  const note = dialog.getByLabelText("Note (optional)");
   await user.click(note);
   await user.paste("x".repeat(1985));
   expect(dialog.getByText("1985 of 2000 characters")).toBeTruthy();
@@ -236,14 +236,14 @@ test("a very long option never disables the option buttons: the dialog sends it 
     expect(buttons().map((button) => button.disabled)).toEqual([false, false]);
     await user.click(buttons()[1]!);
     let dialog = chooseDialog();
-    await user.click(dialog.getByLabelText("Resolution note (optional)"));
+    await user.click(dialog.getByLabelText("Note (optional)"));
     await user.paste("a short reason");
     expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
     expect(dialog.getByText(/too long to go with this option/)).toBeTruthy();
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
     await user.click(buttons()[0]!);
     dialog = chooseDialog();
-    await user.click(dialog.getByLabelText("Resolution note (optional)"));
+    await user.click(dialog.getByLabelText("Note (optional)"));
     await user.paste("a short reason");
     await user.click(dialog.getByRole("button", { name: "Decide only" }));
     await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d30", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. a short reason" }));
@@ -277,7 +277,7 @@ test("Resolve without a note sends no resolution, and Cancel backs out", async (
   const first = card("Keep the item?");
   await user.click(first.getByRole("button", { name: "Decide" }));
   await user.click(first.getByRole("button", { name: "Cancel" }));
-  expect(first.queryByLabelText("Resolution note (optional)")).toBeNull();
+  expect(first.queryByLabelText("Note (optional)")).toBeNull();
   await user.click(first.getByRole("button", { name: "Decide" }));
   await user.click(first.getByRole("button", { name: "Decide" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", followUpInDays: 7 }));
@@ -430,7 +430,7 @@ test("the optional note goes along with the chosen option, trimmed", async () =>
   await setup();
   await user.click(card("Keep the item?").getByRole("button", { name: "Keep" }));
   const dialog = chooseDialog();
-  await user.type(dialog.getByLabelText("Resolution note (optional)"), "  Cheaper this way  ");
+  await user.type(dialog.getByLabelText("Note (optional)"), "  Cheaper this way  ");
   await user.click(dialog.getByRole("button", { name: "Decide only" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "resolved", chosenOption: "Keep", resolution: "Chosen: Keep. Cheaper this way" }));
 });
@@ -440,7 +440,7 @@ test("a note over the limit blocks Decide only in the dialog", async () => {
   await setup();
   await user.click(card("Keep the item?").getByRole("button", { name: "Keep" }));
   const dialog = chooseDialog();
-  fireEvent.change(dialog.getByLabelText("Resolution note (optional)"), { target: { value: "x".repeat(2001) } });
+  fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "x".repeat(2001) } });
   expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
   expect(dialog.getByText("The resolution note can have up to 2000 characters. It has 2001.")).toBeTruthy();
 });

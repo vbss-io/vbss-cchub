@@ -161,7 +161,7 @@ export function DecisionActionDialog({ decision, option, action, agents, initial
             <p className="hint">{ACTION_COST_NOTE[shown.kind]}</p>
           </section>
           <label className="field">
-            <span>Resolution note (optional)</span>
+            <span>Note (optional)</span>
             <textarea className="in area" value={note} disabled={starting} onChange={(event) => setNote(event.target.value)} />
           </label>
           <small className="hint">

@@ -45,7 +45,7 @@ import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { useDecisionUndo } from "../../operations-undo";
 import { ActionRunLine } from "./ActionRunLine";
-import { ActOnThis, useActSupport } from "./ActOnThis";
+import { actAvailability, ActOnThis, useActOptions, useActSupport } from "./ActOnThis";
 import { ChooseOptionDialog } from "./ChooseOptionDialog";
 import { DecisionActDialog, type ActMode, type ActPreset } from "./DecisionActDialog";
 import { DecisionActionDialog, type ActionChoice } from "./DecisionActionDialog";
@@ -144,6 +144,8 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
   const [switching, setSwitching] = useState<{ mode: ActMode; preset: ActPreset } | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const offerUndo = useDecisionUndo();
+  const acting = canAct && onAct !== undefined && canActOn(decision);
+  const availability = actAvailability(acting, useActOptions(decision, acting));
   const status = decision.status;
   const days = SNOOZE_OPTIONS.find((option) => option.key === snoozeKey)?.days ?? 1;
   const noteProblem = resolutionProblem(note);
@@ -276,7 +278,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
       {resolving ? (
         <div className="ops__ask">
           <label className="field">
-            <span>Resolution note (optional)</span>
+            <span>Note (optional)</span>
             <textarea className="in area" value={note} onChange={(event) => setNote(event.target.value)} />
           </label>
           <small className="hint">
@@ -378,7 +380,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           decision={decision}
           option={running}
           initialNote={note}
-          canAct={canAct && onAct !== undefined}
+          act={availability}
           onCancel={() => setRunning(null)}
           onDecide={async (choice: ActionChoice) => {
             await sendStrict(resolvePatch(choice.note, running, choice.followUpInDays));
@@ -394,6 +396,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
       {switching !== null && actAndUndo !== undefined && (
         <DecisionActDialog
           mode={switching.mode}
+          prefetched={availability.status === "ready" ? availability.options : undefined}
           preset={switching.preset}
           decision={decision}
           onCancel={() => setSwitching(null)}
