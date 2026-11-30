@@ -291,8 +291,19 @@ export interface DecisionRecord {
   actions: DecisionAction[];
   actionRun: DecisionActionRun | null;
   actionHistory: DecisionActionRun[];
+  done: boolean;
+  attempts: DecisionAttempt[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface DecisionAttempt {
+  at: number;
+  chosenOption: string | null;
+  resolution: string | null;
+  outcome: string | null;
+  actionKind: DecisionActionKind | null;
+  actionStatus: DecisionActionRunStatus | null;
 }
 
 export const DECISION_ACTION_KINDS = ["investigate", "delegate"] as const;

@@ -5,7 +5,7 @@ import { cleanOptions, parseDecisionActions, stripHiddenText } from "./decision-
 import { resolveProjectRef } from "./project-slug.js";
 import { getAgent, listProjects } from "./store.js";
 import { bad } from "./validation.js";
-import { DECISION_STATUSES, type DecisionAction, type DecisionActionRun, type DecisionRecord, type DecisionStatus, type OpsReportPayload, type RunTrigger } from "./types.js";
+import { DECISION_STATUSES, type DecisionAction, type DecisionActionRun, type DecisionAttempt, type DecisionRecord, type DecisionStatus, type OpsReportPayload, type RunTrigger } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS ops_decisions (
@@ -40,6 +40,8 @@ if (!decisionTableColumns.has("outcome_at")) db.exec(`ALTER TABLE ops_decisions 
 if (!decisionTableColumns.has("resolved_at")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN resolved_at INTEGER`);
 if (!decisionTableColumns.has("actions")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN actions TEXT NOT NULL DEFAULT '[]'`);
 if (!decisionTableColumns.has("action_run")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN action_run TEXT`);
+if (!decisionTableColumns.has("done")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN done INTEGER NOT NULL DEFAULT 0`);
+if (!decisionTableColumns.has("attempts")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN attempts TEXT NOT NULL DEFAULT '[]'`);
 if (!decisionTableColumns.has("action_history")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN action_history TEXT NOT NULL DEFAULT '[]'`);
 
 export const MAX_RESOLUTION = 2000;
@@ -54,6 +56,8 @@ export const RESOLVED_WINDOW_DAYS = 30;
 const DAY_MS = 86_400_000;
 export const DECISION_LIMIT_DEFAULT = 200;
 export const ACTION_HISTORY_MAX = 5;
+export const ATTEMPTS_MAX = 5;
+export const WORKED_DEFAULT_OUTCOME = "Worked.";
 
 export class DecisionConflictError extends Error {
   readonly status = 409;
@@ -90,12 +94,14 @@ interface DecisionRow {
   actions: string;
   action_run: string | null;
   action_history: string;
+  done: number;
+  attempts: string;
   created_at: number;
   updated_at: number;
 }
 
 const columns = `id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count,
-  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, follow_up_at, outcome, outcome_at, resolved_at, actions, action_run, action_history, created_at, updated_at`;
+  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, follow_up_at, outcome, outcome_at, resolved_at, actions, action_run, action_history, done, attempts, created_at, updated_at`;
 
 const parseJson = <T>(text: string | null, fallback: T): T => {
   if (text === null) return fallback;
@@ -142,6 +148,8 @@ const toRecord = (row: DecisionRow, actionRun: DecisionActionRun | null): Decisi
   actions: parseJson<DecisionAction[]>(row.actions, []),
   actionRun,
   actionHistory: readHistory(row.action_history, actionRun),
+  done: row.done === 1,
+  attempts: parseJson<DecisionAttempt[]>(row.attempts, []).slice(0, ATTEMPTS_MAX),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -528,7 +536,7 @@ export function planDecisionUpdate(id: string, patch: DecisionPatch, now: number
         if (current.duplicateOf !== null && patch.status !== "resolved") giveBack(current, now);
         db.prepare(
           `UPDATE ops_decisions SET status = ?, snoozed_until = ?, resolution = ?, chosen_option = ?, duplicate_of = CASE WHEN ? = 'resolved' THEN duplicate_of ELSE NULL END,
-             follow_up_at = ?, outcome = NULL, outcome_at = NULL, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = MAX(?, updated_at + 1) WHERE id = ?`,
+             follow_up_at = ?, outcome = NULL, outcome_at = NULL, done = 0, resolved_at = CASE WHEN ? = 'resolved' THEN ? ELSE NULL END, updated_at = MAX(?, updated_at + 1) WHERE id = ?`,
         ).run(patch.status, snoozedUntil, resolution, chosenOption, patch.status, followUpAt, patch.status, now, now, id);
         if (actionRun) db.prepare(`UPDATE ops_decisions SET action_run = ?, action_history = ? WHERE id = ?`).run(JSON.stringify(actionRun), JSON.stringify(historyWith(current, actionRun)), id);
       })();
@@ -550,6 +558,31 @@ export function storeActionRun(id: string, actionRun: DecisionActionRun, now: nu
   const due = options.followUp && current.status === "resolved" && current.outcome === null && current.followUpAt === null;
   db.prepare(`UPDATE ops_decisions SET action_run = ?, action_history = ?, follow_up_at = CASE WHEN ? THEN ? ELSE follow_up_at END, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(JSON.stringify(actionRun), JSON.stringify(historyWith(current, actionRun)), due ? 1 : 0, now, now, id);
   return getDecision(id, now);
+}
+
+export interface Verdict {
+  worked: boolean;
+  outcome?: string | null;
+}
+
+export function recordVerdict(id: string, verdict: Verdict, now: number = Date.now()): DecisionRecord {
+  const current = getDecision(id, now);
+  if (!current) throw new NotFoundError("decision not found");
+  if (current.status !== "resolved") throw new DecisionConflictError("a verdict only applies to a decided decision");
+  if (current.duplicateOf !== null) throw new DecisionConflictError("a duplicate has no verdict; use the decision it was merged into");
+  if (current.outcome !== null) throw new DecisionConflictError("the outcome is already recorded; there is nothing left to judge");
+  const text = (verdict.outcome ?? "").trim();
+  if (text.length > MAX_OUTCOME) throw new BadRequestError(`outcome must be at most ${MAX_OUTCOME} characters`);
+  if (verdict.worked) {
+    db.prepare(`UPDATE ops_decisions SET outcome = ?, outcome_at = ?, follow_up_at = NULL, done = 1, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(text === "" ? WORKED_DEFAULT_OUTCOME : text, now, now, id);
+    return getDecision(id, now) as DecisionRecord;
+  }
+  const attempt: DecisionAttempt = { at: now, chosenOption: current.chosenOption, resolution: current.resolution, outcome: text === "" ? null : text, actionKind: current.actionRun?.kind ?? null, actionStatus: current.actionRun?.status ?? null };
+  const attempts = [attempt, ...current.attempts].slice(0, ATTEMPTS_MAX);
+  db.prepare(
+    `UPDATE ops_decisions SET status = 'open', snoozed_until = NULL, chosen_option = NULL, resolution = NULL, outcome = NULL, outcome_at = NULL, follow_up_at = NULL, resolved_at = NULL, done = 0, attempts = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?`,
+  ).run(JSON.stringify(attempts), now, id);
+  return getDecision(id, now) as DecisionRecord;
 }
 
 export function listRunningActions(): DecisionRecord[] {
