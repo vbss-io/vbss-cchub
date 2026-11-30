@@ -71,6 +71,7 @@ const enclosingBefore = enclosingRepoState();
 
 before(async () => {
   s2InitRepo(box.repoA);
+  writeFileSync(join(box.root, "ghost.code-workspace"), '{ "folders": [{ "name": "gone", "path": "../no-such-folder" }] }');
   mkdirSync(join(box.repoA, "sub"), { recursive: true });
   writeFileSync(join(box.root, "nested.code-workspace"), '{ "folders": [{ "name": "sub", "path": "../repo-a/sub" }] }');
   delegation.updateSettings({ workspacesRoot: box.root, features: { operations: true, delegated: true } });
@@ -161,7 +162,8 @@ describe("validation of the body", () => {
     ["a private key in the prompt", () => delegation_({ prompt: "-----BEGIN RSA PRIVATE KEY-----\nabc" }), /private key/],
     ["a resolve that is not a boolean", () => investigation({ resolve: "yes" }), /resolve must be a boolean/],
     ["a chosenOption that is not text", () => investigation({ chosenOption: 4 }), /chosenOption must be a string/],
-    ["a chosenOption that is not one of the options", () => investigation({ chosenOption: "Do nothing at all" }), /chosenOption must be one of the options/],
+    ["a chosenOption that is not one of the options", () => investigation({ resolve: true, chosenOption: "Do nothing at all" }), /chosenOption must be one of the options/],
+    ["a chosenOption without resolve", () => investigation({ chosenOption: "Wait one more week" }), /only apply together with resolve: true/],
     ["a resolution without resolve", () => investigation({ resolution: "chose it" }), /only apply together with resolve: true/],
     ["a follow-up without resolve", () => investigation({ followUpInDays: 3 }), /only apply together with resolve: true/],
     ["a fractional follow-up", () => investigation({ resolve: true, followUpInDays: 1.5 }), /followUpInDays must be an integer/],
@@ -200,7 +202,7 @@ describe("validation of the body", () => {
     assert.equal((await post(draft.id, investigation({ agentId: cast.draft.id }))).status, 200);
     await idle();
     const stranger = open();
-    assert.equal((await post(stranger.id, investigation({ agentId: cast.other.id, chosenOption: "Apply the fix" }))).status, 200);
+    assert.equal((await post(stranger.id, investigation({ agentId: cast.other.id }))).status, 200);
     await idle();
   });
 });
@@ -270,11 +272,11 @@ describe("investigating from a decision with no action on its options", () => {
     assert.equal(answer.actionRun?.origin, "owner");
     const done = await actionDone(decision.id);
     assert.equal(done.actionRun?.status, "completed");
-    assert.ok(done.followUpAt !== null && done.followUpAt <= Date.now());
-    assert.equal(decisions.isFollowUpDue(done, Date.now()), true);
+    assert.ok(done.followUpAt !== null && done.followUpAt > Date.now() + 2 * DAY, "the owner's follow-up is kept when the run finishes");
+    assert.equal(decisions.isFollowUpDue(done, Date.now()), false);
   });
 
-  it("resolves without a chosen option and keeps the chosen option on the run when the decision is not resolved", async () => {
+  it("resolves without a chosen option and records no option on a run that does not resolve", async () => {
     const plain = open();
     const resolved = (await post(plain.id, investigation({ resolve: true }))).json as DecisionRecord;
     assert.equal(resolved.status, "resolved");
@@ -282,10 +284,10 @@ describe("investigating from a decision with no action on its options", () => {
     assert.equal(resolved.actionRun?.option, null);
     await actionDone(plain.id);
     const other = open();
-    const kept = (await post(other.id, investigation({ chosenOption: "Wait one more week" }))).json as DecisionRecord;
+    const kept = (await post(other.id, investigation())).json as DecisionRecord;
     assert.equal(kept.status, "open");
     assert.equal(kept.chosenOption, null);
-    assert.equal(kept.actionRun?.option, "Wait one more week");
+    assert.equal(kept.actionRun?.option, null);
     await actionDone(other.id);
   });
 
@@ -348,13 +350,13 @@ describe("delegating from a decision with no action on its options", () => {
   it("starts one delegated task with the Hub preamble and the ops-decision source and keeps the decision open", async () => {
     const decision = open();
     const before = counts();
-    const res = await post(decision.id, delegation_({ chosenOption: "Apply the fix" }));
+    const res = await post(decision.id, delegation_());
     assert.equal(res.status, 200, res.text);
     const answer = res.json as DecisionRecord;
     assert.equal(answer.status, "open");
     assert.equal(answer.actionRun?.kind, "delegate");
     assert.equal(answer.actionRun?.origin, "owner");
-    assert.equal(answer.actionRun?.option, "Apply the fix");
+    assert.equal(answer.actionRun?.option, null);
     assert.equal(answer.actionRun?.agentRunId, null);
     const task = delegation.getTask(answer.actionRun?.taskId as string) as TaskRecord;
     assert.equal(task.createdBy, `ops-decision:${decision.id}`);
@@ -381,6 +383,15 @@ describe("delegating from a decision with no action on its options", () => {
     assert.equal(task.repo, "repo-a");
     const done = await actionDone(decision.id);
     assert.equal(done.actionRun?.status, "completed");
+    assert.ok(done.followUpAt !== null && done.followUpAt > Date.now() + 4 * DAY);
+  });
+
+  it("resolves without a follow-up and gets one due now when the task finishes", async () => {
+    const decision = open();
+    const res = await post(decision.id, delegation_({ resolve: true }));
+    assert.equal(res.status, 200, res.text);
+    assert.equal((res.json as DecisionRecord).followUpAt, null);
+    const done = await actionDone(decision.id);
     assert.ok(done.followUpAt !== null && done.followUpAt <= Date.now());
   });
 
@@ -620,6 +631,8 @@ describe("act-options", () => {
     assert.deepEqual(body.agents.filter((agent) => agent.suggested).map((agent) => agent.name), ["Target"]);
     const pilot = body.workspaces.find((workspace) => workspace.name === "pilot");
     assert.deepEqual(pilot?.repos.sort(), ["repo-a", "repo-b"]);
+    assert.deepEqual(body.workspaces.find((workspace) => workspace.name === "nested")?.repos, [], "a folder inside a repository is not a git root");
+    assert.deepEqual(body.workspaces.find((workspace) => workspace.name === "ghost")?.repos, [], "a missing folder is not listed");
     assert.equal(body.suggestedQuestion, decision.question);
     assert.equal(body.suggestedTitle, decision.question.slice(0, 100));
     assert.equal(body.suggestedPrompt, `Context: an Operations decision.\nQuestion: ${decision.question}\nOptions: ${OPTIONS.join("; ")}\nChosen: not chosen yet\n\nTask: <describe what to do>\n\nReport back what you changed and what you could not do.`);

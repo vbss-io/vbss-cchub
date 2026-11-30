@@ -1,5 +1,6 @@
 import { getSettings } from "../delegation-store.js";
 import { discoverWorkspaces } from "../workspaces.js";
+import { isGitRoot } from "./repo-root.js";
 import { parseOwnerAction } from "./decision-action-parse.js";
 import type { OwnerActInput } from "./decision-actions.js";
 import { getAgent, listAgents } from "./store.js";
@@ -35,7 +36,7 @@ export function actOptions(decision: DecisionRecord): ActOptions {
   const suggested = suggestedAgentIds(decision);
   return {
     agents: listAgents().map((agent) => ({ id: agent.id, name: agent.name, area: agent.config.area ?? null, state: agent.state, suggested: suggested.has(agent.id) })),
-    workspaces: discoverWorkspaces(getSettings().workspacesRoot).map((workspace) => ({ name: workspace.name, repos: workspace.repos.map((repo) => repo.name) })),
+    workspaces: discoverWorkspaces(getSettings().workspacesRoot).map((workspace) => ({ name: workspace.name, repos: workspace.repos.filter((repo) => isGitRoot(repo.path)).map((repo) => repo.name) })),
     suggestedQuestion: decision.question,
     suggestedTitle: decision.question.slice(0, SUGGESTED_TITLE_MAX),
     suggestedPrompt: suggestedPrompt(decision),
@@ -58,7 +59,7 @@ export function parseActBody(raw: unknown): Omit<OwnerActInput, "id" | "now"> {
   const resolution = optionalText(raw, "resolution");
   const followUp = raw.followUpInDays;
   if (followUp !== undefined && followUp !== null && (typeof followUp !== "number" || !Number.isInteger(followUp))) bad("followUpInDays must be an integer");
-  if (!resolve && (resolution !== null || (followUp ?? null) !== null)) bad("resolution and followUpInDays only apply together with resolve: true");
+  if (!resolve && (chosenOption !== null || resolution !== null || (followUp ?? null) !== null)) bad("chosenOption, resolution and followUpInDays only apply together with resolve: true");
   const patch = resolve ? { status: "resolved" as const, resolution, chosenOption, followUpInDays: (followUp ?? null) as number | null } : null;
   return { action: parsed.value, resolve, chosenOption, patch };
 }
