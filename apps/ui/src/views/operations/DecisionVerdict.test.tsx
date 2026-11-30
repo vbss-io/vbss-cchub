@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HubRequestError } from "../../hub-request";
+import { RemoteProvider, RemoteStore } from "../../operations-remote";
 import { DecisionUndoProvider } from "../../operations-undo";
 import type { OpsActBody, OpsActOptions, OpsDecision, OpsDecisionAction } from "../../operations-types";
 import { agent, decision, NOW, project } from "../../test-support/operations-fixtures";
@@ -120,7 +121,7 @@ test("Investigate with... switches to the Investigate dialog with Also decide th
   const shared = renderCard(item());
   await user.click(screen.getByRole("button", { name: "Remove" }));
   const dialog = choose();
-  await user.click(dialog.getByLabelText("Resolution note (optional)"));
+  await user.click(dialog.getByLabelText("Note (optional)"));
   await user.paste("Too costly");
   await user.click(dialog.getByRole("checkbox", { name: "Check the result in" }));
   await user.click(await dialog.findByRole("button", { name: "Investigate with Mira..." }));
@@ -130,7 +131,7 @@ test("Investigate with... switches to the Investigate dialog with Also decide th
   const box = investigate.getByRole("checkbox", { name: "Also decide this now" }) as HTMLInputElement;
   expect(box.checked).toBe(true);
   expect((investigate.getByLabelText("Chosen option") as HTMLSelectElement).value).toBe("Remove");
-  expect((investigate.getByLabelText("Resolution note (optional)") as HTMLTextAreaElement).value).toBe("Too costly");
+  expect((investigate.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Too costly");
   expect((investigate.getByRole("checkbox", { name: "Check the result in" }) as HTMLInputElement).checked).toBe(true);
   await user.click(investigate.getByRole("button", { name: "Run investigation" }));
   await waitFor(() => expect(shared.onAct).toHaveBeenCalledTimes(1));
@@ -349,4 +350,77 @@ test("a hub that sends no done flag lists every resolved decision under Decided 
 test("the inbox shows Run something first once the support probe answers", async () => {
   await inbox([item()]);
   expect(await screen.findByRole("group", { name: "Run something first" })).toBeTruthy();
+});
+
+test("the options are fetched once per decision when the card renders, so the block is there when the dialog opens", async () => {
+  const user = userEvent.setup();
+  const store = new RemoteStore();
+  renderCard(item(), {}, (node) => <RemoteProvider value={store}>{node}</RemoteProvider>);
+  await waitFor(() => expect(api.fetchOpsActOptions).toHaveBeenCalledTimes(1));
+  expect(api.fetchOpsActOptions).toHaveBeenCalledWith("d1");
+  await screen.findByRole("group", { name: "Run something first" });
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  expect(screen.getByRole("button", { name: "Investigate with Mira..." })).toBeTruthy();
+  expect((choose().getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Investigate with Mira..." }));
+  await within(await screen.findByRole("dialog", { name: "Investigate" })).findByLabelText("Question");
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  await user.click(screen.getByRole("button", { name: "Delegate..." }));
+  await within(await screen.findByRole("dialog", { name: "Delegate" })).findByLabelText("Prompt");
+  expect(api.fetchOpsActOptions).toHaveBeenCalledTimes(1);
+});
+
+test("while the options load the block shows Checking what can run... and Decide only waits", async () => {
+  const user = userEvent.setup();
+  let release: (value: OpsActOptions | null) => void = () => undefined;
+  api.fetchOpsActOptions.mockImplementation(() => new Promise((resolve) => (release = resolve)));
+  renderCard(item());
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  const dialog = choose();
+  const block = within(dialog.getByRole("region", { name: "Want something to run?" }));
+  expect(block.getByText("Checking what can run...")).toBeTruthy();
+  expect(block.queryByRole("button")).toBeNull();
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
+  release(options());
+  expect(await dialog.findByRole("button", { name: "Investigate with Mira..." })).toBeTruthy();
+  expect(dialog.queryByText("Checking what can run...")).toBeNull();
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("when the options turn out to be unavailable the placeholder goes, the block with it, and Decide only is enabled", async () => {
+  const user = userEvent.setup();
+  let release: (value: OpsActOptions | null) => void = () => undefined;
+  api.fetchOpsActOptions.mockImplementation(() => new Promise((resolve) => (release = resolve)));
+  renderCard(item());
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  const dialog = choose();
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(true);
+  release(null);
+  await waitFor(() => expect(dialog.queryByRole("region", { name: "Want something to run?" })).toBeNull());
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("a failed options request is treated as unavailable and never blocks the decision", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsActOptions.mockRejectedValue(new HubRequestError("boom", 500, null));
+  renderCard(item());
+  await waitFor(() => expect(api.fetchOpsActOptions).toHaveBeenCalled());
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  const dialog = choose();
+  await waitFor(() => expect(dialog.queryByRole("region", { name: "Want something to run?" })).toBeNull());
+  expect((dialog.getByRole("button", { name: "Decide only" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("the note is labelled Note (optional) in every decision dialog and in the inline form", async () => {
+  const user = userEvent.setup();
+  renderCard(item({ actions: [stored] }));
+  await user.click(screen.getByRole("button", { name: /Keep/ }));
+  expect(within(screen.getByRole("dialog")).getByLabelText("Note (optional)")).toBeTruthy();
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  await user.click(screen.getByRole("button", { name: "Remove" }));
+  expect(choose().getByLabelText("Note (optional)")).toBeTruthy();
+  await user.click(choose().getByRole("button", { name: "Cancel" }));
+  await user.click(screen.getByRole("button", { name: "Decide" }));
+  expect(screen.getByLabelText("Note (optional)")).toBeTruthy();
+  expect(screen.queryByText(/Resolution note/)).toBeNull();
 });

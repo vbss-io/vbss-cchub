@@ -34,6 +34,7 @@ export interface ActPreset {
 
 interface Props {
   mode: ActMode;
+  prefetched?: OpsActOptions;
   preset?: ActPreset;
   decision: OpsDecision;
   onCancel: () => void;
@@ -144,7 +145,7 @@ function ResolveBlock({ decision, state, disabled, onChange }: ResolveBlockProps
             </select>
           </label>
           <label className="field">
-            <span>Resolution note (optional)</span>
+            <span>Note (optional)</span>
             <textarea className="in area" value={state.note} disabled={disabled} onChange={(event) => set({ note: event.target.value })} />
           </label>
           <Counter text={state.note} max={RESOLUTION_MAX} />
@@ -315,12 +316,13 @@ function ActForm({ mode, preset, decision, options, onCancel, onAct }: FormProps
 }
 
 export function DecisionActDialog(props: Props) {
-  const { mode, decision, onCancel } = props;
-  const [options, setOptions] = useState<OpsActOptions | null>(null);
+  const { mode, decision, onCancel, prefetched } = props;
+  const [options, setOptions] = useState<OpsActOptions | null>(prefetched ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (prefetched !== undefined && attempt === 0) return undefined;
     let live = true;
     setLoadError(null);
     fetchOpsActOptions(decision.id).then(

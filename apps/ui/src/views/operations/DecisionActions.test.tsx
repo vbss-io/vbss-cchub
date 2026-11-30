@@ -146,7 +146,7 @@ test("Resolve and run sends the chosen option, the same option as the action and
   expect(dialog.getByLabelText("Question").textContent).toBe("Why did the number drop 95.7% this week?");
   expect(dialog.getByText("Runs an assistant: costs like one run.")).toBeTruthy();
   expect((dialog.getByRole("checkbox", { name: /Check the result in/ }) as HTMLInputElement).checked).toBe(true);
-  await user.type(dialog.getByRole("textbox", { name: /Resolution note/ }), "Go");
+  await user.type(dialog.getByRole("textbox", { name: "Note (optional)" }), "Go");
   await user.click(dialog.getByRole("button", { name: "Decide and run" }));
   expect(shared.onPatch).toHaveBeenCalledTimes(1);
   expect(shared.onPatch).toHaveBeenCalledWith({ status: "resolved", chosenOption: "Investigate now", resolution: "Chosen: Investigate now. Go", followUpInDays: 7, actionOption: "Investigate now", runAction: true, expectedUpdatedAt: NOW - 3_600_000 });

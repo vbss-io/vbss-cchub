@@ -203,7 +203,7 @@ test("Also resolve is off by default, reveals the option, note and follow-up, an
   const option = dialog.getByLabelText("Chosen option") as HTMLSelectElement;
   expect([...option.options].map((entry) => entry.textContent)).toEqual(["No option (resolve without one)", "Wait a week", "Force the reissue"]);
   await user.selectOptions(option, "Force the reissue");
-  await user.click(dialog.getByLabelText("Resolution note (optional)"));
+  await user.click(dialog.getByLabelText("Note (optional)"));
   await user.paste("Looking into it");
   const days = dialog.getByLabelText("Days until the follow-up") as HTMLInputElement;
   expect(days.value).toBe("7");
@@ -235,7 +235,7 @@ test("a bad follow-up or a long note blocks the run while Also resolve is on", a
   expect(dialog.getByText("Days must be a whole number from 1 to 365.")).toBeTruthy();
   expect((dialog.getByRole("button", { name: "Run investigation" }) as HTMLButtonElement).disabled).toBe(true);
   await fill(user, dialog.getByLabelText("Days until the follow-up"), "2");
-  await user.click(dialog.getByLabelText("Resolution note (optional)"));
+  await user.click(dialog.getByLabelText("Note (optional)"));
   await user.paste("n".repeat(2001));
   expect(dialog.getByText("The resolution note can have up to 2000 characters. It has 2001.")).toBeTruthy();
   expect((dialog.getByRole("button", { name: "Run investigation" }) as HTMLButtonElement).disabled).toBe(true);
@@ -257,11 +257,12 @@ test("on a resolved decision the Also resolve block is not shown", async () => {
 
 test("the dialog says so and offers to try again when the options cannot be loaded", async () => {
   const user = userEvent.setup();
-  api.fetchOpsActOptions.mockRejectedValueOnce(new HubRequestError("The Hub is busy.", 500, null));
+  api.fetchOpsActOptions.mockRejectedValue(new HubRequestError("The Hub is busy.", 500, null));
   renderCard(item());
   await user.click(screen.getByRole("button", { name: "Investigate..." }));
   const dialog = within(await screen.findByRole("dialog", { name: "Investigate" }));
   expect((await dialog.findByText("The Hub is busy.")).getAttribute("role")).toBe("alert");
+  api.fetchOpsActOptions.mockResolvedValue(actOptions());
   await user.click(dialog.getByRole("button", { name: "Try again" }));
   expect(await screen.findByLabelText("Question")).toBeTruthy();
 });

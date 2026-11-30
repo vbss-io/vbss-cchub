@@ -2004,6 +2004,10 @@
   gap: 2px;
 }
 
+.ops__wantrun {
+  min-height: 84px;
+}
+
 .ops__decidehint {
   margin: 0;
   font-size: 12px;
