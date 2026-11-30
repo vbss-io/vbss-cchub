@@ -865,6 +865,26 @@ describe("the run origin and the action history of a decision", () => {
     assert.deepEqual(items[1], plain);
   });
 
+  it("shows done and attempts in ops_get and ops_list with the long texts cut and no tool to write them", async () => {
+    const attempt = (index: number, text: string) => ({ at: index, chosenOption: "Wait", resolution: text, outcome: text, actionKind: "investigate", actionStatus: "completed" });
+    const attempts = [attempt(3, "z".repeat(5_000)), attempt(2, "short"), attempt(1, "w".repeat(400))];
+    route("GET", "/decisions/d11", { json: { id: "d11", status: "open", question: "q", actions: [], actionRun: null, actionHistory: [], done: false, attempts } });
+    const got = JSON.parse(textOf(await call("ops_get", { what: "decisions", id: "d11" }))) as { done: boolean; attempts: { outcome: string; resolution: string }[] };
+    assert.equal(got.done, false);
+    assert.equal(got.attempts[0]?.outcome, `${"z".repeat(1000)}...[truncated 4000 characters]`);
+    assert.equal(got.attempts[1]?.outcome, "short");
+    route("GET", "/decisions", { json: [{ id: "d12", status: "open", question: "q", actions: [], actionRun: null, done: true, attempts }, { id: "d13", status: "open", question: "q" }] });
+    const items = jsonOf<{ items: { done?: boolean; attempts?: { outcome: string }[] }[] }>(await call("ops_list", { what: "decisions" })).items;
+    assert.equal(items[0]?.done, true);
+    assert.equal(items[0]?.attempts?.[0]?.outcome, `${"z".repeat(300)}...[truncated 4700 characters]`);
+    assert.equal(items[0]?.attempts?.[2]?.outcome, `${"w".repeat(300)}...[truncated 100 characters]`);
+    assert.deepEqual(items[1], { id: "d13", status: "open", question: "q" });
+    const { tools } = await listAll();
+    const keys = tools.filter((tool) => tool.name.startsWith("ops_")).flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
+    assert.ok(!keys.some((key) => ["worked", "done", "attempts"].includes(key)));
+    assert.match(tools.find((item) => item.name === "ops_list")?.description ?? "", /done \(a person judged that it worked\) and attempts/);
+  });
+
   it("tells the model about origin and history and offers no tool that can start an action", async () => {
     const { tools } = await listAll();
     const listText = tools.find((item) => item.name === "ops_list")?.description ?? "";
