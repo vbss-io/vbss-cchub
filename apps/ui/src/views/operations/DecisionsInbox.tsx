@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { errorText } from "../../hub-request";
-import { fetchOpsDecisions, mergeOpsDecision, updateOpsDecision } from "../../operations-api";
+import { actOnOpsDecision, fetchOpsDecisions, mergeOpsDecision, updateOpsDecision } from "../../operations-api";
 import { useRemote } from "../../operations-hooks";
 import {
   acknowledgePatch,
   actionFor,
   actionLine,
+  canActOn,
   cutQuestion,
   DECISION_STATUS_LABEL,
   DECISION_STATUS_TONE,
@@ -36,10 +37,11 @@ import {
 import { isOverdue } from "../../operations-due";
 import { agentName, dataOf, isStale, projectName } from "../../operations-model";
 import { projectsSummary } from "../../operations-readable";
-import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
+import type { OpsActBody, OpsAgent, OpsDecision, OpsDecisionPatch, OpsDecisionStatus, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { ActionRunLine } from "./ActionRunLine";
+import { ActOnThis, useActSupport } from "./ActOnThis";
 import { DecisionActionDialog, type ActionChoice } from "./DecisionActionDialog";
 import { FollowUpCard } from "./FollowUpCard";
 import { ErrorLine, Figure, LoadableBlock, StateChip } from "./parts";
@@ -75,6 +77,8 @@ export interface DecisionCardProps {
   similarQuestion?: string | null;
   onPatch: (patch: OpsDecisionPatch) => void;
   onPatchStrict?: (patch: OpsDecisionPatch) => Promise<void>;
+  canAct?: boolean;
+  onAct?: (body: OpsActBody) => Promise<void>;
   onMerge: (into: string) => void;
   onOpenReport: (id: string) => void;
 }
@@ -120,7 +124,7 @@ function DuplicatePicker({ selfId, busy, onMerge, onCancel }: PickerProps) {
   );
 }
 
-export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, similarQuestion = null, onPatch, onPatchStrict, onMerge, onOpenReport }: DecisionCardProps) {
+export function DecisionCard({ decision, agents, projects, now, busy, duplicateOfQuestion = null, similarQuestion = null, canAct = false, onPatch, onPatchStrict, onAct, onMerge, onOpenReport }: DecisionCardProps) {
   const [resolving, setResolving] = useState(false);
   const [merging, setMerging] = useState(false);
   const [similarHidden, setSimilarHidden] = useState(false);
@@ -246,7 +250,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           Chosen: <strong>{chosen}</strong>
         </p>
       )}
-      {settled && <ActionRunLine decision={decision} now={now} onOpenReport={onOpenReport} />}
+      <ActionRunLine decision={decision} now={now} onOpenReport={onOpenReport} />
       {settled && outcome !== null && (
         <>
           <p className="ops__meta">Outcome{decision.outcomeAt === null || decision.outcomeAt === undefined ? "" : ` on ${formatLocalTime(decision.outcomeAt, now)}`}</p>
@@ -255,6 +259,8 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
       )}
       {settled && outcome === null && followUpAt !== null && <p className="ops__meta">Follow-up on {formatLocalTime(followUpAt, now)}</p>}
       {settled && (decision.resolution === null ? <p className="ops__text">No resolution note.</p> : settledNote !== null && settledNote.length > 0 ? <p className="ops__text">{settledNote}</p> : null)}
+
+      {canAct && onAct !== undefined && <ActOnThis decision={decision} busy={busy} onAct={onAct} />}
 
       {resolving ? (
         <div className="ops__ask">
@@ -363,6 +369,27 @@ function DecisionList({ items, shown, everyDecision, agents, projects, now, onCh
     }
   };
 
+  const canAct = useActSupport(visible.find((item) => canActOn(item))?.id ?? null);
+
+  const runAct = async (decision: OpsDecision, body: OpsActBody): Promise<void> => {
+    setBusy(decision.id);
+    setError(null);
+    try {
+      await actOnOpsDecision(decision.id, body);
+    } catch (err) {
+      setBusy(null);
+      await onChanged().catch(() => undefined);
+      throw err;
+    }
+    try {
+      await onChanged();
+    } catch (err) {
+      setError(errorText(err, "Could not update the decision."));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const runStrict = async (decision: OpsDecision, change: OpsDecisionPatch): Promise<void> => {
     setBusy(decision.id);
     setError(null);
@@ -404,6 +431,8 @@ function DecisionList({ items, shown, everyDecision, agents, projects, now, onCh
                 similarQuestion={similarQuestionOf(decision, everyDecision)}
                 onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))}
                 onPatchStrict={(change) => runStrict(decision, change)}
+                canAct={canAct}
+                onAct={(body) => runAct(decision, body)}
                 onMerge={(into) => void run(decision, () => mergeOpsDecision(decision.id, into))}
                 onOpenReport={onOpenReport}
               />

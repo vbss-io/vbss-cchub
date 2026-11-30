@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { approveOpsProposal, fetchOpsDecisions, markOpsNotificationRead, mergeOpsDecision, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
+import { actOnOpsDecision, approveOpsProposal, fetchOpsDecisions, markOpsNotificationRead, mergeOpsDecision, rejectOpsProposal, updateOpsDecision } from "../../operations-api";
 import { monitorProject, notificationAuthor, pastProposals, pendingProposals, promptPreview, PROPOSAL_APPROVAL_WARNING, SEVERITY_LABEL, SEVERITY_TONE, unreadNotifications } from "../../operations-collab";
 import { useRemote, type OperationsState } from "../../operations-hooks";
-import { similarQuestion } from "../../operations-decisions";
+import { canActOn, similarQuestion } from "../../operations-decisions";
 import { NEEDS_PREVIEW, needsYouItems, type NeedsItem } from "../../operations-needs";
 import { agentName, dataOf, staleInfo } from "../../operations-model";
-import type { OpsAgent, OpsDecision, OpsDecisionPatch, OpsNotification, OpsProject, OpsProposal } from "../../operations-types";
+import type { OpsActBody, OpsAgent, OpsDecision, OpsDecisionPatch, OpsNotification, OpsProject, OpsProposal } from "../../operations-types";
 import { relativeTime } from "../../time";
+import { useActSupport } from "./ActOnThis";
 import { DecisionCard, DecisionsInbox } from "./DecisionsInbox";
 import { FollowUpCard } from "./FollowUpCard";
 import { ErrorLine, LoadableBlock, Section, StaleBanners, StateChip } from "./parts";
@@ -67,6 +68,16 @@ function useNeedsActions(reload: () => Promise<void>) {
       setError(null);
       try {
         await updateOpsDecision(decision.id, change);
+      } finally {
+        await reload();
+        setBusy(null);
+      }
+    },
+    actOnDecision: async (decision: OpsDecision, body: OpsActBody): Promise<void> => {
+      setBusy(`decision:${decision.id}`);
+      setError(null);
+      try {
+        await actOnOpsDecision(decision.id, body);
       } finally {
         await reload();
         setBusy(null);
@@ -157,14 +168,15 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent, onOp
   const followUps = useFollowUps(state);
   const items = needsYouItems(dataOf(decisions), dataOf(proposals), dataOf(notifications), followUps, now);
   const failures = failuresOf(state);
+  const canAct = useActSupport(items.flatMap((item) => ((item.kind === "decision" || item.kind === "followup") && canActOn(item.decision) ? [item.decision.id] : []))[0] ?? null);
   if (needsHidden(state, followUps, now) && actions.error === null) return null;
 
   const render = (item: NeedsItem) => {
     if (item.kind === "decision") {
-      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onPatchStrict={(change) => actions.patchDecisionStrict(item.decision, change)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
+      return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onPatchStrict={(change) => actions.patchDecisionStrict(item.decision, change)} canAct={canAct} onAct={(body) => actions.actOnDecision(item.decision, body)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "followup") {
-      return <FollowUpCard key={item.key} decision={item.decision} projects={projectList} now={now} busy={actions.busy} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
+      return <FollowUpCard key={item.key} decision={item.decision} projects={projectList} now={now} busy={actions.busy} canAct={canAct} onAct={(body) => actions.actOnDecision(item.decision, body)} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "proposal") {
       const proposal = item.proposal;

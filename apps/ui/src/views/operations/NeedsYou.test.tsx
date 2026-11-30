@@ -14,6 +14,8 @@ const api = vi.hoisted(() => ({
   mergeOpsDecision: vi.fn<(id: string, into: string) => Promise<unknown>>(),
   markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
   fetchOpsDecisions: vi.fn<(filter?: { status?: OpsDecisionStatus; projectId?: string }) => Promise<OpsDecision[]>>(),
+  fetchOpsActOptions: vi.fn<(id: string) => Promise<unknown>>(),
+  actOnOpsDecision: vi.fn<(id: string, body: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -26,6 +28,8 @@ beforeEach(() => {
   api.mergeOpsDecision.mockReset().mockResolvedValue({});
   api.markOpsNotificationRead.mockReset().mockResolvedValue({});
   api.fetchOpsDecisions.mockReset().mockResolvedValue([]);
+  api.fetchOpsActOptions.mockReset().mockResolvedValue(null);
+  api.actOnOpsDecision.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -123,6 +127,37 @@ test("a decision keeps its card actions: Open report, Acknowledge and a reload",
   await user.click(card("Keep the item?").getByRole("button", { name: "Acknowledge" }));
   await waitFor(() => expect(api.updateOpsDecision).toHaveBeenCalledWith("d1", { status: "acknowledged" }));
   await waitFor(() => expect(state.reload).toHaveBeenCalledTimes(1));
+});
+
+test("a decision offers Act on this once the server has the route, and acting reloads", async () => {
+  const user = userEvent.setup();
+  const options = { agents: [{ id: "a1", name: "Cost watcher", area: null, state: "active", suggested: true }], workspaces: [], suggestedQuestion: "Keep the item?", suggestedTitle: "Keep the item?", suggestedPrompt: "x" };
+  api.fetchOpsActOptions.mockResolvedValue(options);
+  const { state } = setup(operationsState({ decisions: [decision()] }));
+  await user.click(await within(screen.getByRole("listitem", { name: "Keep the item?" })).findByRole("button", { name: "Investigate..." }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Investigate" }));
+  await user.click(await dialog.findByRole("button", { name: "Run investigation" }));
+  await waitFor(() => expect(api.actOnOpsDecision).toHaveBeenCalledWith("d1", { kind: "investigate", agentId: "a1", question: "Keep the item?" }));
+  await waitFor(() => expect(state.reload).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("a refused act keeps the dialog open with the server message and still reloads", async () => {
+  const user = userEvent.setup();
+  api.fetchOpsActOptions.mockResolvedValue({ agents: [{ id: "a1", name: "Cost watcher", area: null, state: "active", suggested: true }], workspaces: [], suggestedQuestion: "Keep the item?", suggestedTitle: "t", suggestedPrompt: "x" });
+  api.actOnOpsDecision.mockRejectedValue(new Error("Operations are paused"));
+  const { state } = setup(operationsState({ decisions: [decision()] }));
+  await user.click(await within(screen.getByRole("listitem", { name: "Keep the item?" })).findByRole("button", { name: "Investigate..." }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Investigate" }));
+  await user.click(await dialog.findByRole("button", { name: "Run investigation" }));
+  expect(await dialog.findByText("Operations are paused")).toBeTruthy();
+  await waitFor(() => expect(state.reload).toHaveBeenCalledTimes(1));
+});
+
+test("a decision without the route on the server shows no Act on this", async () => {
+  setup(operationsState({ decisions: [decision()] }));
+  await waitFor(() => expect(api.fetchOpsActOptions).toHaveBeenCalledWith("d1"));
+  expect(screen.queryByRole("group", { name: "Act on this" })).toBeNull();
 });
 
 test("a refused decision update shows the server message, then a fallback", async () => {
