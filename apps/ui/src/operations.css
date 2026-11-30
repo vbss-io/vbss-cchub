@@ -1952,8 +1952,8 @@
   min-width: 0;
 }
 
-.ops__monoarea {
-  min-height: 160px;
+.in.area.ops__monoarea {
+  min-height: 220px;
   max-height: 320px;
   padding: 12px;
   resize: vertical;
