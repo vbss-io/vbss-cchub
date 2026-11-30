@@ -3,12 +3,12 @@ import { getTask } from "../delegation-store.js";
 import { broadcast } from "../sse.js";
 import { DecisionConflictError, getDecision, listRunningActions, planDecisionUpdate, storeActionRun, type DecisionPatch } from "./decision-store.js";
 import { startOpsTask } from "./hub-actions.js";
-import { actionDigest } from "./decision-action-parse.js";
+import { actionDigest, type OwnerAction } from "./decision-action-parse.js";
 import { OPS_DECISION_CREATED_BY_PREFIX, opsDecisionCreatedBy } from "./profile.js";
 import { isGitRoot, NotRepoRootError, REPO_ROOT_PROBLEM } from "./repo-root.js";
 import { addOpsRunHooks, agentGate, askAgent, limitBreach, OpsRunRefused } from "./runner.js";
 import { getAgent, getAgentRun, isPaused } from "./store.js";
-import type { AgentRunRecord, DecisionAction, DecisionActionRun, DecisionActionRunStatus, DecisionRecord } from "./types.js";
+import type { AgentRunRecord, DecisionAction, DecisionActionOrigin, DecisionActionRun, DecisionActionRunStatus, DecisionRecord } from "./types.js";
 
 export const DELEGATE_PREAMBLE =
   "This task was started by the owner from an Operations decision. Do exactly what is described. If you lack the access to do it, stop and report the manual steps instead of trying alternatives.";
@@ -36,10 +36,18 @@ const oneLine = (text: string, max: number): string => {
   return flat.length > max ? `${flat.slice(0, max)}...` : flat;
 };
 
-export const investigateQuestion = (decision: Pick<DecisionRecord, "id" | "question">, action: Extract<DecisionAction, { kind: "investigate" }>): string =>
+type InvestigateAction = Extract<OwnerAction, { kind: "investigate" }>;
+type DelegateAction = Extract<OwnerAction, { kind: "delegate" }>;
+
+interface StartMeta {
+  option: string | null;
+  origin: DecisionActionOrigin;
+}
+
+export const investigateQuestion = (decision: Pick<DecisionRecord, "id" | "question">, action: Pick<InvestigateAction, "question">): string =>
   `From decision ${decision.id}: ${oneLine(decision.question, DECISION_QUESTION_CUT)}\n${action.question}`;
 
-function checkAgentAction(action: Extract<DecisionAction, { kind: "investigate" }>, now: number): void {
+function checkAgentAction(action: InvestigateAction, now: number): void {
   const agent = getAgent(action.agentId);
   if (!agent) throw new DecisionActionRefused("agent-unavailable", `agent "${action.agentId}" no longer exists`);
   const refusal = agentGate(agent, "ask");
@@ -48,7 +56,7 @@ function checkAgentAction(action: Extract<DecisionAction, { kind: "investigate" 
   if (breach) throw new DecisionActionRefused("run-limit", breach);
 }
 
-function checkDelegateAction(action: Extract<DecisionAction, { kind: "delegate" }>): void {
+function checkDelegateAction(action: DelegateAction): void {
   let repoPath: string | null;
   try {
     repoPath = resolveWorkspaceTarget(action.workspace, action.repo ?? null).repoPath;
@@ -58,35 +66,35 @@ function checkDelegateAction(action: Extract<DecisionAction, { kind: "delegate" 
   if (repoPath !== null && !isGitRoot(repoPath)) throw new DecisionActionRefused("start-failed", REPO_ROOT_PROBLEM);
 }
 
-export function checkActionGates(decision: DecisionRecord, action: DecisionAction, now: number): void {
+export function checkActionGates(decision: DecisionRecord, action: OwnerAction, now: number): void {
   if (isPaused()) throw new DecisionActionRefused("paused", "Operations are paused");
   if (decision.actionRun?.status === "running") throw new DecisionActionRefused("already-ran", "an action of this decision is still running");
   if (action.kind === "investigate") checkAgentAction(action, now);
   else checkDelegateAction(action);
 }
 
-function startInvestigation(decision: DecisionRecord, action: Extract<DecisionAction, { kind: "investigate" }>, now: number): DecisionActionRun {
+function startInvestigation(decision: DecisionRecord, action: InvestigateAction, meta: StartMeta, now: number): DecisionActionRun {
   try {
     const { run } = askAgent(action.agentId, investigateQuestion(decision, action), null, now);
-    return { option: action.option, kind: "investigate", status: "running", startedAt: now, finishedAt: null, agentRunId: run.id, reportId: null, taskId: null, error: null };
+    return { ...meta, kind: "investigate", status: "running", startedAt: now, finishedAt: null, agentRunId: run.id, reportId: null, taskId: null, error: null };
   } catch (err) {
     if (err instanceof OpsRunRefused) throw new DecisionActionRefused(err.code === "paused" ? "paused" : err.code === "run-limit" ? "run-limit" : "agent-unavailable", err.message);
     throw err;
   }
 }
 
-function startDelegation(decision: DecisionRecord, action: Extract<DecisionAction, { kind: "delegate" }>, now: number): DecisionActionRun {
+function startDelegation(decision: DecisionRecord, action: DelegateAction, meta: StartMeta, now: number): DecisionActionRun {
   try {
     const detail = startOpsTask({ prompt: `${DELEGATE_PREAMBLE}\n\n${action.prompt}`, workspace: action.workspace, repo: action.repo ?? null, title: action.title, source: opsDecisionCreatedBy(decision.id) });
-    return { option: action.option, kind: "delegate", status: "running", startedAt: now, finishedAt: null, agentRunId: null, reportId: null, taskId: detail.task.id, error: null };
+    return { ...meta, kind: "delegate", status: "running", startedAt: now, finishedAt: null, agentRunId: null, reportId: null, taskId: detail.task.id, error: null };
   } catch (err) {
     const message = err instanceof Error ? err.message : "the task could not be started";
     throw new DecisionActionRefused(err instanceof NotRepoRootError ? "start-failed" : err instanceof NotFoundError || err instanceof BadRequestError ? "workspace-missing" : "start-failed", message);
   }
 }
 
-export const startAction = (decision: DecisionRecord, action: DecisionAction, now: number): DecisionActionRun =>
-  action.kind === "investigate" ? startInvestigation(decision, action, now) : startDelegation(decision, action, now);
+export const startAction = (decision: DecisionRecord, action: OwnerAction, meta: StartMeta, now: number): DecisionActionRun =>
+  action.kind === "investigate" ? startInvestigation(decision, action, meta, now) : startDelegation(decision, action, meta, now);
 
 export interface ResolveAndRun {
   id: string;
@@ -111,7 +119,29 @@ export function resolveAndRunAction(input: ResolveAndRun): DecisionRecord {
   if (actionDigest(action, current.question) !== input.actionDigest) throw new DecisionActionRefused("stale", "the action of this option is not the one that was shown; reload the decision and read it again before running it");
   const plan = planDecisionUpdate(input.id, input.patch, now);
   checkActionGates(plan.current, action, now);
-  return plan.apply(startAction(plan.current, action, now));
+  return plan.apply(startAction(plan.current, action, { option: action.option, origin: "option" }, now));
+}
+
+export interface OwnerActInput {
+  id: string;
+  action: OwnerAction;
+  resolve: boolean;
+  chosenOption: string | null;
+  patch: DecisionPatch | null;
+  now?: number;
+}
+
+export function actOnDecision(input: OwnerActInput): DecisionRecord {
+  const now = input.now ?? Date.now();
+  const current = getDecision(input.id, now);
+  if (!current) throw new NotFoundError("decision not found");
+  if (current.duplicateOf !== null) throw new DecisionConflictError("a merged duplicate cannot start an action; use the decision it was merged into");
+  if (input.chosenOption !== null && !current.options.includes(input.chosenOption)) throw new BadRequestError("chosenOption must be one of the options of the decision");
+  const plan = input.patch === null ? null : planDecisionUpdate(input.id, input.patch, now);
+  checkActionGates(current, input.action, now);
+  const run = startAction(current, input.action, { option: input.chosenOption, origin: "owner" }, now);
+  if (plan) return plan.apply(run);
+  return storeActionRun(input.id, run, now) as DecisionRecord;
 }
 
 function settle(decision: DecisionRecord, status: DecisionActionRunStatus, patch: Partial<DecisionActionRun>, now: number): void {

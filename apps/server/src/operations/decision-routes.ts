@@ -3,7 +3,8 @@ import { NotFoundError } from "../delegation-launch.js";
 import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { actionDigest, actionViews } from "./decision-action-parse.js";
-import { DecisionActionRefused, ensureDecisionActions, resolveAndRunAction } from "./decision-actions.js";
+import { actOptions, parseActBody } from "./decision-act.js";
+import { actOnDecision, DecisionActionRefused, ensureDecisionActions, resolveAndRunAction } from "./decision-actions.js";
 import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch } from "./decision-store.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { listProjects } from "./store.js";
@@ -134,6 +135,26 @@ export function decisionRouter(): Router {
       if (projects !== null) decision = updateDecisionProjects(id, projects);
       broadcast("operations", { changedAt: Date.now() });
       res.json(decision === null ? decision : decisionFullView(decision));
+    }),
+  );
+
+  router.get(
+    "/decisions/:id/act-options",
+    handle((req, res) => {
+      const decision = getDecision(String(req.params.id));
+      if (!decision) throw new NotFoundError("decision not found");
+      res.json(actOptions(decision));
+    }),
+  );
+
+  router.post(
+    "/decisions/:id/act",
+    handle((req, res) => {
+      const id = String(req.params.id);
+      if (!getDecision(id)) throw new NotFoundError("decision not found");
+      const decision = actOnDecision({ id, ...parseActBody(req.body ?? {}) });
+      broadcast("operations", { changedAt: Date.now() });
+      res.json(decisionFullView(decision));
     }),
   );
 

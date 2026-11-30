@@ -36,7 +36,7 @@ export interface ParsedActions {
   problems: string[];
 }
 
-type Parsed<T> = { ok: true; value: T } | { ok: false; problem: string };
+export type Parsed<T> = { ok: true; value: T } | { ok: false; problem: string };
 
 const fail = (problem: string): Parsed<never> => ({ ok: false, problem });
 const pass = <T>(value: T): Parsed<T> => ({ ok: true, value });
@@ -114,19 +114,19 @@ function plainText(value: unknown, name: string, max: number): Parsed<string> {
   return reason === null ? pass(value) : fail(`${name} ${reason}; a credential never goes into an action`);
 }
 
-function investigate(option: string, entry: Record<string, unknown>, author: ActionAuthor): Parsed<DecisionAction> {
+function investigate(option: string, entry: Record<string, unknown>, author: ActionAuthor | null): Parsed<DecisionAction> {
   const agentId = typeof entry.agentId === "string" ? entry.agentId.trim() : "";
   const target = agentId === "" ? null : getAgent(agentId);
   if (!target) return fail(`agentId "${agentId.slice(0, NAME_ECHO_MAX)}" is not an Operations agent`);
   if (target.state === "archived") return fail(`agent "${target.id}" is archived`);
-  if (target.id !== author.id && !permissionsOf(author.config).consults.includes(target.id)) return fail(`an action may only investigate with its own agent or one this agent may consult, not "${target.id}"`);
+  if (author !== null && target.id !== author.id && !permissionsOf(author.config).consults.includes(target.id)) return fail(`an action may only investigate with its own agent or one this agent may consult, not "${target.id}"`);
   const question = plainText(entry.question, "question", ACTION_QUESTION_MAX);
   if (!question.ok) return question;
   return pass({ option, kind: "investigate", agentId: target.id, question: question.value.trim() });
 }
 
-function delegate(option: string, entry: Record<string, unknown>, author: ActionAuthor): Parsed<DecisionAction> {
-  if (authorLevel(author) !== "hub-actions") return fail("a delegate action needs the hub-actions permission level");
+function delegate(option: string, entry: Record<string, unknown>, author: ActionAuthor | null): Parsed<DecisionAction> {
+  if (author !== null && authorLevel(author) !== "hub-actions") return fail("a delegate action needs the hub-actions permission level");
   const name = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
   const workspace = name === "" ? null : findWorkspace(getSettings().workspacesRoot, name);
   if (!workspace) return fail(`workspace "${name.slice(0, NAME_ECHO_MAX)}" not found`);
@@ -150,6 +150,19 @@ function parseEntry(entry: unknown, options: readonly string[], used: ReadonlySe
   const kind = DECISION_ACTION_KINDS.find((item) => item === entry.kind);
   if (!kind) return fail(`kind must be one of: ${DECISION_ACTION_KINDS.join(", ")}`);
   return kind === "investigate" ? investigate(option, entry, author) : delegate(option, entry, author);
+}
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+export type OwnerAction = DistributiveOmit<DecisionAction, "option">;
+
+export function parseOwnerAction(entry: Record<string, unknown>): Parsed<OwnerAction> {
+  const kind = DECISION_ACTION_KINDS.find((item) => item === entry.kind);
+  if (!kind) return fail(`kind must be one of: ${DECISION_ACTION_KINDS.join(", ")}`);
+  const parsed = kind === "investigate" ? investigate("", entry, null) : delegate("", entry, null);
+  if (!parsed.ok) return parsed;
+  const { option: _unused, ...action } = parsed.value;
+  return pass(action);
 }
 
 export function parseDecisionActions(raw: unknown, options: readonly string[], author: ActionAuthor): ParsedActions {
