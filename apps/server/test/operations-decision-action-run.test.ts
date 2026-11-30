@@ -203,13 +203,25 @@ describe("running an investigate action", () => {
     assert.ok(done.actionRun?.reportId);
     assert.equal(typeof done.actionRun?.finishedAt, "number");
     assert.equal(done.actionRun?.error, null);
-    assert.ok(done.followUpAt !== null && done.followUpAt <= Date.now());
-    assert.equal(decisions.isFollowUpDue(done, Date.now()), true);
+    assert.ok(done.followUpAt !== null && done.followUpAt > Date.now() + 6 * DAY, "the follow-up the owner chose is kept when the run finishes");
+    assert.equal(decisions.isFollowUpDue(done, Date.now()), false);
+    assert.equal(decisions.isFollowUpDue(done, (done.followUpAt as number) + 1), true);
     const due = (await s1Request(web.base, "GET", `${OPS}/decisions?followUp=due`)).json as DecisionRecord[];
-    assert.deepEqual(due.map((item) => item.id), [decision.id]);
+    assert.deepEqual(due, []);
     const items = activity.listActivity({}).filter((item) => item.id.startsWith(`${decision.id}:`));
     assert.deepEqual(items.map((item) => item.title.split(":")[0]).sort(), ["Decision action finished", "Decision action started"]);
     assert.equal(items.find((item) => item.id.endsWith("finished"))?.status, "completed");
+  });
+});
+
+describe("the follow-up when a run finishes", () => {
+  it("sets it to now only when the decision has none, for an option run", async () => {
+    const decision = open();
+    assert.equal((await patch(decision.id, body(decision, "Investigate now"))).status, 200);
+    const done = await actionDone(decision.id);
+    assert.equal(get(decision.id).actionRun?.origin, "option");
+    assert.ok(done.followUpAt !== null && done.followUpAt <= Date.now());
+    assert.equal(decisions.isFollowUpDue(done, Date.now()), true);
   });
 });
 
@@ -579,7 +591,7 @@ describe("what the list answers show", () => {
 
   it("returns actions and actionRun in the follow-ups of the briefing", async () => {
     const decision = open();
-    await patch(decision.id, body(decision, "Apply the fix", { followUpInDays: 1 }));
+    await patch(decision.id, body(decision, "Apply the fix"));
     await actionDone(decision.id);
     const brief = (await s1Request(web.base, "GET", `${OPS}/briefing`)).json as { followUps: { id: string; actions: unknown[]; actionRun: DecisionActionRun }[] };
     const due = brief.followUps.find((item) => item.id === decision.id);

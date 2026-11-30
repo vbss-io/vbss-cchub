@@ -547,7 +547,7 @@ export const historyWith = (current: Pick<DecisionRecord, "actionHistory">, run:
 export function storeActionRun(id: string, actionRun: DecisionActionRun, now: number, options: { followUp: boolean } = { followUp: false }): DecisionRecord | null {
   const current = getDecision(id, now);
   if (!current) return null;
-  const due = options.followUp && current.status === "resolved" && current.outcome === null;
+  const due = options.followUp && current.status === "resolved" && current.outcome === null && current.followUpAt === null;
   db.prepare(`UPDATE ops_decisions SET action_run = ?, action_history = ?, follow_up_at = CASE WHEN ? THEN ? ELSE follow_up_at END, updated_at = MAX(?, updated_at + 1) WHERE id = ?`).run(JSON.stringify(actionRun), JSON.stringify(historyWith(current, actionRun)), due ? 1 : 0, now, now, id);
   return getDecision(id, now);
 }
