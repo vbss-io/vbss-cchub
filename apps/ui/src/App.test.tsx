@@ -419,6 +419,21 @@ test("a failed routine run raises a task failed notice and every run reaches the
   expect(seen).toHaveLength(4);
 });
 
+test("a toast raised by the Operations view renders once, with its title, and the action runs once and dismisses it", async () => {
+  const workspaces = [{ name: "main", file: "main.code-workspace", contextPath: null, repos: [], error: null }] as WorkspaceRecord[];
+  await boot({ hash: "#/operations", features: { operations: true }, workspaces });
+  const props = captured<Props<typeof OperationsView>>("OperationsView");
+  const undo = vi.fn();
+  await run(() => props.onToast?.("Decided.", { label: "Undo", run: undo }, "Undo only reopens the decision."));
+  expect(document.querySelectorAll(".toast")).toHaveLength(1);
+  expect(document.querySelectorAll(".toast__text")).toHaveLength(1);
+  expect(toastTexts()).toEqual(["Decided."]);
+  expect((document.querySelector(".toast") as HTMLElement).title).toBe("Undo only reopens the decision.");
+  fireEvent.click(within(document.querySelector(".toast") as HTMLElement).getByRole("button", { name: "Undo" }));
+  expect(undo).toHaveBeenCalledTimes(1);
+  expect(toastTexts()).toEqual([]);
+});
+
 test("the Operations view is gated by its feature flag and refreshes on operations and routines events", async () => {
   await boot({ hash: "#/operations" });
   expect(screen.queryByTestId("OperationsView")).toBeNull();
