@@ -421,6 +421,7 @@ describe("the action run lifecycle", () => {
     const decision = open();
     decisions.planDecisionUpdate(decision.id, { status: "resolved", resolution: "x", chosenOption: kind === "investigate" ? "Investigate now" : "Apply the fix" }).apply({
       option: kind === "investigate" ? "Investigate now" : "Apply the fix",
+      origin: "option",
       kind,
       status: "running",
       startedAt: Date.now() - 1000,
@@ -615,7 +616,7 @@ describe("the version token of a decision", () => {
     step(get(first.id));
     step(decisions.updateDecision(first.id, { status: "resolved", resolution: "x", chosenOption: "Wait one more week" }, T - 10));
     step(decisions.updateFollowUp(first.id, { followUpInDays: 2 }, T - 10));
-    step(decisions.storeActionRun(first.id, { option: "Apply the fix", kind: "delegate", status: "running", startedAt: T, finishedAt: null, agentRunId: null, reportId: null, taskId: "t", error: null }, T - 10));
+    step(decisions.storeActionRun(first.id, { option: "Apply the fix", origin: "option", kind: "delegate", status: "running", startedAt: T, finishedAt: null, agentRunId: null, reportId: null, taskId: "t", error: null }, T - 10));
     step(decisions.updateFollowUp(first.id, { outcome: "done" }, T - 10));
     db.prepare(`UPDATE ops_decisions SET report_id = 'r2' WHERE id = ?`).run(first.id);
     assert.equal(hubActions.relinkRunDecisions("r2", "r3"), 1);
