@@ -311,7 +311,7 @@ describe("setup guide sections on limits, follow-ups and the digest", () => {
 
   it("explains the actions on decision options, who can run them and why a run can be refused", () => {
     const text = sectionText("Actions on decision options");
-    for (const word of ["`investigate`", "`delegate`", "`hub-actions` level", "At most one action per option and 5 per decision", "Options that mean waiting, accepting or doing nothing carry no action", "Never put a credential", "an invalid action is dropped", "only a person can start an action", "No tool of this Hub starts or marks an action", "exactly the text stored", "`paused`", "`agent-unavailable`", "`run-limit`", "`workspace-missing`", "`already-ran`", "`actionRun`", "follow-up due", "cut at 300 characters", "a near duplicate of an existing option is not added"]) assert.ok(text.includes(word), word);
+    for (const word of ["`investigate`", "`delegate`", "`hub-actions` level", "At most one action per option and 5 per decision", "Options that mean waiting, accepting or doing nothing carry no action", "Never put a credential", "an invalid action is dropped", "only a person can start an action", "No tool of this Hub starts or marks an action", "exactly the text stored", "`paused`", "`agent-unavailable`", "`run-limit`", "`workspace-missing`", "`already-ran`", "`actionRun`", "follow-up due", "cut at 300 characters", "a near duplicate of an existing option is not added", "from any decision in the Hub app, even when no option carries an action", "no tool and no agent can do this", "`actionRun.origin` \"owner\"", "`actionHistory` keeps the last 5 runs, newest first"]) assert.ok(text.includes(word), word);
   });
 
   it("explains the digest, the order of reading and what it never does", () => {
