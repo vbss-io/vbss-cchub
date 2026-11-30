@@ -290,6 +290,7 @@ export interface DecisionRecord {
   resolvedAt: number | null;
   actions: DecisionAction[];
   actionRun: DecisionActionRun | null;
+  actionHistory: DecisionActionRun[];
   createdAt: number;
   updatedAt: number;
 }
@@ -304,8 +305,12 @@ export type DecisionAction =
 export const DECISION_ACTION_RUN_STATUSES = ["running", "completed", "failed", "cancelled"] as const;
 export type DecisionActionRunStatus = (typeof DECISION_ACTION_RUN_STATUSES)[number];
 
+export const DECISION_ACTION_ORIGINS = ["owner", "option"] as const;
+export type DecisionActionOrigin = (typeof DECISION_ACTION_ORIGINS)[number];
+
 export interface DecisionActionRun {
-  option: string;
+  option: string | null;
+  origin: DecisionActionOrigin;
   kind: DecisionActionKind;
   status: DecisionActionRunStatus;
   startedAt: number;
