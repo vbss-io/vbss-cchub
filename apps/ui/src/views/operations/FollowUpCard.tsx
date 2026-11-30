@@ -2,10 +2,11 @@ import { useState } from "react";
 import { DEFAULT_LATER_KEY, LATER_OPTIONS, OUTCOME_MAX, outcomePatch, outcomeProblem, postponePatch, resolutionNote } from "../../operations-decisions";
 import { projectName } from "../../operations-model";
 import { projectsSummary } from "../../operations-readable";
-import type { OpsDecision, OpsDecisionPatch, OpsProject } from "../../operations-types";
+import type { OpsActBody, OpsDecision, OpsDecisionPatch, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { ActionRunLine } from "./ActionRunLine";
+import { ActOnThis } from "./ActOnThis";
 import { ErrorLine, StateChip } from "./parts";
 
 interface Props {
@@ -13,11 +14,13 @@ interface Props {
   projects: OpsProject[];
   now: number;
   busy: boolean;
+  canAct?: boolean;
+  onAct?: (body: OpsActBody) => Promise<void>;
   onPatch: (patch: OpsDecisionPatch) => void;
   onOpenReport: (id: string) => void;
 }
 
-export function FollowUpCard({ decision, projects, now, busy, onPatch, onOpenReport }: Props) {
+export function FollowUpCard({ decision, projects, now, busy, canAct = false, onAct, onPatch, onOpenReport }: Props) {
   const [recording, setRecording] = useState(false);
   const [outcome, setOutcome] = useState("");
   const [laterKey, setLaterKey] = useState(DEFAULT_LATER_KEY);
@@ -55,6 +58,7 @@ export function FollowUpCard({ decision, projects, now, busy, onPatch, onOpenRep
         )}
       </p>
       <ActionRunLine decision={decision} now={now} followUp onOpenReport={onOpenReport} />
+      {canAct && onAct !== undefined && <ActOnThis decision={decision} busy={busy} onAct={onAct} />}
       {recording ? (
         <div className="ops__ask">
           <label className="field">
