@@ -1,6 +1,6 @@
 import { parseDue } from "./operations-due";
 import type { Tone } from "./operations-model";
-import type { OpsDecision, OpsDecisionAction, OpsDecisionActionRun, OpsDecisionActionStatus, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
+import type { OpsActAgent, OpsDecision, OpsDecisionAction, OpsDecisionActionRun, OpsDecisionActionStatus, OpsDecisionPatch, OpsDecisionStatus } from "./operations-types";
 
 export const DECISION_STATUSES: readonly OpsDecisionStatus[] = ["open", "acknowledged", "snoozed", "resolved"];
 
@@ -213,3 +213,38 @@ export const refusalCode = (err: unknown): string | null => {
   const code = ((err as { body?: { code?: unknown } } | null)?.body ?? null)?.code;
   return typeof code === "string" ? code : null;
 };
+
+export const ACT_QUESTION_MAX = 1000;
+
+export const ACT_PROMPT_MAX = 20_000;
+
+export const ACT_TITLE_MAX = 120;
+
+export const actStatusAllowsResolve = (decision: Pick<OpsDecision, "status">): boolean => decision.status !== "resolved";
+
+export const canActOn = (decision: Pick<OpsDecision, "duplicateOf">): boolean => (decision.duplicateOf ?? null) === null;
+
+export const orderedActAgents = (agents: readonly OpsActAgent[]): OpsActAgent[] => [...agents.filter((agent) => agent.suggested), ...agents.filter((agent) => !agent.suggested)];
+
+export const actAgentLabel = (agent: OpsActAgent): string => `${agent.name}${agent.area === null ? "" : ` · ${agent.area}`}${agent.state === "draft" ? " (draft)" : ""}${agent.suggested ? " (suggested)" : ""}`;
+
+const TASK_PREFIX = /^Task:[ \t]*(.*)$/m;
+
+export const taskLineOf = (text: string): string | null => TASK_PREFIX.exec(text)?.[1]?.trim() ?? null;
+
+export const taskLineUntouched = (prompt: string, suggested: string): boolean => {
+  const current = taskLineOf(prompt);
+  if (current === null) return prompt.trim().length === 0;
+  return current === "" || current === taskLineOf(suggested);
+};
+
+export const TASK_LINE_HINT = "Replace the line after “Task:” with what the task must do.";
+
+export const actLengthProblem = (text: string, label: string, max: number): string | null => (text.trim().length === 0 ? `${label} is required.` : lengthProblem(text.trim(), label, max));
+
+export const actRunOrigin = (run: Pick<OpsDecisionActionRun, "origin">): "owner" | "option" => run.origin ?? "option";
+
+export const earlierRuns = (decision: Pick<OpsDecision, "actionHistory">): OpsDecisionActionRun[] => (decision.actionHistory ?? []).slice(1);
+
+export const actRunTitle = (run: Pick<OpsDecisionActionRun, "kind" | "origin" | "option">): string =>
+  `${run.kind === "investigate" ? "Investigation" : "Task"}${actRunOrigin(run) === "owner" ? " started by you" : run.option === null ? "" : ` for ${run.option}`}`;

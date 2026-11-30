@@ -312,8 +312,11 @@ export type OpsDecisionAction =
 
 export type OpsDecisionActionStatus = "running" | "completed" | "failed" | "cancelled";
 
+export type OpsDecisionActionOrigin = "owner" | "option";
+
 export interface OpsDecisionActionRun {
-  option: string;
+  option: string | null;
+  origin?: OpsDecisionActionOrigin;
   kind: "investigate" | "delegate";
   status: OpsDecisionActionStatus;
   startedAt: number;
@@ -350,7 +353,40 @@ export interface OpsDecision {
   outcomeAt?: number | null;
   actions?: OpsDecisionAction[];
   actionRun?: OpsDecisionActionRun | null;
+  actionHistory?: OpsDecisionActionRun[];
 }
+
+export interface OpsActAgent {
+  id: string;
+  name: string;
+  area: string | null;
+  state: OpsAgentState;
+  suggested: boolean;
+}
+
+export interface OpsActWorkspace {
+  name: string;
+  repos: string[];
+}
+
+export interface OpsActOptions {
+  agents: OpsActAgent[];
+  workspaces: OpsActWorkspace[];
+  suggestedQuestion: string;
+  suggestedTitle: string;
+  suggestedPrompt: string;
+}
+
+export interface OpsActResolve {
+  resolve?: boolean;
+  chosenOption?: string;
+  resolution?: string;
+  followUpInDays?: number;
+}
+
+export type OpsActBody =
+  | ({ kind: "investigate"; agentId: string; question: string } & OpsActResolve)
+  | ({ kind: "delegate"; workspace: string; repo?: string; title: string; prompt: string } & OpsActResolve);
 
 export interface OpsDecisionPatch {
   status: OpsDecisionStatus;
