@@ -602,7 +602,7 @@ async function listWhat(what: What, args: Json): Promise<Json> {
       return capped(what, rows(catalog.presets).map(presetSummary), { problems: catalog.problems }, cursorArg(args));
     }
     case "decisions":
-      return capped(what, rows(await ops("GET", `/decisions${query({ status: args.status, followUp: args.followUp })}`)), {}, cursorArg(args));
+      return capped(what, rows(await ops("GET", `/decisions${query({ status: args.status, followUp: args.followUp })}`)).map(shapeListedDecision), {}, cursorArg(args));
     case "reports":
       return capped(what, rows(await ops("GET", `/reports${query({ agentId: args.agentId, limit: args.limit })}`)).map(reportSummary), {}, cursorArg(args));
   }
@@ -626,11 +626,27 @@ const partsCursorArg = (args: Json): number => {
 const ACTION_TEXT_CAP = 20_000;
 const DECISION_BUDGET = 38_000;
 
+const RUN_ERROR_LIST_CAP = 300;
+const RUN_ERROR_GET_CAP = 1_000;
+
+function cutRunError(run: unknown, cap: number): unknown {
+  if (!isJson(run) || typeof run.error !== "string" || run.error.length <= cap) return run;
+  return { ...run, error: `${run.error.slice(0, cap)}...[truncated ${run.error.length - cap} characters]` };
+}
+
+function shapeRuns(decision: Json, cap: number): Json {
+  const history = Array.isArray(decision.actionHistory) ? { actionHistory: decision.actionHistory.map((run: unknown) => cutRunError(run, cap)) } : {};
+  const latest = isJson(decision.actionRun) ? { actionRun: cutRunError(decision.actionRun, cap) } : {};
+  return { ...decision, ...latest, ...history };
+}
+
+const shapeListedDecision = (decision: unknown): unknown => (isJson(decision) ? shapeRuns(decision, RUN_ERROR_LIST_CAP) : decision);
+
 function shapeDecision(decision: unknown): unknown {
   if (!isJson(decision) || !Array.isArray(decision.actions)) return decision;
   const actions = decision.actions.filter(isJson);
   const build = (cap: number): Json => ({
-    ...decision,
+    ...shapeRuns(decision, Math.min(cap, RUN_ERROR_GET_CAP)),
     actions: actions.map((action) => {
       const field = typeof action.prompt === "string" ? "prompt" : "question";
       const text = typeof action[field] === "string" ? (action[field] as string) : "";
@@ -876,7 +892,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "List Operations items",
     annotations: READ_ONLY,
     description:
-      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved) and followUp \"due\" (resolved decisions whose follow-up date has passed and that have no outcome yet; every decision shows followUpAt, outcome and outcomeAt); reports accepts agentId and limit. At most 100 items are returned; total says how many exist. A decision shows its actions (what the Hub can start for an option: kind investigate or delegate, the prompt cut at 300 characters in this list, truncated true when cut) and actionRun (the state of the one that was started). Only a person starts an action, from the Hub app: no tool does.",
+      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved) and followUp \"due\" (resolved decisions whose follow-up date has passed and that have no outcome yet; every decision shows followUpAt, outcome and outcomeAt); reports accepts agentId and limit. At most 100 items are returned; total says how many exist. A decision shows its actions (what the Hub can start for an option: kind investigate or delegate, the prompt cut at 300 characters in this list, truncated true when cut) and actionRun (the state of the latest one that was started, with origin \"option\" when it came from an option or \"owner\" when the person started it from the decision with no stored action) and actionHistory (the last 5 runs, newest first, with long errors cut). Only a person starts an action, from the Hub app: no tool does.",
     inputSchema: objectSchema(
       {
         what: { type: "string", enum: [...WHAT] },
@@ -895,7 +911,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Get an Operations item",
     annotations: READ_ONLY,
     description:
-      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a long report comes in parts: structured items are paged with partsCursor (partsNextCursor of the answer) and the body with cursor (nextCursor of the answer). A decision comes with its actions (the prompt or question that would run when a person picks that option; long action text may be cut and then says truncated true: the Hub app shows the full text before anything runs) and its actionRun; no tool can run or change them.",
+      "Get one project, source, agent, chain, preset, decision or report with its full configuration. For a report this is the body plus its structured parts (summary, facts, gaps, hypotheses, recommendations, decisions) when it has them; a long report comes in parts: structured items are paged with partsCursor (partsNextCursor of the answer) and the body with cursor (nextCursor of the answer). A decision comes with its actions (the prompt or question that would run when a person picks that option; long action text may be cut and then says truncated true: the Hub app shows the full text before anything runs) and its actionRun (origin \"option\" or \"owner\") with actionHistory (the last 5 runs, newest first, with long errors cut); no tool can run or change them.",
     inputSchema: objectSchema({ what: { type: "string", enum: [...WHAT] }, id: { type: "string" }, cursor: { type: "string", description: "Reports only: nextCursor of the previous part" }, partsCursor: { type: "string", description: "Reports only: partsNextCursor of the previous part" } }, ["what", "id"]),
     call: (args) => getWhat(whatArg(args), idArg(args), args),
   },

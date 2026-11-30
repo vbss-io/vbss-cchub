@@ -840,6 +840,41 @@ describe("limits, goals and follow-ups on the tools", () => {
   });
 });
 
+describe("the run origin and the action history of a decision", () => {
+  const run = (index: number, error: string | null) => ({ option: index % 2 === 0 ? null : "Wait", origin: index % 2 === 0 ? "owner" : "option", kind: "investigate", status: "failed", startedAt: index, finishedAt: index + 1, agentRunId: `run-${index}`, reportId: null, taskId: null, error });
+
+  it("shows origin and actionHistory in a single decision and cuts a long error like other texts", async () => {
+    const history = [run(4, "e".repeat(5_000)), run(3, "short"), run(2, null), run(1, null), run(0, null)];
+    route("GET", "/decisions/d5", { json: { id: "d5", status: "open", question: "q", actions: [], actionRun: history[0], actionHistory: history } });
+    const parsed = JSON.parse(textOf(await call("ops_get", { what: "decisions", id: "d5" }))) as { actionRun: { origin: string; error: string }; actionHistory: { origin: string; error: string | null }[] };
+    assert.equal(parsed.actionRun.origin, "owner");
+    assert.equal(parsed.actionRun.error, `${"e".repeat(1000)}...[truncated 4000 characters]`);
+    assert.deepEqual(parsed.actionHistory.map((item) => item.origin), ["owner", "option", "owner", "option", "owner"]);
+    assert.ok(parsed.actionHistory[0]?.error?.endsWith("...[truncated 4000 characters]"));
+    assert.equal(parsed.actionHistory[1]?.error, "short");
+  });
+
+  it("cuts long errors harder in a list, leaves short ones and rows without runs alone", async () => {
+    const listed = { id: "d6", status: "open", question: "q", actions: [], actionRun: run(2, "x".repeat(800)), actionHistory: [run(2, "x".repeat(800)), run(1, "ok")] };
+    const plain = { id: "d7", status: "open", question: "q", actions: [], actionRun: null };
+    route("GET", "/decisions", { json: [listed, plain] });
+    const items = jsonOf<{ items: { actionRun: { error: string } | null; actionHistory?: { error: string }[] }[] }>(await call("ops_list", { what: "decisions" })).items;
+    assert.equal(items[0]?.actionRun?.error, `${"x".repeat(300)}...[truncated 500 characters]`);
+    assert.ok(items[0]?.actionHistory?.[0]?.error.endsWith("...[truncated 500 characters]"));
+    assert.equal(items[0]?.actionHistory?.[1]?.error, "ok");
+    assert.deepEqual(items[1], plain);
+  });
+
+  it("tells the model about origin and history and offers no tool that can start an action", async () => {
+    const { tools } = await listAll();
+    const listText = tools.find((item) => item.name === "ops_list")?.description ?? "";
+    for (const word of ["origin \"option\"", "\"owner\" when the person started it", "actionHistory (the last 5 runs, newest first"]) assert.ok(listText.includes(word), word);
+    assert.ok((tools.find((item) => item.name === "ops_get")?.description ?? "").includes("actionHistory (the last 5 runs, newest first"));
+    const keys = tools.filter((tool) => tool.name.startsWith("ops_")).flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
+    assert.ok(!keys.some((key) => ["resolve", "chosenOption", "resolution", "kind"].includes(key)));
+  });
+});
+
 describe("ops_reports and ops_get reports", () => {
   const stored = {
     id: "r1",
