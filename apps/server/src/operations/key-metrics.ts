@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
-import { GOAL_DIRECTIONS, type KeyMetricRef, type PinGoal, type PinLimits } from "./types.js";
+import { parseSelector } from "./dashboard-layout.js";
+import { GOAL_DIRECTIONS, WATCH_DIRECTIONS, type KeyMetricRef, type PinGoal, type PinLimits, type PinWatch } from "./types.js";
 import { bad, isObject } from "./validation.js";
 
 export const KEY_METRICS_MAX = 12;
@@ -42,6 +43,8 @@ function parseDimensions(value: unknown, path: string): Record<string, string> |
 }
 
 const LIMIT_FIELDS = ["criticalMin", "min", "max", "criticalMax"] as const;
+const LIMIT_KEYS = [...LIMIT_FIELDS, "maxMetric"] as const;
+export const WATCH_PCT_MAX = 1000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const isIsoDate = (value: string): boolean => DATE_RE.test(value) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
@@ -53,16 +56,32 @@ function finiteNumber(value: unknown, path: string): number {
 function parseLimits(value: unknown, path: string): PinLimits | undefined {
   if (value === undefined || value === null) return undefined;
   if (!isObject(value)) return bad(`${path} must be an object`);
-  for (const key of Object.keys(value)) if (!(LIMIT_FIELDS as readonly string[]).includes(key)) bad(`${path} has an unknown field "${key}"; allowed: ${LIMIT_FIELDS.join(", ")}`);
+  for (const key of Object.keys(value)) if (!(LIMIT_KEYS as readonly string[]).includes(key)) bad(`${path} has an unknown field "${key}"; allowed: ${LIMIT_KEYS.join(", ")}`);
   const limits: PinLimits = {};
   for (const field of LIMIT_FIELDS) if (value[field] !== undefined && value[field] !== null) limits[field] = finiteNumber(value[field], `${path}.${field}`);
+  if (value.maxMetric !== undefined && value.maxMetric !== null) {
+    if (limits.max !== undefined) bad(`${path}.max and ${path}.maxMetric are alternatives; use only one`);
+    limits.maxMetric = parseSelector(value.maxMetric, `${path}.maxMetric`);
+  }
   const given = LIMIT_FIELDS.filter((field) => limits[field] !== undefined);
   for (let index = 1; index < given.length; index += 1) {
     const before = given[index - 1] as (typeof LIMIT_FIELDS)[number];
     const after = given[index] as (typeof LIMIT_FIELDS)[number];
     if ((limits[before] as number) > (limits[after] as number)) bad(`${path}.${before} must not be above ${path}.${after} (criticalMin <= min <= max <= criticalMax)`);
   }
-  return given.length === 0 ? undefined : limits;
+  return given.length === 0 && limits.maxMetric === undefined ? undefined : limits;
+}
+
+function parseWatch(value: unknown, path: string): PinWatch | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) return bad(`${path} must be an object`);
+  for (const key of Object.keys(value)) if (!["changePct", "direction", "minBase"].includes(key)) bad(`${path} has an unknown field "${key}"; allowed: changePct, direction, minBase`);
+  const changePct = finiteNumber(value.changePct, `${path}.changePct`);
+  if (changePct <= 0 || changePct > WATCH_PCT_MAX) bad(`${path}.changePct must be above 0 and at most ${WATCH_PCT_MAX}`);
+  const direction = WATCH_DIRECTIONS.find((item) => item === value.direction) ?? bad(`${path}.direction must be one of: ${WATCH_DIRECTIONS.join(", ")}`);
+  const watch: PinWatch = { changePct, direction };
+  if (value.minBase !== undefined && value.minBase !== null) watch.minBase = finiteNumber(value.minBase, `${path}.minBase`);
+  return watch;
 }
 
 function parseGoal(value: unknown, path: string): PinGoal | undefined {
@@ -105,6 +124,8 @@ export function parseKeyMetrics(value: unknown, path: string, sourceExists: (id:
     if (item.label !== undefined && item.label !== null && item.label !== "") ref.label = boundedText(item.label, `${at}.label`, KEY_METRIC_LABEL_MAX);
     const limits = parseLimits(item.limits, `${at}.limits`);
     if (limits !== undefined) ref.limits = limits;
+    const watch = parseWatch(item.watch, `${at}.watch`);
+    if (watch !== undefined) ref.watch = watch;
     const goal = parseGoal(item.goal, `${at}.goal`);
     if (goal !== undefined) ref.goal = goal;
     if (item.showOnHome !== undefined && item.showOnHome !== null) {
