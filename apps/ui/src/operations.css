@@ -2097,7 +2097,7 @@
   min-width: 0;
 }
 
-.ops-dash__bar {
+.ops-dash__switcher {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
