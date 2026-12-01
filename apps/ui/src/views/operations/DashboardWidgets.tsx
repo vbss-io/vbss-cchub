@@ -5,6 +5,7 @@ import {
   dashNumber,
   missingText,
   periodChip,
+  soFarText,
   staleText,
   trendPath,
   valueText,
@@ -23,10 +24,10 @@ export interface WidgetActions {
 }
 
 function Change({ value }: { value: DashValue }) {
-  const view = changeView(value.change, value.unit);
+  const view = changeView(value.change, value.unit, value.better);
   if (view.direction === "none" && view.text === "") return null;
   return (
-    <span className={`ops-dash__change ops-dash__change--${view.direction}${view.muted ? " ops-dash__change--muted" : ""}`} title={view.title ?? undefined}>
+    <span className={`ops-dash__change ops-dash__change--${view.tone}${view.muted ? " ops-dash__change--muted" : ""}`} title={view.title ?? undefined}>
       {view.text}
     </span>
   );
@@ -35,6 +36,11 @@ function Change({ value }: { value: DashValue }) {
 function PeriodChip({ value }: { value: DashValue }) {
   const text = periodChip(value.period);
   return text === null ? null : <span className="chip ops-dash__period">{text}</span>;
+}
+
+function SoFar({ current, unit }: { current: DashValue["current"]; unit: string | null }) {
+  const text = soFarText(current, unit);
+  return text === null ? null : <p className="muted small ops-dash__sofar">{text}</p>;
 }
 
 function Coverage({ value }: { value: { coverage?: { used: number; total: number } | null } }) {
@@ -62,6 +68,7 @@ export function KpiWidget({ label, note, value }: { label: string; note?: string
             <Stale value={value} />
             <Coverage value={value} />
           </p>
+          <SoFar current={value.current} unit={value.unit} />
         </>
       ) : (
         <Missing value={value} />
@@ -123,6 +130,7 @@ export function TableWidget({ title, labels, table }: { title?: string; labels: 
                   <PeriodCell period={value.period} value={value.value} unit={value.unit} />
                   <Stale value={value} />
                   <Coverage value={value} />
+                  <SoFar current={value.current} unit={value.unit} />
                 </td>
                 <td>
                   <PeriodCell period={value.previous?.period ?? null} value={value.previous?.value ?? null} unit={value.unit} />
@@ -167,6 +175,7 @@ export function ShareWidget({ title, share }: { title: string; share: DashShare 
             {share.period !== null && <span className="chip ops-dash__period">{periodChip(share.period)}</span>}
             <Stale value={share} />
             {share.omitted > 0 && <span className="muted small">{share.omitted} without this period</span>}
+            {share.current !== null && share.current !== undefined && <span className="muted small ops-dash__sofar">{soFarText(share.current, share.unit)}</span>}
             {(share.zero ?? 0) > 0 && <span className="muted small">{share.zero} with 0</span>}
           </p>
         </>

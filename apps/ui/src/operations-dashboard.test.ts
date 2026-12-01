@@ -3,6 +3,7 @@ import {
   agoText,
   changeView,
   coverageText,
+  soFarText,
   dashNumber,
   layoutText,
   missingText,
@@ -57,16 +58,22 @@ describe("dashboard helpers", () => {
   });
 
   test("the change is signed and rounded, muted when partial and explained when not comparable", () => {
-    expect(changeView(change({}), "USD")).toEqual({ text: "+12.3%", direction: "up", muted: false, title: null });
+    expect(changeView(change({}), "USD")).toEqual({ text: "+12.3%", direction: "up", tone: "good", muted: false, title: null });
     expect(changeView(change({ pct: -4 }), "USD")).toMatchObject({ text: "-4%", direction: "down" });
     expect(changeView(change({ pct: 0 }), "USD")).toMatchObject({ text: "0%", direction: "flat" });
     expect(changeView(change({ partial: true }), "USD")).toMatchObject({ muted: true, title: expect.stringContaining("not complete") });
     expect(changeView(change({ kind: "no_change", pct: 0 }), "USD")).toMatchObject({ text: "no change", direction: "flat" });
     expect(changeView(change({ kind: "from_zero", pct: null, abs: 50 }), "USD")).toMatchObject({ text: "+$50.00 from zero", direction: "up" });
     expect(changeView(change({ kind: "from_zero", pct: null, abs: -2 }), "USD")).toMatchObject({ direction: "down" });
-    expect(changeView(change({ comparable: false, reason: "The periods are not consecutive." }), "USD")).toEqual({ text: "no comparison", direction: "none", muted: true, title: "The periods are not consecutive." });
+    expect(changeView(change({ comparable: false, reason: "The periods are not consecutive." }), "USD")).toEqual({ text: "no comparison", direction: "none", tone: "neutral", muted: true, title: "The periods are not consecutive." });
     expect(changeView(change({ kind: "unknown", pct: null, reason: "Both values are unknown." }), "USD")).toMatchObject({ text: "no comparison", muted: true });
-    expect(changeView(null, "USD")).toEqual({ text: "", direction: "none", muted: true, title: null });
+    expect(changeView(null, "USD")).toEqual({ text: "", direction: "none", tone: "neutral", muted: true, title: null });
+    expect(changeView(change({ pct: -30 }), "USD", "down")).toMatchObject({ text: "-30%", tone: "good" });
+    expect(changeView(change({ pct: 30 }), "USD", "down")).toMatchObject({ tone: "bad" });
+    expect(changeView(change({ pct: 30 }), "USD", "neutral")).toMatchObject({ tone: "neutral" });
+    expect(changeView(change({ pct: -30 }), "USD", "up")).toMatchObject({ tone: "bad" });
+    expect(changeView(change({ pct: 0 }), "USD", "down")).toMatchObject({ tone: "neutral" });
+    expect(changeView(change({ kind: "from_zero", pct: null, abs: 4 }), "USD", "down")).toMatchObject({ tone: "bad" });
   });
 
   test("a stale reading names its age", () => {
@@ -100,6 +107,16 @@ describe("dashboard helpers", () => {
     expect(dashNumber(7, "days")).toBe("7 days");
     expect(dashNumber(null, "USD")).toBe("unknown");
     expect(dashNumber(3, null)).toBe("3");
+  });
+
+  test("the open period reads as so far with the share of the period that has passed", () => {
+    const current = { value: 7, period: { from: "2026-12-01", to: "2026-12-01", partial: true, granularity: "month", label: "Dec 2026" }, elapsedPct: 3 };
+    expect(soFarText(current, null)).toBe("Dec so far: 7 (3% of the month)");
+    expect(soFarText({ ...current, value: 0 }, "USD")).toBe("Dec so far: $0.00 (3% of the month)");
+    expect(soFarText({ ...current, value: null, elapsedPct: null }, null)).toBe("Dec so far");
+    expect(soFarText({ ...current, period: { ...current.period, granularity: "week", label: "Nov 23 to 25" } }, null)).toBe("Nov 23 to 25 so far: 7 (3% of the week)");
+    expect(soFarText(null, null)).toBeNull();
+    expect(soFarText(undefined, null)).toBeNull();
   });
 
   test("a coverage hint only shows when some series have no value for the period", () => {

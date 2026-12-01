@@ -412,3 +412,48 @@ test("the page chips show the needs count apart from the name and the collected 
   expect(tab.textContent).toBe("Overview 5");
   expect(screen.getByText(/Collected 5 min ago/).textContent).toBe("Collected 5 min ago · Collect now");
 });
+
+test("the headline is the complete period with the open one as a quiet second line, in kpi, table and share", async () => {
+  const current = { value: 7, period: { from: "2026-12-01", to: "2026-12-01", partial: true, granularity: "month", label: "Dec 2026" }, elapsedPct: 3 };
+  const widgetsWith: DashRenderedWidget[] = [
+    { type: "kpi", label: "Cost", metric: { sourceId: "billing", metric: "cost" }, resolved: value({ current }) },
+    { type: "table", title: "Costs", rows: [{ label: "Cost", metric: { sourceId: "billing", metric: "cost" } }], resolved: { rows: [{ value: value({ current }), breakdown: null }] } },
+    { type: "share", title: "By project", metric: { sourceId: "billing", metric: "cost" }, by: "project", resolved: { state: "ok", sourceId: "billing", metric: "cost", sourceName: "Billing", unit: "USD", period: period("Nov 2026"), total: 10, rows: [{ key: "a", label: "A", value: 10, pct: 100 }], more: 0, omitted: 0, current: { value: 2, period: current.period, elapsedPct: 3 }, stale: null, note: null } },
+  ];
+  api.fetchOpsDashboardRender.mockResolvedValue(renderOf({ page: { id: "overview", title: "Overview", projectId: null, sections: [{ title: "Numbers", widgets: widgetsWith }] } }));
+  setup();
+  await ready();
+  expect(within(screen.getByRole("article", { name: "Cost" })).getByText("Dec so far: $7.00 (3% of the month)")).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Costs" })).getByText("Dec so far: $7.00 (3% of the month)")).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "By project" })).getByText("Dec so far: $2.00 (3% of the month)")).toBeTruthy();
+});
+
+test("a drop in a number where down is better is green and a rise is red, and neutral stays quiet", async () => {
+  const drop = { kind: "change" as const, pct: -30, abs: -3, comparable: true, partial: false, reason: null };
+  const widgetsWith: DashRenderedWidget[] = [
+    { type: "kpi", label: "Failures", metric: { sourceId: "ci", metric: "failures" }, resolved: value({ better: "down", change: drop }) },
+    { type: "kpi", label: "Errors", metric: { sourceId: "ci", metric: "errors" }, resolved: value({ better: "down", change: { ...drop, pct: 30 } }) },
+    { type: "kpi", label: "Runs", metric: { sourceId: "ci", metric: "runs" }, resolved: value({ better: "neutral", change: drop }) },
+  ];
+  api.fetchOpsDashboardRender.mockResolvedValue(renderOf({ page: { id: "overview", title: "Overview", projectId: null, sections: [{ title: "Numbers", widgets: widgetsWith }] } }));
+  setup();
+  await ready();
+  expect(within(screen.getByRole("article", { name: "Failures" })).getByText("-30%").className).toContain("ops-dash__change--good");
+  expect(within(screen.getByRole("article", { name: "Errors" })).getByText("+30%").className).toContain("ops-dash__change--bad");
+  expect(within(screen.getByRole("article", { name: "Runs" })).getByText("-30%").className).toContain("ops-dash__change--neutral");
+});
+
+test("a value of zero is shown as 0 in the kpi, the table, the share and the breakdown", async () => {
+  const zero = value({ value: 0, unit: "count", previous: null, change: null });
+  const widgetsWith: DashRenderedWidget[] = [
+    { type: "kpi", label: "Disputes", metric: { sourceId: "pay", metric: "disputes" }, resolved: zero },
+    { type: "table", title: "Table", rows: [{ label: "Disputes", metric: { sourceId: "pay", metric: "disputes" }, breakdownBy: "kind" }], resolved: { rows: [{ value: zero, breakdown: { dimension: "kind", items: [{ value: "card", amount: 0, share: null }], more: 0 } }] } },
+    { type: "share", title: "Zero share", metric: { sourceId: "pay", metric: "disputes" }, by: "project", resolved: { state: "ok", sourceId: "pay", metric: "disputes", sourceName: "Pay", unit: "count", period: period("Nov 2026"), total: 0, rows: [{ key: "a", label: "A", value: 0, pct: null }], more: 0, omitted: 0, stale: null, note: null } },
+  ];
+  api.fetchOpsDashboardRender.mockResolvedValue(renderOf({ page: { id: "overview", title: "Overview", projectId: null, sections: [{ title: "Numbers", widgets: widgetsWith }] } }));
+  setup();
+  await ready();
+  expect(within(screen.getByRole("article", { name: "Disputes" })).getByText("0")).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Table" })).getByText("card 0", { exact: false })).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Zero share" })).getAllByText("0").length).toBeGreaterThan(1);
+});
