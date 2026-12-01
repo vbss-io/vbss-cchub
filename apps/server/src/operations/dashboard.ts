@@ -145,6 +145,8 @@ export interface BriefingKpi {
   period: string | null;
   partial: boolean;
   changePct: number | null;
+  current: { value: number | null; period: string; elapsedPct: number | null } | null;
+  better: string;
   state: string;
 }
 
@@ -166,6 +168,8 @@ export function overviewKpis(now: number = Date.now()): BriefingKpi[] {
       period: value.period === null ? null : value.period.label,
       partial: value.period?.partial ?? false,
       changePct: value.change?.comparable === true ? value.change.pct : null,
+      current: value.current === null ? null : { value: value.current.value, period: value.current.period.label, elapsedPct: value.current.elapsedPct },
+      better: value.better,
       state: value.state,
     }));
 }

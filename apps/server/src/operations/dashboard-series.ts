@@ -6,13 +6,14 @@ import { resolveProjectRef } from "./project-slug.js";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 import { listProjects, listSources } from "./store.js";
 import type { ProjectRecord } from "./types.js";
-import type { SelectorAggregate, SelectorFormat, Selector, ShareBy } from "./dashboard-layout.js";
+import type { SelectorAggregate, SelectorBetter, SelectorFormat, Selector, ShareBy } from "./dashboard-layout.js";
 
 const DAY_MS = 86_400_000;
 const STALE_FACTOR = 2;
 export const TREND_POINTS_MAX = 36;
 export const BREAKDOWN_MAX = 5;
 export const SHARE_TOP_DEFAULT = 8;
+const BREAKDOWN_ZEROS_BELOW = 4;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 export const GRANULARITIES = ["day", "week", "month", "quarter", "year"] as const;
@@ -30,6 +31,16 @@ export const AVERAGED_UNITS: ReadonlySet<string> = new Set(["%", "percent", "pct
 export const BYTE_UNITS: ReadonlySet<string> = new Set(["bytes", "byte", "b"]);
 const DURATION_UNITS: ReadonlySet<string> = new Set(["ms", "s", "sec", "seconds", "min", "minutes", "h", "hours", "days"]);
 const PERCENT_UNITS: ReadonlySet<string> = new Set(["%", "percent", "pct", "ratio"]);
+
+const DOWN_IS_BETTER = /(^|_)(failures?|errors?|failed|5xx|4xx|latency|duration|costs?|billed|disputes?|refunds?|churn|canceled|cancelled|past_due|rage|dead_clicks?)(_|$)|dependabot_open|open_alerts?|alerts?_open/;
+const NEUTRAL = /(^|_)(position|rank|runs?|deployments?|tokens?)(_|$)/;
+const GAUGE_NAME = /(^|_)(alerts?|open|backlog|queue|balance)(_|$)/;
+
+export function defaultBetter(metric: string): SelectorBetter {
+  const name = metric.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (DOWN_IS_BETTER.test(name)) return "down";
+  return NEUTRAL.test(name) ? "neutral" : "up";
+}
 
 export const defaultAggregate = (unit: string): SelectorAggregate => (AVERAGED_UNITS.has(unit.trim().toLowerCase()) ? "avg" : "sum");
 
@@ -59,11 +70,16 @@ export interface SeriesIndex {
   now: number;
 }
 
-export const indexedSeries = (sourceId: string, sourceName: string, series: SnapshotSeries, projects: string[], explicit: boolean): IndexedSeries => ({
+const settled = (points: readonly SnapshotPoint[], collectedAt: number | null): SnapshotPoint[] => {
+  const today = collectedAt === null ? null : new Date(collectedAt).toISOString().slice(0, 10);
+  return [...points].sort(byPeriod).map((point) => (today !== null && point.completeness === "partial" && point.to.slice(0, 10) < today ? { ...point, completeness: "complete" as const } : point));
+};
+
+export const indexedSeries = (sourceId: string, sourceName: string, series: SnapshotSeries, projects: string[], explicit: boolean, collectedAt: number | null = null): IndexedSeries => ({
   sourceId,
   sourceName,
   series,
-  points: [...series.points].sort(byPeriod),
+  points: settled(series.points, collectedAt),
   projects,
   explicit,
 });
@@ -90,7 +106,7 @@ export function buildSeriesIndex(now: number = Date.now()): SeriesIndex {
     if (snapshot === null) continue;
     collectedAt = collectedAt === null ? snapshot.collectedAt : Math.max(collectedAt, snapshot.collectedAt);
     for (const series of snapshot.series) {
-      entries.push(indexedSeries(source.id, source.name, series, seriesProjects(series, source, projects), series.dimensions.project !== undefined));
+      entries.push(indexedSeries(source.id, source.name, series, seriesProjects(series, source, projects), series.dimensions.project !== undefined, snapshot.collectedAt));
     }
   }
   return indexOf(entries, projects, now, collectedAt);
@@ -114,8 +130,8 @@ function grainsOf(points: readonly SnapshotPoint[]): Granularity[] {
   if (cached !== undefined) return cached;
   const grains = points.map((point) => {
     const own = granularityOf(point);
-    if (point.completeness === "complete" || own === "day") return own;
-    const sameMonth = day(point.from).slice(8, 10) === "01" && day(point.from).slice(0, 7) === day(point.to).slice(0, 7);
+    if (point.completeness === "complete") return own;
+    const sameMonth = own !== "day" && day(point.from).slice(8, 10) === "01" && day(point.from).slice(0, 7) === day(point.to).slice(0, 7);
     if (sameMonth && rankOf(own) < rankOf("month")) return "month";
     const before = points.find((other) => other.completeness === "complete" && dayIndex(other.to) + 1 === dayIndex(point.from));
     const inherited = before === undefined ? own : granularityOf(before);
@@ -159,6 +175,12 @@ export interface ResolvedChange {
 
 export type ResolvedState = "ok" | "no-series" | "no-data";
 
+export interface CurrentReading {
+  value: number | null;
+  period: ResolvedPeriod;
+  elapsedPct: number | null;
+}
+
 export interface ResolvedValue {
   state: ResolvedState;
   withoutData: number;
@@ -173,6 +195,8 @@ export interface ResolvedValue {
   period: ResolvedPeriod | null;
   previous: { value: number; period: ResolvedPeriod } | null;
   change: ResolvedChange | null;
+  current: CurrentReading | null;
+  better: SelectorBetter;
   matched: number;
   stale: { ageDays: number } | null;
   note: string | null;
@@ -315,6 +339,8 @@ const empty = (selector: Selector, state: ResolvedState, sourceName: string | nu
   period: null,
   previous: null,
   change: null,
+  current: null,
+  better: selector.better ?? defaultBetter(selector.metric),
   matched,
   withoutData: 0,
   coverage: null,
@@ -363,20 +389,39 @@ function staleOf(index: SeriesIndex, latest: CombinedPeriod): { ageDays: number 
   return ageDays > STALE_FACTOR * latest.length ? { ageDays } : null;
 }
 
+const monthDays = (from: string): number => new Date(Date.UTC(Number(from.slice(0, 4)), Number(from.slice(5, 7)), 0)).getUTCDate();
+
+function elapsedOf(current: CombinedPeriod, headline: CombinedPeriod | undefined, granularity: Granularity): number | null {
+  const through = dayIndex(current.to) - dayIndex(current.from) + 1;
+  const total = granularity === "month" ? monthDays(current.from) : (headline?.length ?? null);
+  return total === null || total <= 0 ? null : Math.min(100, Math.max(0, Math.round((through / total) * 100)));
+}
+
+const isGauge = (resolution: Resolution, granularity: Granularity, selector: Selector): boolean => granularity === "day" && (AVERAGED_UNITS.has(resolution.unit.trim().toLowerCase()) || GAUGE_NAME.test(selector.metric.toLowerCase().replace(/[^a-z0-9]+/g, "_")));
+
+function headlineIndex(periods: readonly CombinedPeriod[], gauge: boolean): number {
+  if (gauge) return periods.length - 1;
+  for (let at = periods.length - 1; at >= 0; at -= 1) if ((periods[at] as CombinedPeriod).complete) return at;
+  return periods.length - 1;
+}
+
 function valueOf(index: SeriesIndex, selector: Selector, resolution: Resolution, combined: Combined | null): ResolvedValue {
   const sourceName = (resolution.chosen[0] as IndexedSeries).sourceName;
   const base = { ...empty(selector, "no-data", sourceName, resolution.note, resolution.chosen.length), withoutData: resolution.withoutData, unit: resolution.unit, format: selector.format ?? defaultFormat(resolution.unit), aggregate: resolution.aggregate };
   if (combined === null || combined.periods.length === 0) return base;
   const latest = combined.periods[combined.periods.length - 1] as CombinedPeriod;
-  const before = combined.periods[combined.periods.length - 2];
+  const at = headlineIndex(combined.periods, isGauge(resolution, combined.granularity, selector));
+  const head = combined.periods[at] as CombinedPeriod;
+  const before = combined.periods[at - 1];
   return {
     ...base,
     state: "ok",
-    value: latest.value,
-    coverage: { used: latest.used, total: resolution.chosen.length + resolution.withoutData },
-    period: periodOf(latest, combined.granularity),
+    value: head.value,
+    coverage: { used: head.used, total: resolution.chosen.length + resolution.withoutData },
+    period: periodOf(head, combined.granularity),
     previous: before === undefined ? null : { value: before.value, period: periodOf(before, combined.granularity) },
-    change: changeOf(before, latest),
+    change: changeOf(before, head),
+    current: at < combined.periods.length - 1 ? { value: latest.value, period: periodOf(latest, combined.granularity), elapsedPct: elapsedOf(latest, head, combined.granularity) } : null,
     stale: staleOf(index, latest),
   };
 }
@@ -446,6 +491,9 @@ export function readBreakdown(index: SeriesIndex, selector: Selector, dimension:
   }
   if (rows.length === 0) return null;
   rows.sort((a, b) => b.amount - a.amount || (a.value < b.value ? -1 : 1));
+  const kept = rows.length < BREAKDOWN_ZEROS_BELOW ? rows : rows.filter((row) => row.amount !== 0);
+  if (kept.length === 0) return null;
+  rows.splice(0, rows.length, ...kept);
   const total = rows.reduce((sum, row) => sum + row.amount, 0);
   const useShare = additive(main.aggregate) && total > 0 && rows.every((row) => row.amount >= 0);
   return { dimension, items: rows.slice(0, BREAKDOWN_MAX).map((row) => ({ value: row.value, amount: row.amount, share: useShare ? (row.amount / total) * 100 : null })), more: Math.max(rows.length - BREAKDOWN_MAX, 0) };
@@ -471,6 +519,7 @@ export interface ResolvedShare {
   rows: ShareRow[];
   more: number;
   zero: number;
+  current: CurrentReading | null;
   omitted: number;
   matched: number;
   stale: { ageDays: number } | null;
@@ -490,6 +539,7 @@ const emptyShare = (selector: Selector, state: ResolvedState, sourceName: string
   rows: [],
   more: 0,
   zero: 0,
+  current: null,
   omitted: 0,
   matched: 0,
   stale: null,
@@ -520,7 +570,13 @@ export function readShare(index: SeriesIndex, selector: Selector, by: ShareBy, t
   const aggregate = selector.aggregate ?? defaultAggregate(unit);
   const granularity = coarsest(picked.flatMap((group) => group.series));
   const combined = picked.map((group) => ({ key: group.key, combined: combine(group.series, aggregate, granularity) }));
-  const newest = combined.flatMap((group) => group.combined?.periods.slice(-1) ?? []).sort((a, b) => (a.to === b.to ? (a.from < b.from ? 1 : -1) : a.to < b.to ? 1 : -1))[0];
+  const starts = [...new Set(combined.flatMap((group) => group.combined?.periods.map((item) => item.from) ?? []))].sort();
+  const lastStart = starts[starts.length - 1];
+  const completeStart = [...starts].reverse().find((start) => combined.some((group) => group.combined?.periods.some((item) => item.from === start && item.complete) === true));
+  const gauge = granularity === "day" && (AVERAGED_UNITS.has(unit.trim().toLowerCase()) || GAUGE_NAME.test(selector.metric.toLowerCase().replace(/[^a-z0-9]+/g, "_")));
+  const headStart = gauge ? lastStart : (completeStart ?? lastStart);
+  const periodsAt = (start: string | undefined): CombinedPeriod[] => combined.flatMap((group) => group.combined?.periods.filter((item) => item.from === start) ?? []);
+  const newest = periodsAt(headStart).sort((a, b) => (a.to < b.to ? 1 : -1))[0];
   const base: ResolvedShare = { ...emptyShare(selector, "no-data", sourceName), unit, format: selector.format ?? defaultFormat(unit), aggregate, matched: pool.length };
   if (newest === undefined || granularity === null) return base;
   const rows = combined.flatMap((group) => {
@@ -542,9 +598,20 @@ export function readShare(index: SeriesIndex, selector: Selector, by: ShareBy, t
   if (rest.length > 0 && canTotal && sum !== 0) {
     shown.push({ key: "", label: OTHER_LABEL, value: sum, pct: pctOf(sum) });
   }
+  const latestPeriods = lastStart !== undefined && lastStart !== headStart ? periodsAt(lastStart) : [];
+  const latestEnd = latestPeriods.sort((a, b) => (a.to < b.to ? 1 : -1))[0];
+  const current: CurrentReading | null =
+    latestEnd === undefined
+      ? null
+      : {
+          value: canTotal && additive(aggregate) ? latestPeriods.reduce((acc, item) => acc + item.value, 0) : null,
+          period: periodOf(latestEnd, granularity),
+          elapsedPct: elapsedOf(latestEnd, newest, granularity),
+        };
   return {
     ...base,
     state: shown.length === 0 ? "no-data" : "ok",
+    current,
     period: periodOf({ from: newest.from, to: newest.to, value: newest.value, complete: rows.every((row) => row.complete), length: newest.length, used: rows.length }, granularity),
     total,
     rows: shown,

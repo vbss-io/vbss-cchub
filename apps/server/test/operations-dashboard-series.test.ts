@@ -89,14 +89,86 @@ describe("readSelector states", () => {
     assert.equal(value.sourceName, "Name of src");
   });
 
-  it("flags a partial latest period and still compares it with the complete one before", () => {
+  it("headlines the latest complete period and returns the partial one next to it as current", () => {
     const partial = pt("2026-11-01", "2026-11-14", 60, "partial");
-    const value = series.readSelector(build([{ points: [OCT, partial] }]), sel());
+    const value = series.readSelector(build([{ points: [pt("2026-09-01", "2026-09-30", 80), OCT, partial] }]), sel());
+    assert.equal(value.value, 100);
+    assert.equal(value.period?.label, "Oct 2026");
+    assert.equal(value.period?.partial, false);
+    assert.equal(value.previous?.value, 80);
+    assert.deepEqual([value.change?.comparable, value.change?.partial, value.change?.pct], [true, false, 25]);
+    assert.deepEqual([value.current?.value, value.current?.period.label, value.current?.period.partial, value.current?.elapsedPct], [60, "Nov 2026", true, 47]);
+  });
+
+  it("is a complete-versus-complete change on the first day of a month, with the day so far beside it", () => {
+    const dec = pt("2026-12-01", "2026-12-01", 0, "partial");
+    const value = series.readSelector(build([{ points: [OCT, NOV, dec] }], Date.parse("2026-12-01T10:00:00Z")), sel());
+    assert.equal(value.value, 150);
+    assert.equal(value.change?.pct, 50);
+    assert.deepEqual([value.current?.value, value.current?.elapsedPct], [0, 3]);
+    assert.equal(value.stale, null);
+  });
+
+  it("falls back to the partial period when no complete one exists, flagged as before", () => {
+    const value = series.readSelector(build([{ points: [pt("2026-11-01", "2026-11-14", 60, "partial")] }]), sel());
+    assert.equal(value.value, 60);
     assert.equal(value.period?.partial, true);
-    assert.equal(value.period?.label, "Nov 2026");
-    assert.equal(value.change?.partial, true);
-    assert.equal(value.change?.comparable, true);
-    assert.equal(value.change?.pct, -40);
+    assert.equal(value.current, null);
+  });
+
+  it("keeps the latest point of a gauge and takes the latest complete day of an additive daily series", () => {
+    const gauge = series.readSelector(build([{ unit: "%", points: [pt("2026-12-01", "2026-12-01", 40), pt("2026-12-02", "2026-12-02", 55, "partial")] }]), sel());
+    assert.deepEqual([gauge.value, gauge.current], [55, null]);
+    const alerts = series.readSelector(build([{ metric: "dependabot_open", unit: "count", points: [pt("2026-12-01", "2026-12-01", 4), pt("2026-12-02", "2026-12-02", 6, "partial")] }]), sel({ metric: "dependabot_open" }));
+    assert.equal(alerts.value, 6);
+    const clicks = series.readSelector(build([{ unit: "count", points: [pt("2026-12-01", "2026-12-01", 40), pt("2026-12-02", "2026-12-02", 5, "partial")] }]), sel());
+    assert.deepEqual([clicks.value, clicks.current?.value, clicks.current?.elapsedPct], [40, 5, 100]);
+  });
+
+  it("derives elapsed time for a week from the earlier period length", () => {
+    const value = series.readSelector(build([{ points: [pt("2026-11-16", "2026-11-22", 10), pt("2026-11-23", "2026-11-25", 4, "partial")] }], Date.parse("2026-11-26T00:00:00Z")), sel());
+    assert.deepEqual([value.value, value.current?.elapsedPct], [10, 43]);
+  });
+
+  it("settles a period that ended before the day of the collection unless it is unknown", () => {
+    const entry = (completeness: "partial" | "unknown", to: string) => series.indexedSeries("src", "S", { metric: "cost", unit: "USD", dimensions: {}, points: [{ from: "2026-11-01", to, value: 5, completeness }] }, ["alpha"], false, Date.parse("2026-12-01T08:00:00Z"));
+    assert.equal(entry("partial", "2026-11-30").points[0]?.completeness, "complete");
+    assert.equal(entry("partial", "2026-12-01").points[0]?.completeness, "partial");
+    assert.equal(entry("unknown", "2026-11-30").points[0]?.completeness, "unknown");
+    assert.equal(series.indexedSeries("src", "S", { metric: "cost", unit: "USD", dimensions: {}, points: [{ from: "2026-11-01", to: "2026-11-30", value: 5, completeness: "partial" }] }, [], false).points[0]?.completeness, "partial");
+  });
+
+  it("renders a value of zero as zero, never as missing", () => {
+    const value = series.readSelector(build([{ points: [OCT, pt("2026-11-01", "2026-11-30", 0)] }]), sel());
+    assert.deepEqual([value.state, value.value, value.change?.pct], ["ok", 0, -100]);
+    const share = series.readShare(build([{ dimensions: { project: "alpha" }, points: [pt("2026-11-01", "2026-11-30", 0)] }]), sel(), "project");
+    assert.deepEqual([share.state, share.rows[0]?.value, share.total], ["ok", 0, 0]);
+  });
+
+  it("lists zero breakdown items only when fewer than four items exist", () => {
+    const split = (service: string, amount: number): Spec => ({ dimensions: { service }, points: [pt("2026-11-01", "2026-11-30", amount)] });
+    const few = build([{ points: [NOV] }, split("a", 5), split("b", 0), split("c", 0)]);
+    assert.deepEqual(series.readBreakdown(few, sel(), "service", null, series.readSelector(few, sel()))?.items.map((item) => item.value), ["a", "b", "c"]);
+    const many = build([{ points: [NOV] }, split("a", 5), split("b", 0), split("c", 0), split("d", 1)]);
+    assert.deepEqual(series.readBreakdown(many, sel(), "service", null, series.readSelector(many, sel()))?.items.map((item) => item.value), ["a", "d"]);
+    const allZero = build([{ points: [NOV] }, split("a", 0), split("b", 0), split("c", 0), split("d", 0)]);
+    assert.equal(series.readBreakdown(allZero, sel(), "service", null, series.readSelector(allZero, sel())), null);
+  });
+
+  it("shares the latest complete period and shows the partial one as current", () => {
+    const grp = (project: string, nov: number, dec: number): Spec => ({ dimensions: { project }, points: [pt("2026-11-01", "2026-11-30", nov), pt("2026-12-01", "2026-12-02", dec, "partial")] });
+    const share = series.readShare(build([grp("alpha", 30, 1), grp("beta", 10, 0)]), sel(), "project");
+    assert.deepEqual([share.period?.label, share.total, share.current?.value, share.current?.period.label, share.current?.elapsedPct], ["Nov 2026", 40, 1, "Dec 2026", 6]);
+    const onlyPartial = series.readShare(build([{ dimensions: { project: "alpha" }, points: [pt("2026-12-01", "2026-12-02", 3, "partial")] }]), sel(), "project");
+    assert.deepEqual([onlyPartial.period?.partial, onlyPartial.current], [true, null]);
+  });
+
+  it("infers the direction of good from the metric name and lets the selector decide", () => {
+    const cases: [string, string][] = [["failed_runs", "down"], ["http_5xx", "down"], ["Latency", "down"], ["cost", "down"], ["dependabot_open", "down"], ["open alerts", "down"], ["rage_clicks", "down"], ["dead-clicks", "down"], ["past_due", "down"], ["refunds", "down"], ["avg_position", "neutral"], ["deployments", "neutral"], ["tokens_used", "neutral"], ["runs", "neutral"], ["revenue", "up"], ["clicks", "up"]];
+    for (const [metric, better] of cases) assert.equal(series.defaultBetter(metric), better, metric);
+    assert.equal(series.readSelector(build([{ metric: "errors", points: [NOV] }]), sel({ metric: "errors" })).better, "down");
+    assert.equal(series.readSelector(build([{ metric: "errors", points: [NOV] }]), sel({ metric: "errors", better: "up" })).better, "up");
+    assert.equal(series.readSelector(build([]), sel({ metric: "latency" })).better, "down");
   });
 
   it("has no change when there is a single period", () => {

@@ -18,6 +18,9 @@ const SHARE_TOP_MAX = 50;
 export const AGGREGATES = ["sum", "avg", "min", "max"] as const;
 export type SelectorAggregate = (typeof AGGREGATES)[number];
 
+export const BETTER_DIRECTIONS = ["up", "down", "neutral"] as const;
+export type SelectorBetter = (typeof BETTER_DIRECTIONS)[number];
+
 export const SELECTOR_FORMATS = ["number", "currency", "percent", "duration", "bytes"] as const;
 export type SelectorFormat = (typeof SELECTOR_FORMATS)[number];
 
@@ -31,6 +34,7 @@ export interface Selector {
   where?: Record<string, string>;
   aggregate?: SelectorAggregate;
   format?: SelectorFormat;
+  better?: SelectorBetter;
 }
 
 export interface TableRow {
@@ -118,13 +122,14 @@ function parseWhere(value: unknown, path: string): Record<string, string> | unde
 
 export function parseSelector(value: unknown, path: string): Selector {
   if (!isObject(value)) return bad(`${path} must be an object with sourceId and metric`);
-  only(value, path, ["sourceId", "metric", "projectId", "where", "aggregate", "format"]);
+  only(value, path, ["sourceId", "metric", "projectId", "where", "aggregate", "format", "better"]);
   const selector: Selector = { sourceId: text(value.sourceId, `${path}.sourceId`, TEXT_MAX), metric: text(value.metric, `${path}.metric`, TEXT_MAX) };
   if (value.projectId !== undefined) selector.projectId = value.projectId === null ? null : text(value.projectId, `${path}.projectId`, TEXT_MAX);
   const where = parseWhere(value.where, `${path}.where`);
   if (where !== undefined) selector.where = where;
   if (value.aggregate !== undefined && value.aggregate !== null) selector.aggregate = AGGREGATES.find((item) => item === value.aggregate) ?? bad(`${path}.aggregate must be one of: ${AGGREGATES.join(", ")}`);
   if (value.format !== undefined && value.format !== null) selector.format = SELECTOR_FORMATS.find((item) => item === value.format) ?? bad(`${path}.format must be one of: ${SELECTOR_FORMATS.join(", ")}`);
+  if (value.better !== undefined && value.better !== null) selector.better = BETTER_DIRECTIONS.find((item) => item === value.better) ?? bad(`${path}.better must be one of: ${BETTER_DIRECTIONS.join(", ")}`);
   return selector;
 }
 

@@ -232,7 +232,7 @@ export const TOOLS = [
   {
     name: "ops_dashboard_propose",
     description:
-      "Propose the COMPLETE new dashboard layout (hub-actions only): { version: 1, pages: [{ id, title, projectId?, sections: [{ title, columns?, widgets }] }] } with widgets kpi, table, share, trend, needs, text. Numbers come from selectors { sourceId, metric, projectId?, where?, aggregate?, format? }, never from you. It is stored as a proposal the person previews and applies; the live page never changes.",
+      "Propose the COMPLETE new dashboard layout (hub-actions only): { version: 1, pages: [{ id, title, projectId?, sections: [{ title, columns?, widgets }] }] } with widgets kpi, table, share, trend, needs, text. Numbers come from selectors { sourceId, metric, projectId?, where?, aggregate?, format?, better? }, never from you. It is stored as a proposal the person previews and applies; the live page never changes.",
     inputSchema: schema({ layout: { type: "object", description: "The complete layout" }, note: text("One-line summary") }, ["layout"]),
     request: (args) => ({ method: "POST", path: "/dashboard/propose", body: { layout: args.layout, note: args.note } }),
   },
