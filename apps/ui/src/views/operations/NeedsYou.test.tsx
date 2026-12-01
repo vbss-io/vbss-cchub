@@ -499,3 +499,28 @@ test("the proposing agent opens from a card in the full view", async () => {
   await user.click(part("Proposals").getByRole("button", { name: "Cost watcher" }));
   expect(onOpenAgent).toHaveBeenCalledWith("a1");
 });
+
+test("a notification about a decision action offers Open result and Go to decision, an older one offers neither", async () => {
+  const user = userEvent.setup();
+  const { onOpenReport, onSeeAll } = setup(
+    operationsState({
+      projects: [project()],
+      decisions: [],
+      proposals: [],
+      notifications: [
+        notification({ id: "n1", title: "Investigation finished: Keep it?", severity: "info", body: "It is the checkout.", decisionId: "d1", reportId: "rep7" }),
+        notification({ id: "n2", title: "Plain note", severity: "warning" }),
+        notification({ id: "n3", title: "Task finished: Fix it?", severity: "info", decisionId: "d2", reportId: null }),
+      ],
+    }),
+  );
+  const finished = card("Investigation finished: Keep it?");
+  await user.click(finished.getByRole("button", { name: "Open result" }));
+  expect(onOpenReport).toHaveBeenCalledWith("rep7");
+  await user.click(finished.getByRole("button", { name: "Go to decision" }));
+  expect(onSeeAll).toHaveBeenCalledTimes(1);
+  expect(card("Plain note").queryByRole("button", { name: "Open result" })).toBeNull();
+  expect(card("Plain note").queryByRole("button", { name: "Go to decision" })).toBeNull();
+  expect(card("Task finished: Fix it?").queryByRole("button", { name: "Open result" })).toBeNull();
+  expect(card("Task finished: Fix it?").getByRole("button", { name: "Go to decision" })).toBeTruthy();
+});

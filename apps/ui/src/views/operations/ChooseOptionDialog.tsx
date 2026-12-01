@@ -47,7 +47,7 @@ export function ChooseOptionDialog({ decision, option, initialNote, act, onCance
   const checking = act.status === "loading";
   const invalid = noteProblem !== null || daysProblem !== null || checking;
   const assistant = act.status === "ready" ? (orderedActAgents(act.options.agents)[0] ?? null) : null;
-  const preset: ActPreset = { option, note, follow, days };
+  const presetFor = (mode: ActMode): ActPreset => ({ on: mode === "delegate", option, note, follow, days });
 
   const decideOnly = async () => {
     setPending(true);
@@ -90,11 +90,11 @@ export function ChooseOptionDialog({ decision, option, initialNote, act, onCance
               {act.status === "ready" && (
                 <div className="ops__actrow">
                   {assistant !== null && (
-                    <button type="button" className="act act--focus" disabled={pending} onClick={() => onSwitch("investigate", preset)}>
+                    <button type="button" className="act act--focus" disabled={pending} onClick={() => onSwitch("investigate", presetFor("investigate"))}>
                       Investigate with {assistant.name}...
                     </button>
                   )}
-                  <button type="button" className="act" disabled={pending} onClick={() => onSwitch("delegate", preset)}>
+                  <button type="button" className="act" disabled={pending} onClick={() => onSwitch("delegate", presetFor("delegate"))}>
                     Delegate...
                   </button>
                 </div>

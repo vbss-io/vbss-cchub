@@ -449,7 +449,7 @@ test("a success from the inbox posts the body, reloads the list and closes the d
 test("a run started by the owner shows the status line labelled Started by you, on an open decision too", () => {
   renderCard(item({ actionRun: ownerRun(), actionHistory: [ownerRun()] }));
   const line = within(screen.getByRole("group", { name: "Action" }));
-  expect(line.getByText(/Action:/).textContent).toBe("Action: running · 2m 5s");
+  expect(line.getByRole("status").textContent).toBe("Investigating with an assistant · started 2m ago · 2m 5s");
   expect(line.getByText("Started by you")).toBeTruthy();
   expect(line.queryByText(/Earlier actions/)).toBeNull();
 });
@@ -468,14 +468,14 @@ test("a run that came from an option, or from an older server, has no Started by
     </ul>,
   );
   expect(screen.queryByText("Started by you")).toBeNull();
-  expect(screen.getByText(/Action:/)).toBeTruthy();
+  expect(screen.getByText(/Investigating with/)).toBeTruthy();
 });
 
 test("a finished owner investigation links to its report and a delegated one to its task", async () => {
   const user = userEvent.setup();
   const done = ownerRun({ status: "completed", finishedAt: NOW - 5_000, reportId: "rep9" });
   const shared = renderCard(item({ actionRun: done, actionHistory: [done] }));
-  await user.click(screen.getByRole("button", { name: "Open action report" }));
+  await user.click(screen.getByRole("button", { name: "Open full report" }));
   expect(shared.onOpenReport).toHaveBeenCalledWith("rep9");
   const task = ownerRun({ kind: "delegate", status: "completed", finishedAt: NOW, agentRunId: null, taskId: "t7" });
   const openTask = vi.fn();
@@ -486,7 +486,7 @@ test("a finished owner investigation links to its report and a delegated one to 
       </ul>
     </TaskLinkProvider>,
   );
-  await user.click(screen.getByRole("button", { name: "Open action task" }));
+  await user.click(screen.getByRole("button", { name: "Open task" }));
   expect(openTask).toHaveBeenCalledWith("t7");
 });
 
@@ -502,10 +502,10 @@ test("a collapsed Earlier actions list shows the older runs when the history has
   expect(details.open).toBe(true);
   const list = within(screen.getByRole("list", { name: "Earlier actions" }));
   const rows = list.getAllByRole("listitem");
-  expect(rows.map((row) => row.textContent)).toEqual(["Investigation started by you: completed · 1m 40sOpen report", "Task for Wait a week: completed · 1m 40s" + "Task t1"]);
+  expect(rows.map((row) => row.textContent)).toEqual(["Investigation started by you: completed · 1m 40sOpen full report", "Task for Wait a week: completed · 1m 40s" + "Task t1"]);
   await user.click(list.getByRole("button", { name: "Open earlier report" }));
   expect(shared.onOpenReport).toHaveBeenCalledWith("rep2");
-  expect(screen.queryAllByRole("button", { name: "Open action report" })).toHaveLength(0);
+  expect(screen.queryAllByRole("button", { name: "Open full report" })).toHaveLength(0);
   expect(screen.getByText("The agent was archived")).toBeTruthy();
 });
 

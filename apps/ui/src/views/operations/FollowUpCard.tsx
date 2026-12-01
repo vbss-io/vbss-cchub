@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { DEFAULT_LATER_KEY, LATER_OPTIONS, postponePatch, resolutionNote } from "../../operations-decisions";
+import { DEFAULT_LATER_KEY, dueForResult, LATER_OPTIONS, postponePatch, resolutionNote } from "../../operations-decisions";
 import { projectName } from "../../operations-model";
 import { projectsSummary } from "../../operations-readable";
-import type { OpsActBody, OpsDecision, OpsDecisionPatch, OpsProject } from "../../operations-types";
+import type { OpsActBody, OpsAgent, OpsDecision, OpsDecisionPatch, OpsProject } from "../../operations-types";
 import { formatLocalTime } from "../../routine-model";
 import { relativeTime } from "../../time";
 import { ActionRunLine } from "./ActionRunLine";
@@ -12,6 +12,7 @@ import { VerdictControls } from "./VerdictControls";
 
 interface Props {
   decision: OpsDecision;
+  agents?: OpsAgent[];
   projects: OpsProject[];
   now: number;
   busy: boolean;
@@ -21,18 +22,22 @@ interface Props {
   onOpenReport: (id: string) => void;
 }
 
-export function FollowUpCard({ decision, projects, now, busy, canAct = false, onAct, onPatch, onOpenReport }: Props) {
+export function FollowUpCard({ decision, agents = [], projects, now, busy, canAct = false, onAct, onPatch, onOpenReport }: Props) {
   const [laterKey, setLaterKey] = useState(DEFAULT_LATER_KEY);
   const days = LATER_OPTIONS.find((option) => option.key === laterKey)?.days ?? 7;
   const chosen = decision.chosenOption ?? null;
   const note = resolutionNote(decision);
+  const ready = dueForResult(decision);
+  const lead = ready ? "Result ready" : "Follow up";
   const projectsLabel = projectsSummary(decision.projects.map((id) => projectName(projects, id)));
 
   return (
-    <li className="ops__card" aria-label={`Follow up: ${decision.question}`}>
+    <li className="ops__card" aria-label={`${lead}: ${decision.question}`}>
       <div className="ops__cardhead">
-        <StateChip label="Follow-up due" tone="pend" />
-        <strong className="ops__name">Follow up: {decision.question}</strong>
+        <StateChip label={ready ? "Result ready" : "Follow-up due"} tone="pend" />
+        <strong className="ops__name">
+          {lead}: {decision.question}
+        </strong>
         <span className="spacer" />
         <button type="button" className="act act--ghost" onClick={() => onOpenReport(decision.reportId)}>
           Open report
@@ -55,7 +60,7 @@ export function FollowUpCard({ decision, projects, now, busy, canAct = false, on
           </>
         )}
       </p>
-      <ActionRunLine decision={decision} now={now} followUp onOpenReport={onOpenReport} />
+      <ActionRunLine decision={decision} agents={agents} now={now} followUp onOpenReport={onOpenReport} />
       {canAct && onAct !== undefined && <ActOnThis decision={decision} busy={busy} onAct={onAct} />}
       <VerdictControls busy={busy} onPatch={onPatch}>
         <select className="select" aria-label="Ask me again in" value={laterKey} onChange={(event) => setLaterKey(event.target.value)}>

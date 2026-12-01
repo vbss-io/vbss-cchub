@@ -317,6 +317,8 @@ export type OpsDecisionActionOrigin = "owner" | "option";
 export interface OpsDecisionActionRun {
   option: string | null;
   origin?: OpsDecisionActionOrigin;
+  agentId?: string | null;
+  summary?: string | null;
   kind: "investigate" | "delegate";
   status: OpsDecisionActionStatus;
   startedAt: number;
@@ -373,6 +375,7 @@ export interface OpsActAgent {
   area: string | null;
   state: OpsAgentState;
   suggested: boolean;
+  busy?: boolean;
 }
 
 export interface OpsActWorkspace {
@@ -721,6 +724,8 @@ export interface OpsNotification {
   id: string;
   agentId: string | null;
   projectId?: string | null;
+  decisionId?: string | null;
+  reportId?: string | null;
   runId: string | null;
   title: string;
   body: string;

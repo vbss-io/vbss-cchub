@@ -22,6 +22,8 @@ import {
   canJudge,
   doneDecisions,
   isDone,
+  resultReady,
+  resultsFirst,
   FOLLOW_UP_DEFAULT_DAYS,
   followUpsDue,
   hasSimilar,
@@ -179,6 +181,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
         <strong className="ops__name">{decision.question}</strong>
         <StateChip label={DECISION_STATUS_LABEL[status]} tone={DECISION_STATUS_TONE[status]} />
         {isDone(decision) && <span className="chip">Done</span>}
+        {resultReady(decision) && <span className="chip">Result ready</span>}
         {topic !== null && topic.length > 0 && <span className="chip">{topic}</span>}
         {raised !== null && <span className="chip">{raised}</span>}
         {!settled && isOverdue(decision.due, now) && <StateChip label="Overdue" tone="hold" />}
@@ -187,6 +190,7 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           Open report
         </button>
       </div>
+      <ActionRunLine decision={decision} agents={agents} now={now} onOpenReport={onOpenReport} />
       {!settled && !similarHidden && similarQuestion !== null && decision.similarTo != null && (
         <div className="ops__ask" role="group" aria-label="Looks similar">
           <p className="ops__meta">Looks similar to: {similarQuestion}</p>
@@ -263,7 +267,6 @@ export function DecisionCard({ decision, agents, projects, now, busy, duplicateO
           Chosen: <strong>{chosen}</strong>
         </p>
       )}
-      <ActionRunLine decision={decision} now={now} onOpenReport={onOpenReport} />
       <EarlierAttempts decision={decision} />
       {settled && outcome !== null && (
         <>
@@ -421,7 +424,7 @@ export const duplicateQuestion = (decision: OpsDecision, everyDecision: readonly
 function DecisionList({ items, shown, everyDecision, agents, projects, now, onChanged, onOpenReport }: ListProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const visible = shown === "followup" ? followUpsDue(items, now) : shown === "done" ? doneDecisions(items) : shown === "resolved" ? decisionsWithStatus(items, shown) : decisionsByDue(decisionsWithStatus(items, shown));
+  const visible = shown === "followup" ? followUpsDue(items, now) : shown === "done" ? doneDecisions(items) : shown === "resolved" ? decisionsWithStatus(items, shown) : shown === "open" ? resultsFirst(decisionsByDue(decisionsWithStatus(items, shown))) : decisionsByDue(decisionsWithStatus(items, shown));
 
   const run = async (decision: OpsDecision, action: () => Promise<unknown>) => {
     setBusy(decision.id);
@@ -485,7 +488,7 @@ function DecisionList({ items, shown, everyDecision, agents, projects, now, onCh
         <ul className="ops__cards" aria-label={shown === "followup" ? "Follow-ups due" : shown === "done" ? "Done decisions" : `${DECISION_STATUS_LABEL[shown]} decisions`}>
           {visible.map((decision) =>
             shown === "followup" ? (
-              <FollowUpCard key={decision.id} decision={decision} projects={projects} now={now} busy={busy !== null} onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))} onOpenReport={onOpenReport} />
+              <FollowUpCard key={decision.id} decision={decision} agents={agents} projects={projects} now={now} busy={busy !== null} onPatch={(change) => void run(decision, () => updateOpsDecision(decision.id, change))} onOpenReport={onOpenReport} />
             ) : (
               <DecisionCard
                 key={decision.id}

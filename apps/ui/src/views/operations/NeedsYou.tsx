@@ -116,9 +116,11 @@ interface NotificationProps {
   busy: boolean;
   onMarkRead: () => void;
   onOpenProject?: (id: string) => void;
+  onOpenReport?: (id: string) => void;
+  onGoToDecision?: () => void;
 }
 
-function NotificationCard({ notification, agents, projects, busy, onMarkRead, onOpenProject }: NotificationProps) {
+function NotificationCard({ notification, agents, projects, busy, onMarkRead, onOpenProject, onOpenReport, onGoToDecision }: NotificationProps) {
   const about = onOpenProject === undefined ? null : monitorProject(notification, projects);
   return (
     <li className="ops__card" aria-label={notification.title}>
@@ -126,6 +128,16 @@ function NotificationCard({ notification, agents, projects, busy, onMarkRead, on
         <StateChip label={SEVERITY_LABEL[notification.severity]} tone={SEVERITY_TONE[notification.severity]} />
         <strong className="ops__name">{notification.title}</strong>
         <span className="spacer" />
+        {onOpenReport !== undefined && typeof notification.reportId === "string" && (
+          <button type="button" className="act act--focus" onClick={() => onOpenReport(notification.reportId as string)}>
+            Open result
+          </button>
+        )}
+        {onGoToDecision !== undefined && typeof notification.decisionId === "string" && (
+          <button type="button" className="act" onClick={onGoToDecision}>
+            Go to decision
+          </button>
+        )}
         {about !== null && onOpenProject !== undefined && (
           <button type="button" className="act" aria-label={`Open project ${about.name}`} onClick={() => onOpenProject(about.id)}>
             Open project
@@ -176,7 +188,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent, onOp
       return <DecisionCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} similarQuestion={similarQuestion(item.decision, dataOf(decisions) ?? [])} onPatch={(change) => actions.patchDecision(item.decision, change)} onPatchStrict={(change) => actions.patchDecisionStrict(item.decision, change)} canAct={canAct} onAct={(body) => actions.actOnDecision(item.decision, body)} onMerge={(into) => actions.mergeDecision(item.decision, into)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "followup") {
-      return <FollowUpCard key={item.key} decision={item.decision} projects={projectList} now={now} busy={actions.busy} canAct={canAct} onAct={(body) => actions.actOnDecision(item.decision, body)} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
+      return <FollowUpCard key={item.key} decision={item.decision} agents={agentList} projects={projectList} now={now} busy={actions.busy} canAct={canAct} onAct={(body) => actions.actOnDecision(item.decision, body)} onPatch={(change) => actions.patchDecision(item.decision, change)} onOpenReport={onOpenReport} />;
     }
     if (item.kind === "proposal") {
       const proposal = item.proposal;
@@ -198,7 +210,7 @@ export function NeedsYou({ state, now, onSeeAll, onOpenReport, onOpenAgent, onOp
         </li>
       );
     }
-    return <NotificationCard key={item.key} notification={item.notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(item.notification)} onOpenProject={onOpenProject} />;
+    return <NotificationCard key={item.key} notification={item.notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(item.notification)} onOpenProject={onOpenProject} onOpenReport={onOpenReport} onGoToDecision={onSeeAll} />;
   };
 
   return (
@@ -247,7 +259,7 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent, onOpenProject 
         <Section title="Critical alerts">
           <ul className="ops__cards" aria-label="Critical alerts">
             {critical.map((notification) => (
-              <NotificationCard key={notification.id} notification={notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} onOpenProject={onOpenProject} />
+              <NotificationCard key={notification.id} notification={notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} onOpenProject={onOpenProject} onOpenReport={onOpenReport} />
             ))}
           </ul>
         </Section>
@@ -298,7 +310,7 @@ export function NeedsAll({ state, now, onOpenReport, onOpenAgent, onOpenProject 
             ) : (
               <ul className="ops__cards" aria-label="Unread notifications">
                 {unread.map((notification) => (
-                  <NotificationCard key={notification.id} notification={notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} onOpenProject={onOpenProject} />
+                  <NotificationCard key={notification.id} notification={notification} agents={agentList} projects={projectList} busy={actions.busy} onMarkRead={() => actions.markRead(notification)} onOpenProject={onOpenProject} onOpenReport={onOpenReport} />
                 ))}
               </ul>
             );
