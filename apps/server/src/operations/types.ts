@@ -327,8 +327,10 @@ export interface DecisionActionRun {
   startedAt: number;
   finishedAt: number | null;
   agentRunId: string | null;
+  agentId: string | null;
   reportId: string | null;
   taskId: string | null;
+  summary: string | null;
   error: string | null;
 }
 
@@ -402,6 +404,8 @@ export interface NotificationRecord {
   id: string;
   agentId: string | null;
   projectId: string | null;
+  decisionId: string | null;
+  reportId: string | null;
   runId: string | null;
   title: string;
   body: string;

@@ -556,7 +556,7 @@ function readRouter(router: Router): void {
       const projects = new Set(caller.config.projects);
       const rows = listDecisions({ status: status === null ? null : parseDecisionStatus(status) })
         .filter((decision) => caller.visible.has(decision.agentId) || decision.projects.some((project) => projects.has(project)))
-        .map(({ actions, actionRun: _hidden, actionHistory: _history, attempts, ...decision }) => ({ ...decision, attempts: attempts.map((attempt) => ({ ...attempt, resolution: cutText(attempt.resolution), outcome: cutText(attempt.outcome) })), actions: actions.map(({ option, kind }) => ({ option, kind })) }));
+        .map(({ actions, actionRun, actionHistory: _history, attempts, ...decision }) => ({ ...decision, actionResult: actionRun === null ? null : { kind: actionRun.kind, status: actionRun.status, summary: actionRun.summary }, attempts: attempts.map((attempt) => ({ ...attempt, resolution: cutText(attempt.resolution), outcome: cutText(attempt.outcome) })), actions: actions.map(({ option, kind }) => ({ option, kind })) }));
       const cursor = parseCursor(req.query.cursor);
       const page = pageOf(rows, { limit: queryLimit(req.query.limit, DECISIONS_LIMIT_DEFAULT, DECISIONS_LIMIT_MAX), cursor });
       res.json(composePage(page, cursor, (items, meta) => ({ ...meta, decisions: items })));

@@ -8,7 +8,7 @@ import { broadcast } from "../sse.js";
 import { samePath } from "../workspaces.js";
 import { listActiveNotes } from "./agent-memory.js";
 import { answerDelivered, markDelivered, pendingDeferredFor } from "./deferred-store.js";
-import { isFollowUpDue, listDecisions, recordDecisions, RESOLVED_WINDOW_DAYS, TOPIC_RE } from "./decision-store.js";
+import { findDecisionByAgentRun, isFollowUpDue, listDecisions, recordDecisions, RESOLVED_WINDOW_DAYS, TOPIC_RE } from "./decision-store.js";
 import { hubToolsFor, OPS_HUB_SERVER } from "./hub-tools.js";
 import { revokeRunToken } from "./run-token.js";
 import { buildMcpConfig, cleanupStaleOpsMcpConfigs, opsCreatedBy, opsWorkDir, parseOpsCreatedBy, planSources, type SourcePlan, type UnavailableSource } from "./profile.js";
@@ -76,7 +76,7 @@ export interface RequestAnswer {
 
 export type RunRequest =
   | { kind: "follow-up"; question: string; report: ReportRecord }
-  | { kind: "ask"; question: string; project: { id: string; name: string } | null }
+  | { kind: "ask"; question: string; project: { id: string; name: string } | null; before?: string; after?: string }
   | { kind: "request"; question: string; asker: { id: string; name: string }; context: string; project: { id: string; name: string } | null }
   | { kind: "answers"; question: string; report: ReportRecord | null; answers: RequestAnswer[] };
 
@@ -142,6 +142,7 @@ export interface PromptExtras {
 export const PROMPT_DECISION_LINES_MAX = 30;
 const PROMPT_TEXT_MAX = 140;
 const PROMPT_NOTES_PER_RUN = 5;
+const INVESTIGATION_TITLE_MAX = 120;
 
 export interface RunAgentResult {
   run: AgentRunRecord;
@@ -323,7 +324,9 @@ function requestLines(request: RunRequest | undefined): string[] {
     return [
       "## Question",
       "A human asked you this question. Answer it using only your sources; the report must answer it directly.",
+      ...(request.before === undefined ? [] : [request.before]),
       request.question,
+      ...(request.after === undefined ? [] : [request.after]),
       ...projectFocus(request.project),
       "",
     ];
@@ -676,10 +679,15 @@ export function followUpReport(reportId: string, question: string, now?: number)
   return runAgent(report.agentId, { trigger: "follow-up", now, request: { kind: "follow-up", question, report } });
 }
 
-export function askAgent(agentId: string, question: string, projectId: string | null, now?: number): RunAgentResult {
+export interface AskFraming {
+  before?: string;
+  after?: string;
+}
+
+export function askAgent(agentId: string, question: string, projectId: string | null, now?: number, framing: AskFraming = {}): RunAgentResult {
   const project = projectId === null ? null : getProject(projectId);
   if (projectId !== null && !project) throw new NotFoundError("project not found");
-  return runAgent(agentId, { trigger: "ask", now, request: { kind: "ask", question, project: project ? { id: project.id, name: project.name } : null } });
+  return runAgent(agentId, { trigger: "ask", now, request: { kind: "ask", question, project: project ? { id: project.id, name: project.name } : null, ...(framing.before === undefined ? {} : { before: framing.before }), ...(framing.after === undefined ? {} : { after: framing.after }) } });
 }
 
 const FENCE_RE = new RegExp("```" + OPS_REPORT_FENCE + "[^\\n]*\\n([\\s\\S]*?)```", "g");
@@ -808,10 +816,11 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
   const agent = getAgent(run.agentId);
   const parsed = parseOpsReport(info.result ?? "");
   const asked = QUESTION_TITLE_TRIGGERS.includes(run.trigger) && run.question !== null;
+  const fromDecision = run.trigger === "ask" ? findDecisionByAgentRun(run.id) : null;
   const report = createReport({
     agentId: run.agentId,
     runId: run.id,
-    title: asked ? (parsed.payload ? `${run.question} - ${parsed.payload.title}` : (run.question as string)) : (parsed.payload?.title ?? UNSTRUCTURED_TITLE),
+    title: fromDecision ? `Investigation: ${oneLine(fromDecision.question, INVESTIGATION_TITLE_MAX)}` : asked ? (parsed.payload ? `${run.question} - ${parsed.payload.title}` : (run.question as string)) : (parsed.payload?.title ?? UNSTRUCTURED_TITLE),
     periodFrom: parsed.payload?.period.from ?? null,
     periodTo: parsed.payload?.period.to ?? null,
     body: parsed.body,

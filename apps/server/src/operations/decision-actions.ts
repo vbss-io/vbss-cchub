@@ -2,17 +2,21 @@ import { BadRequestError, isTaskActive, NotFoundError, onRunFinished, resolveWor
 import { getTask } from "../delegation-store.js";
 import { broadcast } from "../sse.js";
 import { DecisionConflictError, getDecision, listRunningActions, planDecisionUpdate, storeActionRun, type DecisionPatch } from "./decision-store.js";
-import { startOpsTask } from "./hub-actions.js";
+import { extractReportSummary, taskSummary } from "./decision-summary.js";
+import { createNotification, startOpsTask } from "./hub-actions.js";
+import { redactSourceSecrets } from "./source-mask.js";
 import { actionDigest, type OwnerAction } from "./decision-action-parse.js";
 import { OPS_DECISION_CREATED_BY_PREFIX, opsDecisionCreatedBy } from "./profile.js";
 import { isGitRoot, NotRepoRootError, REPO_ROOT_PROBLEM } from "./repo-root.js";
 import { addOpsRunHooks, agentGate, askAgent, limitBreach, OpsRunRefused } from "./runner.js";
-import { getAgent, getAgentRun, isPaused } from "./store.js";
+import { getAgent, getAgentRun, getReport, isPaused } from "./store.js";
 import type { AgentRunRecord, DecisionAction, DecisionActionOrigin, DecisionActionRun, DecisionActionRunStatus, DecisionRecord } from "./types.js";
 
 export const DELEGATE_PREAMBLE =
   "This task was started by the owner from an Operations decision. Do exactly what is described. If you lack the access to do it, stop and report the manual steps instead of trying alternatives.";
 const DECISION_QUESTION_CUT = 300;
+const NOTIFY_QUESTION_CUT = 80;
+export const DIRECT_ANSWER_LINE = "Start the report with a short section 'Direct answer' (2 to 4 sentences, in the language of the question) and end with a section 'Suggested next step' with one concrete step.";
 const RESTART_ERROR = "the hub restarted while the action was running";
 
 export const ACTION_REFUSAL_CODES = ["paused", "agent-unavailable", "run-limit", "workspace-missing", "already-ran", "stale", "start-failed"] as const;
@@ -44,8 +48,10 @@ interface StartMeta {
   origin: DecisionActionOrigin;
 }
 
-export const investigateQuestion = (decision: Pick<DecisionRecord, "id" | "question">, action: Pick<InvestigateAction, "question">): string =>
-  `From decision ${decision.id}: ${oneLine(decision.question, DECISION_QUESTION_CUT)}\n${action.question}`;
+export const investigateFraming = (decision: Pick<DecisionRecord, "id" | "question">): { before: string; after: string } => ({
+  before: `From decision ${decision.id}: ${oneLine(decision.question, DECISION_QUESTION_CUT)}`,
+  after: DIRECT_ANSWER_LINE,
+});
 
 function checkAgentAction(action: InvestigateAction, now: number): void {
   const agent = getAgent(action.agentId);
@@ -75,8 +81,8 @@ export function checkActionGates(decision: DecisionRecord, action: OwnerAction, 
 
 function startInvestigation(decision: DecisionRecord, action: InvestigateAction, meta: StartMeta, now: number): DecisionActionRun {
   try {
-    const { run } = askAgent(action.agentId, investigateQuestion(decision, action), null, now);
-    return { ...meta, kind: "investigate", status: "running", startedAt: now, finishedAt: null, agentRunId: run.id, reportId: null, taskId: null, error: null };
+    const { run } = askAgent(action.agentId, action.question, null, now, investigateFraming(decision));
+    return { ...meta, kind: "investigate", status: "running", startedAt: now, finishedAt: null, agentRunId: run.id, agentId: action.agentId, reportId: null, taskId: null, summary: null, error: null };
   } catch (err) {
     if (err instanceof OpsRunRefused) throw new DecisionActionRefused(err.code === "paused" ? "paused" : err.code === "run-limit" ? "run-limit" : "agent-unavailable", err.message);
     throw err;
@@ -86,7 +92,7 @@ function startInvestigation(decision: DecisionRecord, action: InvestigateAction,
 function startDelegation(decision: DecisionRecord, action: DelegateAction, meta: StartMeta, now: number): DecisionActionRun {
   try {
     const detail = startOpsTask({ prompt: `${DELEGATE_PREAMBLE}\n\n${action.prompt}`, workspace: action.workspace, repo: action.repo ?? null, title: action.title, source: opsDecisionCreatedBy(decision.id) });
-    return { ...meta, kind: "delegate", status: "running", startedAt: now, finishedAt: null, agentRunId: null, reportId: null, taskId: detail.task.id, error: null };
+    return { ...meta, kind: "delegate", status: "running", startedAt: now, finishedAt: null, agentRunId: null, agentId: null, reportId: null, taskId: detail.task.id, summary: null, error: null };
   } catch (err) {
     const message = err instanceof Error ? err.message : "the task could not be started";
     throw new DecisionActionRefused(err instanceof NotRepoRootError ? "start-failed" : err instanceof NotFoundError || err instanceof BadRequestError ? "workspace-missing" : "start-failed", message);
@@ -144,10 +150,31 @@ export function actOnDecision(input: OwnerActInput): DecisionRecord {
   return storeActionRun(input.id, run, now) as DecisionRecord;
 }
 
+const redactSummary = (summary: string | null): string | null => (summary === null ? null : redactSourceSecrets(summary));
+
+function announce(decision: DecisionRecord, run: DecisionActionRun, now: number): void {
+  const subject = run.kind === "investigate" ? "Investigation" : "Task";
+  const verb = run.status === "completed" ? "finished" : run.status === "cancelled" ? "cancelled" : "failed";
+  const body = run.status === "completed" ? (run.summary ?? "The result is ready.") : (run.error ?? `The ${subject.toLowerCase()} did not finish.`);
+  void createNotification({
+    agentId: run.agentId ?? decision.agentId,
+    runId: run.agentRunId,
+    projectId: decision.projects[0] ?? null,
+    decisionId: decision.id,
+    reportId: run.reportId,
+    title: `${subject} ${verb}: ${oneLine(decision.question, NOTIFY_QUESTION_CUT)}`,
+    body,
+    severity: run.status === "completed" ? "info" : "warning",
+    now,
+  });
+}
+
 function settle(decision: DecisionRecord, status: DecisionActionRunStatus, patch: Partial<DecisionActionRun>, now: number): void {
   const run = decision.actionRun;
   if (!run || run.status !== "running") return;
-  storeActionRun(decision.id, { ...run, ...patch, status, finishedAt: now }, now, { followUp: true });
+  const finished: DecisionActionRun = { ...run, ...patch, status, finishedAt: now };
+  storeActionRun(decision.id, finished, now, { followUp: true });
+  announce(decision, finished, now);
   notifyChanged();
 }
 
@@ -164,7 +191,8 @@ export function settleAgentRun(run: AgentRunRecord, now: number = Date.now()): n
   const waiting = listRunningActions().filter((decision) => decision.actionRun?.agentRunId === run.id);
   for (const decision of waiting) {
     const outcome = agentRunOutcome(run);
-    settle(decision, outcome.status, { reportId: outcome.reportId, error: outcome.error }, now);
+    const report = outcome.reportId === null ? null : getReport(outcome.reportId);
+    settle(decision, outcome.status, { reportId: outcome.reportId, error: outcome.error, summary: report === null ? null : redactSummary(extractReportSummary(report.body)) }, now);
   }
   return waiting.length;
 }
@@ -175,13 +203,13 @@ function taskOutcome(status: string, error: string | null): { status: DecisionAc
   return { status: "failed", error: error ?? "the task did not finish" };
 }
 
-export function settleTask(info: Pick<RunFinishedInfo, "task" | "status" | "error">, now: number = Date.now()): boolean {
+export function settleTask(info: Pick<RunFinishedInfo, "task" | "status" | "error"> & { result?: string | null }, now: number = Date.now()): boolean {
   const marker = info.task.createdBy;
   if (marker === null || !marker.startsWith(OPS_DECISION_CREATED_BY_PREFIX)) return false;
   const decision = getDecision(marker.slice(OPS_DECISION_CREATED_BY_PREFIX.length), now);
   if (!decision?.actionRun || decision.actionRun.taskId !== info.task.id) return false;
   const outcome = taskOutcome(info.status, info.error);
-  settle(decision, outcome.status, { error: outcome.error }, now);
+  settle(decision, outcome.status, { error: outcome.error, summary: outcome.status === "completed" ? redactSummary(taskSummary(info.result ?? null)) : null }, now);
   return true;
 }
 

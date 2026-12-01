@@ -71,7 +71,7 @@ const decide = async (decision: DecisionRecord, extra: Record<string, unknown> =
   return res.json as DecisionRecord;
 };
 
-const run = (status: DecisionActionRun["status"], extra: Partial<DecisionActionRun> = {}): DecisionActionRun => ({ option: "yes", origin: "owner", kind: "investigate", status, startedAt: 1_000, finishedAt: status === "running" ? null : 2_000, agentRunId: "run-1", reportId: null, taskId: null, error: null, ...extra });
+const run = (status: DecisionActionRun["status"], extra: Partial<DecisionActionRun> = {}): DecisionActionRun => ({ option: "yes", origin: "owner", kind: "investigate", status, startedAt: 1_000, finishedAt: status === "running" ? null : 2_000, agentRunId: "run-1", reportId: null, taskId: null, agentId: null, summary: null, error: null, ...extra });
 
 describe("It worked", () => {
   it("stores the text, sets outcomeAt, clears the follow-up and marks the decision done", async () => {
@@ -147,7 +147,7 @@ describe("It did not work", () => {
     assert.equal(body.done, false);
     assert.equal(body.actionRun?.status, "completed");
     assert.equal(body.actionRun?.reportId, "rep-1");
-    assert.equal(body.actionHistory.length, 1);
+    assert.deepEqual(body.actionHistory, []);
     assert.ok(body.updatedAt > decision.updatedAt);
     assert.equal(body.attempts.length, 1);
     const attempt = body.attempts[0];

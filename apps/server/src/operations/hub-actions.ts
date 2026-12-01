@@ -41,6 +41,8 @@ db.exec(`
 
 const notificationTableColumns = new Set((db.prepare(`PRAGMA table_info(ops_notifications)`).all() as { name: string }[]).map((column) => column.name));
 if (!notificationTableColumns.has("project_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN project_id TEXT`);
+if (!notificationTableColumns.has("decision_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN decision_id TEXT`);
+if (!notificationTableColumns.has("report_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN report_id TEXT`);
 
 const LIST_DEFAULT = 50;
 const LIST_MAX = 500;
@@ -71,6 +73,8 @@ interface NotificationRow {
   id: string;
   agent_id: string;
   project_id: string | null;
+  decision_id: string | null;
+  report_id: string | null;
   run_id: string | null;
   title: string;
   body: string;
@@ -85,6 +89,8 @@ const toNotification = (row: NotificationRow): NotificationRecord => ({
   id: row.id,
   agentId: row.agent_id === MONITOR_AGENT_ID ? null : row.agent_id,
   projectId: row.project_id,
+  decisionId: row.decision_id,
+  reportId: row.report_id,
   runId: row.run_id,
   title: row.title,
   body: row.body,
@@ -95,7 +101,7 @@ const toNotification = (row: NotificationRow): NotificationRecord => ({
   readAt: row.read_at,
 });
 
-const notificationColumns = `id, agent_id, project_id, run_id, title, body, severity, desktop, desktop_reason, created_at, read_at`;
+const notificationColumns = `id, agent_id, project_id, decision_id, report_id, run_id, title, body, severity, desktop, desktop_reason, created_at, read_at`;
 
 export function getNotification(id: string): NotificationRecord | null {
   const row = db.prepare(`SELECT ${notificationColumns} FROM ops_notifications WHERE id = ?`).get(id) as NotificationRow | undefined;
@@ -169,6 +175,8 @@ export interface NewNotification {
   agentId: string | null;
   runId: string | null;
   projectId?: string | null;
+  decisionId?: string | null;
+  reportId?: string | null;
   title: string;
   body: string;
   severity: NotifySeverity;
@@ -177,10 +185,12 @@ export interface NewNotification {
 
 export function createNotification(input: NewNotification): { record: NotificationRecord; delivery: Promise<NotificationRecord> } {
   const id = randomUUID();
-  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`).run(
+  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`).run(
     id,
     input.agentId ?? MONITOR_AGENT_ID,
     input.projectId ?? null,
+    input.decisionId ?? null,
+    input.reportId ?? null,
     input.runId,
     input.title,
     input.body,
