@@ -246,7 +246,11 @@ export const canActOn = (decision: Pick<OpsDecision, "duplicateOf">): boolean =>
 
 export const orderedActAgents = (agents: readonly OpsActAgent[]): OpsActAgent[] => [...agents.filter((agent) => agent.suggested), ...agents.filter((agent) => !agent.suggested)];
 
-export const actAgentLabel = (agent: OpsActAgent): string => `${agent.name}${agent.area === null ? "" : ` · ${agent.area}`}${agent.state === "draft" ? " (draft)" : ""}${agent.suggested ? " (suggested)" : ""}`;
+export const actAgentLabel = (agent: OpsActAgent): string => `${agent.name}${agent.area === null ? "" : ` · ${agent.area}`}${agent.state === "draft" ? " (draft)" : ""}${agent.suggested ? " (suggested)" : ""}${agent.busy === true ? " (running now)" : ""}`;
+
+export const BUSY_HINT = "Wait for it to finish or pick another assistant";
+
+export const firstFreeAgent = (agents: readonly OpsActAgent[]): OpsActAgent | null => agents.find((agent) => agent.busy !== true) ?? agents[0] ?? null;
 
 const TASK_PREFIX = /^Task:[ \t]*(.*)$/;
 
@@ -271,7 +275,28 @@ export const actLengthProblem = (text: string, label: string, max: number): stri
 
 export const actRunOrigin = (run: Pick<OpsDecisionActionRun, "origin">): "owner" | "option" => run.origin ?? "option";
 
-export const earlierRuns = (decision: Pick<OpsDecision, "actionHistory">): OpsDecisionActionRun[] => (decision.actionHistory ?? []).slice(1);
+const sameRun = (left: OpsDecisionActionRun, right: OpsDecisionActionRun): boolean => left.startedAt === right.startedAt && left.agentRunId === right.agentRunId && left.taskId === right.taskId;
+
+export const earlierRuns = (decision: Pick<OpsDecision, "actionHistory" | "actionRun">): OpsDecisionActionRun[] => {
+  const current = decision.actionRun ?? null;
+  return (decision.actionHistory ?? []).filter((run) => current === null || !sameRun(run, current));
+};
+
+export const SUMMARY_CLAMP_AT = 280;
+
+export const RESULT_TOLERANCE_MS = 1000;
+
+export const resultReady = (decision: Pick<OpsDecision, "status" | "actionRun" | "outcome" | "updatedAt">): boolean => {
+  const run = decision.actionRun ?? null;
+  return decision.status !== "resolved" && run !== null && run.status !== "running" && run.finishedAt !== null && (decision.outcome ?? null) === null && decision.updatedAt - run.finishedAt <= RESULT_TOLERANCE_MS;
+};
+
+export const dueForResult = (decision: Pick<OpsDecision, "actionRun" | "followUpAt">): boolean => {
+  const run = decision.actionRun ?? null;
+  return run !== null && run.finishedAt !== null && typeof decision.followUpAt === "number" && decision.followUpAt <= run.finishedAt + RESULT_TOLERANCE_MS;
+};
+
+export const resultsFirst = (decisions: readonly OpsDecision[]): OpsDecision[] => [...decisions.filter((decision) => resultReady(decision)), ...decisions.filter((decision) => !resultReady(decision))];
 
 export const actRunTitle = (run: Pick<OpsDecisionActionRun, "kind" | "origin" | "option">): string =>
   `${run.kind === "investigate" ? "Investigation" : "Task"}${actRunOrigin(run) === "owner" ? " started by you" : run.option === null ? "" : ` for ${run.option}`}`;

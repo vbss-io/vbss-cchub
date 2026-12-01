@@ -116,7 +116,7 @@ test("with no assistant the block still offers Delegate", async () => {
   expect(block.getAllByRole("button").map((button) => button.textContent)).toEqual(["Delegate..."]);
 });
 
-test("Investigate with... switches to the Investigate dialog with Also decide this now ticked, the option chosen and the note carried over", async () => {
+test("Investigate with... switches to the Investigate dialog with Also decide this now UNTICKED, and ticking it brings the option, the note and the follow-up along", async () => {
   const user = userEvent.setup();
   const shared = renderCard(item());
   await user.click(screen.getByRole("button", { name: "Remove" }));
@@ -129,7 +129,9 @@ test("Investigate with... switches to the Investigate dialog with Also decide th
   const investigate = within(await screen.findByRole("dialog", { name: "Investigate" }));
   await investigate.findByLabelText("Question");
   const box = investigate.getByRole("checkbox", { name: "Also decide this now" }) as HTMLInputElement;
-  expect(box.checked).toBe(true);
+  expect(box.checked).toBe(false);
+  expect(investigate.queryByLabelText("Chosen option")).toBeNull();
+  await user.click(box);
   expect((investigate.getByLabelText("Chosen option") as HTMLSelectElement).value).toBe("Remove");
   expect((investigate.getByLabelText("Note (optional)") as HTMLTextAreaElement).value).toBe("Too costly");
   expect((investigate.getByRole("checkbox", { name: "Check the result in" }) as HTMLInputElement).checked).toBe(true);
@@ -138,14 +140,14 @@ test("Investigate with... switches to the Investigate dialog with Also decide th
   expect(shared.onAct).toHaveBeenCalledWith({ kind: "investigate", agentId: "a3", question: "Keep the item?", resolve: true, chosenOption: "Remove", resolution: "Chosen: Remove. Too costly", followUpInDays: 7 });
 });
 
-test("the preselected decision can be unticked, which sends only the investigation", async () => {
+test("an investigation started from the choose dialog does not decide by default and sends only the investigation", async () => {
   const user = userEvent.setup();
   const shared = renderCard(item());
   await user.click(screen.getByRole("button", { name: "Keep" }));
   await user.click(await choose().findByRole("button", { name: "Investigate with Mira..." }));
   const investigate = within(await screen.findByRole("dialog", { name: "Investigate" }));
   await investigate.findByLabelText("Question");
-  await user.click(investigate.getByRole("checkbox", { name: "Also decide this now" }));
+  expect((investigate.getByRole("checkbox", { name: "Also decide this now" }) as HTMLInputElement).checked).toBe(false);
   expect(investigate.queryByLabelText("Chosen option")).toBeNull();
   await user.click(investigate.getByRole("button", { name: "Run investigation" }));
   await waitFor(() => expect(shared.onAct).toHaveBeenCalledWith({ kind: "investigate", agentId: "a3", question: "Keep the item?" }));
@@ -216,6 +218,7 @@ test("an act that also decides offers the undo as started, one that does not dec
   await user.click(await choose().findByRole("button", { name: "Investigate with Mira..." }));
   const first = within(await screen.findByRole("dialog", { name: "Investigate" }));
   await first.findByLabelText("Question");
+  await user.click(first.getByRole("checkbox", { name: "Also decide this now" }));
   await user.click(first.getByRole("button", { name: "Run investigation" }));
   await waitFor(() => expect(offer).toHaveBeenCalledWith("d1", true));
   offer.mockClear();

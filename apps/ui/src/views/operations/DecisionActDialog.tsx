@@ -9,6 +9,8 @@ import {
   actLengthProblem,
   actStatusAllowsResolve,
   ACTION_COST_NOTE,
+  BUSY_HINT,
+  firstFreeAgent,
   followUpDays,
   followUpDaysProblem,
   FOLLOW_UP_DEFAULT_DAYS,
@@ -26,6 +28,7 @@ import { ErrorLine } from "./parts";
 export type ActMode = "investigate" | "delegate";
 
 export interface ActPreset {
+  on: boolean;
   option: string;
   note: string;
   follow: boolean;
@@ -165,11 +168,11 @@ function ResolveBlock({ decision, state, disabled, onChange }: ResolveBlockProps
   );
 }
 
-const presetState = (preset: ActPreset | undefined): ResolveState => (preset === undefined ? RESOLVE_INITIAL : { on: true, option: preset.option, note: preset.note, follow: preset.follow, days: preset.days });
+const presetState = (preset: ActPreset | undefined): ResolveState => (preset === undefined ? RESOLVE_INITIAL : { on: preset.on, option: preset.option, note: preset.note, follow: preset.follow, days: preset.days });
 
 function ActForm({ mode, preset, decision, options, onCancel, onAct }: FormProps) {
   const agents = orderedActAgents(options.agents);
-  const [agentId, setAgentId] = useState(agents[0]?.id ?? "");
+  const [agentId, setAgentId] = useState(firstFreeAgent(agents)?.id ?? "");
   const [question, setQuestion] = useState(options.suggestedQuestion);
   const [workspace, setWorkspace] = useState("");
   const [repo, setRepo] = useState("");
@@ -196,7 +199,8 @@ function ActForm({ mode, preset, decision, options, onCancel, onAct }: FormProps
   const titleProblem = investigating ? null : actLengthProblem(title, "The title", ACT_TITLE_MAX);
   const promptProblem = investigating ? null : actLengthProblem(prompt, "The prompt", ACT_PROMPT_MAX);
   const untouched = !investigating && taskLineUntouched(prompt, options.suggestedPrompt);
-  const ready = investigating ? agentId !== "" && questionProblem === null : workspace !== "" && titleProblem === null && promptProblem === null && !untouched;
+  const busyAgent = investigating && agents.find((agent) => agent.id === agentId)?.busy === true;
+  const ready = investigating ? agentId !== "" && questionProblem === null && !busyAgent : workspace !== "" && titleProblem === null && promptProblem === null && !untouched;
   const valid = ready && resolveIssues.note === null && resolveIssues.days === null;
 
   const body = (): OpsActBody =>
@@ -255,6 +259,7 @@ function ActForm({ mode, preset, decision, options, onCancel, onAct }: FormProps
                 ))}
               </select>
             </label>
+            {busyAgent && <p className="hint">{BUSY_HINT}</p>}
             <label className="field">
               <span>Question</span>
               <textarea className="in area" value={question} disabled={pending} onChange={(event) => setQuestion(event.target.value)} />

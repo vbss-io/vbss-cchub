@@ -24,7 +24,7 @@ const delegate: OpsDecisionAction = { option: "Force the reissue", kind: "delega
 const withActions = (actions: OpsDecisionAction[], overrides: Partial<OpsDecision> = {}): OpsDecision =>
   decision({ id: "d1", question: "Handle the expiring certificate?", options: ["Investigate now", "Force the reissue", "Wait a week"], actions, actionRun: null, ...overrides });
 
-const run = (overrides: Partial<OpsDecisionActionRun> = {}): OpsDecisionActionRun => ({ option: "Investigate now", kind: "investigate", status: "running", startedAt: NOW - 125_000, finishedAt: null, agentRunId: "r1", reportId: null, taskId: null, error: null, ...overrides });
+const run = (overrides: Partial<OpsDecisionActionRun> = {}): OpsDecisionActionRun => ({ option: "Investigate now", kind: "investigate", status: "running", startedAt: NOW - 125_000, finishedAt: null, agentRunId: "r1", agentId: "a1", reportId: null, taskId: null, error: null, ...overrides });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -228,14 +228,14 @@ test("the action is gone from the full decision: the dialog says so and keeps th
 test("a resolved card shows the running action with its elapsed time", () => {
   renderCard(settledWith(run()));
   const line = within(screen.getByRole("group", { name: "Action" }));
-  expect(line.getByText(/Action:/).textContent).toBe("Action: running · 2m 5s");
+  expect(line.getByRole("status").textContent).toBe("Investigating with Cost watcher · started 2m ago · 2m 5s");
 });
 
 test("a finished investigation links to its report", async () => {
   const user = userEvent.setup();
   const shared = renderCard(settledWith(run({ status: "completed", finishedAt: NOW - 5_000, reportId: "rep9" })));
   expect(screen.getByText(/Action:/).textContent).toBe("Action: completed · 2m 0s");
-  await user.click(screen.getByRole("button", { name: "Open action report" }));
+  await user.click(screen.getByRole("button", { name: "Open full report" }));
   expect(shared.onOpenReport).toHaveBeenCalledWith("rep9");
 });
 
@@ -250,11 +250,11 @@ test("a delegated task opens through the task link, or shows its id when the vie
       </ul>
     </TaskLinkProvider>,
   );
-  await user.click(screen.getByRole("button", { name: "Open action task" }));
+  await user.click(screen.getByRole("button", { name: "Open task" }));
   expect(openTask).toHaveBeenCalledWith("t7");
   unmount();
   renderCard(item);
-  expect(screen.queryByRole("button", { name: "Open action task" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open task" })).toBeNull();
   expect(screen.getByText("Task t7")).toBeTruthy();
 });
 
