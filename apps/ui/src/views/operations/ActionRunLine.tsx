@@ -48,7 +48,7 @@ function Summary({ text }: { text: string }) {
     <>
       <p className={`ops__summary ${long && !open ? "ops__summary--clamped" : ""}`}>{text}</p>
       {long && (
-        <button type="button" className="act act--ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button type="button" className="act act--ghost ops__summary-more" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Show less" : "Show more"}
         </button>
       )}

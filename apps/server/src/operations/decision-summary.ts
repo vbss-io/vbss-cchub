@@ -11,7 +11,9 @@ const stripEmphasis = (text: string): string =>
     .replace(/^#{1,6}\s+/, "")
     .replace(/^[>\s]+/, "");
 
-const clean = (text: string): string => stripEmphasis(text).replace(/\s+/g, " ").trim();
+const sentenceCase = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1);
+
+const clean = (text: string): string => sentenceCase(stripEmphasis(text).replace(/\s+/g, " ").trim());
 
 const cap = (text: string): string => (text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX - 3).trimEnd()}...` : text);
 
