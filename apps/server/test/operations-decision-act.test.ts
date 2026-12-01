@@ -70,6 +70,7 @@ const enclosingRepoState = (): string | null => {
 const enclosingBefore = enclosingRepoState();
 
 before(async () => {
+  (await import("../src/operations/hub-actions.js")).useOpsNotifier({ status: async () => ({ supported: false, appId: "test", toastsEnabled: null, appEnabled: null, registered: null, error: null }), show: async () => ({ ok: true, via: null, reason: null }) });
   s2InitRepo(box.repoA);
   writeFileSync(join(box.root, "ghost.code-workspace"), '{ "folders": [{ "name": "gone", "path": "../no-such-folder" }] }');
   mkdirSync(join(box.repoA, "sub"), { recursive: true });
@@ -223,8 +224,9 @@ describe("investigating from a decision with no action on its options", () => {
     assert.equal(answer.actionRun?.origin, "owner");
     assert.equal(answer.actionRun?.option, null);
     assert.equal(answer.actionRun?.status, "running");
-    assert.equal(answer.actionHistory.length, 1);
-    assert.deepEqual(answer.actionHistory[0], answer.actionRun);
+    assert.deepEqual(answer.actionHistory, []);
+    assert.equal(answer.actionRun?.agentId, cast.target.id);
+    assert.equal(answer.actionRun?.summary, null);
     assert.deepEqual(answer.actions, []);
     assert.ok(answer.updatedAt > decision.updatedAt);
     const started = store.listAgentRuns(cast.target.id);
@@ -233,7 +235,7 @@ describe("investigating from a decision with no action on its options", () => {
     const run = started[0] as AgentRunRecord;
     assert.equal(run.trigger, "ask");
     assert.equal(answer.actionRun?.agentRunId, run.id);
-    assert.equal(run.question, `From decision ${decision.id}: ${decision.question}\nWhich dimension of the drop is behind it?`);
+    assert.equal(run.question, "Which dimension of the drop is behind it?");
     await actionDone(decision.id);
   });
 
@@ -253,7 +255,7 @@ describe("investigating from a decision with no action on its options", () => {
       assert.ok(done.updatedAt > started.updatedAt);
       assert.equal(done.followUpAt, null);
       assert.ok(events.filter((event) => event === "operations").length > before);
-      assert.deepEqual(done.actionHistory.map((item) => item.status), ["completed"]);
+      assert.deepEqual(done.actionHistory, []);
     } finally {
       off();
     }
@@ -491,67 +493,80 @@ describe("gates that refuse with a 409 and leave everything untouched", () => {
     }
     assert.equal(delegation.listTasks({ limit: 50, includeArchived: true }).length, tasksBefore);
     assert.equal(get(decision.id).status, "open");
-    assert.equal(get(decision.id).actionHistory.length, 1);
+    assert.deepEqual(get(decision.id).actionHistory, []);
     await actionDone(decision.id);
   });
 });
 
 describe("the latest run and the history", () => {
-  it("keeps only the last five runs, newest first, with the origin of each", async () => {
+  it("keeps only the last five EARLIER runs, newest first, with the origin of each, and never the current one", async () => {
     const decision = open({ actions: [{ option: "Investigate now", kind: "investigate", agentId: cast.target.id, question: "From the option" }] });
-    const finishedRun = (index: number, origin: "owner" | "option"): DecisionActionRun => ({ option: origin === "owner" ? null : "Investigate now", origin, kind: "investigate", status: "completed", startedAt: 1_000 + index, finishedAt: 2_000 + index, agentRunId: `run-${index}`, reportId: `rep-${index}`, taskId: null, error: null });
+    const finishedRun = (index: number, origin: "owner" | "option"): DecisionActionRun => ({ option: origin === "owner" ? null : "Investigate now", origin, kind: "investigate", status: "completed", startedAt: 1_000 + index, finishedAt: 2_000 + index, agentRunId: `run-${index}`, agentId: null, reportId: `rep-${index}`, taskId: null, summary: null, error: null });
     for (let index = 0; index < 4; index += 1) decisions.storeActionRun(decision.id, finishedRun(index, index % 2 === 0 ? "owner" : "option"), Date.now());
-    assert.deepEqual(get(decision.id).actionHistory.map((item) => item.agentRunId), ["run-3", "run-2", "run-1", "run-0"]);
+    assert.equal(get(decision.id).actionRun?.agentRunId, "run-3");
+    assert.deepEqual(get(decision.id).actionHistory.map((item) => item.agentRunId), ["run-2", "run-1", "run-0"]);
     const res = await post(decision.id, investigation());
     assert.equal(res.status, 200, res.text);
     const fifth = res.json as DecisionRecord;
-    assert.equal(fifth.actionHistory.length, 5);
-    assert.deepEqual(fifth.actionHistory.slice(1).map((item) => item.agentRunId), ["run-3", "run-2", "run-1", "run-0"]);
-    assert.deepEqual(fifth.actionHistory[0], fifth.actionRun);
+    assert.deepEqual(fifth.actionHistory.map((item) => item.agentRunId), ["run-3", "run-2", "run-1", "run-0"]);
+    assert.ok(fifth.actionHistory.every((item) => item.agentRunId !== fifth.actionRun?.agentRunId));
     await actionDone(decision.id);
     await idle();
     const sixth = await post(decision.id, delegation_());
     assert.equal(sixth.status, 200, sixth.text);
     const history = (sixth.json as DecisionRecord).actionHistory;
     assert.equal(history.length, 5);
-    assert.equal(history[0]?.kind, "delegate");
-    assert.equal(history[1]?.kind, "investigate");
-    assert.deepEqual(history.slice(2).map((item) => item.agentRunId), ["run-3", "run-2", "run-1"]);
-    assert.deepEqual(history.map((item) => item.origin), ["owner", "owner", "option", "owner", "option"]);
-    assert.equal(get(decision.id).actionRun?.taskId, history[0]?.taskId);
+    assert.equal(history[0]?.kind, "investigate");
+    assert.equal(history[0]?.origin, "owner");
+    assert.deepEqual(history.slice(1).map((item) => item.agentRunId), ["run-3", "run-2", "run-1", "run-0"]);
+    assert.deepEqual(history.map((item) => item.origin), ["owner", "option", "owner", "option", "owner"]);
+    assert.equal((sixth.json as DecisionRecord).actionRun?.kind, "delegate");
+    await actionDone(decision.id);
+    await idle();
+    const seventh = await post(decision.id, investigation());
+    assert.equal(seventh.status, 200, seventh.text);
+    assert.equal((seventh.json as DecisionRecord).actionHistory.length, 5);
+    assert.deepEqual((seventh.json as DecisionRecord).actionHistory.map((item) => item.kind), ["delegate", "investigate", "investigate", "investigate", "investigate"]);
     await actionDone(decision.id);
   });
 
-  it("updates the newest entry in place when the run settles instead of adding a second one", async () => {
+  it("leaves the history alone when the run settles instead of adding a copy of the current run", async () => {
     const decision = open();
     await post(decision.id, investigation());
-    assert.deepEqual(get(decision.id).actionHistory.map((item) => item.status), ["running"]);
+    assert.deepEqual(get(decision.id).actionHistory, []);
     await actionDone(decision.id);
-    assert.deepEqual(get(decision.id).actionHistory.map((item) => item.status), ["completed"]);
+    assert.deepEqual(get(decision.id).actionHistory, []);
+    assert.equal(get(decision.id).actionRun?.status, "completed");
   });
 
-  it("records a run of an option as option and keeps a run started by the owner next to it", async () => {
+  it("records a run of an option as option and keeps the earlier run started by the owner behind it", async () => {
     const decision = open({ actions: [{ option: "Investigate now", kind: "investigate", agentId: cast.target.id, question: "Which part?" }] });
-    const body = { status: "resolved", resolution: "go", chosenOption: "Investigate now", actionOption: "Investigate now", runAction: true, expectedUpdatedAt: decision.updatedAt, actionDigest: (await import("../src/operations/decision-action-parse.js")).actionDigest(decision.actions[0] as never, decision.question) };
+    const first = await post(decision.id, investigation());
+    assert.equal(first.status, 200, first.text);
+    await actionDone(decision.id);
+    await idle();
+    const fresh = get(decision.id);
+    const body = { status: "resolved", resolution: "go", chosenOption: "Investigate now", actionOption: "Investigate now", runAction: true, expectedUpdatedAt: fresh.updatedAt, actionDigest: (await import("../src/operations/decision-action-parse.js")).actionDigest(fresh.actions[0] as never, fresh.question) };
     const started = await patch(decision.id, body);
     assert.equal(started.status, 200, started.text);
     assert.equal((started.json as DecisionRecord).actionRun?.origin, "option");
     assert.equal((started.json as DecisionRecord).actionRun?.option, "Investigate now");
-    await actionDone(decision.id);
-    await idle();
-    const next = await post(decision.id, investigation());
-    assert.equal(next.status, 200, next.text);
-    assert.deepEqual((next.json as DecisionRecord).actionHistory.map((item) => item.origin), ["owner", "option"]);
+    assert.deepEqual((started.json as DecisionRecord).actionHistory.map((item) => item.origin), ["owner"]);
     await actionDone(decision.id);
   });
 
-  it("reads rows stored before this feature as started by an option, with the run as the only history", () => {
+  it("reads rows stored before this feature as started by an option, with no summary and no copy of the run in the history", () => {
     const decision = open();
     const legacy = { option: "Apply the fix", kind: "delegate", status: "completed", startedAt: 10, finishedAt: 20, agentRunId: null, reportId: null, taskId: "t-1", error: null };
     db.prepare(`UPDATE ops_decisions SET action_run = ?, action_history = '[]' WHERE id = ?`).run(JSON.stringify(legacy), decision.id);
     const read = get(decision.id);
     assert.equal(read.actionRun?.origin, "option");
-    assert.deepEqual(read.actionHistory, [read.actionRun]);
+    assert.equal(read.actionRun?.summary, null);
+    assert.equal(read.actionRun?.agentId, null);
+    assert.deepEqual(read.actionHistory, []);
+    const stale = JSON.stringify([{ ...legacy, origin: "option" }, { ...legacy, startedAt: 5, taskId: "t-0" }]);
+    db.prepare(`UPDATE ops_decisions SET action_history = ? WHERE id = ?`).run(stale, decision.id);
+    assert.deepEqual(get(decision.id).actionHistory.map((item) => item.taskId), ["t-0"]);
     db.prepare(`UPDATE ops_decisions SET action_run = NULL, action_history = '[]' WHERE id = ?`).run(decision.id);
     assert.deepEqual(get(decision.id).actionHistory, []);
     db.prepare(`UPDATE ops_decisions SET action_history = 'not json' WHERE id = ?`).run(decision.id);
@@ -563,9 +578,10 @@ describe("the latest run and the history", () => {
     await post(decision.id, investigation());
     await actionDone(decision.id);
     const listed = (await s1Request(web.base, "GET", `${OPS}/decisions`)).json as DecisionRecord[];
-    assert.equal(listed.find((item) => item.id === decision.id)?.actionHistory.length, 1);
+    assert.deepEqual(listed.find((item) => item.id === decision.id)?.actionHistory, []);
     const one = (await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`)).json as DecisionRecord;
-    assert.equal(one.actionHistory[0]?.origin, "owner");
+    assert.equal(one.actionRun?.origin, "owner");
+    assert.deepEqual(one.actionHistory, []);
   });
 });
 
@@ -626,8 +642,8 @@ describe("act-options", () => {
     const body = res.json as ActOptions;
     assert.deepEqual(body.agents.map((agent) => agent.name).sort(), ["Author", "Draft", "Other", "Target"]);
     const byName = Object.fromEntries(body.agents.map((agent) => [agent.name, agent]));
-    assert.deepEqual(byName.Other, { id: cast.other.id, name: "Other", area: "Finance", state: "active", suggested: false });
-    assert.deepEqual(byName.Draft, { id: cast.draft.id, name: "Draft", area: null, state: "draft", suggested: false });
+    assert.deepEqual(byName.Other, { id: cast.other.id, name: "Other", area: "Finance", state: "active", suggested: false, busy: false });
+    assert.deepEqual(byName.Draft, { id: cast.draft.id, name: "Draft", area: null, state: "draft", suggested: false, busy: false });
     assert.deepEqual(body.agents.filter((agent) => agent.suggested).map((agent) => agent.name), ["Target"]);
     const pilot = body.workspaces.find((workspace) => workspace.name === "pilot");
     assert.deepEqual(pilot?.repos.sort(), ["repo-a", "repo-b"]);

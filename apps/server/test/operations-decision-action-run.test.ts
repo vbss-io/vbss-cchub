@@ -73,6 +73,7 @@ const enclosingRepoState = (): string | null => {
 const enclosingBefore = enclosingRepoState();
 
 before(async () => {
+  hubActions.useOpsNotifier({ status: async () => ({ supported: false, appId: "test", toastsEnabled: null, appEnabled: null, registered: null, error: null }), show: async () => ({ ok: true, via: null, reason: null }) });
   s2InitRepo(box.repoA);
   delegation.updateSettings({ workspacesRoot: box.root, features: { operations: true, delegated: true } });
   const app = express();
@@ -189,7 +190,11 @@ describe("running an investigate action", () => {
     const run = started[0] as AgentRunRecord;
     assert.equal(run.trigger, "ask");
     assert.equal(answer.actionRun?.agentRunId, run.id);
-    assert.equal(run.question, `From decision ${decision.id}: ${decision.question}\nWhich dimension of the drop is behind it?`);
+    assert.equal(run.question, "Which dimension of the drop is behind it?");
+    const task = delegation.getTask(run.taskId as string) as TaskRecord;
+    assert.ok(task.prompt.includes(`From decision ${decision.id}: ${decision.question}\nWhich dimension of the drop is behind it?`));
+    assert.ok(task.prompt.includes(runs.DIRECT_ANSWER_LINE));
+    assert.equal(runs.DIRECT_ANSWER_LINE, "Start the report with a short section 'Direct answer' (2 to 4 sentences, in the language of the question) and end with a section 'Suggested next step' with one concrete step.");
   });
 
   it("settles to completed with the report, makes the follow-up due and shows it in the activity", async () => {
@@ -439,6 +444,8 @@ describe("the action run lifecycle", () => {
       startedAt: Date.now() - 1000,
       finishedAt: null,
       agentRunId: ids.agentRunId ?? null,
+      agentId: null,
+      summary: null,
       reportId: null,
       taskId: ids.taskId ?? null,
       error: null,
@@ -628,7 +635,7 @@ describe("the version token of a decision", () => {
     step(get(first.id));
     step(decisions.updateDecision(first.id, { status: "resolved", resolution: "x", chosenOption: "Wait one more week" }, T - 10));
     step(decisions.updateFollowUp(first.id, { followUpInDays: 2 }, T - 10));
-    step(decisions.storeActionRun(first.id, { option: "Apply the fix", origin: "option", kind: "delegate", status: "running", startedAt: T, finishedAt: null, agentRunId: null, reportId: null, taskId: "t", error: null }, T - 10));
+    step(decisions.storeActionRun(first.id, { option: "Apply the fix", origin: "option", kind: "delegate", status: "running", startedAt: T, finishedAt: null, agentRunId: null, reportId: null, taskId: "t", agentId: null, summary: null, error: null }, T - 10));
     step(decisions.updateFollowUp(first.id, { outcome: "done" }, T - 10));
     db.prepare(`UPDATE ops_decisions SET report_id = 'r2' WHERE id = ?`).run(first.id);
     assert.equal(hubActions.relinkRunDecisions("r2", "r3"), 1);

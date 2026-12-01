@@ -885,6 +885,17 @@ describe("the run origin and the action history of a decision", () => {
     assert.match(tools.find((item) => item.name === "ops_list")?.description ?? "", /done \(a person judged that it worked\) and attempts/);
   });
 
+  it("shows the summary of an action run in ops_get and ops_list within the caps", async () => {
+    const run = (summary: string) => ({ option: null, origin: "owner", kind: "investigate", status: "completed", startedAt: 1, finishedAt: 2, agentRunId: "r", agentId: "a1", reportId: "rep", taskId: null, summary, error: null });
+    route("GET", "/decisions/d21", { json: { id: "d21", status: "open", question: "q", actions: [], actionRun: run("s".repeat(600)), actionHistory: [] } });
+    const got = JSON.parse(textOf(await call("ops_get", { what: "decisions", id: "d21" }))) as { actionRun: { summary: string } };
+    assert.equal(got.actionRun.summary, "s".repeat(600));
+    route("GET", "/decisions", { json: [{ id: "d22", status: "open", question: "q", actions: [], actionRun: run("s".repeat(600)) }, { id: "d23", status: "open", question: "q", actions: [], actionRun: run("short") }] });
+    const items = jsonOf<{ items: { actionRun: { summary: string } }[] }>(await call("ops_list", { what: "decisions" })).items;
+    assert.equal(items[0]?.actionRun.summary, `${"s".repeat(300)}...[truncated 300 characters]`);
+    assert.equal(items[1]?.actionRun.summary, "short");
+  });
+
   it("tells the model about origin and history and offers no tool that can start an action", async () => {
     const { tools } = await listAll();
     const listText = tools.find((item) => item.name === "ops_list")?.description ?? "";

@@ -1,5 +1,5 @@
 import { serverSecrets } from "./profile.js";
-import { getSource } from "./store.js";
+import { getSource, listSources } from "./store.js";
 import { bad, credentialArgValues, credentialCommandValues, isObject, isSecretVariable } from "./validation.js";
 
 export const MASK_HEADER = "x-cchub-mask-secrets";
@@ -133,6 +133,11 @@ function redactExact(text: string, scope: readonly string[]): string {
   let out = text;
   for (const value of [...new Set(scope)].sort((a, b) => b.length - a.length)) out = out.split(value).join(REDACTED);
   return out;
+}
+
+export function redactSourceSecrets(text: string): string {
+  const scope = listSources({ includeArchived: true }).flatMap((source) => envValues(source.config));
+  return scope.length === 0 ? text : redactExact(text, scope);
 }
 
 export function maskSecrets(value: unknown, inherited: readonly string[] = [], diagnostic = false): unknown {

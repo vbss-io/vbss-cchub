@@ -630,8 +630,11 @@ const RUN_ERROR_LIST_CAP = 300;
 const RUN_ERROR_GET_CAP = 1_000;
 
 function cutRunError(run: unknown, cap: number): unknown {
-  if (!isJson(run) || typeof run.error !== "string" || run.error.length <= cap) return run;
-  return { ...run, error: `${run.error.slice(0, cap)}...[truncated ${run.error.length - cap} characters]` };
+  if (!isJson(run)) return run;
+  const cut = (value: unknown): unknown => (typeof value === "string" && value.length > cap ? `${value.slice(0, cap)}...[truncated ${value.length - cap} characters]` : value);
+  const error = cut(run.error);
+  const summary = cut(run.summary);
+  return error === run.error && summary === run.summary ? run : { ...run, error, summary };
 }
 
 function cutAttempt(attempt: unknown, cap: number): unknown {
@@ -899,7 +902,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "List Operations items",
     annotations: READ_ONLY,
     description:
-      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved) and followUp \"due\" (resolved decisions whose follow-up date has passed and that have no outcome yet; every decision shows followUpAt, outcome and outcomeAt); reports accepts agentId and limit. At most 100 items are returned; total says how many exist. A decision shows its actions (what the Hub can start for an option: kind investigate or delegate, the prompt cut at 300 characters in this list, truncated true when cut) and actionRun (the state of the latest one that was started, with origin \"option\" when it came from an option or \"owner\" when the person started it from the decision with no stored action) and actionHistory (the last 5 runs, newest first, with long errors cut). A decision also shows done (a person judged that it worked) and attempts (what was tried before a person said it did not work and the decision was reopened: at most 5, newest first, long text cut). Only a person starts an action, from the Hub app: no tool does.",
+      "List projects, sources, agents, chains, presets, decisions or reports (summaries; use ops_get for one item in full). Run it before creating anything so you do not duplicate. decisions accepts status (open, acknowledged, snoozed, resolved) and followUp \"due\" (resolved decisions whose follow-up date has passed and that have no outcome yet; every decision shows followUpAt, outcome and outcomeAt); reports accepts agentId and limit. At most 100 items are returned; total says how many exist. A decision shows its actions (what the Hub can start for an option: kind investigate or delegate, the prompt cut at 300 characters in this list, truncated true when cut) and actionRun (the state of the latest one that was started, with its summary, the short answer taken from the report or the task, and with origin \"option\" when it came from an option or \"owner\" when the person started it from the decision with no stored action) and actionHistory (the last 5 runs, newest first, with long errors cut). A decision also shows done (a person judged that it worked) and attempts (what was tried before a person said it did not work and the decision was reopened: at most 5, newest first, long text cut). Only a person starts an action, from the Hub app: no tool does.",
     inputSchema: objectSchema(
       {
         what: { type: "string", enum: [...WHAT] },

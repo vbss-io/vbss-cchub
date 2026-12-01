@@ -3,7 +3,7 @@ import { discoverWorkspaces } from "../workspaces.js";
 import { hasGitEntry } from "./repo-root.js";
 import { parseOwnerAction } from "./decision-action-parse.js";
 import type { OwnerActInput } from "./decision-actions.js";
-import { getAgent, listAgents } from "./store.js";
+import { getAgent, listActiveAgentRuns, listAgents } from "./store.js";
 import type { AgentState, DecisionRecord } from "./types.js";
 import { bad, isObject, permissionsOf } from "./validation.js";
 
@@ -11,7 +11,7 @@ export const SUGGESTED_TITLE_MAX = 100;
 export const TASK_PLACEHOLDER = "<describe what to do>";
 
 export interface ActOptions {
-  agents: { id: string; name: string; area: string | null; state: AgentState; suggested: boolean }[];
+  agents: { id: string; name: string; area: string | null; state: AgentState; suggested: boolean; busy: boolean }[];
   workspaces: { name: string; repos: string[] }[];
   suggestedQuestion: string;
   suggestedTitle: string;
@@ -34,8 +34,9 @@ export const suggestedPrompt = (decision: DecisionRecord): string =>
 
 export function actOptions(decision: DecisionRecord): ActOptions {
   const suggested = suggestedAgentIds(decision);
+  const busy = new Set(listActiveAgentRuns().map((run) => run.agentId));
   return {
-    agents: listAgents().map((agent) => ({ id: agent.id, name: agent.name, area: agent.config.area ?? null, state: agent.state, suggested: suggested.has(agent.id) })),
+    agents: listAgents().map((agent) => ({ id: agent.id, name: agent.name, area: agent.config.area ?? null, state: agent.state, suggested: suggested.has(agent.id), busy: busy.has(agent.id) })),
     workspaces: discoverWorkspaces(getSettings().workspacesRoot).map((workspace) => ({ name: workspace.name, repos: workspace.repos.filter((repo) => hasGitEntry(repo.path)).map((repo) => repo.name) })),
     suggestedQuestion: decision.question,
     suggestedTitle: decision.question.slice(0, SUGGESTED_TITLE_MAX),

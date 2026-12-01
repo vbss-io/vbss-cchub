@@ -112,11 +112,13 @@ const parseJson = <T>(text: string | null, fallback: T): T => {
   }
 };
 
-const readRun = (run: DecisionActionRun | null): DecisionActionRun | null => (run === null ? null : { ...run, origin: run.origin === "owner" ? "owner" : "option" });
+const readRun = (run: DecisionActionRun | null): DecisionActionRun | null => (run === null ? null : { ...run, origin: run.origin === "owner" ? "owner" : "option", agentId: run.agentId ?? null, summary: run.summary ?? null });
+
+const runKey = (run: DecisionActionRun): string => `${run.startedAt}:${run.agentRunId ?? ""}:${run.taskId ?? ""}`;
 
 const readHistory = (text: string, latest: DecisionActionRun | null): DecisionActionRun[] => {
   const stored = parseJson<DecisionActionRun[]>(text, []).map((run) => readRun(run) as DecisionActionRun);
-  return stored.length === 0 && latest !== null ? [latest] : stored.slice(0, ACTION_HISTORY_MAX);
+  return stored.filter((run) => latest === null || runKey(run) !== runKey(latest)).slice(0, ACTION_HISTORY_MAX);
 };
 
 const toDecision = (row: DecisionRow): DecisionRecord => {
@@ -547,10 +549,15 @@ export function planDecisionUpdate(id: string, patch: DecisionPatch, now: number
 
 export const updateDecision = (id: string, patch: DecisionPatch, now: number = Date.now()): DecisionRecord => planDecisionUpdate(id, patch, now).apply();
 
-const runKey = (run: DecisionActionRun): string => `${run.startedAt}:${run.agentRunId ?? ""}:${run.taskId ?? ""}`;
+export const historyWith = (current: Pick<DecisionRecord, "actionHistory" | "actionRun">, run: DecisionActionRun): DecisionActionRun[] => {
+  const previous = current.actionRun !== null && runKey(current.actionRun) !== runKey(run) ? [current.actionRun] : [];
+  return [...previous, ...current.actionHistory].filter((item) => runKey(item) !== runKey(run)).slice(0, ACTION_HISTORY_MAX);
+};
 
-export const historyWith = (current: Pick<DecisionRecord, "actionHistory">, run: DecisionActionRun): DecisionActionRun[] =>
-  [run, ...current.actionHistory.filter((item) => runKey(item) !== runKey(run))].slice(0, ACTION_HISTORY_MAX);
+export function findDecisionByAgentRun(agentRunId: string): DecisionRecord | null {
+  const row = db.prepare(`SELECT ${columns} FROM ops_decisions WHERE action_run IS NOT NULL AND json_extract(action_run, '$.agentRunId') = ? LIMIT 1`).get(agentRunId) as DecisionRow | undefined;
+  return row ? toDecision(row) : null;
+}
 
 export function storeActionRun(id: string, actionRun: DecisionActionRun, now: number, options: { followUp: boolean } = { followUp: false }): DecisionRecord | null {
   const current = getDecision(id, now);
