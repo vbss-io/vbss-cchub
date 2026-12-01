@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
   agoText,
   changeView,
+  coverageText,
+  dashNumber,
   layoutText,
   missingText,
   pageIdAfterChange,
@@ -86,6 +88,25 @@ describe("dashboard helpers", () => {
     expect(agoText(now - 5 * 60_000, now)).toBe("5 min ago");
     expect(agoText(now - 3 * 3_600_000, now)).toBe("3 h ago");
     expect(agoText(now - 72 * 3_600_000, now)).toBe("3 days ago");
+  });
+
+  test("numbers keep currency, percent, duration and bytes and drop every other unit word", () => {
+    expect(dashNumber(259, "clicks")).toBe("259");
+    expect(dashNumber(15937, "credits")).toBe("15,937");
+    expect(dashNumber(12, "%")).toBe("12%");
+    expect(dashNumber(1500, "ms")).toBe("1.5 s");
+    expect(dashNumber(2048, "bytes")).toBe("2 KB");
+    expect(dashNumber(5, "usd")).toBe("$5.00");
+    expect(dashNumber(7, "days")).toBe("7 days");
+    expect(dashNumber(null, "USD")).toBe("unknown");
+    expect(dashNumber(3, null)).toBe("3");
+  });
+
+  test("a coverage hint only shows when some series have no value for the period", () => {
+    expect(coverageText({ coverage: { used: 3, total: 6 } })).toBe("3 of 6 series");
+    expect(coverageText({ coverage: { used: 6, total: 6 } })).toBeNull();
+    expect(coverageText({ coverage: null })).toBeNull();
+    expect(coverageText({})).toBeNull();
   });
 
   test("the page stays when it still exists and falls back to the first one", () => {

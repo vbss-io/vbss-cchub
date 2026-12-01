@@ -140,7 +140,7 @@ describe("granularity", () => {
   it("reads daily series by day", () => {
     const value = series.readSelector(build([{ points: days(3) }]), sel());
     assert.equal(value.period?.granularity, "day");
-    assert.equal(value.period?.label, "2026-12-03");
+    assert.equal(value.period?.label, "Dec 3");
     assert.equal(value.value, 12);
     assert.equal(value.previous?.value, 11);
     assert.equal(value.change?.comparable, true);
@@ -233,9 +233,45 @@ describe("combining several series", () => {
     const only: Spec = { dimensions: { project: "alpha" }, points: [pt("2026-10-01", "2026-10-31", 5), pt("2026-11-01", "2026-11-30", 7)] };
     const lagging: Spec = { dimensions: { project: "beta" }, points: [pt("2026-10-01", "2026-10-31", 3)] };
     const value = series.readSelector(build([only, lagging]), sel());
-    assert.equal(value.value, 8);
-    assert.equal(value.period?.label, "Oct 2026");
+    assert.equal(value.value, 7);
+    assert.equal(value.period?.label, "Nov 2026");
+    assert.deepEqual(value.coverage, { used: 1, total: 2 });
+    assert.equal(value.previous?.value, 8);
+  });
+
+  it("ignores series without points, counts them, and shows the newest period of any series", () => {
+    const specs: Spec[] = [
+      { dimensions: { project: "alpha" }, points: [NOV] },
+      { dimensions: { project: "beta" }, points: [OCT] },
+      { dimensions: { project: "gamma" }, points: [] },
+      { dimensions: { project: "delta" }, points: [pt("2026-11-01", "2026-11-30", null)] },
+    ];
+    const value = series.readSelector(build(specs), sel());
+    assert.equal(value.state, "ok");
+    assert.equal(value.value, 150);
+    assert.equal(value.withoutData, 2);
+    assert.deepEqual(value.coverage, { used: 1, total: 4 });
+    assert.equal(value.previous?.value, 100);
     assert.equal(value.stale, null);
+  });
+
+  it("is no-data when every matching series is empty and keeps the count", () => {
+    const value = series.readSelector(build([{ dimensions: { project: "alpha" }, points: [] }, { dimensions: { project: "beta" }, points: [] }]), sel());
+    assert.deepEqual([value.state, value.withoutData, value.matched], ["no-data", 2, 2]);
+  });
+
+  it("averages, takes the min and the max over only the series that have the latest period", () => {
+    const specs: Spec[] = [10, 30].map((value, index) => ({ unit: "%", dimensions: { project: index === 0 ? "alpha" : "beta" }, points: [pt("2026-10-01", "2026-10-31", value), ...(index === 0 ? [pt("2026-11-01", "2026-11-30", 50)] : [])] }));
+    assert.equal(series.readSelector(build(specs), sel()).value, 50);
+    const both: Spec[] = [10, 30].map((value, index) => ({ dimensions: { project: index === 0 ? "alpha" : "beta" }, points: [pt("2026-11-01", "2026-11-30", value)] }));
+    for (const [aggregate, expected] of [["avg", 20], ["min", 10], ["max", 30]] as const) assert.equal(series.readSelector(build(both), sel({ aggregate })).value, expected);
+  });
+
+  it("does not let an empty total hide the breakdown that has data", () => {
+    const index = build([{ points: [] }, { dimensions: { service: "a" }, points: [NOV] }, { dimensions: { service: "b" }, points: [NOV] }]);
+    const value = series.readSelector(index, sel());
+    assert.equal(value.value, 300);
+    assert.equal(value.matched, 2);
   });
 
   it("marks the sum partial when one slice is partial", () => {
@@ -441,11 +477,31 @@ describe("defaults and speed", () => {
 describe("labels and edge cases", () => {
   it("labels weeks, quarters and years by their range or year", () => {
     const week = series.readSelector(build([{ points: [pt("2026-11-23", "2026-11-29", 5)] }], Date.parse("2026-11-30T00:00:00Z")), sel());
-    assert.deepEqual([week.period?.granularity, week.period?.label], ["week", "2026-11-23 to 2026-11-29"]);
+    assert.deepEqual([week.period?.granularity, week.period?.label], ["week", "Nov 23 to 29"]);
     const quarter = series.readSelector(build([{ points: [pt("2026-07-01", "2026-09-30", 5)] }], Date.parse("2026-10-05T00:00:00Z")), sel());
-    assert.deepEqual([quarter.period?.granularity, quarter.period?.label], ["quarter", "2026-07-01 to 2026-09-30"]);
+    assert.deepEqual([quarter.period?.granularity, quarter.period?.label], ["quarter", "Jul 1 to Sep 30"]);
     const year = series.readSelector(build([{ points: [pt("2026-01-01", "2026-12-31", 5)] }], Date.parse("2027-01-05T00:00:00Z")), sel());
     assert.deepEqual([year.period?.granularity, year.period?.label], ["year", "2026"]);
+    const across = series.readSelector(build([{ points: [pt("2026-12-28", "2027-01-03", 5)] }], Date.parse("2027-01-04T00:00:00Z")), sel());
+    assert.equal(across.period?.label, "Dec 28, 2026 to Jan 3, 2027");
+    const day = series.readSelector(build([{ points: [pt("2026-12-01", "2026-12-01", 5, "partial")] }]), sel());
+    assert.deepEqual([day.period?.label, day.period?.partial], ["Dec 1", true]);
+  });
+
+  it("drops a zero Other row and the zero rows of a long share, and says how many", () => {
+    const values = [50, 40, 30, 20, 10, 5, 0, 0, 0];
+    const specs: Spec[] = values.map((value, index) => ({ dimensions: { service: `s${index}` }, points: [NOV].map((point) => ({ ...point, value })) }));
+    const share = series.readShare(build(specs), sel(), { dimension: "service" }, 6);
+    assert.deepEqual(share.rows.map((row) => row.label), ["s0", "s1", "s2", "s3", "s4", "s5"]);
+    assert.equal(share.zero, 3);
+    assert.equal(share.more, 0);
+    const few = series.readShare(build(specs.slice(4, 7)), sel(), { dimension: "service" });
+    assert.equal(few.zero, 0);
+    assert.equal(few.rows.length, 3);
+    const zeroTail = series.readShare(build(specs.slice(0, 5).concat([{ dimensions: { service: "z" }, points: [{ ...NOV, value: 0 }] }])), sel(), { dimension: "service" }, 3);
+    assert.deepEqual(zeroTail.rows.map((row) => row.label), ["s0", "s1", "s2", "Other"]);
+    const noOther = series.readShare(build(specs.slice(0, 3).concat([{ dimensions: { service: "z" }, points: [{ ...NOV, value: 0 }] }])), sel(), { dimension: "service" }, 3);
+    assert.deepEqual(noOther.rows.map((row) => row.label), ["s0", "s1", "s2"]);
   });
 
   it("drops the tail instead of grouping it when the unit cannot be added", () => {

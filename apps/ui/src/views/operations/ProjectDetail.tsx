@@ -11,7 +11,17 @@ import { relativeTime } from "../../time";
 import { DecisionsInbox } from "./DecisionsInbox";
 import { CompletenessBadge, KeyNumbers, sourceNeedsStaleTag, StaleBadge, type PinControl } from "./metrics";
 import { PinnedNumbers } from "./PinnedNumbers";
+import type { PinPicks } from "./PinEditor";
 import { BackBar, ErrorLine, LoadableBlock, ProjectSlug, ReportRow, Section, StaleBanner, StateChip } from "./parts";
+
+const pinPicks = (sources: readonly { id: string; name: string; archivedAt: number | null }[], overview: OpsProjectOverview): PinPicks => {
+  const metrics: Record<string, string[]> = {};
+  for (const metric of [...overview.metrics, ...overview.shared.flatMap((group) => group.metrics)]) {
+    const list = (metrics[metric.sourceId] ??= []);
+    if (!list.includes(metric.metric)) list.push(metric.metric);
+  }
+  return { sources: sources.filter((source) => source.archivedAt === null).map((source) => ({ id: source.id, name: source.name })), metrics };
+};
 
 interface Props {
   overview: OpsProjectOverview;
@@ -166,7 +176,7 @@ export function ProjectDetail({ overview, state, now, onBack, onOpenReport }: Pr
         </p>
       )}
 
-      <PinnedNumbers pinned={current.pinned ?? []} refs={refs} busy={pinBusy} onChange={savePins} />
+      <PinnedNumbers pinned={current.pinned ?? []} refs={refs} busy={pinBusy} picks={pinPicks(sources, current)} onChange={savePins} />
 
       <KeyNumbers overview={current} sources={sources} pin={pin} />
 

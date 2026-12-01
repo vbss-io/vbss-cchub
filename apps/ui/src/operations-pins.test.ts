@@ -123,6 +123,20 @@ test("editing a pin keeps the change watch and the metric it is compared with", 
   const form = pinFormOf(ref);
   const edited = applyPinForm(ref, { ...form, min: "5" }, []);
   expect(edited).toEqual({ sourceId: "s1", metric: "forecast", limits: { min: 5, maxMetric: { sourceId: "s2", metric: "budget" } }, watch: { changePct: 20, direction: "down" } });
-  const cleared = applyPinForm({ sourceId: "s1", metric: "forecast", limits: { maxMetric: { sourceId: "s2", metric: "budget" } } }, { ...form, min: "" }, []);
+  const bare: OpsKeyMetricRef = { sourceId: "s1", metric: "forecast", limits: { maxMetric: { sourceId: "s2", metric: "budget" } } };
+  const cleared = applyPinForm(bare, { ...pinFormOf(bare), min: "" }, []);
   expect(cleared).toEqual({ sourceId: "s1", metric: "forecast", limits: { maxMetric: { sourceId: "s2", metric: "budget" } } });
+});
+
+test("the change watch and the comparison are validated and the base needs a percent", () => {
+  const ref: OpsKeyMetricRef = { sourceId: "s1", metric: "m" };
+  const form = pinFormOf(ref);
+  expect(applyPinForm(ref, { ...form, watchMinBase: "5" }, [])).toBe("Give the percent change to watch, or clear the base.");
+  expect(applyPinForm(ref, { ...form, watchPct: "0" }, [])).toMatch(/above 0/);
+  expect(applyPinForm(ref, { ...form, watchPct: "10", watchMinBase: "x" }, [])).toBe("The minimum base must be a number.");
+  expect(applyPinForm(ref, { ...form, watchPct: "10", watchDirection: "any" }, [])).toEqual({ ...ref, watch: { changePct: 10, direction: "any" } });
+  expect(applyPinForm(ref, { ...form, compareMetric: "b" }, [])).toBe("Pick both the source and the number to compare with.");
+  expect(applyPinForm(ref, { ...form, max: "5", compareSource: "s2", compareMetric: "b" }, [])).toMatch(/not both/);
+  expect(applyPinForm(ref, { ...form, compareSource: "s2", compareMetric: "b" }, [])).toEqual({ ...ref, limits: { maxMetric: { sourceId: "s2", metric: "b" } } });
+  expect(applyPinForm({ ...ref, watch: { changePct: 5, direction: "up" } }, { ...form, watchPct: "" }, [])).toEqual(ref);
 });

@@ -2104,21 +2104,30 @@
   gap: 8px 12px;
 }
 
-.ops-dash__chips {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 6px;
-  max-width: 100%;
-  overflow-x: auto;
-  padding-bottom: 2px;
+.ops-dash > * {
+  flex-shrink: 0;
 }
 
-.ops-dash__chips .pill {
-  flex: none;
+.ops-dash__chips {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ops-dash__collected {
+  margin: 0;
+}
+
+.ops-dash__coverage {
   white-space: nowrap;
+}
+
+.ops__pinmore > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .ops-dash__banner {

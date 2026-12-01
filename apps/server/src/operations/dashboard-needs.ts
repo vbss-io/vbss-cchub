@@ -124,7 +124,7 @@ function decisionItems(now: number): NeedItem[] {
   const followUps = listDecisions({ followUpDue: true, now, limit: 1000 }).map((decision) =>
     item(
       { kind: "follow-up", id: decision.id, title: cut(decision.question, TITLE_CUT), detail: decision.resolution === null ? null : cut(decision.resolution, DETAIL_CUT), severity: "info", projectIds: decision.projects, at: decision.followUpAt ?? decision.updatedAt },
-      "Record outcome",
+      "Review result",
       decisionTarget(decision.id),
     ),
   );

@@ -1,4 +1,4 @@
-import { formatMetricValue, UNKNOWN } from "./operations-format";
+import { formatMetricValue, isCurrencyCode, UNKNOWN } from "./operations-format";
 
 export type DashFormat = "number" | "currency" | "percent" | "duration" | "bytes";
 
@@ -98,6 +98,8 @@ export interface DashValue {
   previous: { value: number; period: DashPeriod } | null;
   change: DashChange | null;
   matched: number;
+  withoutData?: number;
+  coverage?: { used: number; total: number } | null;
   stale: { ageDays: number } | null;
   note: string | null;
 }
@@ -118,6 +120,7 @@ export interface DashShare {
   total: number | null;
   rows: { key: string; label: string; value: number; pct: number | null }[];
   more: number;
+  zero?: number;
   omitted: number;
   stale: { ageDays: number } | null;
   note: string | null;
@@ -190,8 +193,21 @@ export function missingText(value: Pick<DashValue, "sourceId" | "metric" | "sour
   return `${NO_DATA_TEXT}: ${where}`;
 }
 
+const KEPT_UNITS: ReadonlySet<string> = new Set(["%", "percent", "pct", "ratio", "bytes", "byte", "b", "ms", "s", "sec", "seconds", "min", "minutes", "h", "hours", "days"]);
+
+export function dashNumber(value: number | null, unit: string | null): string {
+  if (value === null) return UNKNOWN;
+  const text = (unit ?? "").trim();
+  return formatMetricValue(value, KEPT_UNITS.has(text.toLowerCase()) || isCurrencyCode(text.toUpperCase()) ? text : "");
+}
+
 export function valueText(value: DashValue): string {
-  return value.value === null ? UNKNOWN : formatMetricValue(value.value, value.unit ?? "");
+  return dashNumber(value.value, value.unit);
+}
+
+export function coverageText(value: { coverage?: { used: number; total: number } | null }): string | null {
+  const coverage = value.coverage ?? null;
+  return coverage === null || coverage.used >= coverage.total ? null : `${coverage.used} of ${coverage.total} series`;
 }
 
 export function periodChip(period: DashPeriod | null): string | null {
@@ -214,7 +230,7 @@ export function changeView(change: DashChange | null, unit: string | null): Chan
   const muted = change.partial;
   const title = change.partial ? "The latest period is not complete, so this change is partial." : null;
   if (change.kind === "no_change") return { text: "no change", direction: "flat", muted, title };
-  if (change.kind === "from_zero") return { text: `${sign(change.abs ?? 0)}${formatMetricValue(change.abs ?? 0, unit ?? "")} from zero`, direction: (change.abs ?? 0) >= 0 ? "up" : "down", muted, title };
+  if (change.kind === "from_zero") return { text: `${sign(change.abs ?? 0)}${dashNumber(change.abs ?? 0, unit)} from zero`, direction: (change.abs ?? 0) >= 0 ? "up" : "down", muted, title };
   if (change.kind === "change" && change.pct !== null) {
     const pct = Math.round(change.pct * 10) / 10;
     return { text: `${sign(pct)}${pct}%`, direction: pct > 0 ? "up" : pct < 0 ? "down" : "flat", muted, title };
