@@ -2087,3 +2087,8 @@
 .ops__resultbtns:empty {
   display: none;
 }
+
+.ops__summary-more {
+  align-self: flex-start;
+  width: auto;
+}

@@ -128,7 +128,7 @@ describe("the summary of a report", () => {
     ["a Direct answer heading", "# Report\n\nIntro text.\n\n## Direct answer\n\nThe drop comes from the checkout in one region.\nIt began on Monday.\n\n## Details\n\nMore.", "The drop comes from the checkout in one region. It began on Monday."],
     ["a bold Resposta direta marker on its own line", "Resumo\n\n**Resposta direta**\n\nA queda vem do checkout.\n\nOutro paragrafo.", "A queda vem do checkout."],
     ["a marker with the text on the same line and emphasis around it", "**Direct answer:** The *cause* is the **new** release.\nSecond line.\n\nLater paragraph.", "The cause is the new release. Second line."],
-    ["an Answer marker with a colon", "Answer: yes, it is real.\n\nMore.", "yes, it is real."],
+    ["an Answer marker with a colon", "Answer: yes, it is real.\n\nMore.", "Yes, it is real."],
     ["a marker in lower case under a heading", "### direct answer\n\nIt is a tracking problem.", "It is a tracking problem."],
     ["no marker: the first paragraph after the headings", "# Title\n## Subtitle\n\n---\n\nThe first real paragraph says\nthe data is fine.\n\nSecond paragraph.", "The first real paragraph says the data is fine."],
     ["a body with Windows line ends", "# T\r\n\r\nFirst paragraph here.\r\n\r\nSecond.", "First paragraph here."],
@@ -149,6 +149,7 @@ describe("the summary of a report", () => {
     assert.equal(text.endsWith("..."), true);
     assert.equal(text.includes("**"), false);
     assert.equal(summary.extractReportSummary(`Short ${"x".repeat(600)}`)?.length, 600);
+    assert.equal(summary.extractReportSummary("**Direct answer:** the data does not justify waiting."), "The data does not justify waiting.");
   });
 
   it("takes the first 600 characters of the final message of a task", () => {
@@ -268,11 +269,11 @@ describe("announcing the result of an action", () => {
     const report = store.createReport({ agentId: cast.target.id, runId: created.id, title: "T", body: "Direct answer: it is the checkout." });
     runs.settleAgentRun(store.updateAgentRun(created.id, { status: "completed", reportId: report.id, finishedAt: Date.now() }));
     const listed = (await s1Request(web.base, "GET", `${OPS}/decisions`)).json as DecisionRecord[];
-    assert.equal(listed.find((item) => item.id === decision.id)?.actionRun?.summary, "it is the checkout.");
+    assert.equal(listed.find((item) => item.id === decision.id)?.actionRun?.summary, "It is the checkout.");
     const one = (await s1Request(web.base, "GET", `${OPS}/decisions/${decision.id}`)).json as DecisionRecord;
-    assert.equal(one.actionRun?.summary, "it is the checkout.");
+    assert.equal(one.actionRun?.summary, "It is the checkout.");
     const brief = (await s1Request(web.base, "GET", `${OPS}/briefing`)).json as { decisions: { id: string; actionRun: DecisionActionRun | null }[] };
-    assert.equal(brief.decisions.find((item) => item.id === decision.id)?.actionRun?.summary, "it is the checkout.");
+    assert.equal(brief.decisions.find((item) => item.id === decision.id)?.actionRun?.summary, "It is the checkout.");
   });
 
   it("gives the agent api the result of an action and still hides the run itself", async () => {
@@ -285,7 +286,7 @@ describe("announcing the result of an action", () => {
     const listed = await s1Request(web.base, "GET", `${OPS}/agent-api/decisions`, undefined, { "X-Ops-Run-Token": token.issueRunToken(reader.id) });
     assert.equal(listed.status, 200, listed.text);
     const row = (listed.json as { decisions: Record<string, unknown>[] }).decisions.find((item) => item.id === decision.id);
-    assert.deepEqual(row?.actionResult, { kind: "investigate", status: "completed", summary: "it is the checkout." });
+    assert.deepEqual(row?.actionResult, { kind: "investigate", status: "completed", summary: "It is the checkout." });
     assert.equal("actionRun" in (row ?? {}), false);
     store.updateAgentRun(reader.id, { status: "completed", finishedAt: Date.now() });
   });
