@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { glanceNumbersOf, groupByScope, changesOf, type ChangeItem } from "./operations-changes";
-import { isPinned, movePin, PIN_LABEL_MAX, PIN_LIMIT, refCovers, renamePin, togglePin } from "./operations-pins";
+import { applyPinForm, isPinned, movePin, PIN_LABEL_MAX, PIN_LIMIT, pinFormOf, refCovers, renamePin, togglePin } from "./operations-pins";
 import type { OpsKeyMetricRef, OpsMetricDelta, OpsOverviewMetric, OpsPinnedMetric, OpsProjectOverview } from "./operations-types";
 import { metric, projectOverview } from "./test-support/operations-fixtures";
 
@@ -116,4 +116,13 @@ test("grouping by scope keeps every pinned change ahead of the unpinned ones of 
   });
   const ordered = groupByScope([make("a", "a-pin", true), make("b", "b-pin", true), make("a", "a-plain", false), make("b", "b-plain", false)]);
   expect(ordered.map((item) => item.key)).toEqual(["a-a-pin", "b-b-pin", "a-a-plain", "b-b-plain"]);
+});
+
+test("editing a pin keeps the change watch and the metric it is compared with", () => {
+  const ref: OpsKeyMetricRef = { sourceId: "s1", metric: "forecast", limits: { min: 1, maxMetric: { sourceId: "s2", metric: "budget" } }, watch: { changePct: 20, direction: "down" } };
+  const form = pinFormOf(ref);
+  const edited = applyPinForm(ref, { ...form, min: "5" }, []);
+  expect(edited).toEqual({ sourceId: "s1", metric: "forecast", limits: { min: 5, maxMetric: { sourceId: "s2", metric: "budget" } }, watch: { changePct: 20, direction: "down" } });
+  const cleared = applyPinForm({ sourceId: "s1", metric: "forecast", limits: { maxMetric: { sourceId: "s2", metric: "budget" } } }, { ...form, min: "" }, []);
+  expect(cleared).toEqual({ sourceId: "s1", metric: "forecast", limits: { maxMetric: { sourceId: "s2", metric: "budget" } } });
 });

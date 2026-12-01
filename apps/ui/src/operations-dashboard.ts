@@ -1,0 +1,263 @@
+import { formatMetricValue, UNKNOWN } from "./operations-format";
+
+export type DashFormat = "number" | "currency" | "percent" | "duration" | "bytes";
+
+export interface DashSelector {
+  sourceId: string;
+  metric: string;
+  projectId?: string | null;
+  where?: Record<string, string>;
+  aggregate?: "sum" | "avg" | "min" | "max";
+  format?: DashFormat;
+}
+
+export type DashWidgetDef =
+  | { type: "kpi"; label: string; metric: DashSelector; note?: string }
+  | { type: "table"; title?: string; rows: { label: string; metric: DashSelector; breakdownBy?: string }[] }
+  | { type: "share"; title: string; metric: DashSelector; by: "project" | { dimension: string }; top?: number }
+  | { type: "trend"; title: string; metric: DashSelector }
+  | { type: "needs"; title?: string; scope?: "all" | "project" }
+  | { type: "text"; title?: string; markdown: string };
+
+export interface DashSectionDef {
+  title: string;
+  note?: string;
+  columns?: 1 | 2 | 3 | 4;
+  widgets: DashWidgetDef[];
+}
+
+export interface DashPageDef {
+  id: string;
+  title: string;
+  projectId?: string | null;
+  sections: DashSectionDef[];
+}
+
+export interface DashLayout {
+  version: 1;
+  pages: DashPageDef[];
+}
+
+export interface DashWarning {
+  path: string;
+  reason: string;
+}
+
+export interface DashVersion {
+  id: string;
+  savedAt: number;
+  note: string | null;
+  custom: boolean;
+}
+
+export interface DashProposal {
+  id: string;
+  createdAt: number;
+  agentId: string | null;
+  agentName: string | null;
+  note: string | null;
+  warnings: DashWarning[];
+  pages: number;
+}
+
+export interface DashView {
+  layout: DashLayout;
+  source: "default" | "custom";
+  updatedAt: number | null;
+  versions: DashVersion[];
+  proposals: DashProposal[];
+  warnings: DashWarning[];
+}
+
+export interface DashPeriod {
+  from: string;
+  to: string;
+  partial: boolean;
+  granularity: string;
+  label: string;
+}
+
+export interface DashChange {
+  kind: "change" | "from_zero" | "no_change" | "unknown";
+  pct: number | null;
+  abs: number | null;
+  comparable: boolean;
+  partial: boolean;
+  reason: string | null;
+}
+
+export interface DashValue {
+  state: "ok" | "no-series" | "no-data";
+  sourceId: string;
+  metric: string;
+  sourceName: string | null;
+  value: number | null;
+  unit: string | null;
+  format: DashFormat;
+  period: DashPeriod | null;
+  previous: { value: number; period: DashPeriod } | null;
+  change: DashChange | null;
+  matched: number;
+  stale: { ageDays: number } | null;
+  note: string | null;
+}
+
+export interface DashBreakdown {
+  dimension: string;
+  items: { value: string; amount: number; share: number | null }[];
+  more: number;
+}
+
+export interface DashShare {
+  state: "ok" | "no-series" | "no-data";
+  sourceId: string;
+  metric: string;
+  sourceName: string | null;
+  unit: string | null;
+  period: DashPeriod | null;
+  total: number | null;
+  rows: { key: string; label: string; value: number; pct: number | null }[];
+  more: number;
+  omitted: number;
+  stale: { ageDays: number } | null;
+  note: string | null;
+}
+
+export interface DashTrend extends DashValue {
+  points: { from: string; to: string; value: number; partial: boolean }[];
+}
+
+export interface DashNeedTarget {
+  area: "needs" | "projects";
+  kind: "alert" | "decision" | "project";
+  id: string;
+}
+
+export interface DashNeedItem {
+  kind: "alert" | "breach" | "result" | "decision" | "follow-up";
+  id: string;
+  title: string;
+  detail: string | null;
+  severity: "info" | "warning" | "critical";
+  overdue: boolean;
+  action: { label: string; target: DashNeedTarget };
+  link: DashNeedTarget;
+}
+
+export interface DashNeeds {
+  items: DashNeedItem[];
+  total: number;
+  more: number;
+}
+
+export interface DashTable {
+  rows: { value: DashValue; breakdown: DashBreakdown | null }[];
+}
+
+export type DashResolved = DashValue | DashShare | DashTrend | DashNeeds | DashTable | null;
+
+export type DashRenderedWidget = DashWidgetDef & { resolved: DashResolved };
+
+export interface DashRenderedPage {
+  id: string;
+  title: string;
+  projectId?: string | null;
+  sections: (Omit<DashSectionDef, "widgets"> & { widgets: DashRenderedWidget[] })[];
+}
+
+export interface DashPageSummary {
+  id: string;
+  title: string;
+  projectId: string | null;
+  needs: number;
+}
+
+export interface DashRender {
+  page: DashRenderedPage;
+  pages: DashPageSummary[];
+  source: "default" | "custom" | "proposal";
+  proposalId: string | null;
+  updatedAt: number | null;
+  collectedAt: number | null;
+  generatedAt: number;
+}
+
+export const NO_DATA_TEXT = "no data collected";
+
+export function missingText(value: Pick<DashValue, "sourceId" | "metric" | "sourceName" | "state" | "note">): string {
+  const where = `${value.sourceName ?? value.sourceId} / ${value.metric}`;
+  if (value.note !== null) return `${NO_DATA_TEXT}: ${where} (${value.note})`;
+  return `${NO_DATA_TEXT}: ${where}`;
+}
+
+export function valueText(value: DashValue): string {
+  return value.value === null ? UNKNOWN : formatMetricValue(value.value, value.unit ?? "");
+}
+
+export function periodChip(period: DashPeriod | null): string | null {
+  if (period === null) return null;
+  return period.partial ? `${period.label}, partial` : period.label;
+}
+
+export interface ChangeView {
+  text: string;
+  direction: "up" | "down" | "flat" | "none";
+  muted: boolean;
+  title: string | null;
+}
+
+const sign = (value: number): string => (value > 0 ? "+" : "");
+
+export function changeView(change: DashChange | null, unit: string | null): ChangeView {
+  if (change === null) return { text: "", direction: "none", muted: true, title: null };
+  if (!change.comparable) return { text: "no comparison", direction: "none", muted: true, title: change.reason };
+  const muted = change.partial;
+  const title = change.partial ? "The latest period is not complete, so this change is partial." : null;
+  if (change.kind === "no_change") return { text: "no change", direction: "flat", muted, title };
+  if (change.kind === "from_zero") return { text: `${sign(change.abs ?? 0)}${formatMetricValue(change.abs ?? 0, unit ?? "")} from zero`, direction: (change.abs ?? 0) >= 0 ? "up" : "down", muted, title };
+  if (change.kind === "change" && change.pct !== null) {
+    const pct = Math.round(change.pct * 10) / 10;
+    return { text: `${sign(pct)}${pct}%`, direction: pct > 0 ? "up" : pct < 0 ? "down" : "flat", muted, title };
+  }
+  return { text: "no comparison", direction: "none", muted: true, title: change.reason };
+}
+
+export const staleText = (stale: { ageDays: number } | null): string | null => (stale === null ? null : `Last data is ${stale.ageDays} days old`);
+
+export function trendPath(points: readonly { value: number }[], width: number, height: number, pad = 2): string {
+  if (points.length === 0) return "";
+  const values = points.map((point) => point.value);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const span = high - low;
+  const step = points.length === 1 ? 0 : (width - pad * 2) / (points.length - 1);
+  return points
+    .map((point, index) => {
+      const x = pad + index * step;
+      const y = span === 0 ? height / 2 : height - pad - ((point.value - low) / span) * (height - pad * 2);
+      return `${index === 0 ? "M" : "L"}${Math.round(x * 100) / 100} ${Math.round(y * 100) / 100}`;
+    })
+    .join(" ");
+}
+
+export function agoText(timestamp: number | null, now: number): string {
+  if (timestamp === null) return "never";
+  const minutes = Math.max(Math.floor((now - timestamp) / 60_000), 0);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
+export const pageIdAfterChange = (pages: readonly DashPageSummary[], current: string | null): string | null => (current !== null && pages.some((page) => page.id === current) ? current : (pages[0]?.id ?? null));
+
+export const layoutText = (layout: DashLayout): string => JSON.stringify(layout, null, 2);
+
+export function parseLayoutText(text: string): { layout: unknown } | { error: string } {
+  try {
+    return { layout: JSON.parse(text) as unknown };
+  } catch (err) {
+    return { error: `The text is not valid JSON: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}

@@ -1,0 +1,238 @@
+import { Markdown } from "../../markdown";
+import {
+  changeView,
+  missingText,
+  periodChip,
+  staleText,
+  trendPath,
+  valueText,
+  type DashNeedItem,
+  type DashNeedTarget,
+  type DashNeeds,
+  type DashRenderedWidget,
+  type DashShare,
+  type DashTable,
+  type DashTrend,
+  type DashValue,
+} from "../../operations-dashboard";
+import { formatMetricValue } from "../../operations-format";
+
+export interface WidgetActions {
+  onOpenTarget: (target: DashNeedTarget) => void;
+}
+
+function Change({ value }: { value: DashValue }) {
+  const view = changeView(value.change, value.unit);
+  if (view.direction === "none" && view.text === "") return null;
+  return (
+    <span className={`ops-dash__change ops-dash__change--${view.direction}${view.muted ? " ops-dash__change--muted" : ""}`} title={view.title ?? undefined}>
+      {view.text}
+    </span>
+  );
+}
+
+function PeriodChip({ value }: { value: DashValue }) {
+  const text = periodChip(value.period);
+  return text === null ? null : <span className="chip ops-dash__period">{text}</span>;
+}
+
+function Stale({ value }: { value: { stale: { ageDays: number } | null } }) {
+  const text = staleText(value.stale);
+  return text === null ? null : <span className="tag tag--pend ops-dash__stale">{text}</span>;
+}
+
+const Missing = ({ value }: { value: Pick<DashValue, "sourceId" | "metric" | "sourceName" | "state" | "note"> }) => <p className="ops-dash__missing muted small">{missingText(value)}</p>;
+
+export function KpiWidget({ label, note, value }: { label: string; note?: string; value: DashValue }) {
+  return (
+    <article className="ops-dash__card ops-dash__kpi" aria-label={label}>
+      <h3 className="ops-dash__label">{label}</h3>
+      {value.state === "ok" ? (
+        <>
+          <p className="ops-dash__big">{valueText(value)}</p>
+          <p className="ops-dash__meta">
+            <PeriodChip value={value} />
+            <Change value={value} />
+            <Stale value={value} />
+          </p>
+        </>
+      ) : (
+        <Missing value={value} />
+      )}
+      {note !== undefined && <p className="muted small">{note}</p>}
+    </article>
+  );
+}
+
+function PeriodCell({ period, value, unit }: { period: DashValue["period"]; value: number | null; unit: string | null }) {
+  if (value === null) return <span className="muted">-</span>;
+  return (
+    <>
+      <span className="ops-dash__num">{formatMetricValue(value, unit ?? "")}</span>
+      {period !== null && <span className="ops-dash__sub">{periodChip(period)}</span>}
+    </>
+  );
+}
+
+export function TableWidget({ title, labels, table }: { title?: string; labels: string[]; table: DashTable }) {
+  return (
+    <article className="ops-dash__card ops-dash__tablecard" aria-label={title ?? "Numbers"}>
+      {title !== undefined && <h3 className="ops-dash__label">{title}</h3>}
+      <table className="ops-dash__table">
+        <thead>
+          <tr>
+            <th scope="col">Number</th>
+            <th scope="col">Latest</th>
+            <th scope="col">Previous</th>
+            <th scope="col">Change</th>
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, index) => {
+            const { value, breakdown } = row;
+            const label = labels[index] ?? value.metric;
+            if (value.state !== "ok") {
+              return (
+                <tr key={index}>
+                  <th scope="row">{label}</th>
+                  <td colSpan={3}>
+                    <Missing value={value} />
+                  </td>
+                </tr>
+              );
+            }
+            return (
+              <tr key={index}>
+                <th scope="row">
+                  <span className="ops-dash__rowlabel">{label}</span>
+                  {breakdown !== null && (
+                    <span className="ops-dash__sub ops-dash__breakdown">
+                      {breakdown.items.map((item) => `${item.value} ${formatMetricValue(item.amount, value.unit ?? "")}`).join(" · ")}
+                      {breakdown.more > 0 ? ` · +${breakdown.more} more` : ""}
+                    </span>
+                  )}
+                </th>
+                <td>
+                  <PeriodCell period={value.period} value={value.value} unit={value.unit} />
+                  <Stale value={value} />
+                </td>
+                <td>
+                  <PeriodCell period={value.previous?.period ?? null} value={value.previous?.value ?? null} unit={value.unit} />
+                </td>
+                <td>
+                  <Change value={value} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </article>
+  );
+}
+
+export function ShareWidget({ title, share }: { title: string; share: DashShare }) {
+  const unit = share.unit ?? "";
+  return (
+    <article className="ops-dash__card" aria-label={title}>
+      <div className="ops-dash__sharehead">
+        <h3 className="ops-dash__label">{title}</h3>
+        {share.state === "ok" && share.total !== null && <span className="ops-dash__num">{formatMetricValue(share.total, unit)}</span>}
+      </div>
+      {share.state !== "ok" ? (
+        <Missing value={share} />
+      ) : (
+        <>
+          <ul className="ops-dash__bars">
+            {share.rows.map((row) => (
+              <li key={row.key + row.label}>
+                <span className="ops-dash__barlabel">{row.label}</span>
+                <span className="ops-dash__bar" aria-hidden="true">
+                  <span style={{ width: `${Math.min(Math.max(row.pct ?? 0, 0), 100)}%` }} />
+                </span>
+                <span className="ops-dash__num">{formatMetricValue(row.value, unit)}</span>
+                <span className="ops-dash__pct">{row.pct === null ? "" : `${Math.round(row.pct)}%`}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="ops-dash__meta">
+            {share.period !== null && <span className="chip ops-dash__period">{periodChip(share.period)}</span>}
+            <Stale value={share} />
+            {share.omitted > 0 && <span className="muted small">{share.omitted} without this period</span>}
+          </p>
+        </>
+      )}
+    </article>
+  );
+}
+
+const TREND_W = 220;
+const TREND_H = 56;
+
+export function TrendWidget({ title, trend }: { title: string; trend: DashTrend }) {
+  const last = trend.points[trend.points.length - 1];
+  return (
+    <article className="ops-dash__card" aria-label={title}>
+      <h3 className="ops-dash__label">{title}</h3>
+      {trend.state !== "ok" || last === undefined ? (
+        <Missing value={trend} />
+      ) : (
+        <>
+          <svg className="ops-dash__trend" viewBox={`0 0 ${TREND_W} ${TREND_H}`} role="img" aria-label={`${title}, ${trend.points.length} points`} preserveAspectRatio="none">
+            <path d={trendPath(trend.points, TREND_W, TREND_H)} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+          </svg>
+          <p className="ops-dash__meta">
+            <span className="ops-dash__num">{valueText(trend)}</span>
+            <PeriodChip value={trend} />
+            <Stale value={trend} />
+          </p>
+        </>
+      )}
+    </article>
+  );
+}
+
+const SEVERITY_TAG: Readonly<Record<DashNeedItem["severity"], string>> = { critical: "hold", warning: "pend", info: "muted" };
+
+export function NeedsWidget({ title, needs, actions }: { title?: string; needs: DashNeeds; actions: WidgetActions }) {
+  return (
+    <article className="ops-dash__card ops-dash__needs" aria-label={title ?? "Needs you"}>
+      {title !== undefined && <h3 className="ops-dash__label">{title}</h3>}
+      {needs.items.length === 0 ? (
+        <p className="muted small">Nothing needs you right now.</p>
+      ) : (
+        <ul className="ops-dash__needlist">
+          {needs.items.map((item) => (
+            <li key={`${item.kind}:${item.id}`} className={`ops-dash__need ops-dash__need--${item.severity}`}>
+              <span className={`tag tag--${SEVERITY_TAG[item.severity]}`}>{item.overdue ? "Overdue" : item.kind === "follow-up" ? "Follow-up" : item.kind === "breach" ? "Number" : item.kind === "result" ? "Result" : item.kind === "alert" ? "Alert" : "Decision"}</span>
+              <span className="ops-dash__needtext">
+                <button type="button" className="ops-dash__link" onClick={() => actions.onOpenTarget(item.link)}>
+                  {item.title}
+                </button>
+                {item.detail !== null && <span className="ops-dash__sub">{item.detail}</span>}
+              </span>
+              <button type="button" className="act" onClick={() => actions.onOpenTarget(item.action.target)}>
+                {item.action.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {needs.more > 0 && <p className="muted small">{needs.more} more in Needs you.</p>}
+    </article>
+  );
+}
+
+export function DashboardWidget({ widget, actions }: { widget: DashRenderedWidget; actions: WidgetActions }) {
+  if (widget.type === "kpi") return <KpiWidget label={widget.label} note={widget.note} value={widget.resolved as DashValue} />;
+  if (widget.type === "table") return <TableWidget title={widget.title} labels={widget.rows.map((row) => row.label)} table={widget.resolved as DashTable} />;
+  if (widget.type === "share") return <ShareWidget title={widget.title} share={widget.resolved as DashShare} />;
+  if (widget.type === "trend") return <TrendWidget title={widget.title} trend={widget.resolved as DashTrend} />;
+  if (widget.type === "needs") return <NeedsWidget title={widget.title} needs={widget.resolved as DashNeeds} actions={actions} />;
+  return (
+    <article className="ops-dash__card" aria-label={widget.title ?? "Note"}>
+      {widget.title !== undefined && <h3 className="ops-dash__label">{widget.title}</h3>}
+      <Markdown text={widget.markdown} />
+    </article>
+  );
+}

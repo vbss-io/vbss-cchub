@@ -10,7 +10,7 @@ export type OpsSourceState = "not-configured" | "waiting-file" | "ready" | "degr
 
 export type OpsAgentState = "draft" | "active" | "paused" | "archived";
 
-export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask" | "request" | "answers" | "chain" | "breach";
+export type OpsRunTrigger = "manual" | "schedule" | "catch-up" | "source-change" | "follow-up" | "ask" | "request" | "answers" | "chain" | "breach" | "dashboard";
 
 export type OpsCollectionStatus = "ok" | "unchanged" | "failed";
 
@@ -107,6 +107,20 @@ export interface OpsPinLimits {
   max?: number;
   criticalMin?: number;
   criticalMax?: number;
+  maxMetric?: OpsDashSelectorRef;
+}
+
+export interface OpsDashSelectorRef {
+  sourceId: string;
+  metric: string;
+  projectId?: string | null;
+  where?: Record<string, string>;
+}
+
+export interface OpsPinWatch {
+  changePct: number;
+  direction: "down" | "up" | "any";
+  minBase?: number;
 }
 
 export type OpsGoalDirection = "at-least" | "at-most";
@@ -127,6 +141,7 @@ export interface OpsKeyMetricRef {
   by?: string;
   label?: string;
   limits?: OpsPinLimits;
+  watch?: OpsPinWatch;
   goal?: OpsPinGoal;
   showOnHome?: boolean;
 }
@@ -627,6 +642,8 @@ export interface OpsPinnedMetric {
   partial?: boolean;
   limits?: OpsPinLimits | null;
   goal?: OpsPinnedGoal | null;
+  crossed?: { severity: "warning" | "critical"; text: string } | null;
+  cannotEvaluate?: string | null;
 }
 
 export interface OpsProjectOverview {

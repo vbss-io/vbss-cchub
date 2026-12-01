@@ -90,6 +90,13 @@ test("the Pinned section lists the pins in order with the label, and the figures
   expect((within(rows[1]!).getByLabelText(/Label for/) as HTMLInputElement).placeholder).toBe("Alpha · Channel: web");
 });
 
+test("a pin that cannot be compared with its other number says so on its row", async () => {
+  const detail = { ...refOf("alpha") };
+  open([detail], ["alpha"], { pinned: [pinOf("alpha", undefined, { cannotEvaluate: "cannot evaluate: no value is known for s2/budget" })] });
+  await screen.findByRole("region", { name: "Pinned" });
+  expect(within(pinnedList().getAllByRole("listitem")[0] as HTMLElement).getByText("cannot evaluate: no value is known for s2/budget")).toBeTruthy();
+});
+
 test("the up and down buttons reorder the pins and the ends cannot move further", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   open([refOf("alpha"), refOf("beta"), refOf("gamma")]);

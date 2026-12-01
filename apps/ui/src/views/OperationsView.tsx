@@ -7,31 +7,38 @@ import { usePauseControls, useOperations } from "../operations-hooks";
 import { dataOf, isStale } from "../operations-model";
 import {
   agentAt,
-  AREAS,
   chainsAt,
+  dashboardAt,
   flowAt,
-  gapsAt,
   investigationAt,
+  MANAGE_AREAS,
   needsAt,
+  normalizePlace,
   OPS_NEEDS_EVENT,
   placeLabel,
   projectAt,
   reportAt,
   samePlace,
+  sectionOf,
+  SECTIONS,
   showArea,
   showHomeView,
+  showSection,
   showSetup,
   sourcesAt,
   START,
-  type Area,
+  type ManageArea,
   type Place,
   type PlaceNames,
+  type Section,
 } from "../operations-nav";
 import { needsYouCount } from "../operations-needs";
 import { RemoteProvider, RemoteStore } from "../operations-remote";
 import { TaskLinkProvider } from "../operations-task-link";
 import { DecisionUndoProvider } from "../operations-undo";
+import type { DashNeedTarget } from "../operations-dashboard";
 import type { OpsSubscribe } from "../operations-types";
+import { DashboardTab } from "./operations/DashboardTab";
 import { HomeTab } from "./operations/HomeTab";
 import { BackBar, ErrorLine, Figure } from "./operations/parts";
 import { EVERYTHING } from "../operations-flow-model";
@@ -72,7 +79,8 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask, onT
     [onToast, reload],
   );
   const pause = usePauseControls(dataOf(state.overview)?.paused ?? null, state.reload);
-  const [place, setPlace] = useState<Place>(START);
+  const [current, setPlace] = useState<Place>(START);
+  const place = normalizePlace(current);
   const [trail, setTrail] = useState<readonly Step[]>([]);
   const [crossed, setCrossed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -116,10 +124,16 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask, onT
     setTrail(trail.slice(0, -1));
     setCrossed(step.crossed);
   };
-  const pickArea = (area: Area) => {
+  const pickSection = (section: Section) => {
+    setTrail([]);
+    move(showSection(place, section));
+  };
+  const pickManage = (area: ManageArea) => {
     setTrail([]);
     move(showArea(place, area));
   };
+  const openTarget = (target: DashNeedTarget) => go(target.kind === "project" ? projectAt(place, target.id) : needsAt(place));
+  const section = sectionOf(place);
   const names: PlaceNames = {
     report: (id) => (dataOf(state.reports) ?? []).find((item) => item.id === id)?.title ?? null,
     project: (id) => (dataOf(state.projectOverviews) ?? []).find((item) => item.project.id === id)?.project.name ?? (dataOf(state.projects) ?? []).find((item) => item.id === id)?.name ?? null,
@@ -134,10 +148,10 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask, onT
     <DecisionUndoProvider value={onToast === undefined ? null : offerUndo}>
     <div className="view ops">
       <div className="ops__tabs" role="tablist" aria-label="Operations sections">
-        {AREAS.map((item) => (
-          <button key={item.key} type="button" role="tab" id={`ops-tab-${item.key}`} aria-selected={place.area === item.key} aria-controls="ops-panel" className={`pill ${place.area === item.key ? "pill--on" : ""}`} onClick={() => pickArea(item.key)}>
+        {SECTIONS.map((item) => (
+          <button key={item.key} type="button" role="tab" id={`ops-tab-${item.key}`} aria-selected={section === item.key} aria-controls="ops-panel" className={`pill ${section === item.key ? "pill--on" : ""}`} onClick={() => pickSection(item.key)}>
             {item.label}
-            {item.key === "home" && (needs === null || needs > 0) && (
+            {item.key === "needs" && (needs === null || needs > 0) && (
               <span className="pill__count">
                 <Figure count={needs} stale={needsStale} />
               </span>
@@ -145,30 +159,35 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask, onT
           </button>
         ))}
       </div>
+      {section === "manage" && (
+        <div className="ops__tabs ops__tabs--sub" role="tablist" aria-label="Manage sections">
+          {MANAGE_AREAS.map((item) => (
+            <button key={item.key} type="button" role="tab" aria-selected={place.area === item.key} className={`pill ${place.area === item.key ? "pill--on" : ""}`} onClick={() => pickManage(item.key)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
       <StatusLine state={state} onOpenSources={(filter) => go(sourcesAt(place, filter))} />
       {state.overview.status === "failed" && state.overview.last === null && <ErrorLine text={state.overview.error} />}
       <PausedBanner pause={pause} />
       <ErrorLine text={pause.error} />
-      <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${place.area}`} className="ops__panel">
+      <div id="ops-panel" role="tabpanel" aria-labelledby={`ops-tab-${section}`} className="ops__panel">
         {origin !== undefined && place.area !== "setup" && <BackBar onBack={goBack} label={`Back to ${placeLabel(origin, names)}`} />}
+        {place.area === "dashboard" && (
+          <DashboardTab state={state} now={now} pageId={place.dashboardPage} onPage={(id) => move(dashboardAt(place, id))} onOpenTarget={openTarget} onUnavailable={() => move(needsAt(place))} />
+        )}
         {place.area === "home" && (
           <HomeTab
             state={state}
             now={now}
             view={place.home}
             reportId={place.reportId}
-            onView={(view) => move(showHomeView(place, view))}
             inlineBack={inlineBack}
-            onBack={() => move(showHomeView(place, "main"))}
+            onBack={() => move(showHomeView(place, place.home))}
             onOpenReport={(id) => go(reportAt(place, id))}
             onOpenAgent={(id) => go(agentAt(place, id))}
             onOpenProject={(id) => go(projectAt(place, id))}
-            onOpenSources={() => go(sourcesAt(place, null))}
-            onOpenAttention={() => go(sourcesAt(place, "attention"))}
-            onOpenAgents={() => go(agentAt(place, null))}
-            onOpenChains={(id) => go(chainsAt(place, id))}
-            onOpenFlow={() => go(flowAt(place))}
-            onOpenGaps={() => go(gapsAt(place))}
           />
         )}
         {place.area === "projects" && (

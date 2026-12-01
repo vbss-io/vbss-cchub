@@ -64,12 +64,12 @@ const crossed = (limits: OpsPinLimits, value: number, state: OpsPinState, unit: 
   return null;
 };
 
-export function stateSentence(state: OpsPinState | null, limits: OpsPinLimits | null, value: number | null, unit: string, since: number | null, partial: boolean): string {
+export function stateSentence(state: OpsPinState | null, limits: OpsPinLimits | null, value: number | null, unit: string, since: number | null, partial: boolean, reason: string | null = null): string {
   if (state === null) return "";
   const word = PIN_STATE_WORD[state];
   if (state === "unknown") return `${word}: the value is not known, so no limit is checked.`;
   if (state === "ok") return `${word}${since === null ? "" : `, since ${relativeTime(since)}`}.`;
-  const how = limits !== null && value !== null ? crossed(limits, value, state, unit) : null;
+  const how = (limits !== null && value !== null ? crossed(limits, value, state, unit) : null) ?? reason;
   const shown = value === null ? "" : `${partial ? "So far " : ""}${formatMetricValue(value, unit)} is ${how ?? "outside the limits"}`;
   return `${word}: ${shown === "" ? "outside the limits" : shown}${since === null ? "" : `, since ${relativeTime(since)}`}.`;
 }
@@ -81,7 +81,7 @@ export const numberStateSentence = (number: Pick<KeyNumber, "state" | "limits" |
 
 export const pinStateSentence = (pin: OpsPinnedMetric): string => {
   const reading = readMetric(pin.metric);
-  return stateSentence(pinStateOf(pin), pin.limits ?? null, reading.value, pin.metric.unit, pin.since ?? null, pin.partial === true || reading.partial);
+  return stateSentence(pinStateOf(pin), pin.limits ?? null, reading.value, pin.metric.unit, pin.since ?? null, pin.partial === true || reading.partial, pin.crossed?.text ?? null);
 };
 
 export interface GoalLine {

@@ -192,6 +192,13 @@ describe("wording", () => {
     expect(pinStateSentence(severe)).toContain("below the critical limit 5");
   });
 
+  test("a change watch or a comparison with another number explains itself with the reason from the Hub", () => {
+    const watched = pin("a", "warning", { crossed: { severity: "warning", text: "-30% against the previous complete period (a drop of 20% or more is watched)" } }, {}, { latestComplete: { from: "2026-10-01", to: "2026-10-31", value: 70, completeness: "complete" } });
+    expect(pinStateSentence(watched)).toContain("is -30% against the previous complete period");
+    const unexplained = pin("a", "warning", {}, {}, { latestComplete: { from: "2026-10-01", to: "2026-10-31", value: 70, completeness: "complete" } });
+    expect(pinStateSentence(unexplained)).toContain("outside the limits");
+  });
+
   test("a partial value is marked and an unknown one says no limit is checked", () => {
     const partial = pin("a", "warning", { limits: { max: 1 }, partial: true }, {}, { latestComplete: null, previousComplete: null, completeDelta: { kind: "no_change", pct: 0, abs: 0, reason: null } });
     expect(pinStateSentence(partial)).toContain("So far");

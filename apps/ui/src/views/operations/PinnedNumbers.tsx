@@ -78,6 +78,11 @@ function PinList({ label, indexes, pinned, refs, busy, onChange, editing, onEdit
                   {reason.detail}
                 </span>
               )}
+              {pin.cannotEvaluate !== undefined && pin.cannotEvaluate !== null && (
+                <span className="muted small ops__why" title={pin.cannotEvaluate}>
+                  {pin.cannotEvaluate}
+                </span>
+              )}
               {pin.note !== null && (
                 <span className="muted small ops__why" title={pin.note}>
                   {pin.note}
