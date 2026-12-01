@@ -325,7 +325,7 @@ function pinnedOf(project: ProjectRecord, data: SourceData[], index: IndexOf): P
 
 export function seriesIndexOf(data: readonly SourceData[], projects: readonly ProjectRecord[], now: number): SeriesIndex {
   return indexOf(
-    data.flatMap((entry) => entry.tagged.map((item) => indexedSeries(entry.source.id, entry.source.name, item.series, item.projects, item.explicit))),
+    data.flatMap((entry) => entry.tagged.map((item) => indexedSeries(entry.source.id, entry.source.name, item.series, item.projects, item.explicit, entry.snapshot?.collectedAt ?? null))),
     projects,
     now,
   );

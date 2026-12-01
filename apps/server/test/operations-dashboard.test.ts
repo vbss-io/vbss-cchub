@@ -116,6 +116,7 @@ describe("layout validation", () => {
     ["a where that is not strings", widget({ type: "kpi", label: "L", metric: { sourceId: "s", metric: "m", where: { a: 1 } } }), /metric\.where\.a must be a string/],
     ["a forbidden where key", widget({ type: "kpi", label: "L", metric: { sourceId: "s", metric: "m", where: JSON.parse('{"__proto__": "x"}') } }), /metric\.where has an invalid key/],
     ["a table with a bad row", widget({ type: "table", rows: [{ label: "L" }] }), /rows\[0\]\.metric must be an object/],
+    ["a bad direction of good", widget({ type: "kpi", label: "L", metric: { sourceId: "s", metric: "m", better: "sideways" } }), /metric\.better must be one of: up, down, neutral/],
     ["a table with too many rows", widget({ type: "table", rows: Array.from({ length: 41 }, () => ({ label: "L", metric: { sourceId: "s", metric: "m" } })) }), /widgets\[0\]\.rows must have at most 40 items/],
     ["a share with a bad by", widget({ type: "share", title: "T", metric: { sourceId: "s", metric: "m" }, by: "region" }), /by must be "project" or \{ "dimension": string \}/],
     ["a share with a bad top", widget({ type: "share", title: "T", metric: { sourceId: "s", metric: "m" }, by: "project", top: 0 }), /top must be an integer between 1 and 50/],
@@ -404,6 +405,38 @@ describe("render", () => {
   });
 });
 
+describe("the flag of a period follows the newest snapshot", () => {
+  const cost = (to: string, completeness: SnapshotPoint["completeness"], value = 10): SnapshotSeries[] => [series("cost", { project: "alpha" }, [month(9, 5), { from: "2026-11-01", to, value, completeness }])];
+  const kpiLayout = { version: 1, pages: [{ id: "p", title: "P", sections: [{ title: "S", widgets: [{ type: "kpi", label: "Cost", metric: { sourceId: "billing", metric: "cost" } }] }] }] };
+  const read = async () => {
+    const res = await get("/dashboard/render?page=p");
+    return (res.json as { page: { sections: { widgets: { resolved: { value: number; period: { label: string; partial: boolean }; previous: { period: { partial: boolean } } | null; current: { value: number; period: { partial: boolean } } | null } }[] }[] } }).page.sections[0]?.widgets[0]?.resolved as { value: number; period: { label: string; partial: boolean }; previous: { period: { partial: boolean } } | null; current: { value: number; period: { partial: boolean } } | null };
+  };
+
+  it("replaces a partial point by the complete one of a later snapshot, with nothing carried over", async () => {
+    makeSource("billing");
+    await send("PUT", "/dashboard", { layout: kpiLayout });
+    collectStore.insertSnapshot("billing", { ...snapshot(cost("2026-11-30", "partial", 7)), revision: "r1" }, Date.parse("2026-11-20T10:00:00Z"));
+    const first = await read();
+    assert.deepEqual([first.value, first.period.label, first.period.partial], [5, "Oct 2026", false]);
+    assert.deepEqual([first.current?.value, first.current?.period.partial], [7, true]);
+    collectStore.insertSnapshot("billing", { ...snapshot(cost("2026-11-30", "complete", 12)), revision: "r2" }, Date.now());
+    const second = await read();
+    assert.deepEqual([second.value, second.period.label, second.period.partial, second.current], [12, "Nov 2026", false, null]);
+  });
+
+  it("treats a period that ended before the day of the collection as complete, unless the source says unknown", async () => {
+    makeSource("billing");
+    await send("PUT", "/dashboard", { layout: kpiLayout });
+    collectStore.insertSnapshot("billing", snapshot(cost("2026-11-30", "partial", 12)), Date.parse("2026-12-01T09:00:00Z"));
+    const settled = await read();
+    assert.deepEqual([settled.value, settled.period.partial, settled.current], [12, false, null]);
+    collectStore.insertSnapshot("billing", snapshot(cost("2026-12-01", "partial", 3)), Date.parse("2026-12-01T10:00:00Z"));
+    const stillOpen = await read();
+    assert.deepEqual([stillOpen.value, stillOpen.period.partial], [5, false]);
+  });
+});
+
 describe("needs", () => {
   const needs = async (page = "overview"): Promise<{ kind: string; id: string; title: string; severity: string; overdue: boolean; action: { label: string; target: { area: string; id: string } } }[]> => {
     await send("PUT", "/dashboard", { layout: { version: 1, pages: [{ id: "overview", title: "Overview", sections: [{ title: "N", widgets: [{ type: "needs", scope: "all" }] }] }, { id: "alpha", title: "Alpha", projectId: "alpha", sections: [{ title: "N", widgets: [{ type: "needs" }] }] }] } });
@@ -605,7 +638,7 @@ describe("briefing and pack", () => {
     seed();
     store.updateProject("alpha", { keyMetrics: [{ sourceId: "billing", metric: "cost", label: "Cost" }] });
     const result = briefing.buildBriefing();
-    assert.deepEqual(result.dashboard, [{ label: "Cost", value: 90, unit: "USD", period: "Nov 2026", partial: false, changePct: 50, state: "ok" }]);
+    assert.deepEqual(result.dashboard, [{ label: "Cost", value: 90, unit: "USD", period: "Nov 2026", partial: false, changePct: 50, current: null, better: "down", state: "ok" }]);
   });
 
   it("carries a custom layout in the pack and applies it on import, unchanged when equal", () => {
