@@ -57,9 +57,9 @@ function capReached(now: number, severity: NotifySeverity): boolean {
   return true;
 }
 
-function emit(now: number, projectId: string, severity: NotifySeverity, title: string, body: string): boolean {
+function emit(now: number, projectId: string, severity: NotifySeverity, title: string, body: string, pinKey: string | null = null): boolean {
   if (capReached(now, severity)) return false;
-  createNotification({ agentId: null, runId: null, projectId, title, body, severity, now });
+  createNotification({ agentId: null, runId: null, projectId, pinKey, title, body, severity, now });
   return true;
 }
 
@@ -143,7 +143,7 @@ function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number, imm
   let notified = keep;
   if (recovered && stored.announced && !inQuietWindow(stored.sentLog, "info", now)) {
     const recovery = describe(project, pin, reading, "ok", stored.value);
-    if (emit(now, project.id, "info", `${cut(project.name, NAME_CUT)}: ${recovery.label} is back within limits`, recovery.body.join("\n"))) notified = { notifiedAt: now, sentLog: { ...stored.sentLog, info: now } };
+    if (emit(now, project.id, "info", `${cut(project.name, NAME_CUT)}: ${recovery.label} is back within limits`, recovery.body.join("\n"), key)) notified = { notifiedAt: now, sentLog: { ...stored.sentLog, info: now } };
   }
   savePinState({ ...base, ...notified, state: effective, since: now, okStreak: 0, announced, pending: isBreach(effective) && !announced ? alert : null });
   return entering && isBreach(effective) ? breachOf(project, info, effective) : null;
@@ -155,7 +155,7 @@ export function announcePending(now: number): number {
   for (const row of listUnannouncedPinStates()) {
     const severity: NotifySeverity = row.state === "critical" ? "critical" : "warning";
     if (capped.has(severity) || row.pending === null || inQuietWindow(row.sentLog, severity, now)) continue;
-    if (!emit(now, row.projectId, severity, row.pending.title, row.pending.body)) {
+    if (!emit(now, row.projectId, severity, row.pending.title, row.pending.body, row.pinKey)) {
       capped.add(severity);
       continue;
     }

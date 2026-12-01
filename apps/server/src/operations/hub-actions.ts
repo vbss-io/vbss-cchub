@@ -43,6 +43,7 @@ const notificationTableColumns = new Set((db.prepare(`PRAGMA table_info(ops_noti
 if (!notificationTableColumns.has("project_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN project_id TEXT`);
 if (!notificationTableColumns.has("decision_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN decision_id TEXT`);
 if (!notificationTableColumns.has("report_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN report_id TEXT`);
+if (!notificationTableColumns.has("pin_key")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN pin_key TEXT`);
 
 const LIST_DEFAULT = 50;
 const LIST_MAX = 500;
@@ -83,6 +84,7 @@ interface NotificationRow {
   desktop_reason: string | null;
   created_at: number;
   read_at: number | null;
+  pin_key: string | null;
 }
 
 const toNotification = (row: NotificationRow): NotificationRecord => ({
@@ -92,6 +94,7 @@ const toNotification = (row: NotificationRow): NotificationRecord => ({
   decisionId: row.decision_id,
   reportId: row.report_id,
   runId: row.run_id,
+  pinKey: row.pin_key,
   title: row.title,
   body: row.body,
   severity: row.severity,
@@ -101,7 +104,7 @@ const toNotification = (row: NotificationRow): NotificationRecord => ({
   readAt: row.read_at,
 });
 
-const notificationColumns = `id, agent_id, project_id, decision_id, report_id, run_id, title, body, severity, desktop, desktop_reason, created_at, read_at`;
+const notificationColumns = `id, agent_id, project_id, decision_id, report_id, run_id, title, body, severity, desktop, desktop_reason, created_at, read_at, pin_key`;
 
 export function getNotification(id: string): NotificationRecord | null {
   const row = db.prepare(`SELECT ${notificationColumns} FROM ops_notifications WHERE id = ?`).get(id) as NotificationRow | undefined;
@@ -124,7 +127,22 @@ export function listNotifications(filter: { unread?: boolean; severity?: NotifyS
 export function markNotificationRead(id: string, now: number = Date.now()): NotificationRecord {
   if (!getNotification(id)) throw new NotFoundError("notification not found");
   db.prepare(`UPDATE ops_notifications SET read_at = COALESCE(read_at, ?) WHERE id = ?`).run(now, id);
+  const found = getNotification(id) as NotificationRecord;
+  if (found.pinKey !== null) db.prepare(`UPDATE ops_notifications SET read_at = COALESCE(read_at, ?) WHERE pin_key = ? AND project_id IS ?`).run(now, found.pinKey, found.projectId);
   return getNotification(id) as NotificationRecord;
+}
+
+export const factKey = (record: Pick<NotificationRecord, "projectId" | "pinKey">): string | null => (record.pinKey === null ? null : `${record.projectId ?? ""}|${record.pinKey}`);
+
+export function collapseByFact<T extends Pick<NotificationRecord, "projectId" | "pinKey">>(records: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return records.filter((record) => {
+    const key = factKey(record);
+    if (key === null) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function countAgentNotificationsSince(agentId: string, since: number): number {
@@ -177,6 +195,7 @@ export interface NewNotification {
   projectId?: string | null;
   decisionId?: string | null;
   reportId?: string | null;
+  pinKey?: string | null;
   title: string;
   body: string;
   severity: NotifySeverity;
@@ -185,7 +204,7 @@ export interface NewNotification {
 
 export function createNotification(input: NewNotification): { record: NotificationRecord; delivery: Promise<NotificationRecord> } {
   const id = randomUUID();
-  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`).run(
+  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?)`).run(
     id,
     input.agentId ?? MONITOR_AGENT_ID,
     input.projectId ?? null,
@@ -196,6 +215,7 @@ export function createNotification(input: NewNotification): { record: Notificati
     input.body,
     input.severity,
     input.now ?? Date.now(),
+    input.pinKey ?? null,
   );
   const record = getNotification(id) as NotificationRecord;
   notifyChanged();

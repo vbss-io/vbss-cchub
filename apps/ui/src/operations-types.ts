@@ -743,6 +743,7 @@ export interface OpsNotification {
   projectId?: string | null;
   decisionId?: string | null;
   reportId?: string | null;
+  pinKey?: string | null;
   runId: string | null;
   title: string;
   body: string;

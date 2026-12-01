@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   applyOpsDashboardProposal: vi.fn<(id: string) => Promise<unknown>>(),
   discardOpsDashboardProposal: vi.fn<(id: string) => Promise<unknown>>(),
   collectOpsSource: vi.fn<(id: string) => Promise<unknown>>(),
+  markOpsNotificationRead: vi.fn<(id: string) => Promise<unknown>>(),
 }));
 
 vi.mock("../../operations-api", () => api);
@@ -456,4 +457,28 @@ test("a value of zero is shown as 0 in the kpi, the table, the share and the bre
   expect(within(screen.getByRole("article", { name: "Disputes" })).getByText("0")).toBeTruthy();
   expect(within(screen.getByRole("article", { name: "Table" })).getByText("card 0", { exact: false })).toBeTruthy();
   expect(within(screen.getByRole("article", { name: "Zero share" })).getAllByText("0").length).toBeGreaterThan(1);
+});
+
+test("a breach row is one quiet line with its reason, and Mark read marks its notification read", async () => {
+  api.markOpsNotificationRead.mockResolvedValue({});
+  const breach = need({ kind: "breach", id: "p:s:m", title: "Cost: $6,205.41", detail: "above the critical maximum of $100.00 · Alpha · Billing · Dec 2026 so far", severity: "critical", notificationId: "n1", read: false, action: { label: "Open number", target: { area: "projects", kind: "project", id: "alpha" } }, link: { area: "projects", kind: "project", id: "alpha" } });
+  const read = need({ kind: "breach", id: "p:s:other", title: "Other: 3", detail: "below the minimum of 5", severity: "warning", notificationId: "n2", read: true });
+  api.fetchOpsDashboardRender.mockResolvedValue(renderOf({ page: { id: "overview", title: "Overview", projectId: null, sections: [{ title: "Numbers", widgets: [{ type: "needs", resolved: { items: [breach, read], total: 2, more: 0 } }] }] } }));
+  const { state } = setup();
+  await ready();
+  expect(screen.getByText("above the critical maximum of $100.00 · Alpha · Billing · Dec 2026 so far")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Mark read" })).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Mark read" }));
+  await waitFor(() => expect(api.markOpsNotificationRead).toHaveBeenCalledWith("n1"));
+  await waitFor(() => expect(state.reload).toHaveBeenCalled());
+});
+
+test("a change from zero is muted and says it was 0", async () => {
+  const widgetsWith: DashRenderedWidget[] = [{ type: "kpi", label: "Clicks", metric: { sourceId: "a", metric: "clicks" }, resolved: value({ value: 126, change: { kind: "from_zero", pct: null, abs: 126, comparable: true, partial: false, reason: null } }) }];
+  api.fetchOpsDashboardRender.mockResolvedValue(renderOf({ page: { id: "overview", title: "Overview", projectId: null, sections: [{ title: "Numbers", widgets: widgetsWith }] } }));
+  setup();
+  await ready();
+  const was = within(screen.getByRole("article", { name: "Clicks" })).getByText("was 0");
+  expect(was.className).toContain("ops-dash__change--muted");
+  expect(was.className).not.toContain("--good");
 });

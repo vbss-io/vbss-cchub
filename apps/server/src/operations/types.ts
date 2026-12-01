@@ -413,6 +413,7 @@ export const NOTIFY_SEVERITIES = ["info", "warning", "critical"] as const;
 export type NotifySeverity = (typeof NOTIFY_SEVERITIES)[number];
 
 export interface NotificationRecord {
+  pinKey: string | null;
   id: string;
   agentId: string | null;
   projectId: string | null;

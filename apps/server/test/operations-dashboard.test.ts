@@ -458,12 +458,36 @@ describe("needs", () => {
     assert.deepEqual(items.slice(2).map((item) => [item.title, item.overdue]), [["Overdue decision?", true], ["Later decision?", false], ["Undated decision?", false]]);
     assert.deepEqual(items.map((item) => item.action.label), ["Review", "Open number", "Decide", "Decide", "Decide"]);
     assert.equal(items[1]?.severity, "warning");
-    assert.match(items[1]?.title ?? "", /Alpha: Cost/);
+    assert.equal(items[1]?.title, "Cost: $90.00");
+    assert.equal((items[1] as unknown as { detail: string }).detail, "above the maximum of $50.00 · Alpha · Name billing · Nov 2026");
     assert.deepEqual(items.map((item) => item.action.target.area), ["needs", "projects", "needs", "needs", "needs"]);
     const own = await needs("alpha");
     assert.deepEqual(own.map((item) => item.kind), ["alert", "breach", "decision"]);
     const summary = ((await get("/dashboard/render")).json as { pages: { id: string; needs: number }[] }).pages;
     assert.deepEqual(summary.map((page) => [page.id, page.needs]), [["overview", 5], ["alpha", 3]]);
+  });
+
+  it("shows one row per fact: a breach absorbs its monitor notifications and carries the read state", async () => {
+    seed();
+    const pin = { sourceId: "billing", metric: "cost", label: "Cost", limits: { max: 50 } };
+    store.updateProject("alpha", { keyMetrics: [pin] });
+    const key = (await import("../src/operations/key-metrics.js")).pinKeyOf(pin);
+    const first = actions.createNotification({ agentId: null, runId: null, projectId: "alpha", pinKey: key, title: "Alpha: Cost is $90.00 (above the maximum of $50.00)", body: "long text", severity: "critical" }).record;
+    const second = actions.createNotification({ agentId: null, runId: null, projectId: "alpha", pinKey: key, title: "Alpha: Cost is $91.00", body: "again", severity: "critical" }).record;
+    actions.createNotification({ agentId: null, runId: null, projectId: "beta", pinKey: "other-pin", title: "Beta thing", body: "x", severity: "critical" });
+    actions.createNotification({ agentId: null, runId: null, projectId: "beta", pinKey: "other-pin", title: "Beta thing again", body: "x", severity: "critical" });
+    const items = (await needs()) as unknown as { kind: string; notificationId: string | null; read: boolean; title: string }[];
+    assert.deepEqual(items.map((item) => item.kind), ["alert", "breach"]);
+    assert.deepEqual([items[1]?.notificationId, items[1]?.read], [second.id, false]);
+    assert.equal(items[0]?.title, "Beta thing again");
+    const alerts = (await get("/alerts")).json as { critical: { id: string }[] };
+    assert.equal(alerts.critical.length, 2);
+    const marked = await send("POST", `/notifications/${first.id}/read`);
+    assert.equal(marked.status, 200);
+    assert.ok(actions.listNotifications({ unread: true }).every((record) => record.pinKey !== key));
+    const after = (await needs()) as unknown as { kind: string; read: boolean }[];
+    assert.deepEqual(after.filter((item) => item.kind === "breach").map((item) => item.read), [true]);
+    assert.equal(briefing.buildBriefing().counts.criticalAlerts, 1);
   });
 
   it("puts a finished action result before the open decisions and a due follow-up last", async () => {

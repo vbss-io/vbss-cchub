@@ -2,7 +2,7 @@ import { NotFoundError } from "../delegation-launch.js";
 import { listNextRuns } from "./chain-runner.js";
 import { actionViews } from "./decision-action-parse.js";
 import { countFollowUpsDue, listDecisions } from "./decision-store.js";
-import { listNotifications } from "./hub-actions.js";
+import { collapseByFact, listNotifications } from "./hub-actions.js";
 import { overviewKpis, type BriefingKpi } from "./dashboard.js";
 import { breachCounts, projectGaps, projectsOverview } from "./overview.js";
 import { pinReadings, type PinReading } from "./project-brief.js";
@@ -198,7 +198,7 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
   const agentId = options.agentId ?? null;
   const start = Math.max(options.projectsCursor ?? 0, 0);
   const firstPage = start === 0;
-  const criticalAll = listNotifications({ unread: true, severity: "critical", limit: BRIEFING_CRITICAL_MAX });
+  const criticalAll = collapseByFact(listNotifications({ unread: true, severity: "critical", limit: 200 })).slice(0, BRIEFING_CRITICAL_MAX);
   const overviews = projectsOverview(now);
   const projectNames = new Map(overviews.map((overview) => [overview.project.id, overview.project.name]));
   const decisionsAll = openDecisions(now, projectNames);
