@@ -104,6 +104,7 @@ export const TRIGGER_LABEL: Readonly<Record<OpsRunTrigger, string>> = {
   answers: "Answers",
   chain: "Chain",
   breach: "Limit crossed",
+  dashboard: "Dashboard",
 };
 
 export const SOURCE_KIND_LABEL: Readonly<Record<OpsSourceKind, string>> = {

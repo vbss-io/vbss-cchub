@@ -114,7 +114,7 @@ export function isIsoDate(value: string): boolean {
   return date.getUTCFullYear() === Number(found[1]) && date.getUTCMonth() === Number(found[2]) - 1 && date.getUTCDate() === Number(found[3]);
 }
 
-const LIMIT_FIELDS: readonly { key: keyof OpsPinLimits; label: string }[] = [
+const LIMIT_FIELDS: readonly { key: "criticalMin" | "min" | "max" | "criticalMax"; label: string }[] = [
   { key: "criticalMin", label: "Critical below" },
   { key: "min", label: "Warn below" },
   { key: "max", label: "Warn above" },
@@ -156,7 +156,8 @@ export function applyPinForm(ref: OpsKeyMetricRef, form: PinForm, others: readon
   if (typeof goal === "string") return goal;
   if (form.showOnHome && !onHome(ref) && others.filter(onHome).length >= HOME_PIN_LIMIT) return `Home shows at most ${HOME_PIN_LIMIT} pins. Turn another one off first.`;
   const { limits: _limits, goal: _goal, showOnHome: _show, ...rest } = ref;
-  return { ...rest, ...(Object.keys(limits).length > 0 ? { limits } : {}), ...(goal === null ? {} : { goal }), ...(form.showOnHome ? {} : { showOnHome: false }) };
+  const kept = ref.limits?.maxMetric === undefined ? limits : { ...limits, maxMetric: ref.limits.maxMetric };
+  return { ...rest, ...(Object.keys(kept).length > 0 ? { limits: kept } : {}), ...(goal === null ? {} : { goal }), ...(form.showOnHome ? {} : { showOnHome: false }) };
 }
 
 export function movePin(refs: readonly OpsKeyMetricRef[], index: number, offset: -1 | 1): OpsKeyMetricRef[] {

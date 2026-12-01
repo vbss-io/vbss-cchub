@@ -1,5 +1,6 @@
 import { HubRequestError, hubRequest } from "./hub-request";
 import { isMissingRoute, MERGE_UNSUPPORTED } from "./operations-decisions";
+import type { DashRender, DashView, DashWarning } from "./operations-dashboard";
 import { OPS_ALERTS_EVENT } from "./operations-nav";
 import type {
   OpsActivityFilter,
@@ -219,6 +220,23 @@ export const fetchOpsChainRuns = async (id: string, limit = 20): Promise<OpsChai
   listOf(await orMissing(() => hubRequest<OpsChainRun[] | { runs: OpsChainRun[] }>("GET", `${root}/chains/${enc(id)}/runs?limit=${limit}`), []), "runs");
 
 export const followUpOpsReport = (id: string, question: string): Promise<OpsAskResult> => hubRequest("POST", `${root}/reports/${enc(id)}/follow-up`, { question });
+
+export const fetchOpsDashboard = (): Promise<DashView | null> => orMissing(() => hubRequest<DashView | null>("GET", `${root}/dashboard`), null);
+
+export const fetchOpsDashboardRender = (page: string | null, proposal: string | null = null): Promise<DashRender> =>
+  hubRequest("GET", `${root}/dashboard/render${queryOf({ page: page ?? undefined, proposal: proposal ?? undefined })}`);
+
+export const saveOpsDashboard = (layout: unknown): Promise<DashView & { warnings: DashWarning[] }> => hubRequest("PUT", `${root}/dashboard`, { layout });
+
+export const revertOpsDashboard = (versionId: string): Promise<DashView> => hubRequest("POST", `${root}/dashboard/revert`, { versionId });
+
+export const resetOpsDashboard = (): Promise<DashView> => hubRequest("DELETE", `${root}/dashboard`);
+
+export const customizeOpsDashboard = (prompt: string, agentId: string): Promise<OpsAskResult> => hubRequest("POST", `${root}/dashboard/customize`, { prompt, agentId });
+
+export const applyOpsDashboardProposal = (id: string): Promise<DashView> => hubRequest("POST", `${root}/dashboard/proposals/${enc(id)}/apply`);
+
+export const discardOpsDashboardProposal = (id: string): Promise<DashView> => hubRequest("POST", `${root}/dashboard/proposals/${enc(id)}/discard`);
 
 export const askOpsAgent = (id: string, question: string, projectId?: string): Promise<OpsAskResult> =>
   hubRequest("POST", `${root}/agents/${enc(id)}/ask`, projectId === undefined ? { question } : { question, projectId });

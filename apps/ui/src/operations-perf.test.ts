@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { changesOf, groupByScope, keyNumbersOf } from "./operations-changes";
 import { projectsModel } from "./operations-derived";
-import { gapsByProject } from "./operations-glance";
 import { needsYouItems } from "./operations-needs";
 import { perfData } from "./test-support/operations-perf-fixtures";
 
@@ -26,7 +25,6 @@ test("each derivation of the Home data is fast on its own, so none of them is th
   const data = perfData();
   expect(time(() => groupByScope(changesOf(data.overviews, Number.POSITIVE_INFINITY)))).toBeLessThan(FIRST_BUDGET_MS);
   expect(time(() => data.overviews.map((overview) => keyNumbersOf(overview)))).toBeLessThan(FIRST_BUDGET_MS);
-  expect(time(() => gapsByProject(data.gaps))).toBeLessThan(FIRST_BUDGET_MS);
   expect(time(() => needsYouItems(data.decisions, data.proposals, data.notifications))).toBeLessThan(FIRST_BUDGET_MS);
 });
 
@@ -34,7 +32,6 @@ test("everything Home derives from the loaded data takes under 150 ms the first 
   const data = perfData();
   const derive = () => {
     projectsModel(data.overviews);
-    gapsByProject(data.gaps);
     needsYouItems(data.decisions, data.proposals, data.notifications);
   };
   const first = time(derive);
@@ -48,7 +45,6 @@ test("the cached derivations return the same objects for the same loaded data, a
   const data = perfData(4, 400);
   expect(projectsModel(data.overviews)).toBe(projectsModel(data.overviews));
   expect(projectsModel([...data.overviews])).not.toBe(projectsModel(data.overviews));
-  expect(gapsByProject(data.gaps)).toBe(gapsByProject(data.gaps));
   expect(needsYouItems(data.decisions, data.proposals, data.notifications)).toBe(needsYouItems(data.decisions, data.proposals, data.notifications));
   expect(needsYouItems([...data.decisions], data.proposals, data.notifications)).not.toBe(needsYouItems(data.decisions, data.proposals, data.notifications));
 });

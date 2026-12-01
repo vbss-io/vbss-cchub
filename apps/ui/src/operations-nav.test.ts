@@ -1,29 +1,62 @@
 import { describe, expect, test } from "vitest";
 import {
   agentAt,
-  AREAS,
   chainsAt,
+  dashboardAt,
   flowAt,
   gapsAt,
   investigationAt,
+  MANAGE_AREAS,
+  normalizePlace,
   placeLabel,
+  reportsAt,
   samePlace,
+  sectionOf,
+  SECTIONS,
   needsAt,
   projectAt,
   reportAt,
   SETUP_TABS,
   showArea,
   showHomeView,
+  showSection,
   showSetup,
   sourcesAt,
   START,
 } from "./operations-nav";
 
 describe("operations navigation", () => {
-  test("there are four areas, Home first, and six Setup sections", () => {
-    expect(AREAS.map((area) => area.label)).toEqual(["Home", "Projects", "Flow", "Setup"]);
+  test("there are four sections, Dashboard first, three Manage areas and six Setup sections", () => {
+    expect(SECTIONS.map((section) => section.label)).toEqual(["Dashboard", "Needs you", "Reports", "Manage"]);
+    expect(MANAGE_AREAS.map((area) => area.label)).toEqual(["Projects", "Flow", "Setup"]);
     expect(SETUP_TABS.map((tab) => tab.label)).toEqual(["Sources", "Agents", "Chains", "Activity", "Data gaps", "Settings"]);
-    expect(START.area).toBe("home");
+    expect(START.area).toBe("dashboard");
+  });
+
+  test("every place belongs to one section and the old Home redirects to the Dashboard", () => {
+    expect(sectionOf(START)).toBe("dashboard");
+    expect(sectionOf(needsAt(START))).toBe("needs");
+    expect(sectionOf(reportsAt(START))).toBe("reports");
+    expect(sectionOf(reportAt(START, "r1"))).toBe("reports");
+    expect(sectionOf(projectAt(START, "p1"))).toBe("manage");
+    expect(sectionOf(flowAt(START))).toBe("manage");
+    expect(sectionOf(sourcesAt(START, null))).toBe("manage");
+    const old = showArea({ ...START, area: "projects" }, "home");
+    expect(old).toMatchObject({ area: "home", home: "main" });
+    expect(normalizePlace(old)).toMatchObject({ area: "dashboard", reportId: null });
+    expect(sectionOf(old)).toBe("dashboard");
+    expect(normalizePlace(needsAt(START))).toEqual(needsAt(START));
+    expect(normalizePlace(reportAt(START, "r1"))).toEqual(reportAt(START, "r1"));
+  });
+
+  test("picking a section lands on its place and Manage keeps the area already open", () => {
+    expect(showSection(needsAt(START), "dashboard")).toMatchObject({ area: "dashboard", reportId: null });
+    expect(showSection(START, "needs")).toMatchObject({ area: "home", home: "needs" });
+    expect(showSection(START, "reports")).toMatchObject({ area: "home", home: "history", reportId: null });
+    expect(showSection(START, "manage")).toMatchObject({ area: "projects" });
+    expect(showSection(flowAt(START), "manage")).toMatchObject({ area: "flow" });
+    expect(dashboardAt(START, "alpha")).toMatchObject({ area: "dashboard", dashboardPage: "alpha" });
+    expect(dashboardAt({ ...START, dashboardPage: "beta" }).dashboardPage).toBe("beta");
   });
 
   test("showing Home resets its view and report, other areas keep their state", () => {
@@ -62,9 +95,10 @@ describe("operations navigation", () => {
   });
 
   test("a place is named for the Back control", () => {
-    expect(placeLabel(START)).toBe("Home");
+    expect(placeLabel(START)).toBe("Dashboard");
     expect(placeLabel(needsAt(START))).toBe("Needs you");
-    expect(placeLabel(showHomeView(START, "history"))).toBe("History");
+    expect(placeLabel(showHomeView(START, "history"))).toBe("Reports");
+    expect(placeLabel(showHomeView(START, "main"))).toBe("Dashboard");
     expect(placeLabel(reportAt(START, "r1"))).toBe("report");
     expect(placeLabel(showArea(START, "projects"))).toBe("Projects");
     expect(placeLabel(projectAt(START, "p1"))).toBe("project");
@@ -105,7 +139,7 @@ describe("operations navigation", () => {
 
   test("places that are not an item keep their section name whatever the lookup says", () => {
     const names = { report: () => "Ignored", project: () => "Ignored", agent: () => "Ignored" };
-    expect(placeLabel(START, names)).toBe("Home");
+    expect(placeLabel(START, names)).toBe("Dashboard");
     expect(placeLabel(showArea(START, "projects"), names)).toBe("Projects");
     expect(placeLabel(agentAt(START, null), names)).toBe("Agents");
   });
