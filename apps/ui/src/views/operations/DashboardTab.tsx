@@ -147,7 +147,7 @@ export function DashboardTab({ state, now, pageId, onPage, onOpenTarget, onUnava
 
   return (
     <div className="ops__stack ops-dash">
-      <div className="ops-dash__bar">
+      <div className="ops-dash__switcher">
         <div className="ops-dash__chips" role="tablist" aria-label="Dashboard pages">
           {pages.map((page) => (
             <button key={page.id} type="button" role="tab" aria-selected={current?.id === page.id} className={`pill ${current?.id === page.id ? "pill--on" : ""}`} onClick={() => onPage(page.id)}>
