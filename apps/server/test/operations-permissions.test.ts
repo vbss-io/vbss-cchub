@@ -22,7 +22,7 @@ let web: S1Listening;
 
 const rawConfig = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ objective: "Watch", projects: [], sources: [], ...extra });
 const config = (extra: Partial<AgentConfig> = {}): AgentConfig => ({ ...validation.parseAgentConfig(rawConfig()), ...extra });
-const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"].map((tool) => `mcp__ops-hub__${tool}`);
+const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation", "ops_dashboard_propose"].map((tool) => `mcp__ops-hub__${tool}`);
 
 before(async () => {
   delegation.updateSettings({ workspacesRoot: box.root, features: { operations: true, delegated: true } });

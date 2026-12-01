@@ -331,6 +331,20 @@ export function seriesIndexOf(data: readonly SourceData[], projects: readonly Pr
   );
 }
 
+export interface ProjectPins {
+  project: { id: string; name: string };
+  pinned: PinnedMetric[];
+}
+
+export function pinnedByProject(now: number = Date.now()): ProjectPins[] {
+  const projects = listProjects();
+  const withPins = projects.filter((project) => project.keyMetrics.length > 0);
+  if (withPins.length === 0) return [];
+  const data = sourceData(projects, now);
+  const index = lazyIndex(data, projects, now);
+  return withPins.map((project) => ({ project: { id: project.id, name: project.name }, pinned: pinnedOf(project, data, index) }));
+}
+
 export function pinnedMetricsOf(project: ProjectRecord, now: number = Date.now(), sourceIds: readonly string[] | null = null): PinnedMetric[] {
   const scoped = sourceIds === null ? project : { ...project, keyMetrics: project.keyMetrics.filter((ref) => sourceIds.includes(ref.sourceId)) };
   const projects = listProjects();

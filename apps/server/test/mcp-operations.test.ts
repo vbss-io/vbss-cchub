@@ -99,6 +99,7 @@ const GUIDE_TOOLS = [
   "ops_reports",
   "ops_agent_ask",
   "ops_digest",
+  "ops_dashboard",
 ];
 
 let fake: Server;
@@ -763,6 +764,35 @@ describe("ops_digest", () => {
     const parsed = JSON.parse(text) as { total: number; truncated?: unknown[] };
     assert.equal(parsed.total, 12);
     assert.ok(Array.isArray(parsed.truncated));
+  });
+});
+
+describe("ops_dashboard", () => {
+  it("renders the first page or the asked one, marks the call for the secret mask and stays read-only", async () => {
+    route("GET", "/dashboard/render", { json: { page: { id: "overview" }, pages: [{ id: "overview", needs: 2 }] } });
+    route("GET", "/dashboard/render?page=alpha", { json: { page: { id: "alpha" }, pages: [] } });
+    assert.equal(jsonOf<{ page: { id: string } }>(await call("ops_dashboard")).page.id, "overview");
+    assert.equal(jsonOf<{ page: { id: string } }>(await call("ops_dashboard", { page: "alpha" })).page.id, "alpha");
+    assert.ok(opsRequests().filter((entry) => entry.path.startsWith(`${OPS}/dashboard`)).every((entry) => entry.mask === "1"));
+    const { tools } = await listAll();
+    const tool = tools.find((item) => item.name === "ops_dashboard");
+    assert.equal(tool?.annotations?.readOnlyHint, true);
+    assert.match(tool?.description ?? "", /no-series or no-data/);
+    assert.deepEqual(Object.keys(tool?.inputSchema.properties ?? {}), ["page"]);
+  });
+
+  it("says an older Hub does not have it and returns refusals unchanged", async () => {
+    assert.equal(textOf(await call("ops_dashboard")), "this Hub version does not have the dashboard yet");
+    route("GET", "/dashboard/render?page=ghost", { status: 404, json: { error: "page not found" } });
+    assert.equal(textOf(await call("ops_dashboard", { page: "ghost" })), "page not found");
+  });
+
+  it("keeps a huge render valid JSON within 45,000 characters", async () => {
+    const widgets = Array.from({ length: 40 }, (_, index) => ({ type: "text", markdown: "m".repeat(3000), resolved: null, label: `w${index}` }));
+    route("GET", "/dashboard/render", { json: { page: { id: "overview", sections: [{ title: "S", widgets }] }, pages: [] } });
+    const text = textOf(await call("ops_dashboard"));
+    assert.ok(text.length <= 45_000, String(text.length));
+    assert.ok(Array.isArray((JSON.parse(text) as { truncated?: unknown[] }).truncated));
   });
 });
 

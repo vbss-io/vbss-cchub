@@ -8,6 +8,9 @@ import { countSnapshots, getSnapshot, latestSnapshot, listSnapshotHeaders, type 
 import { CollabRefused, deferHelp, openInvestigation, recordRunMessage, requestHelp } from "./coordinator.js";
 import { cleanOptions, hasHiddenInText, parseDecisionActions } from "./decision-action-parse.js";
 import { listDecisions, parseDecisionStatus, parseTopic } from "./decision-store.js";
+import { catalogFor, effectiveLayout, validateLayout } from "./dashboard.js";
+import { buildSeriesIndex } from "./dashboard-series.js";
+import { countRunProposals as countRunDashboardProposals, createProposal as createDashboardProposal } from "./dashboard-store.js";
 import { digestResponse } from "./digest.js";
 import { countAgentNotificationsSince, countRunDecisions, countRunNotifications, countRunProposals, createAgentDecision, createNotification, createProposal, OpsConflictError } from "./hub-actions.js";
 import { DEPTH_DEFAULT, DEPTH_MAX, LIST_ENTRIES_MAX, listFolder, searchFolder, SEARCH_MATCHES_MAX, type FolderSource } from "./ops-files.js";
@@ -26,6 +29,9 @@ import { config as hubConfig } from "../config.js";
 export const MAX_RUN_DECISIONS = 5;
 export const MAX_RUN_NOTIFICATIONS = 3;
 export const MAX_RUN_PROPOSALS = 3;
+export const MAX_RUN_LAYOUTS = 3;
+export const DASHBOARD_ANSWER_CHARS = 30_000;
+export const CATALOG_ANSWER_CHARS = 36_000;
 export const MAX_AGENT_NOTIFICATIONS_PER_DAY = 10;
 const ROLE_MAX = 300;
 const TITLE_MAX = 120;
@@ -566,6 +572,35 @@ function readRouter(router: Router): void {
 
 const bodyOf = (req: Request): Record<string, unknown> => object(req.body ?? {}, "body");
 
+function dashboardRead(router: Router): void {
+  router.get(
+    "/dashboard/catalog",
+    handle((req, res, caller) => {
+      const projectRef = queryText(req.query.projectId);
+      const sourceId = queryText(req.query.sourceId);
+      if (sourceId !== null) ownSource(caller, sourceId);
+      res.json(catalogFor({ projectId: projectRef === null ? null : ownProject(caller, projectRef), sourceId, metric: queryText(req.query.metric), sourceIds: new Set(caller.config.sources), cap: CATALOG_ANSWER_CHARS }));
+    }),
+  );
+
+  router.get(
+    "/dashboard",
+    handle((req, res) => {
+      const { layout, source, updatedAt } = effectiveLayout(buildSeriesIndex());
+      const pages = layout.pages.map((page) => ({ id: page.id, title: page.title, projectId: page.projectId ?? null, sections: page.sections.length }));
+      const wanted = queryText(req.query.page);
+      if (wanted !== null) {
+        const page = layout.pages.find((item) => item.id === wanted);
+        if (!page) throw new NotFoundError("page not found");
+        res.json({ source, updatedAt, pages, page });
+        return;
+      }
+      const whole = JSON.stringify(layout).length <= DASHBOARD_ANSWER_CHARS;
+      res.json({ source, updatedAt, pages, ...(whole ? { layout } : { layoutOmitted: "The layout is too large for one answer: read one page at a time with ops_dashboard_get { page }." }) });
+    }),
+  );
+}
+
 function optionalProject(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string" || value.trim() === "") throw new BadRequestError("projectId must be a non-empty string");
@@ -697,6 +732,21 @@ function actionRouter(router: Router): void {
   );
 }
 
+function dashboardAction(router: Router): void {
+  router.post(
+    "/dashboard/propose",
+    handle((req, res, caller) => {
+      requireActions(caller);
+      const body = bodyOf(req);
+      cap(countRunDashboardProposals(caller.run.id), MAX_RUN_LAYOUTS, "layout proposals");
+      const parsed = validateLayout(body.layout);
+      const note = nullableField(body.note, "note", TITLE_MAX);
+      const proposal = createDashboardProposal({ layout: parsed.layout, note, agentId: caller.run.agentId, runId: caller.run.id, warnings: parsed.warnings });
+      res.status(201).json({ proposalId: proposal.id, status: proposal.status, pages: parsed.layout.pages.length, warnings: parsed.warnings.slice(0, 20), note: "Stored as a proposal. The person previews it and applies or discards it; nothing changed on the live page." });
+    }),
+  );
+}
+
 function requireMemory(caller: Caller): AgentMemoryConfig {
   if (caller.memory.mode !== "notes") forbid("memory is off for this agent; a human can turn it on in the agent settings");
   return caller.memory;
@@ -747,8 +797,10 @@ export function agentApiRouter(): Router {
   const router = Router();
   router.use(authenticate);
   readRouter(router);
+  dashboardRead(router);
   memoryRouter(router);
   actionRouter(router);
+  dashboardAction(router);
   router.use((_req, res) => void res.status(404).json({ error: "unknown agent api endpoint" }));
   return router;
 }

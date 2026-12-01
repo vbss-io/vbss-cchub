@@ -195,7 +195,7 @@ function combineValues(values: readonly number[], aggregate: SelectorAggregate):
   return aggregate === "avg" ? total / values.length : total;
 }
 
-function coarsest(series: readonly IndexedSeries[]): Granularity | null {
+export function coarsest(series: readonly IndexedSeries[]): Granularity | null {
   let best: Granularity | null = null;
   for (const entry of series) {
     const grains = grainsOf(entry.points);

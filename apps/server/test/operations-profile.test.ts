@@ -19,7 +19,7 @@ const envFile = join(box.tmp, "demo.env");
 const SECRET = "sk-demo-secret-0123456789";
 const WS_SECRET = "ws-alpha-secret-abcdef";
 const RUN_ID = "0f0e0d0c-1111-4222-8333-444455556666";
-const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"].map((tool) => `mcp__ops-hub__${tool}`);
+const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget", "ops_dashboard_catalog", "ops_dashboard_get"].map((tool) => `mcp__ops-hub__${tool}`);
 
 const config = (extra: Partial<AgentConfig> = {}): AgentConfig => ({
   objective: "Summarise the week",

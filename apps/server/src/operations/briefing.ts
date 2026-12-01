@@ -3,11 +3,15 @@ import { listNextRuns } from "./chain-runner.js";
 import { actionViews } from "./decision-action-parse.js";
 import { countFollowUpsDue, listDecisions } from "./decision-store.js";
 import { listNotifications } from "./hub-actions.js";
+import { overviewKpis, type BriefingKpi } from "./dashboard.js";
 import { breachCounts, projectGaps, projectsOverview } from "./overview.js";
 import { pinReadings, type PinReading } from "./project-brief.js";
 import { getAgent, listAgents, listReports, listSources } from "./store.js";
 import type { DecisionActionRun, DecisionActionView } from "./types.js";
+import { parseDueDay } from "./due-day.js";
 import { permissionsOf } from "./validation.js";
+
+export { parseDueDay };
 
 export const BRIEFING_CRITICAL_MAX = 20;
 export const BRIEFING_BODY_CUT = 600;
@@ -24,29 +28,6 @@ const OPTION_CUT = 120;
 const OPTIONS_MAX = 8;
 const NAME_CUT = 100;
 export const MONITOR_NAME = "Monitor";
-
-const dayStart = (year: number, month: number, day: number): number | null => {
-  if (year < 1900 || year > 2999 || month < 1 || month > 12 || day < 1 || day > 31) return null;
-  const date = new Date(year, month - 1, day);
-  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date.getTime() : null;
-};
-
-const YEAR_FIRST = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/;
-const YEAR_LAST = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/;
-
-export function parseDueDay(due: string | null | undefined): number | null {
-  const text = (due ?? "").trim();
-  const first = YEAR_FIRST.exec(text);
-  if (first !== null) return dayStart(Number(first[1]), Number(first[2]), Number(first[3]));
-  const last = YEAR_LAST.exec(text);
-  if (last === null) return null;
-  const a = Number(last[1]);
-  const b = Number(last[2]);
-  const year = Number(last[3]);
-  if (a > 12 && b <= 12) return dayStart(year, b, a);
-  if (b > 12 && a <= 12) return dayStart(year, a, b);
-  return a === b ? dayStart(year, a, b) : null;
-}
 
 const todayStart = (now: number): number => {
   const date = new Date(now);
@@ -116,6 +97,7 @@ export interface Briefing {
   projects: BriefingProject[];
   projectsTotal: number;
   projectsNextCursor: string | null;
+  dashboard: BriefingKpi[];
   nextRuns: { kind: string; name: string; nextFireAt: number }[];
   sourcesNeedingAttention: { id: string; sourceId: string; name: string; reason: string }[];
   truncated: BriefingCut[];
@@ -204,6 +186,7 @@ interface Keep {
   critical: number;
   decisions: number;
   followUps: number;
+  dashboard: number;
   projects: number;
   reports: number;
   runs: number;
@@ -243,8 +226,9 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
     : [];
   const decisions = firstPage ? decisionsAll.slice(0, BRIEFING_DECISIONS_MAX) : [];
   const followUps = firstPage ? followUpsAll : [];
+  const dashboard = firstPage ? overviewKpis(now) : [];
   const sources = attention.slice(0, BRIEFING_SOURCES_MAX).map((entry) => ({ id: entry.id, sourceId: entry.id, name: cut(entry.name, NAME_CUT), reason: cut(entry.reason, 300) }));
-  const keep: Keep = { critical: critical.length, decisions: decisions.length, followUps: followUps.length, projects: projects.length, reports: Number.MAX_SAFE_INTEGER, runs: nextRuns.length, sources: sources.length };
+  const keep: Keep = { critical: critical.length, decisions: decisions.length, followUps: followUps.length, dashboard: dashboard.length, projects: projects.length, reports: Number.MAX_SAFE_INTEGER, runs: nextRuns.length, sources: sources.length };
   let bodyMax = BRIEFING_REPORT_BODY_MAX;
   let reports = firstPage ? reportsFor(agentId, bodyMax) : [];
   const reportTotal = reports.length;
@@ -259,6 +243,7 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
     projects: projects.slice(0, keep.projects),
     projectsTotal: overviews.length,
     projectsNextCursor: start + keep.projects < overviews.length ? String(start + keep.projects) : null,
+    dashboard: dashboard.slice(0, keep.dashboard),
     nextRuns: nextRuns.slice(0, keep.runs),
     sourcesNeedingAttention: sources.slice(0, keep.sources),
     truncated: [],
@@ -278,6 +263,7 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
   while (!fits() && keep.followUps > 0) keep.followUps -= 1;
   while (!fits() && keep.decisions > 0) keep.decisions -= 1;
   while (!fits() && keep.critical > 0) keep.critical -= 1;
+  while (!fits() && keep.dashboard > 0) keep.dashboard -= 1;
   while (!fits() && keep.sources > 0) keep.sources -= 1;
   while (!fits() && keep.runs > 0) keep.runs -= 1;
   while (!fits() && reports.length > 0) {
