@@ -33,12 +33,13 @@ const DURATION_UNITS: ReadonlySet<string> = new Set(["ms", "s", "sec", "seconds"
 const PERCENT_UNITS: ReadonlySet<string> = new Set(["%", "percent", "pct", "ratio"]);
 
 const DOWN_IS_BETTER = /(^|_)(failures?|errors?|failed|5xx|4xx|latency|duration|costs?|billed|disputes?|refunds?|churn|canceled|cancelled|past_due|rage|dead_clicks?)(_|$)|dependabot_open|open_alerts?|alerts?_open/;
+const DOWN_WORDS_PT = /(^|_)(custos?|gastos?|falhas?|erros?)(_|$)/;
 const NEUTRAL = /(^|_)(position|rank|runs?|deployments?|tokens?)(_|$)/;
 const GAUGE_NAME = /(^|_)(alerts?|open|backlog|queue|balance)(_|$)/;
 
 export function defaultBetter(metric: string): SelectorBetter {
   const name = metric.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-  if (DOWN_IS_BETTER.test(name)) return "down";
+  if (DOWN_IS_BETTER.test(name) || DOWN_WORDS_PT.test(name)) return "down";
   return NEUTRAL.test(name) ? "neutral" : "up";
 }
 
@@ -60,6 +61,7 @@ export interface IndexedSeries {
   points: SnapshotPoint[];
   projects: string[];
   explicit: boolean;
+  collectedAt?: number | null;
 }
 
 export interface SeriesIndex {
@@ -82,6 +84,7 @@ export const indexedSeries = (sourceId: string, sourceName: string, series: Snap
   points: settled(series.points, collectedAt),
   projects,
   explicit,
+  collectedAt,
 });
 
 const keyOf = (sourceId: string, metric: string): string => `${sourceId}\u0000${metric}`;
@@ -391,11 +394,13 @@ function staleOf(index: SeriesIndex, latest: CombinedPeriod): { ageDays: number 
 
 const monthDays = (from: string): number => new Date(Date.UTC(Number(from.slice(0, 4)), Number(from.slice(5, 7)), 0)).getUTCDate();
 
-function elapsedOf(current: CombinedPeriod, headline: CombinedPeriod | undefined, granularity: Granularity): number | null {
-  const through = dayIndex(current.to) - dayIndex(current.from) + 1;
+function elapsedOf(current: CombinedPeriod, headline: CombinedPeriod | undefined, granularity: Granularity, collectedAt: number): number | null {
+  const through = Math.floor(collectedAt / DAY_MS) - dayIndex(current.from) + 1;
   const total = granularity === "month" ? monthDays(current.from) : (headline?.length ?? null);
   return total === null || total <= 0 ? null : Math.min(100, Math.max(0, Math.round((through / total) * 100)));
 }
+
+const collectedOf = (entries: readonly IndexedSeries[], index: SeriesIndex): number => entries.reduce((best, entry) => Math.max(best, entry.collectedAt ?? 0), 0) || index.now;
 
 const isGauge = (resolution: Resolution, granularity: Granularity, selector: Selector): boolean => granularity === "day" && (AVERAGED_UNITS.has(resolution.unit.trim().toLowerCase()) || GAUGE_NAME.test(selector.metric.toLowerCase().replace(/[^a-z0-9]+/g, "_")));
 
@@ -421,7 +426,7 @@ function valueOf(index: SeriesIndex, selector: Selector, resolution: Resolution,
     period: periodOf(head, combined.granularity),
     previous: before === undefined ? null : { value: before.value, period: periodOf(before, combined.granularity) },
     change: changeOf(before, head),
-    current: at < combined.periods.length - 1 ? { value: latest.value, period: periodOf(latest, combined.granularity), elapsedPct: elapsedOf(latest, head, combined.granularity) } : null,
+    current: at < combined.periods.length - 1 ? { value: latest.value, period: periodOf(latest, combined.granularity), elapsedPct: elapsedOf(latest, head, combined.granularity, collectedOf(resolution.chosen, index)) } : null,
     stale: staleOf(index, latest),
   };
 }
@@ -606,7 +611,7 @@ export function readShare(index: SeriesIndex, selector: Selector, by: ShareBy, t
       : {
           value: canTotal && additive(aggregate) ? latestPeriods.reduce((acc, item) => acc + item.value, 0) : null,
           period: periodOf(latestEnd, granularity),
-          elapsedPct: elapsedOf(latestEnd, newest, granularity),
+          elapsedPct: elapsedOf(latestEnd, newest, granularity, collectedOf(pool, index)),
         };
   return {
     ...base,

@@ -63,7 +63,7 @@ describe("dashboard helpers", () => {
     expect(changeView(change({ pct: 0 }), "USD")).toMatchObject({ text: "0%", direction: "flat" });
     expect(changeView(change({ partial: true }), "USD")).toMatchObject({ muted: true, title: expect.stringContaining("not complete") });
     expect(changeView(change({ kind: "no_change", pct: 0 }), "USD")).toMatchObject({ text: "no change", direction: "flat" });
-    expect(changeView(change({ kind: "from_zero", pct: null, abs: 50 }), "USD")).toMatchObject({ text: "+$50.00 from zero", direction: "up" });
+    expect(changeView(change({ kind: "from_zero", pct: null, abs: 50 }), "USD")).toMatchObject({ text: "was 0", direction: "up", tone: "neutral", muted: true, title: "From zero by +$50.00" });
     expect(changeView(change({ kind: "from_zero", pct: null, abs: -2 }), "USD")).toMatchObject({ direction: "down" });
     expect(changeView(change({ comparable: false, reason: "The periods are not consecutive." }), "USD")).toEqual({ text: "no comparison", direction: "none", tone: "neutral", muted: true, title: "The periods are not consecutive." });
     expect(changeView(change({ kind: "unknown", pct: null, reason: "Both values are unknown." }), "USD")).toMatchObject({ text: "no comparison", muted: true });
@@ -73,7 +73,7 @@ describe("dashboard helpers", () => {
     expect(changeView(change({ pct: 30 }), "USD", "neutral")).toMatchObject({ tone: "neutral" });
     expect(changeView(change({ pct: -30 }), "USD", "up")).toMatchObject({ tone: "bad" });
     expect(changeView(change({ pct: 0 }), "USD", "down")).toMatchObject({ tone: "neutral" });
-    expect(changeView(change({ kind: "from_zero", pct: null, abs: 4 }), "USD", "down")).toMatchObject({ tone: "bad" });
+    expect(changeView(change({ kind: "from_zero", pct: null, abs: 4 }), "USD", "down")).toMatchObject({ tone: "neutral", text: "was 0" });
   });
 
   test("a stale reading names its age", () => {

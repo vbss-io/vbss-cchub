@@ -6,7 +6,7 @@ import { broadcast } from "../sse.js";
 import { ACTIVITY_LIMIT_MAX, listActivity } from "./activity.js";
 import { getInvestigation, listInvestigations, listMessages } from "./collab-store.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
-import { approveProposal, getProposal, listNotifications, listProposals, markNotificationRead, OpsConflictError, rejectProposal } from "./hub-actions.js";
+import { approveProposal, getProposal, listNotifications, listProposals, markNotificationRead, OpsConflictError, rejectProposal, collapseByFact } from "./hub-actions.js";
 import { INVESTIGATION_STATUSES, PROPOSAL_STATUSES, type InvestigationStatus, type ProposalStatus } from "./types.js";
 import { bad, object } from "./validation.js";
 
@@ -131,7 +131,7 @@ export function alertsRouter(): Router {
         res.status(403).json({ error: "operations run tokens are only accepted by the agent api" });
         return;
       }
-      res.json({ critical: getSettings().features.operations ? listNotifications({ unread: true, severity: "critical", limit: ALERTS_MAX }) : [] });
+      res.json({ critical: getSettings().features.operations ? collapseByFact(listNotifications({ unread: true, severity: "critical", limit: 200 })).slice(0, ALERTS_MAX) : [] });
     }),
   );
 

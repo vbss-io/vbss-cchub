@@ -154,6 +154,8 @@ export interface DashNeedItem {
   detail: string | null;
   severity: "info" | "warning" | "critical";
   overdue: boolean;
+  notificationId?: string | null;
+  read?: boolean;
   action: { label: string; target: DashNeedTarget };
   link: DashNeedTarget;
 }
@@ -248,7 +250,7 @@ export function changeView(change: DashChange | null, unit: string | null, bette
   const title = change.partial ? "The latest period is not complete, so this change is partial." : null;
   const view = (text: string, direction: ChangeView["direction"]): ChangeView => ({ text, direction, tone: toneOf(direction, better), muted, title });
   if (change.kind === "no_change") return view("no change", "flat");
-  if (change.kind === "from_zero") return view(`${sign(change.abs ?? 0)}${dashNumber(change.abs ?? 0, unit)} from zero`, (change.abs ?? 0) >= 0 ? "up" : "down");
+  if (change.kind === "from_zero") return { text: "was 0", direction: (change.abs ?? 0) >= 0 ? "up" : "down", tone: "neutral", muted: true, title: `From zero by ${sign(change.abs ?? 0)}${dashNumber(change.abs ?? 0, unit)}` };
   if (change.kind === "change" && change.pct !== null) {
     const pct = Math.round(change.pct * 10) / 10;
     return view(`${sign(pct)}${pct}%`, pct > 0 ? "up" : pct < 0 ? "down" : "flat");

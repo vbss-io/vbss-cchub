@@ -21,6 +21,7 @@ import {
 
 export interface WidgetActions {
   onOpenTarget: (target: DashNeedTarget) => void;
+  onMarkRead?: (notificationId: string) => void;
 }
 
 function Change({ value }: { value: DashValue }) {
@@ -222,7 +223,7 @@ export function NeedsWidget({ title, needs, actions }: { title?: string; needs: 
       ) : (
         <ul className="ops-dash__needlist">
           {needs.items.map((item) => (
-            <li key={`${item.kind}:${item.id}`} className={`ops-dash__need ops-dash__need--${item.severity}`}>
+            <li key={`${item.kind}:${item.id}`} className={`ops-dash__need ops-dash__need--${item.severity}${item.read === true ? " ops-dash__need--read" : ""}`}>
               <span className={`tag tag--${SEVERITY_TAG[item.severity]}`}>{item.overdue ? "Overdue" : item.kind === "follow-up" ? "Follow-up" : item.kind === "breach" ? "Number" : item.kind === "result" ? "Result" : item.kind === "alert" ? "Alert" : "Decision"}</span>
               <span className="ops-dash__needtext">
                 <button type="button" className="ops-dash__link" onClick={() => actions.onOpenTarget(item.link)}>
@@ -230,9 +231,16 @@ export function NeedsWidget({ title, needs, actions }: { title?: string; needs: 
                 </button>
                 {item.detail !== null && <span className="ops-dash__sub">{item.detail}</span>}
               </span>
-              <button type="button" className="act" onClick={() => actions.onOpenTarget(item.action.target)}>
-                {item.action.label}
-              </button>
+              <span className="ops-dash__needbtns">
+                <button type="button" className="act" onClick={() => actions.onOpenTarget(item.action.target)}>
+                  {item.action.label}
+                </button>
+                {item.kind === "breach" && item.read === false && typeof item.notificationId === "string" && actions.onMarkRead !== undefined && (
+                  <button type="button" className="act act--ghost" onClick={() => actions.onMarkRead?.(item.notificationId as string)}>
+                    Mark read
+                  </button>
+                )}
+              </span>
             </li>
           ))}
         </ul>

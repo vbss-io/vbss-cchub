@@ -1,6 +1,10 @@
 import { parseDueDay } from "./due-day.js";
 import { listDecisions } from "./decision-store.js";
-import { listNotifications } from "./hub-actions.js";
+import { collapseByFact, factKey, listNotifications } from "./hub-actions.js";
+import { pinKeyOf } from "./key-metrics.js";
+import { formatMetricValue } from "./metric-format.js";
+import { readingOf } from "./metric-reading.js";
+import { getSource } from "./store.js";
 import type { ProjectPins } from "./overview.js";
 import type { DecisionRecord, NotifySeverity } from "./types.js";
 
@@ -28,6 +32,8 @@ export interface NeedItem {
   projectIds: string[];
   dueAt: string | null;
   overdue: boolean;
+  notificationId: string | null;
+  read: boolean;
   at: number;
   action: { label: string; target: NeedTarget };
   link: NeedTarget;
@@ -52,9 +58,11 @@ const resultReady = (decision: DecisionRecord): boolean => {
   return decision.status !== "resolved" && run !== null && run.status !== "running" && run.finishedAt !== null && decision.outcome === null && decision.updatedAt - run.finishedAt <= RESULT_TOLERANCE_MS;
 };
 
-const item = (base: Omit<NeedItem, "action" | "link" | "dueAt" | "overdue" | "detail"> & Partial<Pick<NeedItem, "dueAt" | "overdue" | "detail">>, label: string, target: NeedTarget): NeedItem => ({
+const item = (base: Omit<NeedItem, "action" | "link" | "dueAt" | "overdue" | "detail" | "notificationId" | "read"> & Partial<Pick<NeedItem, "dueAt" | "overdue" | "detail" | "notificationId" | "read">>, label: string, target: NeedTarget): NeedItem => ({
   dueAt: null,
   overdue: false,
+  notificationId: null,
+  read: false,
   detail: null,
   ...base,
   action: { label, target },
@@ -63,17 +71,39 @@ const item = (base: Omit<NeedItem, "action" | "link" | "dueAt" | "overdue" | "de
 
 const decisionTarget = (id: string): NeedTarget => ({ area: "needs", kind: "decision", id });
 
-function alertItems(): NeedItem[] {
-  return listNotifications({ unread: true, severity: "critical", limit: ALERTS_MAX }).map((alert) =>
-    item(
-      { kind: "alert", id: alert.id, title: cut(alert.title, TITLE_CUT), detail: cut(alert.body, DETAIL_CUT), severity: "critical", projectIds: alert.projectId === null ? [] : [alert.projectId], at: alert.createdAt },
-      "Review",
-      { area: "needs", kind: "alert", id: alert.id },
-    ),
-  );
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+function periodWord(from: string, to: string): string {
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${MONTHS[Number(from.slice(5, 7)) - 1] ?? from.slice(5, 7)} ${from.slice(0, 4)}`;
+  return `${from.slice(0, 10)} to ${to.slice(0, 10)}`;
+}
+
+const breachedKeys = (overviews: readonly ProjectPins[]): Set<string> =>
+  new Set(overviews.flatMap((overview) => overview.pinned.filter((pin) => pin.state === "warning" || pin.state === "critical").map((pin) => `${overview.project.id}|${pinKeyOf(pin.ref)}`)));
+
+function alertItems(overviews: readonly ProjectPins[]): NeedItem[] {
+  const covered = breachedKeys(overviews);
+  const unread = listNotifications({ unread: true, severity: "critical", limit: 200 }).filter((alert) => {
+    const key = factKey(alert);
+    return key === null || !covered.has(key);
+  });
+  return collapseByFact(unread)
+    .slice(0, ALERTS_MAX)
+    .map((alert) =>
+      item(
+        { kind: "alert", id: alert.id, title: cut(alert.title, TITLE_CUT), detail: cut(alert.body, DETAIL_CUT), severity: "critical", projectIds: alert.projectId === null ? [] : [alert.projectId], notificationId: alert.id, at: alert.createdAt },
+        "Review",
+        { area: "needs", kind: "alert", id: alert.id },
+      ),
+    );
 }
 
 function breachItems(overviews: readonly ProjectPins[]): NeedItem[] {
+  const newest = new Map<string, { id: string; read: boolean }>();
+  for (const record of listNotifications({ limit: 500 })) {
+    const key = factKey(record);
+    if (key !== null && !newest.has(key)) newest.set(key, { id: record.id, read: record.readAt !== null });
+  }
   const rows = overviews.flatMap((overview) =>
     overview.pinned
       .filter((pin) => pin.state === "warning" || pin.state === "critical")
@@ -81,21 +111,29 @@ function breachItems(overviews: readonly ProjectPins[]): NeedItem[] {
   );
   return rows
     .sort((a, b) => (a.pin.state === b.pin.state ? (b.pin.since ?? 0) - (a.pin.since ?? 0) : a.pin.state === "critical" ? -1 : 1))
-    .map(({ overview, pin }) =>
-      item(
+    .map(({ overview, pin }) => {
+      const reading = readingOf(pin.metric);
+      const key = pinKeyOf(pin.ref);
+      const note = newest.get(`${overview.project.id}|${key}`) ?? null;
+      const label = pin.label ?? pin.ref.metric;
+      const period = reading.period === null ? null : `${periodWord(reading.period.from, reading.period.to)}${reading.partial ? " so far" : ""}`;
+      const parts = [pin.crossed === null ? "outside its limits" : pin.crossed.text, overview.project.name, getSource(pin.ref.sourceId)?.name ?? pin.ref.sourceId, period].filter((part): part is string => part !== null);
+      return item(
         {
           kind: "breach",
           id: `${overview.project.id}:${pin.ref.sourceId}:${pin.ref.metric}`,
-          title: cut(`${overview.project.name}: ${pin.label ?? pin.ref.metric}`, TITLE_CUT),
-          detail: pin.crossed === null ? `Not within its limits` : cut(pin.crossed.text, DETAIL_CUT),
+          title: cut(`${label}: ${formatMetricValue(reading.value, pin.metric.unit)}`, TITLE_CUT),
+          detail: cut(parts.join(" · "), DETAIL_CUT),
           severity: pin.state === "critical" ? "critical" : "warning",
           projectIds: [overview.project.id],
+          notificationId: note?.id ?? null,
+          read: note?.read ?? false,
           at: pin.since ?? 0,
         },
         "Open number",
         { area: "projects", kind: "project", id: overview.project.id },
-      ),
-    );
+      );
+    });
 }
 
 function decisionItems(now: number): NeedItem[] {
@@ -132,7 +170,7 @@ function decisionItems(now: number): NeedItem[] {
 }
 
 export function collectNeeds(overviews: readonly ProjectPins[], now: number): NeedItem[] {
-  return [...alertItems(), ...breachItems(overviews), ...decisionItems(now)];
+  return [...alertItems(overviews), ...breachItems(overviews), ...decisionItems(now)];
 }
 
 export function needsFor(all: readonly NeedItem[], projectId: string | null, max: number = NEEDS_ITEMS_MAX): NeedsView {

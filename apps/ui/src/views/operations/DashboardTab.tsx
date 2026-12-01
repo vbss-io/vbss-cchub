@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { errorText } from "../../hub-request";
-import { applyOpsDashboardProposal, collectOpsSource, discardOpsDashboardProposal, fetchOpsDashboard, fetchOpsDashboardRender } from "../../operations-api";
+import { applyOpsDashboardProposal, collectOpsSource, discardOpsDashboardProposal, fetchOpsDashboard, fetchOpsDashboardRender, markOpsNotificationRead } from "../../operations-api";
 import { agoText, type DashNeedTarget, type DashRender, type DashRenderedPage, type DashView } from "../../operations-dashboard";
 import { isCollectSource } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
@@ -34,7 +34,7 @@ function Skeleton() {
   );
 }
 
-function PageBody({ page, onOpenTarget }: { page: DashRenderedPage; onOpenTarget: (target: DashNeedTarget) => void }) {
+function PageBody({ page, onOpenTarget, onMarkRead }: { page: DashRenderedPage; onOpenTarget: (target: DashNeedTarget) => void; onMarkRead: (id: string) => void }) {
   return (
     <div className="ops__stack">
       {page.sections.map((section, index) => (
@@ -45,7 +45,7 @@ function PageBody({ page, onOpenTarget }: { page: DashRenderedPage; onOpenTarget
           {section.note !== undefined && <p className="muted small">{section.note}</p>}
           <div className={`ops-dash__grid ops-dash__grid--c${section.columns ?? 3}`}>
             {section.widgets.map((widget, at) => (
-              <DashboardWidget key={at} widget={widget} actions={{ onOpenTarget }} />
+              <DashboardWidget key={at} widget={widget} actions={{ onOpenTarget, onMarkRead }} />
             ))}
           </div>
         </section>
@@ -191,7 +191,7 @@ export function DashboardTab({ state, now, pageId, onPage, onOpenTarget, onUnava
       )}
       {customizing && loaded !== null && <DashboardCustomize view={loaded} agents={dataOf(state.agents) ?? []} onChanged={state.reload} onClose={() => setCustomizing(false)} />}
       {render.value.status === "failed" && rendered === null && <ErrorLine text={render.value.error} />}
-      {rendered === null && render.value.status !== "failed" ? <Skeleton /> : current !== null && <PageBody page={current} onOpenTarget={onOpenTarget} />}
+      {rendered === null && render.value.status !== "failed" ? <Skeleton /> : current !== null && <PageBody page={current} onOpenTarget={onOpenTarget} onMarkRead={(id) => void act(() => markOpsNotificationRead(id))} />}
     </div>
   );
 }

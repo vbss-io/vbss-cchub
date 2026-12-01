@@ -150,7 +150,19 @@ export const pastProposals = (proposals: readonly OpsProposal[]): OpsProposal[] 
 
 export const pendingProposals = (proposals: readonly OpsProposal[]): OpsProposal[] => proposals.filter((proposal) => proposal.status === "pending");
 
-export const unreadNotifications = (notifications: readonly OpsNotification[]): OpsNotification[] => notifications.filter((notification) => notification.readAt === null);
+export function unreadNotifications(notifications: readonly OpsNotification[]): OpsNotification[] {
+  const seen = new Set<string>();
+  return [...notifications]
+    .filter((notification) => notification.readAt === null)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .filter((notification) => {
+      if (notification.pinKey === undefined || notification.pinKey === null) return true;
+      const fact = `${notification.projectId ?? ""}|${notification.pinKey}`;
+      if (seen.has(fact)) return false;
+      seen.add(fact);
+      return true;
+    });
+}
 
 export const isQueued = (queued: boolean | undefined, status: string): boolean => queued === true || status === "waiting";
 

@@ -141,6 +141,8 @@ describe("proposals, notifications and run queueing", () => {
   test("pending proposals and unread notifications are filtered", () => {
     expect(pendingProposals([proposal({ id: "a" }), proposal({ id: "b", status: "rejected" })]).map((item) => item.id)).toEqual(["a"]);
     expect(unreadNotifications([notification({ id: "a" }), notification({ id: "b", readAt: NOW })]).map((item) => item.id)).toEqual(["a"]);
+    const fact = (id: string, createdAt: number, extra: Record<string, unknown> = {}) => notification({ id, createdAt, projectId: "p1", pinKey: "pin-1", ...extra });
+    expect(unreadNotifications([fact("old", 1), fact("new", 5), fact("other", 3, { pinKey: "pin-2" }), fact("plain", 2, { pinKey: null }), fact("plain2", 4, { pinKey: null }), fact("read", 9, { readAt: NOW })]).map((item) => item.id)).toEqual(["new", "plain2", "other", "plain"]);
   });
 
   test("a run is queued when the hub says so or its status is waiting", () => {
