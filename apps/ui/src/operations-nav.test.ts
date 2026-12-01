@@ -97,8 +97,8 @@ describe("operations navigation", () => {
   test("a place is named for the Back control", () => {
     expect(placeLabel(START)).toBe("Dashboard");
     expect(placeLabel(needsAt(START))).toBe("Needs you");
-    expect(placeLabel(showHomeView(START, "history"))).toBe("Reports");
-    expect(placeLabel(showHomeView(START, "main"))).toBe("Dashboard");
+    expect(placeLabel(showHomeView({ ...START, area: "home" }, "history"))).toBe("Reports");
+    expect(placeLabel(showHomeView({ ...START, area: "home" }, "main"))).toBe("Dashboard");
     expect(placeLabel(reportAt(START, "r1"))).toBe("report");
     expect(placeLabel(showArea(START, "projects"))).toBe("Projects");
     expect(placeLabel(projectAt(START, "p1"))).toBe("project");
