@@ -6,13 +6,14 @@ import { dimensionTitle, humanMetricLabel, readMetric } from "../../operations-r
 import type { OpsKeyMetricRef, OpsPinnedMetric } from "../../operations-types";
 import { MetricFigures } from "./metrics";
 import { Section } from "./parts";
-import { PinEditor } from "./PinEditor";
+import { PinEditor, type PinPicks } from "./PinEditor";
 import { PinStateMark } from "./pin-parts";
 
 interface Props {
   pinned: readonly OpsPinnedMetric[];
   refs: readonly OpsKeyMetricRef[];
   busy: boolean;
+  picks?: PinPicks;
   onChange: (next: OpsKeyMetricRef[]) => Promise<boolean>;
 }
 
@@ -28,7 +29,7 @@ interface ListProps extends Props {
   onEdit: (index: number | null) => void;
 }
 
-function PinList({ label, indexes, pinned, refs, busy, onChange, editing, onEdit }: ListProps) {
+function PinList({ label, indexes, pinned, refs, busy, picks, onChange, editing, onEdit }: ListProps) {
   return (
     <ul className="ops__rows ops__pins" aria-label={label}>
       {indexes.map((index, position) => {
@@ -117,7 +118,7 @@ function PinList({ label, indexes, pinned, refs, busy, onChange, editing, onEdit
                 {summary}
               </span>
             )}
-            {open && <PinEditor id={editorId} name={name} pinRef={stored} others={refs.filter((_, at) => at !== index)} busy={busy} onSave={(next) => void save(next)} onCancel={() => onEdit(null)} />}
+            {open && <PinEditor id={editorId} name={name} pinRef={stored} others={refs.filter((_, at) => at !== index)} busy={busy} picks={picks} onSave={(next) => void save(next)} onCancel={() => onEdit(null)} />}
           </li>
         );
       })}
@@ -125,7 +126,7 @@ function PinList({ label, indexes, pinned, refs, busy, onChange, editing, onEdit
   );
 }
 
-export function PinnedNumbers({ pinned, refs, busy, onChange }: Props) {
+export function PinnedNumbers({ pinned, refs, busy, picks, onChange }: Props) {
   const [editing, setEditing] = useState<number | null>(null);
   if (pinned.length === 0) return null;
   const all = pinned.map((_, index) => index);
@@ -138,12 +139,12 @@ export function PinnedNumbers({ pinned, refs, busy, onChange }: Props) {
       <p className="muted small ops__pincount" role="status">
         {counterText(refs)}
       </p>
-      {home.length > 0 && <PinList label="Pinned numbers" indexes={home} pinned={pinned} refs={refs} busy={busy} onChange={onChange} editing={editing} onEdit={setEditing} />}
+      {home.length > 0 && <PinList label="Pinned numbers" indexes={home} pinned={pinned} refs={refs} busy={busy} picks={picks} onChange={onChange} editing={editing} onEdit={setEditing} />}
       {watches.length > 0 && (
         <>
           <h3 className="ops__subhead">Watches</h3>
           <p className="hint">Checked against their limits but not shown on Home.</p>
-          <PinList label="Watches" indexes={watches} pinned={pinned} refs={refs} busy={busy} onChange={onChange} editing={editing} onEdit={setEditing} />
+          <PinList label="Watches" indexes={watches} pinned={pinned} refs={refs} busy={busy} picks={picks} onChange={onChange} editing={editing} onEdit={setEditing} />
         </>
       )}
     </Section>

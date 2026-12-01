@@ -152,21 +152,30 @@ export function DashboardTab({ state, now, pageId, onPage, onOpenTarget, onUnava
           {pages.map((page) => (
             <button key={page.id} type="button" role="tab" aria-selected={current?.id === page.id} className={`pill ${current?.id === page.id ? "pill--on" : ""}`} onClick={() => onPage(page.id)}>
               {page.title}
-              {page.needs > 0 && <span className="pill__count">{page.needs}</span>}
+              {page.needs > 0 && (
+                <>
+                  {" "}
+                  <span className="pill__count">{page.needs}</span>
+                </>
+              )}
             </button>
           ))}
         </div>
-        <span className="spacer" />
-        <span className="muted small ops-dash__collected">collected {agoText(rendered?.collectedAt ?? null, now)}</span>
-        {sources.length > 0 && (
-          <button type="button" className="act act--ghost" disabled={collecting} onClick={() => void collectNow()}>
-            {collecting ? "Collecting" : "Collect now"}
-          </button>
-        )}
         <button type="button" className="act act--ghost" aria-expanded={customizing} onClick={() => setCustomizing(!customizing)}>
           Customize
         </button>
       </div>
+      <p className="muted small ops-dash__collected">
+        Collected {agoText(rendered?.collectedAt ?? null, now)}
+        {sources.length > 0 && (
+          <>
+            {" · "}
+            <button type="button" className="ops-dash__link" disabled={collecting} onClick={() => void collectNow()}>
+              {collecting ? "Collecting" : "Collect now"}
+            </button>
+          </>
+        )}
+      </p>
       <ErrorLine text={error} />
       {view.value.status === "failed" && view.value.last === null && <ErrorLine text={view.value.error} />}
       {loaded !== null && (

@@ -446,7 +446,7 @@ describe("needs", () => {
     const items = await needs();
     assert.deepEqual(items.map((item) => [item.kind, item.title]), [["result", "With result?"], ["decision", "Plain?"], ["follow-up", "Settled?"]]);
     assert.equal(items[0]?.action.label, "See result");
-    assert.equal(items[2]?.action.label, "Record outcome");
+    assert.equal(items[2]?.action.label, "Review result");
   });
 
   it("caps the list and says how many more there are", async () => {

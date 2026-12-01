@@ -196,6 +196,7 @@ test("a trend is an inline svg with its latest value, and an empty one says no d
   const trend = within(screen.getByRole("article", { name: "Orders trend" }));
   expect(trend.getByRole("img", { name: "Orders trend, 2 points" })).toBeTruthy();
   expect(trend.getByText("15")).toBeTruthy();
+  expect(trend.queryByText(/count/)).toBeNull();
   expect(within(screen.getByRole("article", { name: "Empty trend" })).getByText("no data collected: Billing / cost")).toBeTruthy();
 });
 
@@ -233,7 +234,7 @@ test("the page chips switch pages and show how many things need attention", asyn
 test("says when it was collected and collects every collect source now", async () => {
   const { state } = setup();
   await ready();
-  expect(screen.getByText("collected 5 min ago")).toBeTruthy();
+  expect(screen.getByText(/Collected 5 min ago/)).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Collect now" }));
   expect(api.collectOpsSource).toHaveBeenCalledWith("s1");
   expect(screen.getByRole("button", { name: "Collecting" }).hasAttribute("disabled")).toBe(true);
@@ -382,4 +383,32 @@ test("with no versions and the default layout there is nothing to revert", async
   const panel = await openPanel();
   expect(panel.getByText("No saved versions yet.")).toBeTruthy();
   expect(panel.getByRole("button", { name: "Back to default" }).hasAttribute("disabled")).toBe(true);
+});
+
+test("unit words are never shown, only real formats, and a partial coverage is a quiet hint", async () => {
+  const widgetsWith: DashRenderedWidget[] = [
+    { type: "kpi", label: "Clicks", metric: { sourceId: "ads", metric: "clicks" }, resolved: value({ unit: "clicks", value: 259, coverage: { used: 3, total: 6 } }) },
+    { type: "kpi", label: "Latency", metric: { sourceId: "ads", metric: "latency" }, resolved: value({ unit: "ms", value: 420, coverage: { used: 2, total: 2 } }) },
+    { type: "share", title: "Impressions", metric: { sourceId: "ads", metric: "impr" }, by: "project", resolved: { state: "ok", sourceId: "ads", metric: "impr", sourceName: "Ads", unit: "impressions", period: period("Dec 1"), total: 18386, rows: [{ key: "a", label: "A", value: 18386, pct: 100 }], more: 0, zero: 3, omitted: 0, stale: null, note: null } },
+  ];
+  api.fetchOpsDashboardRender.mockResolvedValue(renderOf({ page: { id: "overview", title: "Overview", projectId: null, sections: [{ title: "Numbers", widgets: widgetsWith }] } }));
+  setup();
+  await ready();
+  const clicks = within(screen.getByRole("article", { name: "Clicks" }));
+  expect(clicks.getByText("259")).toBeTruthy();
+  expect(clicks.getByText("3 of 6 series")).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Latency" })).queryByText(/of 2 series/)).toBeNull();
+  expect(within(screen.getByRole("article", { name: "Latency" })).getByText("420 ms")).toBeTruthy();
+  const share = within(screen.getByRole("article", { name: "Impressions" }));
+  expect(share.getAllByText("18,386").length).toBeGreaterThan(0);
+  expect(share.getByText("3 with 0")).toBeTruthy();
+  expect(screen.queryByText(/impressions|clicks/i, { selector: ".ops-dash__num, .ops-dash__big" })).toBeNull();
+});
+
+test("the page chips show the needs count apart from the name and the collected line sits under them", async () => {
+  setup();
+  await ready();
+  const tab = screen.getByRole("tab", { name: /Overview/ });
+  expect(tab.textContent).toBe("Overview 5");
+  expect(screen.getByText(/Collected 5 min ago/).textContent).toBe("Collected 5 min ago · Collect now");
 });

@@ -1,6 +1,8 @@
 import { Markdown } from "../../markdown";
 import {
   changeView,
+  coverageText,
+  dashNumber,
   missingText,
   periodChip,
   staleText,
@@ -15,7 +17,6 @@ import {
   type DashTrend,
   type DashValue,
 } from "../../operations-dashboard";
-import { formatMetricValue } from "../../operations-format";
 
 export interface WidgetActions {
   onOpenTarget: (target: DashNeedTarget) => void;
@@ -36,6 +37,11 @@ function PeriodChip({ value }: { value: DashValue }) {
   return text === null ? null : <span className="chip ops-dash__period">{text}</span>;
 }
 
+function Coverage({ value }: { value: { coverage?: { used: number; total: number } | null } }) {
+  const text = coverageText(value);
+  return text === null ? null : <span className="muted small ops-dash__coverage">{text}</span>;
+}
+
 function Stale({ value }: { value: { stale: { ageDays: number } | null } }) {
   const text = staleText(value.stale);
   return text === null ? null : <span className="tag tag--pend ops-dash__stale">{text}</span>;
@@ -54,6 +60,7 @@ export function KpiWidget({ label, note, value }: { label: string; note?: string
             <PeriodChip value={value} />
             <Change value={value} />
             <Stale value={value} />
+            <Coverage value={value} />
           </p>
         </>
       ) : (
@@ -68,7 +75,7 @@ function PeriodCell({ period, value, unit }: { period: DashValue["period"]; valu
   if (value === null) return <span className="muted">-</span>;
   return (
     <>
-      <span className="ops-dash__num">{formatMetricValue(value, unit ?? "")}</span>
+      <span className="ops-dash__num">{dashNumber(value, unit)}</span>
       {period !== null && <span className="ops-dash__sub">{periodChip(period)}</span>}
     </>
   );
@@ -107,7 +114,7 @@ export function TableWidget({ title, labels, table }: { title?: string; labels: 
                   <span className="ops-dash__rowlabel">{label}</span>
                   {breakdown !== null && (
                     <span className="ops-dash__sub ops-dash__breakdown">
-                      {breakdown.items.map((item) => `${item.value} ${formatMetricValue(item.amount, value.unit ?? "")}`).join(" · ")}
+                      {breakdown.items.map((item) => `${item.value} ${dashNumber(item.amount, value.unit)}`).join(" · ")}
                       {breakdown.more > 0 ? ` · +${breakdown.more} more` : ""}
                     </span>
                   )}
@@ -115,6 +122,7 @@ export function TableWidget({ title, labels, table }: { title?: string; labels: 
                 <td>
                   <PeriodCell period={value.period} value={value.value} unit={value.unit} />
                   <Stale value={value} />
+                  <Coverage value={value} />
                 </td>
                 <td>
                   <PeriodCell period={value.previous?.period ?? null} value={value.previous?.value ?? null} unit={value.unit} />
@@ -137,7 +145,7 @@ export function ShareWidget({ title, share }: { title: string; share: DashShare 
     <article className="ops-dash__card" aria-label={title}>
       <div className="ops-dash__sharehead">
         <h3 className="ops-dash__label">{title}</h3>
-        {share.state === "ok" && share.total !== null && <span className="ops-dash__num">{formatMetricValue(share.total, unit)}</span>}
+        {share.state === "ok" && share.total !== null && <span className="ops-dash__num">{dashNumber(share.total, unit)}</span>}
       </div>
       {share.state !== "ok" ? (
         <Missing value={share} />
@@ -150,7 +158,7 @@ export function ShareWidget({ title, share }: { title: string; share: DashShare 
                 <span className="ops-dash__bar" aria-hidden="true">
                   <span style={{ width: `${Math.min(Math.max(row.pct ?? 0, 0), 100)}%` }} />
                 </span>
-                <span className="ops-dash__num">{formatMetricValue(row.value, unit)}</span>
+                <span className="ops-dash__num">{dashNumber(row.value, unit)}</span>
                 <span className="ops-dash__pct">{row.pct === null ? "" : `${Math.round(row.pct)}%`}</span>
               </li>
             ))}
@@ -159,6 +167,7 @@ export function ShareWidget({ title, share }: { title: string; share: DashShare 
             {share.period !== null && <span className="chip ops-dash__period">{periodChip(share.period)}</span>}
             <Stale value={share} />
             {share.omitted > 0 && <span className="muted small">{share.omitted} without this period</span>}
+            {(share.zero ?? 0) > 0 && <span className="muted small">{share.zero} with 0</span>}
           </p>
         </>
       )}
@@ -185,6 +194,7 @@ export function TrendWidget({ title, trend }: { title: string; trend: DashTrend 
             <span className="ops-dash__num">{valueText(trend)}</span>
             <PeriodChip value={trend} />
             <Stale value={trend} />
+            <Coverage value={trend} />
           </p>
         </>
       )}

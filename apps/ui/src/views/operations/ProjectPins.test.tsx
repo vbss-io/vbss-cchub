@@ -330,3 +330,43 @@ test("an older hub that sends no pins still shows the toggles", async () => {
   expect(keyNumbers().getByRole("button", { name: "Pin to Home" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
 });
+
+test("More rules holds the change watch and the comparison with another number, collapsed unless one is set", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  open([refOf("alpha")]);
+  await screen.findByRole("region", { name: "Pinned" });
+  await user.click(pinnedList().getByRole("button", { name: "Edit Alpha · Channel: web" }));
+  const form = within(screen.getByRole("group", { name: "Edit Alpha · Channel: web" }));
+  const more = form.getByText("More rules").closest("details") as HTMLDetailsElement;
+  expect(more.open).toBe(false);
+  await user.type(form.getByLabelText("Change of at least (%)"), "20");
+  await user.selectOptions(form.getByLabelText("Watch direction"), "up");
+  await user.type(form.getByLabelText("Only when the previous value is at least (optional)"), "100");
+  await user.selectOptions(form.getByLabelText("Compare source"), "s1");
+  await user.type(form.getByLabelText("Compare number"), "budget");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(api.updateOpsProject).toHaveBeenCalledWith("p1", {
+      keyMetrics: [{ ...refOf("alpha"), watch: { changePct: 20, direction: "up", minBase: 100 }, limits: { maxMetric: { sourceId: "s1", metric: "budget" } } }],
+    }),
+  );
+});
+
+test("a pin that already has a rule opens More rules, and a bad watch or half a comparison blocks the save", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  open([{ ...refOf("alpha"), watch: { changePct: 10, direction: "any" } }]);
+  await screen.findByRole("region", { name: "Pinned" });
+  await user.click(pinnedList().getByRole("button", { name: "Edit Alpha · Channel: web" }));
+  const form = within(screen.getByRole("group", { name: "Edit Alpha · Channel: web" }));
+  expect((form.getByText("More rules").closest("details") as HTMLDetailsElement).open).toBe(true);
+  expect((form.getByLabelText("Change of at least (%)") as HTMLInputElement).value).toBe("10");
+  await user.clear(form.getByLabelText("Change of at least (%)"));
+  await user.type(form.getByLabelText("Change of at least (%)"), "5000");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(await form.findByText(/at most 1000/)).toBeTruthy();
+  await user.clear(form.getByLabelText("Change of at least (%)"));
+  await user.selectOptions(form.getByLabelText("Compare source"), "s1");
+  await user.click(form.getByRole("button", { name: "Save" }));
+  expect(await form.findByText("Pick both the source and the number to compare with.")).toBeTruthy();
+  expect(api.updateOpsProject).not.toHaveBeenCalled();
+});

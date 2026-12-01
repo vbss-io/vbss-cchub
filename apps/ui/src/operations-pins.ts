@@ -1,4 +1,4 @@
-import type { OpsGoalDirection, OpsKeyMetricRef, OpsOverviewMetric, OpsPinGoal, OpsPinLimits, OpsPinnedMetric, OpsPinState } from "./operations-types";
+import type { OpsDashSelectorRef, OpsGoalDirection, OpsKeyMetricRef, OpsOverviewMetric, OpsPinGoal, OpsPinLimits, OpsPinState, OpsPinWatch, OpsPinnedMetric } from "./operations-types";
 
 export const PIN_LIMIT = 12;
 
@@ -87,8 +87,15 @@ export interface PinForm {
   max: string;
   criticalMin: string;
   criticalMax: string;
+  watchPct: string;
+  watchDirection: OpsPinWatch["direction"];
+  watchMinBase: string;
+  compareSource: string;
+  compareMetric: string;
   showOnHome: boolean;
 }
+
+export const WATCH_PCT_MAX = 1000;
 
 const text = (value: number | undefined): string => (value === undefined ? "" : String(value));
 
@@ -100,6 +107,11 @@ export const pinFormOf = (ref: OpsKeyMetricRef): PinForm => ({
   max: text(ref.limits?.max),
   criticalMin: text(ref.limits?.criticalMin),
   criticalMax: text(ref.limits?.criticalMax),
+  watchPct: text(ref.watch?.changePct),
+  watchDirection: ref.watch?.direction ?? "down",
+  watchMinBase: text(ref.watch?.minBase),
+  compareSource: ref.limits?.maxMetric?.sourceId ?? "",
+  compareMetric: ref.limits?.maxMetric?.metric ?? "",
   showOnHome: onHome(ref),
 });
 
@@ -149,15 +161,39 @@ export function goalFrom(form: PinForm): OpsPinGoal | null | string {
   return { value, direction: form.goalDirection, ...(by === "" ? {} : { by }) };
 }
 
+export function watchFrom(form: PinForm): OpsPinWatch | null | string {
+  const raw = form.watchPct.trim();
+  if (raw === "") return form.watchMinBase.trim() === "" ? null : "Give the percent change to watch, or clear the base.";
+  const changePct = parseNumber(raw);
+  if (changePct === null || changePct <= 0 || changePct > WATCH_PCT_MAX) return `The change to watch must be a number above 0 and at most ${WATCH_PCT_MAX}.`;
+  const base = form.watchMinBase.trim();
+  if (base === "") return { changePct, direction: form.watchDirection };
+  const minBase = parseNumber(base);
+  return minBase === null ? "The minimum base must be a number." : { changePct, direction: form.watchDirection, minBase };
+}
+
+export function compareFrom(form: PinForm, current: OpsDashSelectorRef | undefined): OpsDashSelectorRef | null | string {
+  const source = form.compareSource.trim();
+  const metric = form.compareMetric.trim();
+  if (source === "" && metric === "") return null;
+  if (source === "" || metric === "") return "Pick both the source and the number to compare with.";
+  return current !== undefined && current.sourceId === source && current.metric === metric ? current : { sourceId: source, metric };
+}
+
 export function applyPinForm(ref: OpsKeyMetricRef, form: PinForm, others: readonly OpsKeyMetricRef[]): OpsKeyMetricRef | string {
   const limits = limitsFrom(form);
   if (typeof limits === "string") return limits;
   const goal = goalFrom(form);
   if (typeof goal === "string") return goal;
   if (form.showOnHome && !onHome(ref) && others.filter(onHome).length >= HOME_PIN_LIMIT) return `Home shows at most ${HOME_PIN_LIMIT} pins. Turn another one off first.`;
-  const { limits: _limits, goal: _goal, showOnHome: _show, ...rest } = ref;
-  const kept = ref.limits?.maxMetric === undefined ? limits : { ...limits, maxMetric: ref.limits.maxMetric };
-  return { ...rest, ...(Object.keys(kept).length > 0 ? { limits: kept } : {}), ...(goal === null ? {} : { goal }), ...(form.showOnHome ? {} : { showOnHome: false }) };
+  const watch = watchFrom(form);
+  if (typeof watch === "string") return watch;
+  const compare = compareFrom(form, ref.limits?.maxMetric);
+  if (typeof compare === "string") return compare;
+  if (compare !== null && limits.max !== undefined) return "Use either Warn above or a comparison with another number, not both.";
+  const { limits: _limits, goal: _goal, watch: _watch, showOnHome: _show, ...rest } = ref;
+  const kept = compare === null ? limits : { ...limits, maxMetric: compare };
+  return { ...rest, ...(watch === null ? {} : { watch }), ...(Object.keys(kept).length > 0 ? { limits: kept } : {}), ...(goal === null ? {} : { goal }), ...(form.showOnHome ? {} : { showOnHome: false }) };
 }
 
 export function movePin(refs: readonly OpsKeyMetricRef[], index: number, offset: -1 | 1): OpsKeyMetricRef[] {

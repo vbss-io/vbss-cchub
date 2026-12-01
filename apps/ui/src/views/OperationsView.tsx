@@ -151,7 +151,7 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask, onT
         {SECTIONS.map((item) => (
           <button key={item.key} type="button" role="tab" id={`ops-tab-${item.key}`} aria-selected={section === item.key} aria-controls="ops-panel" className={`pill ${section === item.key ? "pill--on" : ""}`} onClick={() => pickSection(item.key)}>
             {item.label}
-            {item.key === "needs" && (needs === null || needs > 0) && (
+            {item.key === "needs" && needs !== null && needs > 0 && (
               <span className="pill__count">
                 <Figure count={needs} stale={needsStale} />
               </span>
@@ -168,7 +168,7 @@ export function OperationsView({ workspaces, subscribe, enabled, onOpenTask, onT
           ))}
         </div>
       )}
-      <StatusLine state={state} onOpenSources={(filter) => go(sourcesAt(place, filter))} />
+      {place.area !== "dashboard" && <StatusLine state={state} onOpenSources={(filter) => go(sourcesAt(place, filter))} />}
       {state.overview.status === "failed" && state.overview.last === null && <ErrorLine text={state.overview.error} />}
       <PausedBanner pause={pause} />
       <ErrorLine text={pause.error} />

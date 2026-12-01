@@ -136,11 +136,14 @@ export interface ResolvedPeriod {
 function labelOf(from: string, to: string, granularity: Granularity): string {
   const start = day(from);
   const end = day(to);
-  const month = MONTHS[Number(start.slice(5, 7)) - 1] ?? start.slice(5, 7);
-  if (granularity === "day") return start;
-  if (granularity === "month" && start.slice(0, 7) === end.slice(0, 7)) return `${month} ${start.slice(0, 4)}`;
+  const month = (text: string): string => MONTHS[Number(text.slice(5, 7)) - 1] ?? text.slice(5, 7);
+  const dayOf = (text: string): number => Number(text.slice(8, 10));
+  if (granularity === "day") return `${month(start)} ${dayOf(start)}`;
+  if (granularity === "month" && start.slice(0, 7) === end.slice(0, 7)) return `${month(start)} ${start.slice(0, 4)}`;
   if (granularity === "year" && start.slice(0, 4) === end.slice(0, 4)) return start.slice(0, 4);
-  return `${start} to ${end}`;
+  if (start.slice(0, 4) !== end.slice(0, 4)) return `${month(start)} ${dayOf(start)}, ${start.slice(0, 4)} to ${month(end)} ${dayOf(end)}, ${end.slice(0, 4)}`;
+  if (start.slice(0, 7) === end.slice(0, 7)) return `${month(start)} ${dayOf(start)} to ${dayOf(end)}`;
+  return `${month(start)} ${dayOf(start)} to ${month(end)} ${dayOf(end)}`;
 }
 
 const periodOf = (period: CombinedPeriod, granularity: Granularity): ResolvedPeriod => ({ from: period.from, to: period.to, partial: !period.complete, granularity, label: labelOf(period.from, period.to, granularity) });
@@ -158,6 +161,8 @@ export type ResolvedState = "ok" | "no-series" | "no-data";
 
 export interface ResolvedValue {
   state: ResolvedState;
+  withoutData: number;
+  coverage: { used: number; total: number } | null;
   sourceId: string;
   metric: string;
   sourceName: string | null;
@@ -179,6 +184,7 @@ interface CombinedPeriod {
   value: number;
   complete: boolean;
   length: number;
+  used: number;
 }
 
 interface Combined {
@@ -210,29 +216,28 @@ export function coarsest(series: readonly IndexedSeries[]): Granularity | null {
 
 function combine(series: readonly IndexedSeries[], aggregate: SelectorAggregate, granularity: Granularity | null = coarsest(series)): Combined | null {
   if (granularity === null || series.length === 0) return null;
-  const tables = series.map((entry) => {
-    const table = new Map<string, SnapshotPoint>();
+  const byStart = new Map<string, SnapshotPoint[]>();
+  for (const entry of series) {
     const grains = grainsOf(entry.points);
+    const own = new Map<string, SnapshotPoint>();
     entry.points.forEach((point, at) => {
-      if (point.value !== null && grains[at] === granularity) table.set(periodKey(point), point);
+      if (point.value !== null && grains[at] === granularity) own.set(day(point.from), point);
     });
-    return table;
-  });
-  const [first, ...rest] = tables as [Map<string, SnapshotPoint>, ...Map<string, SnapshotPoint>[]];
-  const periods: CombinedPeriod[] = [];
-  for (const [key, head] of first) {
-    const same = [head, ...rest.map((table) => table.get(key))];
-    if (same.some((point) => point === undefined)) continue;
-    const points = same as SnapshotPoint[];
-    periods.push({
-      from: day(head.from),
-      to: day(head.to),
+    for (const [key, point] of own) byStart.set(key, [...(byStart.get(key) ?? []), point]);
+  }
+  const periods: CombinedPeriod[] = [...byStart.values()].map((points) => {
+    const end = points.reduce((best, point) => (day(point.to) > best ? day(point.to) : best), day((points[0] as SnapshotPoint).to));
+    const from = day((points[0] as SnapshotPoint).from);
+    return {
+      from,
+      to: end,
       value: combineValues(points.map((point) => point.value as number), aggregate),
       complete: points.every((point) => point.completeness === "complete"),
-      length: lengthOf(head.from, head.to),
-    });
-  }
-  periods.sort((a, b) => (a.from === b.from ? (a.to < b.to ? -1 : a.to > b.to ? 1 : 0) : a.from < b.from ? -1 : 1));
+      length: lengthOf(from, end),
+      used: points.length,
+    };
+  });
+  periods.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
   return { granularity, periods };
 }
 
@@ -296,6 +301,8 @@ function candidatesOf(index: SeriesIndex, selector: Selector, projectId: string 
 
 const excludedOf = (selector: Selector, extra: readonly string[] = []): Set<string> => new Set([...Object.keys(selector.where ?? {}), ...extra]);
 
+const hasPoints = (entry: IndexedSeries): boolean => entry.points.some((point) => point.value !== null);
+
 const empty = (selector: Selector, state: ResolvedState, sourceName: string | null, note: string | null = null, matched = 0): ResolvedValue => ({
   state,
   sourceId: selector.sourceId,
@@ -309,6 +316,8 @@ const empty = (selector: Selector, state: ResolvedState, sourceName: string | nu
   previous: null,
   change: null,
   matched,
+  withoutData: 0,
+  coverage: null,
   stale: null,
   note,
 });
@@ -319,6 +328,7 @@ const nameOfSource = (index: SeriesIndex, selector: Selector): string | null => 
 
 interface Resolution {
   chosen: IndexedSeries[];
+  withoutData: number;
   unit: string;
   aggregate: SelectorAggregate;
   note: string | null;
@@ -328,12 +338,18 @@ function resolveSeries(index: SeriesIndex, selector: Selector, pageProjectId: st
   const found = candidatesOf(index, selector, scopeProject(index, selector, pageProjectId));
   const sourceName = nameOfSource(index, selector);
   if (found.length === 0) return empty(selector, "no-series", sourceName);
-  const chosen = chooseLevel(found, excludedOf(selector));
+  const filled = found.filter(hasPoints);
+  if (filled.length === 0) return { ...empty(selector, "no-data", sourceName, null, found.length), withoutData: found.length };
+  const excluded = excludedOf(selector);
+  const chosen = chooseLevel(filled, excluded);
+  const level = JSON.stringify(extraKeys(chosen.series[0] as IndexedSeries, excluded));
+  const withoutData = found.filter((entry) => !hasPoints(entry) && JSON.stringify(extraKeys(entry, excluded)) === level).length;
   const units = new Set(chosen.series.map((entry) => entry.series.unit));
-  if (units.size > 1) return empty(selector, "no-data", sourceName, MIXED_UNITS, chosen.series.length);
+  if (units.size > 1) return { ...empty(selector, "no-data", sourceName, MIXED_UNITS, chosen.series.length), withoutData };
   const unit = (chosen.series[0] as IndexedSeries).series.unit;
   return {
     chosen: chosen.series,
+    withoutData,
     unit,
     aggregate: selector.aggregate ?? defaultAggregate(unit),
     note: chosen.ambiguous ? "several breakdown levels match; the coarsest one is used, add where to choose another" : null,
@@ -349,7 +365,7 @@ function staleOf(index: SeriesIndex, latest: CombinedPeriod): { ageDays: number 
 
 function valueOf(index: SeriesIndex, selector: Selector, resolution: Resolution, combined: Combined | null): ResolvedValue {
   const sourceName = (resolution.chosen[0] as IndexedSeries).sourceName;
-  const base = { ...empty(selector, "no-data", sourceName, resolution.note, resolution.chosen.length), unit: resolution.unit, format: selector.format ?? defaultFormat(resolution.unit), aggregate: resolution.aggregate };
+  const base = { ...empty(selector, "no-data", sourceName, resolution.note, resolution.chosen.length), withoutData: resolution.withoutData, unit: resolution.unit, format: selector.format ?? defaultFormat(resolution.unit), aggregate: resolution.aggregate };
   if (combined === null || combined.periods.length === 0) return base;
   const latest = combined.periods[combined.periods.length - 1] as CombinedPeriod;
   const before = combined.periods[combined.periods.length - 2];
@@ -357,6 +373,7 @@ function valueOf(index: SeriesIndex, selector: Selector, resolution: Resolution,
     ...base,
     state: "ok",
     value: latest.value,
+    coverage: { used: latest.used, total: resolution.chosen.length + resolution.withoutData },
     period: periodOf(latest, combined.granularity),
     previous: before === undefined ? null : { value: before.value, period: periodOf(before, combined.granularity) },
     change: changeOf(before, latest),
@@ -417,14 +434,14 @@ function groupBy(entries: readonly IndexedSeries[], keyFor: (entry: IndexedSerie
 
 export function readBreakdown(index: SeriesIndex, selector: Selector, dimension: string, pageProjectId: string | null, main: ResolvedValue): Breakdown | null {
   if (main.state !== "ok" || main.period === null) return null;
-  const found = candidatesOf(index, selector, scopeProject(index, selector, pageProjectId)).filter((entry) => entry.series.dimensions[dimension] !== undefined && entry.series.unit === main.unit);
+  const found = candidatesOf(index, selector, scopeProject(index, selector, pageProjectId)).filter((entry) => entry.series.dimensions[dimension] !== undefined && entry.series.unit === main.unit && hasPoints(entry));
   const groups = groupBy(found, (entry) => entry.series.dimensions[dimension] ?? null);
   const period = main.period;
   const rows: { value: string; amount: number }[] = [];
   for (const [value, entries] of groups) {
     const chosen = chooseLevel(entries, excludedOf(selector, [dimension])).series;
     const combined = combine(chosen, main.aggregate, period.granularity);
-    const at = combined?.periods.find((item) => item.from === period.from && item.to === period.to);
+    const at = combined?.periods.find((item) => item.from === period.from);
     if (at !== undefined) rows.push({ value, amount: at.value });
   }
   if (rows.length === 0) return null;
@@ -453,6 +470,7 @@ export interface ResolvedShare {
   total: number | null;
   rows: ShareRow[];
   more: number;
+  zero: number;
   omitted: number;
   matched: number;
   stale: { ageDays: number } | null;
@@ -471,6 +489,7 @@ const emptyShare = (selector: Selector, state: ResolvedState, sourceName: string
   total: null,
   rows: [],
   more: 0,
+  zero: 0,
   omitted: 0,
   matched: 0,
   stale: null,
@@ -478,6 +497,7 @@ const emptyShare = (selector: Selector, state: ResolvedState, sourceName: string
 });
 
 const OTHER_LABEL = "Other";
+const ZERO_ROWS_ABOVE = 6;
 
 export function readShare(index: SeriesIndex, selector: Selector, by: ShareBy, top: number = SHARE_TOP_DEFAULT): ResolvedShare {
   const sourceName = nameOfSource(index, selector);
@@ -487,8 +507,10 @@ export function readShare(index: SeriesIndex, selector: Selector, by: ShareBy, t
     if (dimension !== null) return entry.series.dimensions[dimension] ?? null;
     return entry.explicit || entry.projects.length === 1 ? (entry.projects[0] ?? null) : null;
   };
-  const pool = found.filter((entry) => keyFor(entry) !== null);
-  if (pool.length === 0) return emptyShare(selector, "no-series", sourceName);
+  const keyed = found.filter((entry) => keyFor(entry) !== null);
+  if (keyed.length === 0) return emptyShare(selector, "no-series", sourceName);
+  const pool = keyed.filter(hasPoints);
+  if (pool.length === 0) return emptyShare(selector, "no-data", sourceName);
   const groups = groupBy(pool, keyFor);
   const excluded = excludedOf(selector, dimension === null ? [] : [dimension]);
   const picked = [...groups.entries()].map(([key, entries]) => ({ key, series: chooseLevel(entries, excluded).series }));
@@ -502,28 +524,32 @@ export function readShare(index: SeriesIndex, selector: Selector, by: ShareBy, t
   const base: ResolvedShare = { ...emptyShare(selector, "no-data", sourceName), unit, format: selector.format ?? defaultFormat(unit), aggregate, matched: pool.length };
   if (newest === undefined || granularity === null) return base;
   const rows = combined.flatMap((group) => {
-    const at = group.combined?.periods.find((item) => item.from === newest.from && item.to === newest.to);
+    const at = group.combined?.periods.find((item) => item.from === newest.from);
     return at === undefined ? [] : [{ key: group.key, value: at.value, complete: at.complete }];
   });
   const names = new Map(index.projects.map((project) => [project.id, project.name]));
   const labelFor = (key: string): string => (dimension === null ? (names.get(key) ?? key) : key);
-  const sorted = rows.sort((a, b) => b.value - a.value || (a.key < b.key ? -1 : 1));
+  const ordered = rows.sort((a, b) => b.value - a.value || (a.key < b.key ? -1 : 1));
+  const dropZeros = ordered.length > ZERO_ROWS_ABOVE;
+  const sorted = dropZeros ? ordered.filter((row) => row.value !== 0) : ordered;
+  const zero = ordered.length - sorted.length;
   const canTotal = additive(aggregate) && sorted.every((row) => row.value >= 0);
   const total = canTotal ? sorted.reduce((sum, row) => sum + row.value, 0) : null;
   const pctOf = (value: number): number | null => (total !== null && total > 0 ? (value / total) * 100 : null);
   const shown: ShareRow[] = sorted.slice(0, top).map((row) => ({ key: row.key, label: labelFor(row.key), value: row.value, pct: pctOf(row.value) }));
   const rest = sorted.slice(top);
-  if (rest.length > 0 && canTotal) {
-    const sum = rest.reduce((acc, row) => acc + row.value, 0);
+  const sum = rest.reduce((acc, row) => acc + row.value, 0);
+  if (rest.length > 0 && canTotal && sum !== 0) {
     shown.push({ key: "", label: OTHER_LABEL, value: sum, pct: pctOf(sum) });
   }
   return {
     ...base,
     state: shown.length === 0 ? "no-data" : "ok",
-    period: periodOf({ from: newest.from, to: newest.to, value: newest.value, complete: rows.every((row) => row.complete), length: newest.length }, granularity),
+    period: periodOf({ from: newest.from, to: newest.to, value: newest.value, complete: rows.every((row) => row.complete), length: newest.length, used: rows.length }, granularity),
     total,
     rows: shown,
     more: rest.length,
+    zero,
     omitted: combined.length - rows.length,
     stale: staleOf(index, newest),
   };
