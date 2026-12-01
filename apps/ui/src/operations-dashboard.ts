@@ -86,6 +86,14 @@ export interface DashChange {
   reason: string | null;
 }
 
+export type DashBetter = "up" | "down" | "neutral";
+
+export interface DashCurrent {
+  value: number | null;
+  period: DashPeriod;
+  elapsedPct: number | null;
+}
+
 export interface DashValue {
   state: "ok" | "no-series" | "no-data";
   sourceId: string;
@@ -97,6 +105,8 @@ export interface DashValue {
   period: DashPeriod | null;
   previous: { value: number; period: DashPeriod } | null;
   change: DashChange | null;
+  current?: DashCurrent | null;
+  better?: DashBetter;
   matched: number;
   withoutData?: number;
   coverage?: { used: number; total: number } | null;
@@ -119,6 +129,7 @@ export interface DashShare {
   period: DashPeriod | null;
   total: number | null;
   rows: { key: string; label: string; value: number; pct: number | null }[];
+  current?: DashCurrent | null;
   more: number;
   zero?: number;
   omitted: number;
@@ -218,24 +229,41 @@ export function periodChip(period: DashPeriod | null): string | null {
 export interface ChangeView {
   text: string;
   direction: "up" | "down" | "flat" | "none";
+  tone: "good" | "bad" | "neutral";
   muted: boolean;
   title: string | null;
 }
 
 const sign = (value: number): string => (value > 0 ? "+" : "");
 
-export function changeView(change: DashChange | null, unit: string | null): ChangeView {
-  if (change === null) return { text: "", direction: "none", muted: true, title: null };
-  if (!change.comparable) return { text: "no comparison", direction: "none", muted: true, title: change.reason };
+function toneOf(direction: ChangeView["direction"], better: DashBetter): ChangeView["tone"] {
+  if (better === "neutral" || direction === "flat" || direction === "none") return "neutral";
+  return direction === better ? "good" : "bad";
+}
+
+export function changeView(change: DashChange | null, unit: string | null, better: DashBetter = "up"): ChangeView {
+  if (change === null) return { text: "", direction: "none", tone: "neutral", muted: true, title: null };
+  if (!change.comparable) return { text: "no comparison", direction: "none", tone: "neutral", muted: true, title: change.reason };
   const muted = change.partial;
   const title = change.partial ? "The latest period is not complete, so this change is partial." : null;
-  if (change.kind === "no_change") return { text: "no change", direction: "flat", muted, title };
-  if (change.kind === "from_zero") return { text: `${sign(change.abs ?? 0)}${dashNumber(change.abs ?? 0, unit)} from zero`, direction: (change.abs ?? 0) >= 0 ? "up" : "down", muted, title };
+  const view = (text: string, direction: ChangeView["direction"]): ChangeView => ({ text, direction, tone: toneOf(direction, better), muted, title });
+  if (change.kind === "no_change") return view("no change", "flat");
+  if (change.kind === "from_zero") return view(`${sign(change.abs ?? 0)}${dashNumber(change.abs ?? 0, unit)} from zero`, (change.abs ?? 0) >= 0 ? "up" : "down");
   if (change.kind === "change" && change.pct !== null) {
     const pct = Math.round(change.pct * 10) / 10;
-    return { text: `${sign(pct)}${pct}%`, direction: pct > 0 ? "up" : pct < 0 ? "down" : "flat", muted, title };
+    return view(`${sign(pct)}${pct}%`, pct > 0 ? "up" : pct < 0 ? "down" : "flat");
   }
-  return { text: "no comparison", direction: "none", muted: true, title: change.reason };
+  return { text: "no comparison", direction: "none", tone: "neutral", muted: true, title: change.reason };
+}
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+export function soFarText(current: DashCurrent | null | undefined, unit: string | null): string | null {
+  if (current === null || current === undefined) return null;
+  const month = MONTH_NAMES[Number(current.period.from.slice(5, 7)) - 1];
+  const name = current.period.granularity === "month" && month !== undefined ? month : current.period.label;
+  const elapsed = current.elapsedPct === null ? "" : ` (${current.elapsedPct}% of the ${current.period.granularity})`;
+  return current.value === null ? `${name} so far${elapsed}` : `${name} so far: ${dashNumber(current.value, unit)}${elapsed}`;
 }
 
 export const staleText = (stale: { ageDays: number } | null): string | null => (stale === null ? null : `Last data is ${stale.ageDays} days old`);

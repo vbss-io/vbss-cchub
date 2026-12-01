@@ -2247,16 +2247,19 @@
   font-weight: 600;
 }
 
-.ops-dash__change--up {
+.ops-dash__change--good {
   color: var(--ok);
 }
 
-.ops-dash__change--down {
+.ops-dash__change--bad {
   color: var(--hold);
 }
 
-.ops-dash__change--flat,
-.ops-dash__change--none,
+.ops-dash__sofar {
+  margin: 0;
+}
+
+.ops-dash__change--neutral,
 .ops-dash__change--muted {
   color: var(--muted);
   font-weight: 400;
