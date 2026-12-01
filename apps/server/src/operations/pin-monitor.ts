@@ -4,7 +4,7 @@ import { countMonitorNotificationsSince, createNotification } from "./hub-action
 import { pinKeyOf } from "./key-metrics.js";
 import { readingIsStale, readingOf, type MetricReading } from "./metric-reading.js";
 import { formatMetricValue } from "./metric-format.js";
-import { crossedLimit, stateOf } from "./pin-limits.js";
+import { watchText } from "./pin-eval.js";
 import { type SentLog, deletePinState, deletePinStatesExcept, getPinState, listUnannouncedPinStates, savePinState } from "./pin-state-store.js";
 import { pinnedMetricsOf, RECOVERY_EVALUATIONS, type PinnedMetric } from "./overview.js";
 import { OpsRunRefused, runAgent } from "./runner.js";
@@ -80,13 +80,15 @@ function describe(project: ProjectRecord, pin: PinnedMetric, reading: MetricRead
   const label = cut(pin.label ?? pin.ref.metric, NAME_CUT);
   const unit = pin.metric.unit;
   const valueText = formatMetricValue(reading.value, unit);
-  const crossed = crossedLimit(pin.ref.limits, reading.value, state, unit);
+  const crossed = state === "ok" || state === "unknown" ? null : pin.crossed;
+  const watched = crossed !== null && pin.watch?.breached === true && crossed.text === watchText(pin.watch);
   const period = periodText(reading);
   const before = reading.previous?.value ?? previousValue;
   const body = [
     `Value: ${valueText}${period === null ? "" : ` (period ${period})`}`,
     `Previous value: ${before === null ? "not known" : formatMetricValue(before, unit)}`,
-    ...(crossed === null ? [] : [`Limit crossed: ${crossed.text}`]),
+    ...(crossed === null ? [] : [`${watched ? "Watch triggered" : "Limit crossed"}: ${crossed.text}`]),
+    ...(pin.cannotEvaluate === null ? [] : [pin.cannotEvaluate]),
     ...(reading.partial ? ["The period is not complete yet: this is the value so far."] : []),
     `Source: ${getSource(pin.ref.sourceId)?.name ?? pin.ref.sourceId}`,
     `Project: ${cut(project.name, NAME_CUT)}`,
@@ -103,7 +105,7 @@ function breachOf(project: ProjectRecord, info: Described, severity: "warning" |
 function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number, immediate: boolean): PinBreach | null {
   const key = pinKeyOf(pin.ref);
   const source = getSource(pin.ref.sourceId);
-  if (pin.ref.limits === undefined || source === null || source.archivedAt !== null) {
+  if ((pin.ref.limits === undefined && pin.ref.watch === undefined) || source === null || source.archivedAt !== null) {
     deletePinState(project.id, key);
     return null;
   }
@@ -111,7 +113,7 @@ function evaluatePin(project: ProjectRecord, pin: PinnedMetric, now: number, imm
   const reading = readingOf(pin.metric);
   const stored = getPinState(project.id, key);
   if (readingIsStale(pin.metric, reading, stored)) return null;
-  const live = stateOf(pin.ref.limits, reading.value);
+  const live = pin.liveState;
   const prefix = reading.partial ? PARTIAL_PREFIX : "";
   const info = describe(project, pin, reading, live, stored?.value ?? null);
   const alert = { title: `${prefix}${cut(project.name, NAME_CUT)}: ${info.label} is ${info.valueText} (${info.limitText ?? "within limits"})`, body: info.body.join("\n") };
@@ -212,12 +214,19 @@ function guarded(action: () => void): void {
   }
 }
 
+const comparesWith = (ref: ProjectRecord["keyMetrics"][number], sourceId: string): boolean => ref.limits?.maxMetric?.sourceId === sourceId;
+
+export function pinSourcesFor(project: ProjectRecord, sourceId: string): string[] {
+  return [...new Set(project.keyMetrics.filter((ref) => ref.sourceId === sourceId || comparesWith(ref, sourceId)).map((ref) => ref.sourceId))];
+}
+
 export function monitorSource(event: Pick<SnapshotStoredEvent, "sourceId" | "collectedAt">): void {
   guarded(() => {
     const breaches: PinBreach[] = [];
     for (const project of listProjects()) {
-      if (!project.keyMetrics.some((ref) => ref.sourceId === event.sourceId)) continue;
-      guarded(() => void breaches.push(...evaluateProject(project, event.collectedAt, [event.sourceId])));
+      const affected = pinSourcesFor(project, event.sourceId);
+      if (affected.length === 0) continue;
+      guarded(() => void breaches.push(...evaluateProject(project, event.collectedAt, affected)));
     }
     guarded(() => void announcePending(event.collectedAt));
     guarded(() => void triggerAgentsOnBreach(breaches, event.collectedAt));
@@ -237,7 +246,7 @@ export function monitorProject(projectId: string, now: number = Date.now()): voi
 }
 
 export function monitorProjectsOfSource(sourceId: string, now: number = Date.now()): void {
-  for (const project of listProjects()) if (project.keyMetrics.some((ref) => ref.sourceId === sourceId)) monitorProject(project.id, now);
+  for (const project of listProjects()) if (pinSourcesFor(project, sourceId).length > 0) monitorProject(project.id, now);
 }
 
 export function monitorAllProjects(now: number = Date.now()): void {

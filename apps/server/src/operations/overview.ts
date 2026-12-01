@@ -6,9 +6,12 @@ import { byPeriod, compareSeries, periodsComparable, toPoint, type AverageCompar
 import { explainMissing, explainPoint, sourceProblem, type MissingReason, type ReasonContext } from "./metric-reason.js";
 import { combineMatches, NO_PIN_MATCH, pinKeyOf, refMatches, SOURCE_ARCHIVED, SOURCE_MISSING, type CombineMode } from "./key-metrics.js";
 import { readingIsStale, readingOf } from "./metric-reading.js";
-import { goalView, stateOf, type PinGoalView } from "./pin-limits.js";
+import { indexOf, indexedSeries, readSelector, type SeriesIndex } from "./dashboard-series.js";
+import { evaluatePinReading, type PinEvaluation, type PinWatchView } from "./pin-eval.js";
+import { goalView, type CrossedLimit, type PinGoalView } from "./pin-limits.js";
 import { listPinStates } from "./pin-state-store.js";
-import { resolveProjectRef, resolveProjectRefs } from "./project-slug.js";
+import { resolveProjectRefs } from "./project-slug.js";
+import { seriesProjects } from "./series-projects.js";
 import type { SnapshotPoint, SnapshotSeries } from "./source-contract.js";
 import { getProject, getSource, listAgents, listProjects, listReports, listSources } from "./store.js";
 import type { KeyMetricRef, PinLimits, PinState, ProjectRecord, SourceRecord, SourceState } from "./types.js";
@@ -105,6 +108,10 @@ export interface PinnedMetric {
   goal: PinGoalView | null;
   showOnHome: boolean;
   stale: boolean;
+  liveState: PinState;
+  crossed: CrossedLimit | null;
+  watch: PinWatchView | null;
+  cannotEvaluate: string | null;
 }
 
 export interface ProjectOverview {
@@ -163,10 +170,7 @@ export function isStale(source: SourceRecord, now: number): boolean {
   return success === null || now - success > STALE_FACTOR * collectSettingsOf(source.config).everyHours * HOUR_MS;
 }
 
-export const seriesProjects = (series: SnapshotSeries, source: SourceRecord, projects: readonly ProjectRecord[]): string[] => {
-  const project = series.dimensions.project;
-  return project !== undefined ? [resolveProjectRef(project, projects)] : resolveProjectRefs(source.projects, projects);
-};
+export { seriesProjects };
 
 const seriesOf = (data: SourceData, projectId: string): SnapshotSeries[] => data.tagged.filter((entry) => entry.projects.includes(projectId)).map((entry) => entry.series);
 
@@ -263,7 +267,7 @@ function sourceData(projects: readonly ProjectRecord[], now: number, only: reado
     });
 }
 
-type PinBase = Omit<PinnedMetric, "state" | "since" | "partial" | "limits" | "goal" | "showOnHome" | "stale">;
+type PinBase = Omit<PinnedMetric, "state" | "since" | "partial" | "limits" | "goal" | "showOnHome" | "stale" | "liveState" | "crossed" | "watch" | "cannotEvaluate">;
 
 export const RECOVERY_EVALUATIONS = 2;
 
@@ -283,14 +287,22 @@ function resolvePin(project: ProjectRecord, ref: KeyMetricRef, data: SourceData[
   return { ref, label: ref.label ?? null, matched: matches.length, combined: combined.mode, note: combined.note, metric: metricOf(ref.sourceId, combined.series, contextOf(entry)) };
 }
 
-function pinnedOf(project: ProjectRecord, data: SourceData[]): PinnedMetric[] {
+type IndexOf = () => SeriesIndex;
+
+function otherOf(project: ProjectRecord, ref: KeyMetricRef, index: IndexOf) {
+  const selector = ref.limits?.maxMetric;
+  return selector === undefined ? null : readSelector(index(), selector, project.id);
+}
+
+function pinnedOf(project: ProjectRecord, data: SourceData[], index: IndexOf): PinnedMetric[] {
   const stored = new Map(listPinStates(project.id).map((row) => [row.pinKey, row]));
   return project.keyMetrics.map((ref) => {
     const base = resolvePin(project, ref, data);
     const reading = readingOf(base.metric);
-    const live = stateOf(ref.limits, reading.value);
+    const evaluation: PinEvaluation = evaluatePinReading(ref, reading, base.metric.unit, otherOf(project, ref, index));
+    const live = evaluation.state;
     const previous = stored.get(pinKeyOf(ref));
-    const stale = ref.limits !== undefined && readingIsStale(base.metric, reading, previous);
+    const stale = (ref.limits !== undefined || ref.watch !== undefined) && readingIsStale(base.metric, reading, previous);
     const breached = previous !== undefined && (previous.state === "warning" || previous.state === "critical");
     const held = previous !== undefined && (stale || (breached && live === "ok"));
     const state = held && previous !== undefined ? previous.state : live;
@@ -303,16 +315,29 @@ function pinnedOf(project: ProjectRecord, data: SourceData[]): PinnedMetric[] {
       limits: ref.limits ?? null,
       goal: goalView(ref.goal, reading.value),
       showOnHome: ref.showOnHome !== false,
+      liveState: live,
+      crossed: evaluation.crossed,
+      watch: evaluation.watch,
+      cannotEvaluate: evaluation.cannotEvaluate,
     };
   });
 }
 
-export function pinnedMetricsOf(project: ProjectRecord, now: number = Date.now(), sourceIds: readonly string[] | null = null): PinnedMetric[] {
-  const scoped = sourceIds === null ? project : { ...project, keyMetrics: project.keyMetrics.filter((ref) => sourceIds.includes(ref.sourceId)) };
-  return pinnedOf(scoped, sourceData(listProjects(), now, sourceIds));
+export function seriesIndexOf(data: readonly SourceData[], projects: readonly ProjectRecord[], now: number): SeriesIndex {
+  return indexOf(
+    data.flatMap((entry) => entry.tagged.map((item) => indexedSeries(entry.source.id, entry.source.name, item.series, item.projects, item.explicit))),
+    projects,
+    now,
+  );
 }
 
-function overviewOf(project: ProjectRecord, data: SourceData[], now: number): ProjectOverview {
+export function pinnedMetricsOf(project: ProjectRecord, now: number = Date.now(), sourceIds: readonly string[] | null = null): PinnedMetric[] {
+  const scoped = sourceIds === null ? project : { ...project, keyMetrics: project.keyMetrics.filter((ref) => sourceIds.includes(ref.sourceId)) };
+  const projects = listProjects();
+  return pinnedOf(scoped, sourceData(projects, now, sourceIds), () => seriesIndexOf(sourceData(projects, now, null), projects, now));
+}
+
+function overviewOf(project: ProjectRecord, data: SourceData[], now: number, index: IndexOf): ProjectOverview {
   const own = data.filter((entry) => belongs(entry, project.id));
   return {
     project: { id: project.id, name: project.name, slug: project.slug, keyMetrics: project.keyMetrics },
@@ -321,9 +346,17 @@ function overviewOf(project: ProjectRecord, data: SourceData[], now: number): Pr
     shared: own
       .map((entry) => ({ sourceId: entry.source.id, sourceName: entry.source.name, metrics: metricsOf(entry, sharedSeriesOf(entry, project.id)) }))
       .filter((group) => group.metrics.length > 0),
-    pinned: pinnedOf(project, data),
+    pinned: pinnedOf(project, data, index),
     latestReports: latestReportsFor(project.id),
     openDecisions: countOpenDecisions(project.id, now),
+  };
+}
+
+function lazyIndex(data: SourceData[], projects: readonly ProjectRecord[], now: number): IndexOf {
+  let built: SeriesIndex | null = null;
+  return () => {
+    built ??= seriesIndexOf(data, projects, now);
+    return built;
   };
 }
 
@@ -339,7 +372,8 @@ export function breachCounts(overviews: readonly ProjectOverview[]): { warning: 
 export function projectsOverview(now: number = Date.now()): ProjectOverview[] {
   const projects = listProjects();
   const data = sourceData(projects, now);
-  return projects.map((project) => overviewOf(project, data, now));
+  const index = lazyIndex(data, projects, now);
+  return projects.map((project) => overviewOf(project, data, now, index));
 }
 
 export function projectGaps(now: number = Date.now()): ProjectGaps {
@@ -370,8 +404,9 @@ export function projectGaps(now: number = Date.now()): ProjectGaps {
 export function projectOverview(projectId: string, now: number = Date.now()): ProjectDetail {
   const project = getProject(projectId);
   if (!project) throw new NotFoundError("project not found");
-  const data = sourceData(listProjects(), now);
-  const overview = overviewOf(project, data, now);
+  const projects = listProjects();
+  const data = sourceData(projects, now);
+  const overview = overviewOf(project, data, now, lazyIndex(data, projects, now));
   const snapshots = data
     .filter((entry) => entry.snapshot !== null && belongs(entry, project.id))
     .map((entry) => {

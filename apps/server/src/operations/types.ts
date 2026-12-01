@@ -1,4 +1,5 @@
 import type { RoutineSchedule } from "../routine-schedule.js";
+import type { Selector } from "./dashboard-layout.js";
 import type { SourceHealth } from "./source-contract.js";
 
 export const SOURCE_KINDS = ["mcp", "path", "workspace"] as const;
@@ -13,7 +14,7 @@ export type SourceState = (typeof SOURCE_STATES)[number];
 export const AGENT_STATES = ["draft", "active", "paused", "archived"] as const;
 export type AgentState = (typeof AGENT_STATES)[number];
 
-export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask", "request", "answers", "chain", "breach"] as const;
+export const RUN_TRIGGERS = ["manual", "schedule", "catch-up", "source-change", "follow-up", "ask", "request", "answers", "chain", "breach", "dashboard"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export const RUN_STATUSES = ["waiting", "analyzing", "completed", "partial", "failed", "cancelled"] as const;
@@ -143,6 +144,16 @@ export interface PinLimits {
   max?: number;
   criticalMin?: number;
   criticalMax?: number;
+  maxMetric?: Selector;
+}
+
+export const WATCH_DIRECTIONS = ["down", "up", "any"] as const;
+export type WatchDirection = (typeof WATCH_DIRECTIONS)[number];
+
+export interface PinWatch {
+  changePct: number;
+  direction: WatchDirection;
+  minBase?: number;
 }
 
 export const GOAL_DIRECTIONS = ["at-least", "at-most"] as const;
@@ -165,6 +176,7 @@ export interface KeyMetricRef {
   by?: string;
   label?: string;
   limits?: PinLimits;
+  watch?: PinWatch;
   goal?: PinGoal;
   showOnHome?: boolean;
 }
