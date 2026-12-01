@@ -86,6 +86,7 @@ export const OPERATIONS_MCP_TOOLS = [
   "ops_reports",
   "ops_agent_ask",
   "ops_digest",
+  "ops_dashboard",
 ] as const;
 
 export const GUIDE_LIMITS = {
@@ -354,6 +355,7 @@ const goalsAndLimits = (): GuideSection =>
     list(
       "`limits` (optional): `{ min, max, criticalMin, criticalMax }`, every field optional. A value outside [min, max] is a warning; a value outside [criticalMin, criticalMax] is critical. They must satisfy criticalMin <= min <= max <= criticalMax for the ones you give. An empty `limits` means none.",
       "`goal` (optional): `{ value, direction, by }` with direction `at-least` or `at-most` and an optional `by` date (YYYY-MM-DD). A goal never notifies. The pin reports `goal.met` and, for `at-least`, `goal.progressPct` (0 to 100); for `at-most` only `met`.",
+      "`limits.maxMetric` (optional, instead of `max`): `{ sourceId, metric, projectId?, where? }` is another collected number; the pin warns while it is above that number's latest value, and is never a breach (`cannotEvaluate`) when that number is unknown or in another unit. `watch` (optional): `{ changePct, direction: down|up|any, minBase? }` warns when the latest complete period differs from the previous complete one by at least that percent (an open period or a previous value of zero never breaches).",
       `\`showOnHome\` (optional, default true): false makes the pin a watch. A watch is evaluated like any other pin and raises the same alerts but is not drawn on the Home screen. A project holds up to ${GUIDE_LIMITS.keyMetricsMax} pins and at most ${GUIDE_LIMITS.keyMetricsHomeMax} of them may be shown on Home.`,
       "The value that is compared is the one the pin shows: the latest complete period (for a daily series, the average per day of the last 7 days), or, when the metric only has an open period, its value so far, marked `partial` (an alert about it starts with \"So far:\"). A value that is unknown has the state `unknown` and is never a breach, never a recovery and never 0.",
       "The state of a pin is `ok`, `warning`, `critical` or `unknown`. Every resolved pin in ops_project, ops_briefing and the Hub app carries `state`, `since` (when it entered that state), `limits` and `goal`; ops_briefing counts the pins in `counts.breaches` (`warning` and `critical`).",
@@ -476,6 +478,7 @@ const session = (): GuideSection =>
     list(
       "ops_briefing first: one call that returns the latest management summary (the latest report of each agent that takes Hub actions or consults other agents), what needs a decision (overdue first), unread critical alerts (including the ones the Monitor raised when a pin crossed a limit), each project's pinned key metrics with their state against their limits, the follow-ups that are due, the next scheduled runs and the sources that need attention. Pass `agentId` to brief on one agent's latest report instead.",
       "ops_project for one project (id or slug): its pinned metrics resolved with value, previous value, honest change and period, the other notable changes, its open decisions, data gaps and sources.",
+      "ops_dashboard reads the page the person sees (pages of kpi, table, share, trend, needs and text widgets resolved from the collected numbers: no data is shown as no data, never 0; ops_briefing carries its Overview as `dashboard`). A hub-actions agent changes it only with ops_dashboard_propose: a proposal the person previews, never the live page.",
       `ops_digest first when you want to know what is notable in the collected numbers: see "Reading cheaply with the digest".`,
       "ops_metrics for the collected numbers themselves: filter by projectId, sourceId and a metric name substring; answers are paged with `nextCursor`, and `history: true` returns full points for a narrow filter.",
       "ops_reports for the latest reports with their summaries, and ops_get with `what: reports` for one report in full (structured parts included; a long body comes in parts with `cursor`).",

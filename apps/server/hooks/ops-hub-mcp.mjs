@@ -26,8 +26,8 @@ const ACTION_FIELDS = {
   prompt: text("delegate: a precise, self-contained prompt that states what will be changed and where, and what to report back (at most 20,000 characters)"),
 };
 
-export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"];
-export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation"];
+export const READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget", "ops_dashboard_catalog", "ops_dashboard_get"];
+export const ACTION_TOOLS = ["ops_create_decision", "ops_notify", "ops_open_investigation", "ops_propose_delegation", "ops_dashboard_propose"];
 
 export const TOOLS = [
   {
@@ -174,6 +174,21 @@ export const TOOLS = [
     request: (args) => ({ method: "DELETE", path: `/memory/${segment(args.noteId)}` }),
   },
   {
+    name: "ops_dashboard_catalog",
+    description:
+      "What the Operations dashboard can show from this agent's sources: per project and source, the metrics with unit, granularity, last period and dimension keys (up to 12 values each). Use it before proposing a layout: a widget may only select what is listed. Filter with projectId, sourceId or metric (a substring); the answer says when it was cut.",
+    inputSchema: schema({ projectId: text("Only this project (id or slug)"), sourceId: text("Only this source"), metric: text("Only metrics whose name contains this text") }),
+    ids: ["projectId", "sourceId"],
+    request: (args) => ({ method: "GET", path: "/dashboard/catalog", query: { projectId: args.projectId, sourceId: args.sourceId, metric: args.metric } }),
+  },
+  {
+    name: "ops_dashboard_get",
+    description:
+      "The current dashboard layout (the person's own, or the generated default): pages with their sections and widgets, no numbers. page returns the definition of one page. Edit it, then send the whole layout with ops_dashboard_propose.",
+    inputSchema: schema({ page: text("Page id: only that page's definition") }),
+    request: (args) => ({ method: "GET", path: "/dashboard", query: { page: args.page } }),
+  },
+  {
     name: "ops_create_decision",
     description:
       "Record a decision for a human in the Hub (hub-actions agents only). Tie it only to the projects it is really about; with none it is a general decision. Decisions are unique across all agents: never open one that is already listed in your prompt; to add evidence to an open one pass its decisionId. The answer says what happened: created, updated (same decisionId, topic or question), already-resolved (same topic or question settled by a human in the last 30 days; the resolution is returned and nothing is created) or similar (nothing is created; candidates lists up to 3 similar decisions with their status: if the candidate is the same decision and it is open, call again with its decisionId; if it is the same decision and already resolved, there is nothing to do; if it is a different decision, call again with distinct true). Actions: attach an action to an option only when choosing that option means work the Hub can start. investigate when the next step is to look deeper (name the agent and the exact question); delegate when it is a change someone must carry out (a precise, self-contained prompt that states what will be changed and where, and what to report back; hub-actions level). Options that mean waiting, accepting or doing nothing carry no action. Never put a credential in a question or prompt (it is refused). The person reads the full text before anything runs and only a person can start an action: no tool does. A decision you raise again with your own options replaces its options and actions; another agent raising it never changes the actions.",
@@ -213,6 +228,13 @@ export const TOOLS = [
     description: "Propose a delegated task in a workspace. A human must approve it in the Hub before anything runs (hub-actions agents only).",
     inputSchema: schema({ workspace: text("Workspace name"), repo: text("Optional repo of the workspace"), title: text("Task title"), prompt: text("Task prompt") }, ["workspace", "title", "prompt"]),
     request: (args) => ({ method: "POST", path: "/proposals", body: { workspace: args.workspace, repo: args.repo, title: args.title, prompt: args.prompt } }),
+  },
+  {
+    name: "ops_dashboard_propose",
+    description:
+      "Propose a new dashboard layout (hub-actions agents only). Send the COMPLETE layout: { version: 1, pages: [{ id, title, projectId?, sections: [{ title, columns?, widgets }] }] } with widgets kpi, table, share, trend, needs or text; every number comes from a selector { sourceId, metric, projectId?, where?, aggregate?, format? } over the catalog, never from you. The Hub validates it (an error names the exact path and reason) and stores it as a PROPOSAL: the person previews it and applies or discards it, and nothing you do changes the live page. A selector for a metric that is not collected is accepted with a warning and renders no data.",
+    inputSchema: schema({ layout: { type: "object", description: "The complete layout" }, note: text("Optional one-line summary of what the layout changes") }, ["layout"]),
+    request: (args) => ({ method: "POST", path: "/dashboard/propose", body: { layout: args.layout, note: args.note } }),
   },
 ];
 

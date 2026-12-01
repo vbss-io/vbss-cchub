@@ -22,6 +22,8 @@ import { slugify, uniqueSlug } from "./project-slug.js";
 import { assertChainAgents, parseChainConfig, parseChainName } from "./chain-validation.js";
 import { reconcileChain } from "./chain-runner.js";
 import { createChain, getChain, listChains, updateChain } from "./chain-store.js";
+import { parseLayout, type Layout } from "./dashboard-layout.js";
+import { currentLayout, saveLayout } from "./dashboard-store.js";
 import { parseKeyMetrics } from "./key-metrics.js";
 import type { AgentConfig, ChainConfig, KeyMetricRef, AgentRecord, Audience, SourceConfig, SourceKind, SourceMode } from "./types.js";
 import { agentSourceIds, assertConsults, bad, canonicalTimezone, object, parseAgentConfig, parseId, parseName, parseAudience, parseSlug, parseSourceInput, parseTimezone, permissionsOf, scrubMcpConfig } from "./validation.js";
@@ -67,6 +69,7 @@ export interface OperationsPack {
   agents: PackAgent[];
   audiences: Audience[];
   chains?: PackChain[];
+  layout?: Layout;
 }
 
 export interface PlanBucket {
@@ -91,6 +94,7 @@ export interface ImportPlan {
   agents: PlanBucket;
   audiences: PlanBucket;
   chains: PlanBucket;
+  dashboard: PlanBucket;
   timezone: { current: string; next: string; changed: boolean };
 }
 
@@ -142,6 +146,7 @@ export function exportPack(): ExportResult {
     if (missing !== undefined) warnings.push({ source: chain.id, location: "chain", reason: `not exported because it references the archived or unknown agent "${missing}"` });
     else chains.push({ id: chain.id, name: chain.name, config: chain.config });
   }
+  const custom = currentLayout().layout;
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
@@ -151,6 +156,7 @@ export function exportPack(): ExportResult {
     agents: agents.map((agent): PackAgent => ({ id: agent.id, name: agent.name, config: agent.config, ...(agent.state === "archived" ? { archived: true as const } : {}) })),
     audiences: getAudiences(),
     chains,
+    ...(custom === null ? {} : { layout: custom }),
     warnings,
   };
 }
@@ -274,6 +280,7 @@ export function parsePack(raw: unknown): OperationsPack {
   for (const chain of chains) {
     located(`chain "${chain.id}"`, () => assertChainAgents(chain.config, (id) => knownAgents.has(id) && !archivedInPack.has(id) && getAgent(id)?.state !== "archived"));
   }
+  const layout = source.layout === undefined || source.layout === null ? undefined : located("layout", () => parseLayout(source.layout).layout);
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
@@ -283,6 +290,7 @@ export function parsePack(raw: unknown): OperationsPack {
     agents,
     audiences,
     chains,
+    ...(layout === undefined ? {} : { layout }),
   };
 }
 
@@ -303,6 +311,7 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
     agents: bucket(),
     audiences: bucket(),
     chains: bucket(),
+    dashboard: bucket(),
     timezone: { current: currentTimezone, next: pack.timezone, changed: pack.timezone !== (canonicalTimezone(currentTimezone) ?? currentTimezone) },
   };
   const steps: (() => void)[] = [];
@@ -390,6 +399,15 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
       for (const audience of pack.audiences) merged.set(audience.id, audience);
       setAudiences([...merged.values()]);
     });
+  }
+
+  if (pack.layout !== undefined) {
+    const stored = currentLayout().layout;
+    if (stored === null) plan.dashboard.create.push("layout");
+    else if (!same(stored, pack.layout)) plan.dashboard.update.push("layout");
+    else plan.dashboard.unchanged.push("layout");
+    const incoming = pack.layout;
+    if (stored === null || !same(stored, incoming)) steps.push(() => void saveLayout(incoming, "Imported with a pack"));
   }
 
   if (plan.timezone.changed) steps.push(() => setTimezone(pack.timezone));

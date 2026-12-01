@@ -34,7 +34,7 @@ const { db } = await import("../src/db.js");
 const API = "/ops/agent-api";
 const envFile = join(box.tmp, "payments.env");
 const PAYMENT_SECRET = "sk-payments-secret-0123456789";
-const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget"].map((tool) => `mcp__ops-hub__${tool}`);
+const HUB_READ_TOOLS = ["ops_list_projects", "ops_project_overview", "ops_list_agents", "ops_latest_report", "ops_digest", "ops_snapshots", "ops_decisions", "ops_ask", "ops_unmatched_series", "ops_files", "ops_memory", "ops_remember", "ops_confirm_note", "ops_forget", "ops_dashboard_catalog", "ops_dashboard_get"].map((tool) => `mcp__ops-hub__${tool}`);
 const COLLECT = { everyHours: 24, lookbackDays: 35, changeThresholdPct: 10 };
 let web: S1Listening;
 

@@ -117,7 +117,7 @@ describe("setup guide structure", () => {
   });
 
   it("names every Operations tool", () => {
-    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 27);
+    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 28);
     for (const tool of guide.OPERATIONS_MCP_TOOLS) assert.ok(markdown.includes(tool), tool);
   });
 

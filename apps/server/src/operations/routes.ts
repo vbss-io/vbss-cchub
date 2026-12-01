@@ -11,6 +11,7 @@ import { listChains } from "./chain-store.js";
 import { listNextRuns } from "./chain-runner.js";
 import { alertsRouter, collabRouter } from "./collab-routes.js";
 import { collectRouter } from "./collect-routes.js";
+import { dashboardRouter } from "./dashboard-routes.js";
 import { ensureCoordinator } from "./coordinator.js";
 import { decisionRouter } from "./decision-routes.js";
 import { deferredRouter } from "./deferred-routes.js";
@@ -381,6 +382,7 @@ export function operationsRouter(): Router {
   router.use(sourceTestRouter());
   router.use(runRouter());
   router.use(collectRouter());
+  router.use(dashboardRouter());
   router.use(decisionRouter());
   router.use(uploadRouter());
   router.use(collabRouter());
