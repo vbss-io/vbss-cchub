@@ -176,16 +176,16 @@ export const TOOLS = [
   {
     name: "ops_dashboard_catalog",
     description:
-      "What the Operations dashboard can show from this agent's sources: per project and source, the metrics with unit, granularity, last period and dimension keys (up to 12 values each). Use it before proposing a layout: a widget may only select what is listed. Filter with projectId, sourceId or metric (a substring); the answer says when it was cut.",
-    inputSchema: schema({ projectId: text("Only this project (id or slug)"), sourceId: text("Only this source"), metric: text("Only metrics whose name contains this text") }),
+      "What the dashboard can show from this agent's sources: per project and source the metrics with unit, granularity, last period and dimension keys. A widget may only select what is listed. Filter with projectId, sourceId or metric; the answer says when it was cut.",
+    inputSchema: schema({ projectId: text("Project id or slug"), sourceId: text("Source id"), metric: text("Metric name substring") }),
     ids: ["projectId", "sourceId"],
     request: (args) => ({ method: "GET", path: "/dashboard/catalog", query: { projectId: args.projectId, sourceId: args.sourceId, metric: args.metric } }),
   },
   {
     name: "ops_dashboard_get",
     description:
-      "The current dashboard layout (the person's own, or the generated default): pages with their sections and widgets, no numbers. page returns the definition of one page. Edit it, then send the whole layout with ops_dashboard_propose.",
-    inputSchema: schema({ page: text("Page id: only that page's definition") }),
+      "The current dashboard layout (pages, sections, widgets; no numbers); page returns one page. Edit it, then send the whole layout with ops_dashboard_propose.",
+    inputSchema: schema({ page: text("Page id") }),
     request: (args) => ({ method: "GET", path: "/dashboard", query: { page: args.page } }),
   },
   {
@@ -232,8 +232,8 @@ export const TOOLS = [
   {
     name: "ops_dashboard_propose",
     description:
-      "Propose a new dashboard layout (hub-actions agents only). Send the COMPLETE layout: { version: 1, pages: [{ id, title, projectId?, sections: [{ title, columns?, widgets }] }] } with widgets kpi, table, share, trend, needs or text; every number comes from a selector { sourceId, metric, projectId?, where?, aggregate?, format? } over the catalog, never from you. The Hub validates it (an error names the exact path and reason) and stores it as a PROPOSAL: the person previews it and applies or discards it, and nothing you do changes the live page. A selector for a metric that is not collected is accepted with a warning and renders no data.",
-    inputSchema: schema({ layout: { type: "object", description: "The complete layout" }, note: text("Optional one-line summary of what the layout changes") }, ["layout"]),
+      "Propose the COMPLETE new dashboard layout (hub-actions only): { version: 1, pages: [{ id, title, projectId?, sections: [{ title, columns?, widgets }] }] } with widgets kpi, table, share, trend, needs, text. Numbers come from selectors { sourceId, metric, projectId?, where?, aggregate?, format? }, never from you. It is stored as a proposal the person previews and applies; the live page never changes.",
+    inputSchema: schema({ layout: { type: "object", description: "The complete layout" }, note: text("One-line summary") }, ["layout"]),
     request: (args) => ({ method: "POST", path: "/dashboard/propose", body: { layout: args.layout, note: args.note } }),
   },
 ];

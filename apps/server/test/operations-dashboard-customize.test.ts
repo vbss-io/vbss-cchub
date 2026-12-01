@@ -45,6 +45,7 @@ const store = await import("../src/operations/store.js");
 const collectStore = await import("../src/operations/collect-store.js");
 const runner = await import("../src/operations/runner.js");
 const customize = await import("../src/operations/dashboard-customize.js");
+const layoutStore = await import("../src/operations/dashboard-store.js");
 const { operationsRouter } = await import("../src/operations/routes.js");
 const { db } = await import("../src/db.js");
 
@@ -119,6 +120,15 @@ describe("customize with a prompt", () => {
     assert.match(prompt, /mcp__ops-hub__ops_dashboard_propose/);
     assert.match(prompt, /mcp__ops-hub__ops_dashboard_catalog/);
     assert.equal(store.getReport(run.reportId as string)?.title, "Show costs first and drop the rest - Layout");
+  });
+
+  it("leaves a layout that is too large out of the prompt and points to ops_dashboard_get", () => {
+    const widgets = Array.from({ length: 24 }, () => ({ type: "text", markdown: "x".repeat(1100) }));
+    const pages = Array.from({ length: 2 }, (_, index) => ({ id: `big${index}`, title: "Big", sections: [{ title: "A", widgets }, { title: "B", widgets }] }));
+    const stored = layoutStore.saveLayout({ version: 1, pages } as never);
+    assert.ok(stored.length > 0);
+    const text = customize.customizeInstructions(new Set(), Date.now());
+    assert.match(text, /too large to include here: read it with ops_dashboard_get/);
   });
 
   it("refuses an assistant that can only read, an unknown one, and a missing prompt", async () => {

@@ -491,6 +491,21 @@ describe("catalog", () => {
   });
 });
 
+describe("catalog limits", () => {
+  it("answers with a note instead of a catalog that cannot fit at all", () => {
+    const entries = [{ sourceId: "s", sourceName: "S", series: { metric: "m", unit: "count", dimensions: {}, points: [month(10, 1)] }, points: [month(10, 1)], projects: ["alpha"], explicit: false }];
+    const catalog = catalogLib.buildCatalog(seriesLib.indexOf(entries, [{ id: "alpha", name: "Alpha", slug: "alpha", keyMetrics: [], createdAt: 0, updatedAt: 0 }], Date.now()), {}, 20);
+    assert.deepEqual(catalog.projects, []);
+    assert.match(catalog.note ?? "", /too large to return even when cut/);
+  });
+
+  it("lists series that belong to no known project under their own heading", () => {
+    const entries = [{ sourceId: "s", sourceName: "S", series: { metric: "m", unit: "count", dimensions: {}, points: [month(10, 1)] }, points: [month(10, 1)], projects: ["ghost"], explicit: false }];
+    const catalog = catalogLib.buildCatalog(seriesLib.indexOf(entries, [], Date.now()), {});
+    assert.deepEqual(catalog.projects.map((project) => [project.id, project.name]), [[null, "Not tied to a project"]]);
+  });
+});
+
 describe("agent api", () => {
   const config = (extra: Partial<AgentConfig> = {}): AgentConfig => ({ objective: "Watch the alpha numbers", expectedOutcomes: [], projects: ["alpha"], sources: ["billing"], model: null, limits: { maxTurns: 5, maxDurationMin: 2, maxTokensPerRun: null, maxRunsPerDay: null }, audience: null, outputFormat: "markdown", stopConditions: [], schedule: null, instructions: "", ...extra });
 
@@ -538,6 +553,18 @@ describe("agent api", () => {
   it("keeps at most 5 proposals pending, discarding the oldest", () => {
     for (let index = 0; index < 7; index += 1) dashboardStore.createProposal({ layout: layout({ title: `P${index}` }) }, 1000 + index);
     assert.deepEqual(dashboardStore.pendingProposals().map((item) => item.layout.pages[0]?.title), ["P6", "P5", "P4", "P3", "P2"]);
+  });
+
+  it("sends one page at a time when the whole layout is too large for one answer", async () => {
+    seed();
+    const widgets = Array.from({ length: 24 }, () => ({ type: "text", markdown: "x".repeat(1100) }));
+    const bigPages = Array.from({ length: 2 }, (_, index) => ({ id: `big${index}`, title: "Big", sections: [{ title: "A", widgets }, { title: "B", widgets }] }));
+    assert.equal((await send("PUT", "/dashboard", { layout: { version: 1, pages: bigPages } })).status, 200);
+    const { token } = analyzing("read", "manual");
+    const got = (await call("GET", "/dashboard", token)).json as { layout?: unknown; layoutOmitted?: string; pages: { id: string }[] };
+    assert.equal(got.layout, undefined);
+    assert.match(got.layoutOmitted ?? "", /one page at a time/);
+    assert.deepEqual(got.pages.map((page) => page.id), ["big0", "big1"]);
   });
 
   it("reads the catalog of its own sources and the layout, whole or one page", async () => {

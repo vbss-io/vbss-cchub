@@ -437,3 +437,48 @@ describe("defaults and speed", () => {
     assert.equal(series.defaultFormat("GBP"), "currency");
   });
 });
+
+describe("labels and edge cases", () => {
+  it("labels weeks, quarters and years by their range or year", () => {
+    const week = series.readSelector(build([{ points: [pt("2026-11-23", "2026-11-29", 5)] }], Date.parse("2026-11-30T00:00:00Z")), sel());
+    assert.deepEqual([week.period?.granularity, week.period?.label], ["week", "2026-11-23 to 2026-11-29"]);
+    const quarter = series.readSelector(build([{ points: [pt("2026-07-01", "2026-09-30", 5)] }], Date.parse("2026-10-05T00:00:00Z")), sel());
+    assert.deepEqual([quarter.period?.granularity, quarter.period?.label], ["quarter", "2026-07-01 to 2026-09-30"]);
+    const year = series.readSelector(build([{ points: [pt("2026-01-01", "2026-12-31", 5)] }], Date.parse("2027-01-05T00:00:00Z")), sel());
+    assert.deepEqual([year.period?.granularity, year.period?.label], ["year", "2026"]);
+  });
+
+  it("drops the tail instead of grouping it when the unit cannot be added", () => {
+    const specs = ["a", "b", "c"].map((service, index) => ({ unit: "%", dimensions: { service }, points: [pt("2026-11-01", "2026-11-30", 40 - index)] }));
+    const share = series.readShare(build(specs), sel(), { dimension: "service" }, 2);
+    assert.deepEqual(share.rows.map((row) => row.label), ["a", "b"]);
+    assert.equal(share.more, 1);
+  });
+
+  it("does not add a negative number to a share and has no breakdown shares then", () => {
+    const specs = ["a", "b"].map((service, index) => ({ dimensions: { service }, points: [pt("2026-11-01", "2026-11-30", index === 0 ? 10 : -5)] }));
+    const share = series.readShare(build(specs), sel(), { dimension: "service" });
+    assert.equal(share.total, null);
+    const index = build([{ points: [pt("2026-11-01", "2026-11-30", 5)] }, ...specs]);
+    const breakdown = series.readBreakdown(index, sel(), "service", null, series.readSelector(index, sel()));
+    assert.ok(breakdown?.items.every((item) => item.share === null));
+  });
+
+  it("ignores series of another unit in a breakdown", () => {
+    const main: Spec = { points: [NOV] };
+    const other: Spec = { unit: "EUR", dimensions: { service: "x" }, points: [NOV] };
+    const index = build([main, other]);
+    assert.equal(series.readBreakdown(index, sel(), "service", null, series.readSelector(index, sel())), null);
+  });
+
+  it("skips a breakdown group that has no point at the main period", () => {
+    const index = build([{ points: [NOV] }, { dimensions: { service: "old" }, points: [pt("2026-10-01", "2026-10-31", 3)] }, { dimensions: { service: "new" }, points: [NOV] }]);
+    const breakdown = series.readBreakdown(index, sel(), "service", null, series.readSelector(index, sel()));
+    assert.deepEqual(breakdown?.items.map((item) => item.value), ["new"]);
+  });
+
+  it("reads a series whose points all exist but with unknown completeness as partial", () => {
+    const value = series.readSelector(build([{ points: [{ ...NOV, completeness: "unknown" as const }] }]), sel());
+    assert.equal(value.period?.partial, true);
+  });
+});
