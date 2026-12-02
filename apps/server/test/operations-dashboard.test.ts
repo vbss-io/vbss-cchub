@@ -191,6 +191,7 @@ describe("layout validation", () => {
 describe("default layout", () => {
   const metric = (name: string, unit: string, dimensions: { key: string; total: number }[] = [], series = 1): Catalog["projects"][number]["sources"][number]["metrics"][number] => ({
     metric: name,
+    label: name,
     unit,
     granularity: "month",
     lastPeriod: { from: "2026-11-01", to: "2026-11-30" },
