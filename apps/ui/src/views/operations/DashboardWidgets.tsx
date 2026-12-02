@@ -1,5 +1,7 @@
 import { Markdown } from "../../markdown";
 import {
+  allocationAmount,
+  allocationSentence,
   changeView,
   coverageText,
   dashNumber,
@@ -9,6 +11,7 @@ import {
   staleText,
   trendPath,
   valueText,
+  type DashAllocation,
   type DashNeedItem,
   type DashNeedTarget,
   type DashNeeds,
@@ -212,6 +215,94 @@ export function TrendWidget({ title, trend }: { title: string; trend: DashTrend 
   );
 }
 
+export function AllocationWidget({ title, allocation }: { title: string; allocation: DashAllocation }) {
+  const unit = allocation.unit;
+  const money = (value: number): string => allocationAmount(value, unit);
+  return (
+    <article className="ops-dash__card ops-dash__tablecard ops-dash__allocation" aria-label={title}>
+      <div className="ops-dash__sharehead">
+        <h3 className="ops-dash__label">{title}</h3>
+        {allocation.period !== null && <span className="chip ops-dash__period">{periodChip(allocation.period)}</span>}
+      </div>
+      {allocation.state !== "ok" ? (
+        <>
+          <p className="ops-dash__missing muted small">No numbers collected for this yet.</p>
+          <ul className="ops-dash__splitlist">
+            {allocation.lines.map((line) => (
+              <li key={`${line.kind}:${line.label}`} className="muted small">
+                {allocationSentence(line)}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <>
+          {allocation.rows.length > 0 && (
+            <table className="ops-dash__table">
+              <thead>
+                <tr>
+                  <th scope="col">Project</th>
+                  <th scope="col">Direct</th>
+                  <th scope="col">Shared</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {allocation.rows.map((row) => (
+                  <tr key={row.projectId ?? "unassigned"}>
+                    <th scope="row">
+                      <span className="ops-dash__rowlabel">{row.name}</span>
+                    </th>
+                    <td className="ops-dash__num">{money(row.direct)}</td>
+                    <td className="ops-dash__num">{money(row.shared)}</td>
+                    <td className="ops-dash__num">{money(row.total)}</td>
+                    <td>
+                      {row.pctOfSplit === null ? (
+                        <span className="muted">-</span>
+                      ) : (
+                        <span className="ops-dash__pctcell">
+                          <span className="ops-dash__bar ops-dash__bar--thin" aria-hidden="true">
+                            <span style={{ width: `${Math.min(Math.max(row.pctOfSplit, 0), 100)}%` }} />
+                          </span>
+                          <span className="ops-dash__pct">{Math.round(row.pctOfSplit)}%</span>
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {allocation.more > 0 && <p className="muted small">{allocation.more} more projects not shown.</p>}
+          <p className="ops-dash__allocfoot">
+            Split across projects: <strong className="ops-dash__num">{money(allocation.totals.split)}</strong> · Not split (general): <strong className="ops-dash__num">{money(allocation.totals.general)}</strong> · Grand total: <strong className="ops-dash__num">{money(allocation.totals.grand)}</strong>
+          </p>
+          <div className="ops-dash__split">
+            <h4 className="ops-dash__sublabel">How this is split</h4>
+            <ul className="ops-dash__splitlist">
+              {allocation.lines.map((line) => (
+                <li key={`${line.kind}:${line.label}`} className="muted small">
+                  {allocationSentence(line)}
+                </li>
+              ))}
+            </ul>
+            {allocation.notes.length > 0 && (
+              <ul className="ops-dash__splitlist">
+                {allocation.notes.map((note) => (
+                  <li key={note} className="muted small">
+                    {note}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
+    </article>
+  );
+}
+
 const SEVERITY_TAG: Readonly<Record<DashNeedItem["severity"], string>> = { critical: "hold", warning: "pend", info: "muted" };
 
 export function NeedsWidget({ title, needs, actions }: { title?: string; needs: DashNeeds; actions: WidgetActions }) {
@@ -255,6 +346,7 @@ export function DashboardWidget({ widget, actions }: { widget: DashRenderedWidge
   if (widget.type === "table") return <TableWidget title={widget.title} labels={widget.rows.map((row) => row.label)} table={widget.resolved as DashTable} />;
   if (widget.type === "share") return <ShareWidget title={widget.title} share={widget.resolved as DashShare} />;
   if (widget.type === "trend") return <TrendWidget title={widget.title} trend={widget.resolved as DashTrend} />;
+  if (widget.type === "allocation") return <AllocationWidget title={widget.title} allocation={widget.resolved as DashAllocation} />;
   if (widget.type === "needs") return <NeedsWidget title={widget.title} needs={widget.resolved as DashNeeds} actions={actions} />;
   return (
     <article className="ops-dash__card" aria-label={widget.title ?? "Note"}>

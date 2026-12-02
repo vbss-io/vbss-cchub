@@ -6,6 +6,7 @@ import { isCollectSource } from "../../operations-format";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { dataOf } from "../../operations-model";
 import { DashboardCustomize } from "./DashboardCustomize";
+import { DashboardFreshness } from "./DashboardFreshness";
 import { DashboardWidget } from "./DashboardWidgets";
 import { ErrorLine } from "./parts";
 
@@ -165,17 +166,21 @@ export function DashboardTab({ state, now, pageId, onPage, onOpenTarget, onUnava
           Customize
         </button>
       </div>
-      <p className="muted small ops-dash__collected">
-        Collected {agoText(rendered?.collectedAt ?? null, now)}
-        {sources.length > 0 && (
-          <>
-            {" · "}
-            <button type="button" className="ops-dash__link" disabled={collecting} onClick={() => void collectNow()}>
-              {collecting ? "Collecting" : "Collect now"}
-            </button>
-          </>
-        )}
-      </p>
+      {rendered?.freshness === undefined ? (
+        <p className="muted small ops-dash__collected">
+          Collected {agoText(rendered?.collectedAt ?? null, now)}
+          {sources.length > 0 && (
+            <>
+              {" · "}
+              <button type="button" className="ops-dash__link" disabled={collecting} onClick={() => void collectNow()}>
+                {collecting ? "Collecting" : "Collect now"}
+              </button>
+            </>
+          )}
+        </p>
+      ) : (
+        <DashboardFreshness freshness={rendered.freshness} now={now} canCollect={sources.length > 0} collecting={collecting} onCollect={() => void collectNow()} />
+      )}
       <ErrorLine text={error} />
       {view.value.status === "failed" && view.value.last === null && <ErrorLine text={view.value.error} />}
       {loaded !== null && (
