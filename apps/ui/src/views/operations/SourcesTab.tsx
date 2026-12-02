@@ -15,6 +15,7 @@ import { ErrorLine, LoadableBlock, RawProblems, SourceProblemView, StateChip } f
 import { PresetPicker } from "./PresetPicker";
 import { SourceForm } from "./SourceForm";
 import { SourceUpload } from "./SourceUpload";
+import { TableFilesList } from "./TableFiles";
 
 interface Props {
   state: OperationsState;
@@ -323,11 +324,12 @@ export function SourcesTab({ state, workspaces, filter, onShowAll }: Props) {
                         <p className="ops__meta">
                           {source.lastCollectedAt === null ? "Never collected" : `Collected ${relativeTime(source.lastCollectedAt)}`}
                           {source.lastCollectionStatus !== null && <> · {COLLECTION_STATUS_LABEL[source.lastCollectionStatus]}</>}
-                          {source.config.kind === "mcp" && source.config.collect !== undefined && <> · every {source.config.collect.everyHours} h</>}
+                          {(source.config.kind === "mcp" || source.config.kind === "path") && source.config.collect !== undefined && <> · every {source.config.collect.everyHours} h</>}
                         </p>
                       )}
                       {isCollectSource(source) && source.state === "ready" && source.lastCollectionStatus === "failed" && <CollectionFailure source={source} version={version} />}
                       {check !== undefined && <CheckPanel check={check} onClose={() => closeCheck(source.id)} />}
+                      {source.kind === "path" && isCollectSource(source) && source.lastCollectedAt !== null && <TableFilesList sourceId={source.id} version={`${version}|${source.lastCollectedAt}`} />}
                       {history === source.id && <CollectionHistory sourceId={source.id} version={version} />}
                       {uploading === source.id && <SourceUpload source={source} onUploaded={uploaded} />}
                     </li>

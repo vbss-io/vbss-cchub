@@ -45,6 +45,28 @@ export interface OpsPathConfig {
   kind: "path";
   path: string;
   excludePaths: string[];
+  collect?: OpsCollectSettings;
+}
+
+export interface OpsTableFile {
+  name: string;
+  bytes: number;
+  rows: number;
+  rowsSkipped: number;
+  series: number;
+  skipped: string | null;
+  notes: string[];
+}
+
+export interface OpsTableFiles {
+  files: OpsTableFile[];
+  notes: string[];
+  collecting: boolean;
+}
+
+export interface OpsTableTemplate {
+  fileName: string;
+  content: string;
 }
 
 export interface OpsWorkspaceConfig {

@@ -52,6 +52,8 @@ import type {
   OpsSourceInput,
   OpsSourceTestResult,
   OpsStats,
+  OpsTableFiles,
+  OpsTableTemplate,
   OpsUploadInput,
   OpsUploadResult,
 } from "./operations-types";
@@ -220,6 +222,10 @@ export const fetchOpsChainRuns = async (id: string, limit = 20): Promise<OpsChai
   listOf(await orMissing(() => hubRequest<OpsChainRun[] | { runs: OpsChainRun[] }>("GET", `${root}/chains/${enc(id)}/runs?limit=${limit}`), []), "runs");
 
 export const followUpOpsReport = (id: string, question: string): Promise<OpsAskResult> => hubRequest("POST", `${root}/reports/${enc(id)}/follow-up`, { question });
+
+export const fetchOpsTableFiles = (sourceId: string): Promise<OpsTableFiles> => hubRequest("GET", `${root}/sources/${enc(sourceId)}/table-files`);
+
+export const fetchOpsTableTemplate = (): Promise<OpsTableTemplate> => hubRequest("GET", `${root}/table-template`);
 
 export const fetchOpsDashboard = (): Promise<DashView | null> => orMissing(() => hubRequest<DashView | null>("GET", `${root}/dashboard`), null);
 

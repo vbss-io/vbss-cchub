@@ -49,7 +49,7 @@ export function SourceUpload({ source, onUploaded }: Props) {
 
   return (
     <div className="ops__check" role="group" aria-label={`Upload a file to ${source.name}`}>
-      <p className="hint">Adds one file to this folder. Agents never upload; only you do, from here. Up to 10 MB.</p>
+      <p className="hint">Adds one file to this folder. Agents never upload; only you do, from here. Up to 10 MB. A file named *.metrics.csv is read as numbers when the source collects.</p>
       <div className="ops__cardhead">
         <input key={inputKey} type="file" className="ops__file" aria-label={`File for ${source.name}`} accept={UPLOAD_ACCEPT} onChange={(event) => choose(event.target.files?.[0] ?? null)} />
         <label className="ops__chipcheck">

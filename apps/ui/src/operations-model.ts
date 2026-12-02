@@ -8,6 +8,7 @@ import type {
   OpsCollectSettings,
   OpsCredentialState,
   OpsMcpConfig,
+  OpsPathConfig,
   Loadable,
   OpsMemoryMode,
   OpsPermissionLevel,
@@ -668,7 +669,14 @@ export function formFromSource(source: OpsSource): SourceForm {
           }),
     };
   }
-  if (config.kind === "path") return { ...base, path: config.path, excludePaths: excludesOf(config) };
+  if (config.kind === "path") {
+    return {
+      ...base,
+      path: config.path,
+      excludePaths: excludesOf(config),
+      ...(config.collect === undefined ? {} : { collectEveryHours: String(config.collect.everyHours), collectLookbackDays: String(config.collect.lookbackDays), collectThresholdPct: String(config.collect.changeThresholdPct) }),
+    };
+  }
   return { ...base, workspace: config.workspace, mcpServers: [...config.mcpServers], excludePaths: excludesOf(config) };
 }
 
@@ -704,7 +712,11 @@ export function buildSourcePayload(form: SourceForm): OpsSourceInput | string {
   if (form.kind === "path") {
     const path = form.path.trim();
     if (path.length === 0) return "Enter the folder path.";
-    return { ...common, config: { ...(form.base?.kind === "path" ? form.base : {}), kind: "path", path, excludePaths: cleanList(form.excludePaths) } };
+    const collect = form.mode === "collect" ? collectSettings(form) : null;
+    if (typeof collect === "string") return collect;
+    const keptPath: Partial<OpsPathConfig> = form.base?.kind === "path" ? { ...form.base } : {};
+    delete keptPath.collect;
+    return { ...common, config: { ...keptPath, kind: "path", path, excludePaths: cleanList(form.excludePaths), ...(collect === null ? {} : { collect }) } };
   }
   if (form.kind === "workspace") {
     const workspace = form.workspace.trim();
