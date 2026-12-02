@@ -497,7 +497,7 @@ export function parseAgentAccess(value: unknown): AgentAccess {
 
 export const isSnapshotsOnly = (config: SourceConfig): boolean => config.kind === "mcp" && config.agentAccess === "snapshots";
 
-const COLLECT_MCP_ONLY = "config.collect is only supported for mcp sources";
+const COLLECT_MCP_ONLY = "config.collect is only supported for mcp and path sources";
 const AGENT_ACCESS_MCP_ONLY = "config.agentAccess is only supported for mcp sources";
 export const SNAPSHOTS_NEED_COLLECT = 'config.agentAccess "snapshots" requires mode "collect"';
 
@@ -523,9 +523,12 @@ export function parseExcludePaths(value: unknown): string[] {
 export function parseSourceConfig(value: unknown, baseline?: SourceConfig): SourceConfig {
   const source = object(value, "config");
   if (source.kind === "mcp") return parseMcpConfig(source, baseline?.kind === "mcp" ? baseline : undefined);
-  if (source.collect !== undefined && source.collect !== null) return bad(COLLECT_MCP_ONLY);
   if (source.agentAccess !== undefined && source.agentAccess !== null) return bad(AGENT_ACCESS_MCP_ONLY);
-  if (source.kind === "path") return { kind: "path", path: requiredText(source.path, "config.path", 1000), excludePaths: parseExcludePaths(source.excludePaths) };
+  if (source.kind === "path") {
+    const collect = source.collect === undefined || source.collect === null ? {} : { collect: parseCollectSettings(source.collect) };
+    return { kind: "path", path: requiredText(source.path, "config.path", 1000), excludePaths: parseExcludePaths(source.excludePaths), ...collect };
+  }
+  if (source.collect !== undefined && source.collect !== null) return bad(COLLECT_MCP_ONLY);
   if (source.kind === "workspace") {
     return {
       kind: "workspace",

@@ -6,7 +6,8 @@ import { McpClientError, openMcpClient, type McpClient } from "./mcp-client.js";
 import { OpsRunRefused, pluginGate, runAgent } from "./runner.js";
 import { redactDeep } from "./source-check.js";
 import { parseSourceSnapshot, SOURCE_SNAPSHOT_TOOL, type SnapshotSeries, type SourceSnapshot } from "./source-contract.js";
-import { getSource, getTimezone, isPaused, listAgents, listSources, recordSourceCollection } from "./store.js";
+import { getSource, getTimezone, isPaused, listAgents, listProjects, listSources, recordSourceCollection } from "./store.js";
+import { readTableFolder, snapshotFromTables, TABLE_FILE_SUFFIX } from "./table-files.js";
 import { DEFAULT_AGENT_TRIGGERS, DEFAULT_COLLECT_SETTINGS, type AgentTriggers, type CollectSettings, type SourceConfig, type SourceRecord } from "./types.js";
 
 export const COLLECT_CALL_TIMEOUT_MS = 120_000;
@@ -33,11 +34,11 @@ export interface SourceChangedEvent {
 export type SourceChangedListener = (event: SourceChangedEvent) => void;
 
 export const collectSettingsOf = (sourceConfig: SourceConfig): CollectSettings =>
-  sourceConfig.kind === "mcp" && sourceConfig.collect ? sourceConfig.collect : { ...DEFAULT_COLLECT_SETTINGS };
+  (sourceConfig.kind === "mcp" || sourceConfig.kind === "path") && sourceConfig.collect ? sourceConfig.collect : { ...DEFAULT_COLLECT_SETTINGS };
 
 export const agentTriggersOf = (triggers: AgentTriggers | undefined): AgentTriggers => triggers ?? { ...DEFAULT_AGENT_TRIGGERS, onSourceChange: [] };
 
-export const isCollectSource = (source: SourceRecord): boolean => source.archivedAt === null && source.mode === "collect" && source.config.kind === "mcp";
+export const isCollectSource = (source: SourceRecord): boolean => source.archivedAt === null && source.mode === "collect" && (source.config.kind === "mcp" || source.config.kind === "path");
 
 export function isCollectionDue(source: SourceRecord, now: number): boolean {
   if (source.lastCollectedAt === null) return true;
@@ -147,6 +148,19 @@ async function fetchSnapshot(sourceConfig: Extract<SourceConfig, { kind: "mcp" }
   }
 }
 
+export const NO_TABLE_FILES_ERROR = `no *${TABLE_FILE_SUFFIX} files in the folder`;
+
+function snapshotFromFolder(config: Extract<SourceConfig, { kind: "path" }>, startedAt: number, window: { from: string; to: string }): SourceSnapshot {
+  let read: ReturnType<typeof readTableFolder>;
+  try {
+    read = readTableFolder(config.path, localDate(startedAt, getTimezone()), listProjects());
+  } catch {
+    throw new Error("the source folder cannot be read");
+  }
+  if (read.files.length === 0) throw new Error(NO_TABLE_FILES_ERROR);
+  return snapshotFromTables(read, startedAt, window);
+}
+
 export function changeContext(event: SourceChangedEvent): string[] {
   const { changes } = event;
   const counts = `${changes.newPoints} new point(s), ${changes.removedPoints} removed point(s), ${changes.changedValues} changed value(s)`;
@@ -191,8 +205,9 @@ export async function collectSource(source: SourceRecord, options: CollectOption
   const settings = collectSettingsOf(source.config);
   let snapshot: SourceSnapshot;
   try {
-    if (source.config.kind !== "mcp") throw new Error("only mcp sources can be collected");
-    snapshot = await fetchSnapshot(source.config, collectionWindow(startedAt, settings.lookbackDays, getTimezone()), options.timeoutMs ?? COLLECT_CALL_TIMEOUT_MS);
+    if (source.config.kind === "workspace") throw new Error("only mcp and folder sources can be collected");
+    const window = collectionWindow(startedAt, settings.lookbackDays, getTimezone());
+    snapshot = source.config.kind === "path" ? snapshotFromFolder(source.config, startedAt, window) : await fetchSnapshot(source.config, window, options.timeoutMs ?? COLLECT_CALL_TIMEOUT_MS);
   } catch (err) {
     const failed = insertCollectionRun({ sourceId: source.id, startedAt, finishedAt: Date.now(), status: "failed", snapshotId: null, error: messageOf(err), changes: null });
     recordSourceCollection(source.id, startedAt, "failed");

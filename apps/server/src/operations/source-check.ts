@@ -6,6 +6,7 @@ import { findWorkspace } from "../workspaces.js";
 import { McpClientError, openMcpClient, type McpClient } from "./mcp-client.js";
 import { parseSourceHealth, SOURCE_HEALTH_TOOL, SOURCE_SNAPSHOT_TOOL, type SourceHealth } from "./source-contract.js";
 import { recordSourceCheck } from "./store.js";
+import { isTableFileName, TABLE_FILE_SUFFIX } from "./table-files.js";
 import { isRemoteMcpEntry, REMOTE_MCP_PROBLEM } from "./validation.js";
 import type { McpSourceConfig, PathSourceConfig, SourceCheck, SourceRecord, SourceState, WorkspaceSourceConfig } from "./types.js";
 
@@ -180,7 +181,24 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function checkPath(config: PathSourceConfig, fs: PathFs): SourceCheckResult {
+const TABLE_COLLECT_PROBLEM = `collect mode on a folder needs at least one *${TABLE_FILE_SUFFIX} file`;
+
+function tableFileCount(dir: string, fs: PathFs): number {
+  const handle = fs.opendirSync(dir);
+  let count = 0;
+  let scanned = 0;
+  try {
+    for (let entry = handle.readSync(); entry !== null && scanned < PATH_SCAN_CAP; entry = handle.readSync()) {
+      scanned += 1;
+      if (entry.isFile() && isTableFileName(entry.name)) count += 1;
+    }
+  } finally {
+    closeQuietly(handle);
+  }
+  return count;
+}
+
+function checkPath(config: PathSourceConfig, fs: PathFs, mode: SourceRecord["mode"] = "investigation"): SourceCheckResult {
   let stats: Stats;
   try {
     stats = fs.statSync(config.path);
@@ -205,7 +223,16 @@ function checkPath(config: PathSourceConfig, fs: PathFs): SourceCheckResult {
   if (summary.count === 0) return outcome("waiting-file", `The folder is empty: ${config.path}`, ["no files found in the folder"]);
   const count = `${summary.count}${summary.capped ? "+" : ""} file${summary.count === 1 ? "" : "s"}`;
   const latest = new Date(summary.latest).toISOString();
-  return outcome("ready", `${count}, ${formatBytes(summary.bytes)}, latest change ${latest}`, []);
+  if (mode !== "collect") return outcome("ready", `${count}, ${formatBytes(summary.bytes)}, latest change ${latest}`, []);
+  if (!stats.isDirectory()) return outcome("degraded", "Collect mode needs a folder, not a single file", [TABLE_COLLECT_PROBLEM]);
+  let tables: number;
+  try {
+    tables = tableFileCount(config.path, fs);
+  } catch (err) {
+    return outcome("degraded", `The path is not readable: ${config.path}`, [`path not readable (${codeOf(err)})`]);
+  }
+  if (tables === 0) return outcome("degraded", `Collect mode is not available: ${TABLE_COLLECT_PROBLEM}`, [TABLE_COLLECT_PROBLEM]);
+  return outcome("ready", `${count}, ${tables} table file${tables === 1 ? "" : "s"}, ${formatBytes(summary.bytes)}, latest change ${latest}`, []);
 }
 
 function mcpServerEntries(file: string): Record<string, unknown> | null {
@@ -254,7 +281,7 @@ export async function evaluateSource(source: SourceRecord, options: SourceCheckO
   const config = source.config;
   try {
     if (config.kind === "mcp") return await checkMcp(source, config, options);
-    if (config.kind === "path") return checkPath(config, options.fs ?? realFs);
+    if (config.kind === "path") return checkPath(config, options.fs ?? realFs, source.mode);
     return checkWorkspace(config);
   } catch (err) {
     return outcome("degraded", "The check failed unexpectedly", [`check failed (${codeOf(err)})`]);
