@@ -822,7 +822,7 @@ const seriesName = (series: Json): string => {
 
 async function sourceData(id: string): Promise<Json> {
   const latest = rows(await ops("GET", `/snapshots${query({ sourceId: id, limit: 1 })}`))[0];
-  if (!latest) return { sourceId: id, snapshot: null, hint: "No snapshot yet. Run ops_source_collect for a collect-mode source (path and workspace sources have no snapshots)." };
+  if (!latest) return { sourceId: id, snapshot: null, hint: "No snapshot yet. Run ops_source_collect for a collect-mode mcp or folder source (workspace sources have no snapshots)." };
   const series = rows(latest.series);
   return {
     sourceId: id,
@@ -874,6 +874,29 @@ const SAVE_RULES =
   "Creates when id is omitted and updates when id is given. Validation errors are returned unchanged with what to fix. Never put a secret in any field; secrets belong in an env file.";
 
 const idSchema = (what: string): Json => ({ type: "string", description: `Id of the ${what} (from ops_list)` });
+
+const DASHBOARD_VERSIONS_MAX = 10;
+
+function dashboardSummary(view: unknown): Json {
+  const body = isJson(view) ? view : {};
+  const layout = isJson(body.layout) ? body.layout : {};
+  return {
+    source: body.source,
+    updatedAt: body.updatedAt,
+    pages: rows(layout.pages).map((page) => ({ id: page.id, title: page.title, projectId: page.projectId ?? null })),
+    versions: rows(body.versions).slice(0, DASHBOARD_VERSIONS_MAX).map((version) => ({ id: version.id, savedAt: version.savedAt, note: version.note, custom: version.custom })),
+    pendingProposals: Array.isArray(body.proposals) ? body.proposals.length : 0,
+    warnings: Array.isArray(body.warnings) ? body.warnings : [],
+  };
+}
+
+async function saveDashboard(args: Json): Promise<Json> {
+  onlyKeys("ops_save_dashboard", args, ["layout", "note"]);
+  if (!isJson(args.layout)) throw new Error("layout is required: send the whole layout object");
+  const body: Json = { layout: args.layout };
+  if (asString(args.note)) body.note = args.note;
+  return { saved: true, ...dashboardSummary(await ops("PUT", "/dashboard", body, "the dashboard")) };
+}
 
 const OPERATIONS_TOOLS: ToolDefinition[] = [
   {
@@ -929,7 +952,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_save_project",
     title: "Save a project",
     annotations: writes(false, false),
-    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it. Also pin the 3-6 numbers that matter for the project with keyMetrics (up to 12 pins, at most 6 of them on the Home screen, in the order they should appear): without pins the Hub shows whatever moved most, which is often noise, so ask the person which numbers they care about (revenue, cost, sign-ups, visits, uptime) and pin those. Each pin is { sourceId, metric, dimensions?, label?, aggregate?, by? }: it selects exactly one series of that source: the one with that metric name whose dimensions, leaving out the project mapping dimension, are exactly the given ones. A pin without dimensions selects the total series only, never the total plus its breakdowns. To add a breakdown, say so explicitly with aggregate "sum" and by (the dimension key to add over, for example kind): it adds the series that have exactly the pin dimensions plus that one key, and only when their unit and periods agree (currencies are never mixed). With an id you can send only keyMetrics; the list replaces the previous one, and pins of sources that were archived since are kept as they are. Find metric names and dimensions with ops_source_data. Goals and limits (all optional, per pin): limits { min, max, criticalMin, criticalMax } say what is normal: the Hub compares the pin's latest complete value (the value so far when only an open period exists, marked partial) with them every time its source is collected, with no model call; outside [min, max] is a warning, outside [criticalMin, criticalMax] is critical, an unknown value is never a breach, and it raises one notification when a pin enters warning or critical, one when it gets worse and one when it is back within limits, confirmed by 2 evaluations in a row (never a repeat, at most one per severity per 6 hours; stale readings change nothing; the author shows as Monitor). They must satisfy criticalMin <= min <= max <= criticalMax. limits.maxMetric { sourceId, metric, projectId?, where? } replaces max with another collected number (a forecast against a budget): a warning while the pin is above that number's latest value, never a breach when that number is unknown or in another unit. watch { changePct, direction: down, up or any, minBase? } warns when the latest complete period differs from the previous complete one by at least that percent in that direction (an open period or a previous value of zero is never a breach). goal { value, direction: at-least or at-most, by: YYYY-MM-DD optional } says where the number should get to; it never notifies and the pin reports met and progressPct. showOnHome false makes the pin a watch: evaluated like the others but not drawn on the Home screen (6 pins may be on Home, up to 12 in all). Ask the person what a good and a bad value of each number is before setting limits; saving limits evaluates them at once, and a breach already present notifies.`,
+    description: `Create or update a project: a thing you operate or watch. ${SAVE_RULES} The slug is generated from the name; pass slug together with id to change it. Also pin the 3-6 numbers that matter for the project with keyMetrics (up to 12 pins, at most 6 of them on the Home screen, in the order they should appear): without pins the Hub shows whatever moved most, which is often noise, so ask the person which numbers they care about (revenue, cost, sign-ups, visits, uptime) and pin those. Each pin is { sourceId, metric, dimensions?, label?, aggregate?, by? }: it selects exactly one series of that source: the one with that metric name whose dimensions, leaving out the project mapping dimension, are exactly the given ones. A pin without dimensions selects the total series only, never the total plus its breakdowns. To add a breakdown, say so explicitly with aggregate "sum" and by (the dimension key to add over, for example kind): it adds the series that have exactly the pin dimensions plus that one key, and only when their unit and periods agree (currencies are never mixed). With an id you can send only keyMetrics; the list replaces the previous one, and pins of sources that were archived since are kept as they are. Find metric names and dimensions with ops_source_data. Goals and limits (all optional, per pin): limits { min, max, criticalMin, criticalMax } say what is normal: the Hub compares the pin's latest complete value (the value so far when only an open period exists, marked partial) with them every time its source is collected, with no model call; outside [min, max] is a warning, outside [criticalMin, criticalMax] is critical, an unknown value is never a breach, and it raises one notification when a pin enters warning or critical, one when it gets worse and one when it is back within limits, confirmed by 2 evaluations in a row (never a repeat, at most one per severity per 6 hours; stale readings change nothing; the author shows as Monitor). They must satisfy criticalMin <= min <= max <= criticalMax. limits.maxMetric { sourceId, metric, projectId?, where? } replaces max with another collected number (a forecast against a budget): a warning while the pin is above that number's latest value, never a breach when that number is unknown or in another unit. watch { changePct, direction: down, up or any, minBase? } warns when the latest complete period differs from the previous complete one by at least that percent in that direction (an open period or a previous value of zero is never a breach). goal { value, direction: at-least or at-most, by: YYYY-MM-DD optional } says where the number should get to; it never notifies and the pin reports met and progressPct. showOnHome false makes the pin a watch: evaluated like the others but not drawn on the Home screen (6 pins may be on Home, up to 12 in all). Ask the person what a good and a bad value of each number is before setting limits; saving limits evaluates them at once, and a breach already present notifies. Complete example, one pin with limits and a watch and one compared with a budget series: { "id": "<project id>", "keyMetrics": [{ "sourceId": "<source id>", "metric": "signups", "label": "Sign-ups", "limits": { "criticalMin": 10, "min": 50 }, "watch": { "changePct": 30, "direction": "down", "minBase": 20 } }, { "sourceId": "<source id>", "metric": "hosting_cost", "limits": { "maxMetric": { "sourceId": "<source id>", "metric": "hosting_budget" } } }] }.`,
     inputSchema: objectSchema({
       id: idSchema("project"),
       name: { type: "string" },
@@ -947,13 +970,13 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     name: "ops_save_source",
     title: "Save a source",
     annotations: writes(false, false),
-    description: `Create or update a data source. ${SAVE_RULES} Body: name, mode (investigation or collect), projects (project ids) and config. config.kind is mcp (serverName, command, args, env for non-secret values, envFile path, optional collect settings and agentAccess), path (path, excludePaths) or workspace (workspace, mcpServers, excludePaths). Start from a preset (ops_list presets); ops_setup_guide has the exact shapes. Answers show env values as [set] and credential-looking args or command pieces as [redacted]: when you save a config you got from ops_get, keep those tokens and the Hub restores the stored values; [set] on a key with no stored value (a new key or a new source) is refused, so keep secrets in the env file.`,
+    description: `Create or update a data source. ${SAVE_RULES} Body: name, mode (investigation or collect), projects (project ids) and config. config.kind is mcp (serverName, command, args, env for non-secret values, envFile path, optional collect settings and agentAccess), path (path of a folder, excludePaths; with mode collect and optional collect { everyHours } the Hub reads the *.metrics.csv table files of the folder into numbers, no MCP server needed) or workspace (workspace, mcpServers, excludePaths). Any third-party stdio MCP server can be saved (a remote http/sse server needs a stdio bridge command that takes its URL). Tools-only mode (mode investigation): the server only has to start and answer tools/list; assistants that list the source call its tools in runs; nothing is collected, so nothing shows on the dashboard unless the numbers arrive another way, for example a table file written into a folder source. Collect mode (mode collect) needs the snapshot contract: a source_health tool without arguments that returns { contractVersion: 1, ok, checkedAt, credential: { state, expiresAt }, coverage, latestDataAt, details, problems }; a source_snapshot tool taking { from, to } that returns { contractVersion: 1, revision, period, generatedAt, series: [{ metric, unit, dimensions, points: [{ from, to, value, completeness }] }], rawRef, notes }; a project dimension attaches a series to a project; null with completeness unknown means not known, never 0; revision changes when the data changes. Start from a preset (ops_list presets); ops_setup_guide has the exact shapes. Test with ops_source_test. Answers show env values as [set] and credential-looking args or command pieces as [redacted]: when you save a config you got from ops_get, keep those tokens and the Hub restores the stored values; [set] on a key with no stored value (a new key or a new source) is refused, so keep secrets in the env file.`,
     inputSchema: objectSchema({
       id: idSchema("source"),
       name: { type: "string" },
       mode: { type: "string", enum: ["investigation", "collect"] },
       projects: { type: "array", items: { type: "string" }, description: "Project ids this source belongs to" },
-      config: { type: "object", description: "Source config with a kind of mcp, path or workspace" },
+      config: { type: "object", description: "Source config with a kind of mcp (any stdio MCP server), path (a folder; table files in collect mode) or workspace" },
     }),
     call: (args) => save("ops_save_source", "sources", args, ["id", "name", "mode", "projects", "config"]),
   },
@@ -978,7 +1001,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Operations briefing",
     annotations: READ_ONLY,
     description:
-      "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only. It also returns the Overview numbers of the dashboard (dashboard: label, value, unit, period, change) and each project's pinned key metrics (value, previous, change, source, and the state against their limits with since, limits and goal), counts.breaches (how many pins are in warning and critical), the follow-ups that are due (resolved decisions whose result nobody has recorded yet: followUps and counts.followUpsDue), the next scheduled runs and the sources that need attention. Critical alerts raised by the Monitor (a pin that crossed its limit) show Monitor as the agent. Optional agentId briefs on that one agent's latest report instead of the management (synthesizer) agents. Start here for a good-morning routine, then use ops_project or ops_metrics for detail. A long answer is cut on purpose: the truncated list says what and how to fetch it, and projectsNextCursor continues the projects.",
+      "Call this to learn the current state of the user's operation: the latest management summary, what needs a decision, and critical alerts. Read-only. It also returns the Overview numbers of the dashboard (dashboard: label, value, unit, period, change), the cost split by project of the Overview when it has one (allocation), freshness (when the sources were collected and when the assistants ran) and each project's pinned key metrics (value, previous, change, source, and the state against their limits with since, limits and goal), counts.breaches (how many pins are in warning and critical), the follow-ups that are due (resolved decisions whose result nobody has recorded yet: followUps and counts.followUpsDue), the next scheduled runs and the sources that need attention. Critical alerts raised by the Monitor (a pin that crossed its limit) show Monitor as the agent. Optional agentId briefs on that one agent's latest report instead of the management (synthesizer) agents. Start here for a good-morning routine, then use ops_project or ops_metrics for detail. A long answer is cut on purpose: the truncated list says what and how to fetch it, and projectsNextCursor continues the projects.",
     inputSchema: objectSchema({ agentId: { type: "string", description: "Brief on this agent's latest report only (id from ops_list agents)" }, projectsCursor: { type: "string", description: "projectsNextCursor of the previous answer: the next projects with their pins" } }),
     call: (args) => ops("GET", `/briefing${query({ agentId: args.agentId, projectsCursor: args.projectsCursor })}`),
   },
@@ -1059,7 +1082,7 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "Collect a source",
     annotations: writes(false, true, true),
     description:
-      "Collect a snapshot now from a collect-mode mcp source. Waits for a short while and returns the collection result (status, duration, what changed), or the running state when it takes longer. Then call ops_source_data to inspect the data.",
+      "Collect a snapshot now from a collect-mode mcp source or a collect-mode folder of table files. Waits for a short while and returns the collection result (status, duration, what changed), or the running state when it takes longer. Then call ops_source_data to inspect the data.",
     inputSchema: objectSchema({ id: idSchema("source") }, ["id"]),
     call: (args) => sourceCollect(idArg(args)),
   },
@@ -1167,9 +1190,45 @@ const OPERATIONS_TOOLS: ToolDefinition[] = [
     title: "The Operations dashboard",
     annotations: READ_ONLY,
     description:
-      "Read the Operations dashboard the person sees in the Hub: one page rendered with its numbers (page, or the first one, the Overview, when omitted) plus `pages`, the list of all pages (id, title, project, how many things need attention). Every widget carries what it shows (kpi: value, unit, period, partial, change against the previous period of the same length; table: rows with latest and previous; share: rows with value and percent of the total; trend: points; needs: what needs the person; text) and `resolved.state` is no-series or no-data when nothing is collected for it (never 0). The headline of a number is its latest complete period (a gauge keeps its latest point) and `current` shows the period still open; `better` (up, down or neutral) says which direction of change is good. The numbers come from the collected data, the same as ops_metrics, and the layout can be customized in the app by the person or proposed by an assistant. Read-only.",
+      "Read the Operations dashboard the person sees in the Hub: one page rendered with its numbers (page, or the first one, the Overview, when omitted) plus `pages`, the list of all pages (id, title, project, how many things need attention). Every widget carries what it shows (kpi: value, unit, period, partial, change against the previous period of the same length; table: rows with latest and previous; share: rows with value and percent of the total; trend: points; needs: what needs the person; text) and `resolved.state` is no-series or no-data when nothing is collected for it (never 0). The headline of a number is its latest complete period (a gauge keeps its latest point) and `current` shows the period still open; `better` (up, down or neutral) says which direction of change is good. An allocation widget carries rows per project (direct, shared, total, pctOfSplit), totals, the lines with the rule used and notes. `freshness` carries the numbers period, each source used with its collection time, newest and oldest, and when the assistants last ran and run next. The numbers come from the collected data, the same as ops_metrics, and the layout can be customized in the app by the person or proposed by an assistant. Read-only.",
     inputSchema: objectSchema({ page: { type: "string", description: "Page id from the list of pages (overview or a project page)" } }),
     call: (args) => ops("GET", `/dashboard/render${query({ page: args.page })}`, undefined, "the dashboard"),
+  },
+  {
+    name: "ops_save_dashboard",
+    title: "Save the dashboard layout",
+    annotations: writes(false, false),
+    description:
+      "Save the whole dashboard layout the person sees: { version: 1, pages: [{ id, title, projectId?, sections: [{ title, note?, columns?, widgets }] }] } as a new version (the last 10 are kept; ops_dashboard_versions lists them and ops_dashboard_revert goes back). Widgets: kpi { label, metric }, table { title?, rows: [{ label, metric, breakdownBy? }] }, share { title, metric, by: \"project\" or { dimension }, top? }, trend { title, metric }, needs { title?, scope? }, text { title?, markdown }, allocation { title, direct?: [{ label, metric }], shared?: [{ label, metric, by: a selector or \"equal\" }], general?: [{ label, metric }], projects? } (cost by project: direct lines carry a project, shared lines have none and are split by the share of the driver per project or equally, general lines are shown apart and never split; one period, one currency). A selector is { sourceId, metric, projectId?, where?, aggregate?, format?, better? }. Find what exists with ops_dashboard_catalog first. The layout is validated with precise errors (path and reason); unknown sources or metrics are accepted and returned as warnings, so the layout survives a source being removed. Read the effect with ops_dashboard. Never put a secret in a layout.",
+    inputSchema: objectSchema({ layout: { type: "object", description: "The full layout, not a patch" }, note: { type: "string", description: "Optional short note for the version list, up to 200 characters" } }, ["layout"]),
+    call: (args) => saveDashboard(args),
+  },
+  {
+    name: "ops_dashboard_catalog",
+    title: "What the dashboard can show",
+    annotations: READ_ONLY,
+    description:
+      "What can be shown on the dashboard: per project and source, the collected metrics with a readable label, unit, granularity, last period, number of series and the dimension keys with up to 12 values each. Filter with projectId, sourceId or metric (a substring); the answer is cut to fit one tool answer and says what to narrow to see the rest. Use it before ops_save_dashboard so every selector names a real source and metric.",
+    inputSchema: objectSchema({ projectId: { type: "string", description: "Only this project (id)" }, sourceId: { type: "string", description: "Only this source (id)" }, metric: { type: "string", description: "Only metrics whose name contains this text" } }),
+    call: (args) => ops("GET", `/dashboard/catalog${query({ projectId: args.projectId, sourceId: args.sourceId, metric: args.metric })}`, undefined, "the dashboard"),
+  },
+  {
+    name: "ops_dashboard_versions",
+    title: "Dashboard layout versions",
+    annotations: READ_ONLY,
+    description:
+      "The saved versions of the dashboard layout, newest first (the last 10): id, when, note and whether it is a custom layout or the default one. Also says whether the page shows the default or a custom layout and how many layouts proposed by assistants wait for the person. Revert to one with ops_dashboard_revert.",
+    inputSchema: objectSchema({}),
+    call: async () => dashboardSummary(await ops("GET", "/dashboard", undefined, "the dashboard")),
+  },
+  {
+    name: "ops_dashboard_revert",
+    title: "Revert the dashboard layout",
+    annotations: writes(false, true),
+    description:
+      "Make an earlier version of the dashboard layout the current one again (it is stored as a new version, nothing is lost). versionId comes from ops_dashboard_versions; a version marked as the default brings the default page back.",
+    inputSchema: objectSchema({ versionId: { type: "string", description: "Version id from ops_dashboard_versions" } }, ["versionId"]),
+    call: async (args) => dashboardSummary(await ops("POST", "/dashboard/revert", { versionId: idArg(args, "versionId") }, "the dashboard")),
   },
 ];
 

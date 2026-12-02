@@ -54,10 +54,12 @@ describe("setup guide structure", () => {
     const ids = built.sections.map((section) => section.id);
     assert.equal(new Set(ids).size, ids.length);
     assert.deepEqual(ids, [
+      "build-an-operation-in-6-steps",
       "overview",
       "working-with-the-hub",
       "concepts",
       "source-contract",
+      "numbers-without-a-connector",
       "secrets",
       "presets",
       "agents",
@@ -117,7 +119,7 @@ describe("setup guide structure", () => {
   });
 
   it("names every Operations tool", () => {
-    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 28);
+    assert.equal(guide.OPERATIONS_MCP_TOOLS.length, 32);
     for (const tool of guide.OPERATIONS_MCP_TOOLS) assert.ok(markdown.includes(tool), tool);
   });
 
@@ -333,5 +335,72 @@ describe("GET /setup-guide", () => {
     const res = await hub.http("GET", "/delegation/operations/setup-guide");
     assert.equal(res.status, 200, res.text);
     assert.deepEqual(res.json, { markdown, version: guide.SETUP_GUIDE_VERSION });
+  });
+});
+
+describe("setup guide build steps and table files", () => {
+  const sectionText = (title: string): string => {
+    const start = markdown.indexOf(`## ${title}`);
+    assert.ok(start >= 0, title);
+    const end = markdown.indexOf("\n## ", start + 4);
+    return markdown.slice(start, end < 0 ? markdown.length : end);
+  };
+
+  const snippets = (text: string): Record<string, unknown>[] =>
+    [...text.matchAll(/`(\{[^`]*\})`/g)].flatMap((match) => {
+      try {
+        return [JSON.parse((match[1] as string).replaceAll("<widgets>", "[]")) as Record<string, unknown>];
+      } catch {
+        return [];
+      }
+    });
+
+  it("opens with the six steps in order, each naming its tool", () => {
+    assert.ok(markdown.indexOf("## Build an operation in 6 steps") < markdown.indexOf("## What Operations does"));
+    const text = sectionText("Build an operation in 6 steps");
+    const positions = ["1. Projects (ops_save_project)", "2. Sources (ops_save_source)", "3. Collect (ops_source_test", "4. Dashboard (ops_dashboard", "5. Numbers to watch (ops_save_project", "6. Assistants and a chain (ops_save_agent"].map((step) => text.indexOf(step));
+    assert.ok(positions.every((position) => position >= 0));
+    assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+    for (const tool of ["ops_save_dashboard", "ops_dashboard_catalog", "ops_dashboard_versions", "ops_dashboard_revert", "ops_save_chain"]) assert.ok(text.includes(tool), tool);
+  });
+
+  it("gives examples that the Hub validators accept", async () => {
+    const layoutLib = await import("../src/operations/dashboard-layout.js");
+    const metrics = await import("../src/operations/key-metrics.js");
+    const found = snippets(sectionText("Build an operation in 6 steps"));
+    const folder = found.find((item) => item.name === "Costs files");
+    assert.ok(folder);
+    const source = validation.parseSourceInput(folder);
+    assert.deepEqual([source.kind, source.mode], ["path", "collect"]);
+    const widgets = found.filter((item) => item.type === "kpi" || item.type === "allocation");
+    assert.equal(widgets.length, 2);
+    assert.ok(found.some((item) => item.layout !== undefined));
+    const layout = { version: 1, pages: [{ id: "overview", title: "Overview", sections: [{ title: "Costs", widgets }] }] };
+    assert.equal(layoutLib.parseLayout(layout).layout.pages[0]?.sections[0]?.widgets.length, 2);
+    const pins = found.find((item) => Array.isArray(item.keyMetrics));
+    assert.ok(pins);
+    const parsed = metrics.parseKeyMetrics(pins.keyMetrics, "keyMetrics");
+    assert.deepEqual([parsed[0]?.limits?.max, parsed[0]?.watch?.direction], [500, "up"]);
+    const agent = found.find((item) => item.name === "Weekly review");
+    assert.ok(agent);
+    assert.equal(validation.parseAgentConfig(agent.config).permissions, undefined);
+    assert.ok(found.some((item) => item.name === "Morning"));
+  });
+
+  it("describes the table files with the limits of the reader and an example the reader accepts", async () => {
+    const tables = await import("../src/operations/table-files.js");
+    const text = sectionText("Numbers without a connector");
+    for (const word of ["*.metrics.csv", "`metric`", "`value`", "`from`", "`to`", "`unit`", "`project`", "`completeness`", "1.234,56", "dimension", "RFC 4180", "5 MB and 20000 rows per file", "500 series per source", "20 files", "line 14: value is not a number", "identifying field"]) assert.ok(text.includes(word), word);
+    const open = text.indexOf("```csv") + "```csv\n".length;
+    const csv = text.slice(open, text.indexOf("```", open));
+    const parsed = tables.parseTableFile("example.metrics.csv", csv, "2026-12-01", []);
+    assert.equal(parsed.skipped, null);
+    assert.equal(parsed.rowsSkipped, 0);
+    assert.equal(parsed.series.size, 2);
+  });
+
+  it("explains any MCP server in tools-only mode and in collect mode", () => {
+    const text = sectionText("Build an operation in 6 steps");
+    for (const word of ["Any MCP server", "Tools-only mode", "tools/list", "stdio bridge", "Collect mode needs the source contract"]) assert.ok(text.includes(word), word);
   });
 });
