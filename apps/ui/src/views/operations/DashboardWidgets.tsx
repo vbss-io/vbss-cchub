@@ -230,7 +230,7 @@ export function AllocationWidget({ title, allocation }: { title: string; allocat
           <ul className="ops-dash__splitlist">
             {allocation.lines.map((line) => (
               <li key={`${line.kind}:${line.label}`} className="muted small">
-                {allocationSentence(line)}
+                {allocationSentence(line, allocation.period?.label ?? null)}
               </li>
             ))}
           </ul>
@@ -277,13 +277,14 @@ export function AllocationWidget({ title, allocation }: { title: string; allocat
           {allocation.more > 0 && <p className="muted small">{allocation.more} more projects not shown.</p>}
           <p className="ops-dash__allocfoot">
             Split across projects: <strong className="ops-dash__num">{money(allocation.totals.split)}</strong> · Not split (general): <strong className="ops-dash__num">{money(allocation.totals.general)}</strong> · Grand total: <strong className="ops-dash__num">{money(allocation.totals.grand)}</strong>
+            {allocation.converted === true && <span className="muted small"> · includes amounts converted at fixed rates</span>}
           </p>
           <div className="ops-dash__split">
             <h4 className="ops-dash__sublabel">How this is split</h4>
             <ul className="ops-dash__splitlist">
               {allocation.lines.map((line) => (
                 <li key={`${line.kind}:${line.label}`} className="muted small">
-                  {allocationSentence(line)}
+                  {allocationSentence(line, allocation.period?.label ?? null)}
                 </li>
               ))}
             </ul>

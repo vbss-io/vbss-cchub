@@ -151,6 +151,35 @@ describe("allocation widget over the API", () => {
     assert.equal((allocation?.resolved as ResolvedAllocation).state, "ok");
   });
 
+  it("splits the untagged costs of a source linked to one project and keeps the tagged one direct", async () => {
+    const at = Date.now() - HOUR;
+    store.createSource({ name: "Cloud bill", kind: "mcp", projects: ["alpha"], config: mcp, mode: "collect" }, "cloud");
+    const items = [
+      series("cost", { service: "compute" }, [month(10, 50)]),
+      series("cost", { service: "storage" }, [month(10, 30)]),
+      series("cost", { service: "dns" }, [month(10, 20)]),
+      series("cost", { service: "ai", project: "beta" }, [month(10, 8)]),
+    ];
+    const stored = collectStore.insertSnapshot("cloud", snapshot(items), at);
+    collectStore.insertCollectionRun({ sourceId: "cloud", startedAt: at, finishedAt: at + 1, status: "ok", snapshotId: stored.id, error: null, changes: null });
+    store.recordSourceCollection("cloud", at, "ok");
+    const layout: Layout = {
+      version: 1,
+      pages: [{ id: "costs", title: "Costs", sections: [{ title: "S", widgets: [{ type: "allocation", title: "Cost by project", direct: [{ label: "Tagged", metric: { sourceId: "cloud", metric: "cost" } }], shared: [{ label: "Platform", metric: { sourceId: "cloud", metric: "cost" }, by: "equal" }], projects: ["alpha", "beta"] }] }] }],
+    };
+    await put("/dashboard", { layout });
+    const resolved = (await get("/dashboard/render?page=costs")).json as RenderResult;
+    const allocation = resolved.page.sections[0]?.widgets[0]?.resolved as ResolvedAllocation;
+    assert.deepEqual(allocation.rows.map((row) => [row.projectId, row.direct, row.shared]), [["beta", 8, 50], ["alpha", 0, 50]]);
+    assert.deepEqual(allocation.lines.map((line) => line.total), [8, 100]);
+    assert.match(allocation.lines[0]?.note ?? "", /3 series without a project were left out/);
+    await s1Request(web.base, "DELETE", "/ops/dashboard");
+    const fresh = (await get("/dashboard")).json as { layout: Layout; source: string };
+    assert.equal(fresh.source, "default");
+    const widget = fresh.layout.pages[0]?.sections.find((section) => section.title === "Cost by project")?.widgets[0];
+    assert.deepEqual(widget, { type: "allocation", title: "Cost by project", direct: [{ label: "Cost", metric: { sourceId: "cloud", metric: "cost" } }], shared: [{ label: "Cost", metric: { sourceId: "cloud", metric: "cost" }, by: "equal" }] });
+  });
+
   it("adds no allocation to the default Overview without shared costs", async () => {
     collected("billing", [series("ai_cost", { project: "alpha" }, [month(10, 60)])], Date.now() - HOUR);
     const view = (await get("/dashboard")).json as { layout: Layout };

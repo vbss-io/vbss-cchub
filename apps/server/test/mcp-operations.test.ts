@@ -1323,7 +1323,7 @@ describe("dashboard tools for building a layout", () => {
       assert.equal(byName.get(name)?.annotations?.destructiveHint, false, name);
     }
     const save = byName.get("ops_save_dashboard")?.description ?? "";
-    for (const word of ["allocation", "new version", "warnings", "ops_dashboard_catalog", "kpi", "shared", "general"]) assert.ok(save.includes(word), word);
+    for (const word of ["allocation", "new version", "warnings", "ops_dashboard_catalog", "kpi", "shared", "general", "rates", "currency", "carry", "explicit one", "left out", "without double counting"]) assert.ok(save.includes(word), word);
     assert.deepEqual(byName.get("ops_save_dashboard")?.inputSchema.required, ["layout"]);
     assert.deepEqual(byName.get("ops_dashboard_revert")?.inputSchema.required, ["versionId"]);
   });
@@ -1352,5 +1352,7 @@ describe("dashboard tools for building a layout", () => {
     assert.match(byName.get("ops_briefing") ?? "", /freshness/);
     assert.match(byName.get("ops_dashboard") ?? "", /freshness/);
     assert.match(byName.get("ops_dashboard") ?? "", /allocation widget/);
+    assert.match(byName.get("ops_dashboard") ?? "", /layout rates/);
+    assert.match(byName.get("ops_briefing") ?? "", /fixed rates/);
   });
 });
