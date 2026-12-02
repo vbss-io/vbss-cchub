@@ -68,8 +68,7 @@ describe("collect settings validation", () => {
       [[], /config\.collect must be an object/],
     ];
     for (const [collect, pattern] of cases) assert.throws(() => validation.parseSourceConfig(mcp({ collect })), pattern);
-    assert.throws(() => validation.parseSourceConfig({ kind: "path", path: "/data", collect: {} }), /config\.collect is only supported for mcp sources/);
-    assert.throws(() => validation.parseSourceConfig({ kind: "workspace", workspace: "pilot", collect: {} }), /only supported for mcp/);
+    assert.throws(() => validation.parseSourceConfig({ kind: "workspace", workspace: "pilot", collect: {} }), /config\.collect is only supported for mcp and path sources/);
   });
 });
 

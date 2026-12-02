@@ -52,6 +52,7 @@ export interface PathSourceConfig {
   kind: "path";
   path: string;
   excludePaths?: string[];
+  collect?: CollectSettings;
 }
 
 export interface WorkspaceSourceConfig {

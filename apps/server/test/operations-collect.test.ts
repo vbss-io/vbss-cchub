@@ -329,12 +329,13 @@ describe("collector against the synthetic MCP", () => {
     for (const file of filesUnder(box.dataDir)) assert.ok(!readFileSync(file).includes(SECRET), `secret written to ${file}`);
   });
 
-  it("refuses non-mcp sources without touching snapshots", async () => {
-    const pathSource = store.createSource({ name: "Folder", kind: "path", projects: [], config: { kind: "path", path: box.repoA, excludePaths: [] }, mode: "collect" });
-    const run = await collector.collectSource(pathSource, { now: NOW });
+  it("refuses workspace sources without touching snapshots", async () => {
+    const workspaceSource = store.createSource({ name: "Wk", kind: "workspace", projects: [], config: { kind: "workspace", workspace: "pilot", mcpServers: [], excludePaths: [] }, mode: "collect" });
+    const run = await collector.collectSource(workspaceSource, { now: NOW });
     assert.equal(run.status, "failed");
-    assert.match(run.error ?? "", /only mcp sources/);
-    assert.equal(collector.isCollectSource(pathSource), false);
+    assert.match(run.error ?? "", /only mcp and folder sources/);
+    assert.equal(collector.isCollectSource(workspaceSource), false);
+    assert.equal(snapshotCount(workspaceSource.id), 0);
   });
 
   it("prunes collection runs older than 30 days on insert", () => {
