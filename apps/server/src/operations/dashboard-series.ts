@@ -165,7 +165,7 @@ function labelOf(from: string, to: string, granularity: Granularity): string {
   return `${month(start)} ${dayOf(start)} to ${month(end)} ${dayOf(end)}`;
 }
 
-const periodOf = (period: CombinedPeriod, granularity: Granularity): ResolvedPeriod => ({ from: period.from, to: period.to, partial: !period.complete, granularity, label: labelOf(period.from, period.to, granularity) });
+export const periodOf = (period: CombinedPeriod, granularity: Granularity): ResolvedPeriod => ({ from: period.from, to: period.to, partial: !period.complete, granularity, label: labelOf(period.from, period.to, granularity) });
 
 export interface ResolvedChange {
   kind: "change" | "from_zero" | "no_change" | "unknown";
@@ -205,7 +205,7 @@ export interface ResolvedValue {
   note: string | null;
 }
 
-interface CombinedPeriod {
+export interface CombinedPeriod {
   from: string;
   to: string;
   value: number;
@@ -214,12 +214,12 @@ interface CombinedPeriod {
   used: number;
 }
 
-interface Combined {
+export interface Combined {
   granularity: Granularity;
   periods: CombinedPeriod[];
 }
 
-const periodKey = (point: Pick<SnapshotPoint, "from" | "to">): string => `${day(point.from)}|${day(point.to)}`;
+export const periodKey = (point: Pick<SnapshotPoint, "from" | "to">): string => `${day(point.from)}|${day(point.to)}`;
 
 function combineValues(values: readonly number[], aggregate: SelectorAggregate): number {
   if (aggregate === "min") return Math.min(...values);
@@ -241,7 +241,7 @@ export function coarsest(series: readonly IndexedSeries[]): Granularity | null {
   return best;
 }
 
-function combine(series: readonly IndexedSeries[], aggregate: SelectorAggregate, granularity: Granularity | null = coarsest(series)): Combined | null {
+export function combine(series: readonly IndexedSeries[], aggregate: SelectorAggregate, granularity: Granularity | null = coarsest(series)): Combined | null {
   if (granularity === null || series.length === 0) return null;
   const byStart = new Map<string, SnapshotPoint[]>();
   for (const entry of series) {
@@ -310,25 +310,25 @@ export function chooseLevel(entries: readonly IndexedSeries[], excluded: Readonl
   return { series: best[1], ambiguous: same.length > 1 };
 }
 
-const projectRef = (index: SeriesIndex, reference: string): string => resolveProjectRef(reference, index.projects);
+export const projectRef = (index: SeriesIndex, reference: string): string => resolveProjectRef(reference, index.projects);
 
 function matchesWhere(index: SeriesIndex, entry: IndexedSeries, where: Record<string, string> | undefined): boolean {
   if (where === undefined) return true;
   return Object.entries(where).every(([key, value]) => (key === "project" ? entry.projects.includes(projectRef(index, value)) : entry.series.dimensions[key] === value));
 }
 
-function scopeProject(index: SeriesIndex, selector: Selector, pageProjectId: string | null): string | null {
+export function scopeProject(index: SeriesIndex, selector: Selector, pageProjectId: string | null): string | null {
   const wanted = selector.projectId === undefined ? pageProjectId : selector.projectId;
   return wanted === null ? null : projectRef(index, wanted);
 }
 
-function candidatesOf(index: SeriesIndex, selector: Selector, projectId: string | null): IndexedSeries[] {
+export function candidatesOf(index: SeriesIndex, selector: Selector, projectId: string | null): IndexedSeries[] {
   return (index.bySourceMetric.get(keyOf(selector.sourceId, selector.metric)) ?? []).filter((entry) => (projectId === null || entry.projects.includes(projectId)) && matchesWhere(index, entry, selector.where));
 }
 
-const excludedOf = (selector: Selector, extra: readonly string[] = []): Set<string> => new Set([...Object.keys(selector.where ?? {}), ...extra]);
+export const excludedOf = (selector: Selector, extra: readonly string[] = []): Set<string> => new Set([...Object.keys(selector.where ?? {}), ...extra]);
 
-const hasPoints = (entry: IndexedSeries): boolean => entry.points.some((point) => point.value !== null);
+export const hasPoints = (entry: IndexedSeries): boolean => entry.points.some((point) => point.value !== null);
 
 const empty = (selector: Selector, state: ResolvedState, sourceName: string | null, note: string | null = null, matched = 0): ResolvedValue => ({
   state,
@@ -351,9 +351,9 @@ const empty = (selector: Selector, state: ResolvedState, sourceName: string | nu
   note,
 });
 
-const MIXED_UNITS = "the matching series have different units, so they are not combined; narrow the selector with where";
+export const MIXED_UNITS = "the matching series have different units, so they are not combined; narrow the selector with where";
 
-const nameOfSource = (index: SeriesIndex, selector: Selector): string | null => index.entries.find((entry) => entry.sourceId === selector.sourceId)?.sourceName ?? null;
+export const nameOfSource = (index: SeriesIndex, selector: Selector): string | null => index.entries.find((entry) => entry.sourceId === selector.sourceId)?.sourceName ?? null;
 
 interface Resolution {
   chosen: IndexedSeries[];
@@ -470,7 +470,7 @@ export interface Breakdown {
 
 const additive = (aggregate: SelectorAggregate): boolean => aggregate === "sum";
 
-function groupBy(entries: readonly IndexedSeries[], keyFor: (entry: IndexedSeries) => string | null): Map<string, IndexedSeries[]> {
+export function groupBy(entries: readonly IndexedSeries[], keyFor: (entry: IndexedSeries) => string | null): Map<string, IndexedSeries[]> {
   const groups = new Map<string, IndexedSeries[]>();
   for (const entry of entries) {
     const key = keyFor(entry);

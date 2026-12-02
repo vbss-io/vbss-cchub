@@ -279,7 +279,7 @@ describe("GET /briefing", () => {
     assert.deepEqual(body.sourcesNeedingAttention.map((item) => [item.id, item.reason]), [["src1", "Source not configured"]]);
     const alpha = body.projects.find((project) => project.id === "alpha");
     assert.equal(alpha?.pins, 2);
-    assert.deepEqual(alpha?.keyMetrics.map((pin) => [pin.label, pin.value, pin.sourceName]), [["Visits", 15, "Healthy"], ["revenue", null, "Healthy"]]);
+    assert.deepEqual(alpha?.keyMetrics.map((pin) => [pin.label, pin.value, pin.sourceName]), [["Visits", 15, "Healthy"], ["Revenue", null, "Healthy"]]);
     assert.equal(alpha?.keyMetrics[0]?.previous?.value, 10);
     assert.equal(alpha?.keyMetrics[0]?.delta.pct, 50);
     assert.equal(alpha?.keyMetrics[1]?.unknown, "no series matches this pin");

@@ -4,6 +4,7 @@ import type { SnapshotScope } from "./agent-api.js";
 import { latestSnapshot, type SnapshotRecord } from "./collect-store.js";
 import { MAPPING_DIMENSIONS } from "./key-metrics.js";
 import { compareSeries, byPeriod } from "./metric-compare.js";
+import { humanizeMetric } from "./metric-label.js";
 import { readingOf, type ReadingPeriod } from "./metric-reading.js";
 import { pinnedMetricsOf, seriesProjects } from "./overview.js";
 import type { SnapshotSeries } from "./source-contract.js";
@@ -159,7 +160,7 @@ function pinsOf(source: SourceRecord, projects: readonly ProjectRecord[], projec
     if (!project.keyMetrics.some((ref) => ref.sourceId === source.id)) continue;
     for (const pin of pinnedMetricsOf(project, now, [source.id])) {
       const reading = readingOf(pin.metric);
-      rows.push({ project: project.slug, label: cut(pin.label ?? pin.ref.metric, NAME_CUT), value: reading.value, state: pin.state, period: reading.period });
+      rows.push({ project: project.slug, label: cut(pin.label ?? humanizeMetric(pin.ref.metric), NAME_CUT), value: reading.value, state: pin.state, period: reading.period });
     }
   }
   return rows;

@@ -1,3 +1,4 @@
+import { humanizeMetric } from "./metric-label.js";
 import { coarsest, type Granularity, type IndexedSeries, type SeriesIndex } from "./dashboard-series.js";
 
 export const CATALOG_VALUES_PER_KEY = 12;
@@ -13,6 +14,7 @@ export interface CatalogDimension {
 
 export interface CatalogMetric {
   metric: string;
+  label: string;
   unit: string;
   granularity: Granularity | null;
   lastPeriod: { from: string; to: string } | null;
@@ -66,6 +68,7 @@ function metricOf(metric: string, list: readonly IndexedSeries[], valuesPerKey: 
   }
   return {
     metric,
+    label: humanizeMetric(metric),
     unit: (list[0] as IndexedSeries).series.unit,
     granularity: coarsest(list),
     lastPeriod: last,

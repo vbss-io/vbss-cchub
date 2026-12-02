@@ -1,6 +1,8 @@
+import type { CostHints } from "./dashboard-allocation.js";
 import type { Catalog, CatalogMetric } from "./dashboard-catalog.js";
 import type { Layout, Page, Section, Selector, TableRow, Widget } from "./dashboard-layout.js";
 import { isCurrencyCode } from "./metric-format.js";
+import { humanizeMetric } from "./metric-label.js";
 import type { KeyMetricRef, ProjectRecord } from "./types.js";
 
 export const DEFAULT_KPI_MAX = 8;
@@ -17,6 +19,7 @@ const OVERVIEW_ID = "overview";
 export interface DefaultInput {
   projects: readonly Pick<ProjectRecord, "id" | "name" | "slug" | "keyMetrics">[];
   catalog: Catalog;
+  costs?: CostHints;
 }
 
 const sameKey = (ref: KeyMetricRef): string => JSON.stringify([ref.sourceId, ref.metric, Object.entries(ref.dimensions ?? {}).filter(([key]) => key !== "project").sort(([a], [b]) => (a < b ? -1 : 1))]);
@@ -48,7 +51,7 @@ function groupPins(projects: DefaultInput["projects"]): PinGroup[] {
   return [...groups.values()];
 }
 
-const labelOf = (ref: KeyMetricRef): string => ref.label ?? ref.metric;
+const labelOf = (ref: KeyMetricRef): string => ref.label ?? humanizeMetric(ref.metric);
 
 function overviewKpis(groups: readonly PinGroup[]): Widget[] {
   return groups
@@ -94,7 +97,7 @@ function costsSection(catalog: Catalog): Section | null {
     (list): Widget => ({
       type: "table",
       title: (list[0] as Located).sourceName,
-      rows: list.slice(0, DEFAULT_COST_ROWS_MAX).map((metric): TableRow => ({ label: metric.metric, metric: { sourceId: metric.sourceId, metric: metric.metric } })),
+      rows: list.slice(0, DEFAULT_COST_ROWS_MAX).map((metric): TableRow => ({ label: humanizeMetric(metric.metric), metric: { sourceId: metric.sourceId, metric: metric.metric } })),
     }),
   );
   const counts = new Map<string, number>();
@@ -103,12 +106,18 @@ function costsSection(catalog: Catalog): Section | null {
   const widgets = [...tables];
   if (common !== undefined) {
     const carrier = costs.filter((metric) => metric.dimensions.some((dimension) => dimension.key === common[0])).sort((a, b) => b.series - a.series || (a.metric < b.metric ? -1 : 1))[0] as Located;
-    widgets.push({ type: "share", title: `${carrier.metric} by ${common[0]}`, metric: { sourceId: carrier.sourceId, metric: carrier.metric }, by: { dimension: common[0] } });
+    widgets.push({ type: "share", title: `${humanizeMetric(carrier.metric)} by ${common[0]}`, metric: { sourceId: carrier.sourceId, metric: carrier.metric }, by: { dimension: common[0] } });
   }
   return { title: "Costs", columns: 2, widgets };
 }
 
 const section = (title: string, widgets: Widget[], columns?: Section["columns"]): Section[] => (widgets.length === 0 ? [] : [{ title, ...(columns === undefined ? {} : { columns }), widgets }]);
+
+function allocationSection(costs: CostHints | undefined): Section[] {
+  if (costs === undefined || costs.direct.length === 0 || costs.shared.length === 0) return [];
+  const line = (item: { sourceId: string; metric: string }): { label: string; metric: Selector } => ({ label: humanizeMetric(item.metric), metric: { sourceId: item.sourceId, metric: item.metric } });
+  return [{ title: "Cost by project", widgets: [{ type: "allocation", title: "Cost by project", direct: costs.direct.map(line), shared: costs.shared.map((item) => ({ ...line(item), by: "equal" as const })) }] }];
+}
 
 function overviewPage(input: DefaultInput): Page {
   const groups = groupPins(input.projects);
@@ -117,6 +126,7 @@ function overviewPage(input: DefaultInput): Page {
     { title: "Needs you", widgets: [{ type: "needs", scope: "all" }] },
     ...section("Key numbers", overviewKpis(groups), 4),
     ...section("Shared across projects", overviewShares(groups), 2),
+    ...allocationSection(input.costs),
     ...(costs === null ? [] : [costs]),
   ];
   if (sections.length === 1) sections.push({ title: "Numbers", widgets: [{ type: "text", markdown: "Nothing is collected or pinned yet. Add a source and pin the numbers that matter in Manage, or ask an assistant to set them up." }] });
@@ -133,7 +143,7 @@ function projectPage(project: DefaultInput["projects"][number], id: string, cata
   const tables = (entry?.sources ?? []).slice(0, SOURCE_SECTIONS_MAX).map((source): Section => {
     const rows = source.metrics.slice(0, DEFAULT_ROWS_MAX).map((metric): TableRow => {
       const breakdownBy = firstBreakdown(metric);
-      return { label: metric.metric, metric: { sourceId: source.sourceId, metric: metric.metric }, ...(breakdownBy === undefined ? {} : { breakdownBy }) };
+      return { label: humanizeMetric(metric.metric), metric: { sourceId: source.sourceId, metric: metric.metric }, ...(breakdownBy === undefined ? {} : { breakdownBy }) };
     });
     return { title: source.sourceName, widgets: [{ type: "table", rows }] };
   });

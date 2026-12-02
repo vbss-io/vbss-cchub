@@ -4,6 +4,7 @@ import { countMonitorNotificationsSince, createNotification } from "./hub-action
 import { pinKeyOf } from "./key-metrics.js";
 import { readingIsStale, readingOf, type MetricReading } from "./metric-reading.js";
 import { formatMetricValue } from "./metric-format.js";
+import { humanizeMetric } from "./metric-label.js";
 import { watchText } from "./pin-eval.js";
 import { type SentLog, deletePinState, deletePinStatesExcept, getPinState, listUnannouncedPinStates, savePinState } from "./pin-state-store.js";
 import { pinnedMetricsOf, RECOVERY_EVALUATIONS, type PinnedMetric } from "./overview.js";
@@ -77,7 +78,7 @@ interface Described {
 }
 
 function describe(project: ProjectRecord, pin: PinnedMetric, reading: MetricReading, state: PinState, previousValue: number | null): Described {
-  const label = cut(pin.label ?? pin.ref.metric, NAME_CUT);
+  const label = cut(pin.label ?? humanizeMetric(pin.ref.metric), NAME_CUT);
   const unit = pin.metric.unit;
   const valueText = formatMetricValue(reading.value, unit);
   const crossed = state === "ok" || state === "unknown" ? null : pin.crossed;

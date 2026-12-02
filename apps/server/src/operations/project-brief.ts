@@ -1,5 +1,6 @@
 import { NotFoundError } from "../delegation-launch.js";
 import { listDecisions } from "./decision-store.js";
+import { humanizeMetric } from "./metric-label.js";
 import { readingOf, type MetricReading } from "./metric-reading.js";
 import { projectGaps, projectOverview, type OverviewMetric, type PinnedMetric, type ProjectOverview } from "./overview.js";
 import type { PinGoalView } from "./pin-limits.js";
@@ -35,7 +36,7 @@ const sourceNames = (): Map<string, string> => new Map(listSources({ includeArch
 
 export function pinReadings(pinned: readonly PinnedMetric[], names: ReadonlyMap<string, string> = sourceNames()): PinReading[] {
   return pinned.map((pin) => ({
-    label: pin.label ?? pin.ref.metric,
+    label: pin.label ?? humanizeMetric(pin.ref.metric),
     metric: pin.ref.metric,
     unit: pin.metric.unit,
     dimensions: pin.ref.dimensions ?? {},
