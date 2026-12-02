@@ -179,7 +179,7 @@ export const formatPointPeriod = (from: string, to: string): string => (from ===
 
 export const periodText = (from: string | null, to: string | null): string => (from === null || to === null ? UNKNOWN : formatPointPeriod(from, to));
 
-export const isCollectSource = (source: OpsSource): boolean => source.kind === "mcp" && source.mode === "collect";
+export const isCollectSource = (source: OpsSource): boolean => (source.kind === "mcp" || source.kind === "path") && source.mode === "collect";
 
 export function summarizeChanges(changes: OpsChangeSummary | null): string {
   if (changes === null) return "No change summary";

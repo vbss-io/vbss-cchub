@@ -2445,3 +2445,23 @@
   justify-content: space-between;
   gap: 8px;
 }
+
+.ops__tables {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ops__tablelines {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ops__tablelines .hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

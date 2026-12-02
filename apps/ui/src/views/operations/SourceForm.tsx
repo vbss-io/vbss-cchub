@@ -4,6 +4,7 @@ import { AGENT_ACCESS_LABEL, AGENT_ACCESS_MODES, buildSourcePayload, projectIdOf
 import type { OpsAgentAccess, OpsProject, OpsSourceInput, OpsSourceKind, OpsSourceMode, OpsSourcePreset } from "../../operations-types";
 import { ChipPicker, EnvEditor, ErrorLine, StaleBanners, StringListEditor, type StaleItem } from "./parts";
 import { PresetGuide } from "./PresetGuide";
+import { TableFilesHelp } from "./TableFiles";
 
 interface Props {
   initial: SourceFormState;
@@ -122,6 +123,17 @@ export function SourceForm({ initial, preset = null, editing, projects, projects
               <input className="in" value={form.path} placeholder="Absolute path of a folder" onChange={(event) => patch({ path: event.target.value })} />
             </label>
             <StringListEditor label="Excluded paths" items={form.excludePaths} addLabel="Add exclusion" placeholder="A folder or file to leave out" hint="Start with / to match from the source root." onChange={(excludePaths) => patch({ excludePaths })} />
+            {form.mode === "collect" && (
+              <fieldset className="ops__list">
+                <legend>Collection</legend>
+                <label className="field">
+                  <span>Collect every (hours)</span>
+                  <input className="in" inputMode="decimal" value={form.collectEveryHours} onChange={(event) => patch({ collectEveryHours: event.target.value })} />
+                  <small>From 1 to 168. The hub reads the *.metrics.csv files of the folder on this schedule.</small>
+                </label>
+              </fieldset>
+            )}
+            <TableFilesHelp />
           </>
         )}
 
