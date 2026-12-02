@@ -11,13 +11,19 @@ export interface DashSelector {
   format?: DashFormat;
 }
 
+export interface DashAllocationLineDef {
+  label: string;
+  metric: DashSelector;
+}
+
 export type DashWidgetDef =
   | { type: "kpi"; label: string; metric: DashSelector; note?: string }
   | { type: "table"; title?: string; rows: { label: string; metric: DashSelector; breakdownBy?: string }[] }
   | { type: "share"; title: string; metric: DashSelector; by: "project" | { dimension: string }; top?: number }
   | { type: "trend"; title: string; metric: DashSelector }
   | { type: "needs"; title?: string; scope?: "all" | "project" }
-  | { type: "text"; title?: string; markdown: string };
+  | { type: "text"; title?: string; markdown: string }
+  | { type: "allocation"; title: string; direct?: DashAllocationLineDef[]; shared?: (DashAllocationLineDef & { by: DashSelector | "equal" })[]; general?: DashAllocationLineDef[]; projects?: string[] };
 
 export interface DashSectionDef {
   title: string;
@@ -170,7 +176,43 @@ export interface DashTable {
   rows: { value: DashValue; breakdown: DashBreakdown | null }[];
 }
 
-export type DashResolved = DashValue | DashShare | DashTrend | DashNeeds | DashTable | null;
+export type DashAllocationStatus = "ok" | "no-series" | "no-data" | "otherPeriod" | "otherCurrency";
+
+export interface DashAllocationLine {
+  kind: "direct" | "shared" | "general";
+  label: string;
+  status: DashAllocationStatus;
+  total: number | null;
+  unit: string | null;
+  period: DashPeriod | null;
+  rule: string;
+  projects: number | null;
+  driver: string | null;
+  fallback: boolean;
+}
+
+export interface DashAllocationRow {
+  projectId: string | null;
+  name: string;
+  direct: number;
+  shared: number;
+  total: number;
+  pctOfSplit: number | null;
+}
+
+export interface DashAllocation {
+  state: "ok" | "no-series" | "no-data";
+  unit: string | null;
+  format: DashFormat;
+  period: DashPeriod | null;
+  rows: DashAllocationRow[];
+  more: number;
+  totals: { direct: number; shared: number; split: number; general: number; grand: number };
+  lines: DashAllocationLine[];
+  notes: string[];
+}
+
+export type DashResolved = DashValue | DashShare | DashTrend | DashNeeds | DashTable | DashAllocation | null;
 
 export type DashRenderedWidget = DashWidgetDef & { resolved: DashResolved };
 
@@ -188,6 +230,22 @@ export interface DashPageSummary {
   needs: number;
 }
 
+export interface DashFreshnessSource {
+  id: string;
+  name: string;
+  collectedAt: number | null;
+  status: "ok" | "unchanged" | "failed" | null;
+}
+
+export interface DashFreshness {
+  period: { label: string | null; current: string | null };
+  sources: DashFreshnessSource[];
+  newest: number | null;
+  oldest: number | null;
+  lastAgentRunAt: number | null;
+  nextAgentRunAt: number | null;
+}
+
 export interface DashRender {
   page: DashRenderedPage;
   pages: DashPageSummary[];
@@ -196,6 +254,7 @@ export interface DashRender {
   updatedAt: number | null;
   collectedAt: number | null;
   generatedAt: number;
+  freshness?: DashFreshness;
 }
 
 export const NO_DATA_TEXT = "no data collected";
@@ -306,4 +365,49 @@ export function parseLayoutText(text: string): { layout: unknown } | { error: st
   } catch (err) {
     return { error: `The text is not valid JSON: ${err instanceof Error ? err.message : String(err)}` };
   }
+}
+
+export const STALE_SOURCE_HOURS = 36;
+
+const HOUR_MS = 3_600_000;
+
+export function dateTimeText(timestamp: number): string {
+  return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(timestamp);
+}
+
+export interface FreshnessView {
+  numbers: string;
+  collected: string | null;
+  stale: { text: string; title: string } | null;
+  assistants: string;
+}
+
+export function freshnessView(freshness: DashFreshness, now: number): FreshnessView {
+  const { label, current } = freshness.period;
+  const numbers = label === null ? "Numbers: none on this page" : `Numbers: ${label}${current === null ? "" : ` · ${current} so far where shown`}`;
+  const old = freshness.sources.filter((source) => source.collectedAt === null || now - source.collectedAt > STALE_SOURCE_HOURS * HOUR_MS);
+  const stale =
+    old.length === 0
+      ? null
+      : {
+          text: `${old.length} ${old.length === 1 ? "source" : "sources"} older than ${STALE_SOURCE_HOURS} h`,
+          title: old.map((source) => `${source.name}: ${source.collectedAt === null ? "never collected" : dateTimeText(source.collectedAt)}`).join("\n"),
+        };
+  const last = freshness.lastAgentRunAt === null ? "last run: none yet" : `last run ${dateTimeText(freshness.lastAgentRunAt)}, ${agoText(freshness.lastAgentRunAt, now)}`;
+  const next = freshness.nextAgentRunAt === null ? "none scheduled" : `next ${dateTimeText(freshness.nextAgentRunAt)}`;
+  return {
+    numbers,
+    collected: freshness.newest === null ? null : `${dateTimeText(freshness.newest)} (${agoText(freshness.newest, now)})`,
+    stale,
+    assistants: `Assistants: ${last} · ${next}`,
+  };
+}
+
+export const allocationAmount = (value: number | null, unit: string | null): string => dashNumber(value, unit);
+
+export function allocationSentence(line: DashAllocationLine): string {
+  if (line.status === "no-series" || line.status === "no-data") return `${line.label}: ${NO_DATA_TEXT}`;
+  if (line.status === "otherPeriod") return `${line.label}: not counted, its latest number is for ${line.period?.label ?? "another period"}`;
+  if (line.status === "otherCurrency") return `${line.label}: not counted, it is in ${line.unit ?? "another currency"}`;
+  return `${line.label}: ${dashNumber(line.total, line.unit)} ${line.rule}`;
 }
