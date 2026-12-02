@@ -190,6 +190,9 @@ describe("labels", () => {
     expect(metricLabel("page.views-total")).toBe("Page views total");
     expect(metricLabel("activeUsers")).toBe("Active Users");
     expect(metricLabel("___")).toBe("___");
+    expect(metricLabel("tls_days_to_expiry")).toBe("TLS days to expiry");
+    expect(metricLabel("ai_cost")).toBe("AI cost");
+    expect(metricLabel("api_p95_latency")).toBe("API P95 latency");
     expect(metricLabel("cost")).toBe("Cost");
   });
 

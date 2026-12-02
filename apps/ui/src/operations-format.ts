@@ -160,11 +160,16 @@ export const MISSING_LABEL: Readonly<Record<OpsMissingCode, string>> = {
   no_pin_match: "No matching data",
 };
 
+const LABEL_ACRONYMS: ReadonlySet<string> = new Set(["tls", "ci", "ai", "mrr", "api", "cpu", "url", "p50", "p95", "arr", "ssl", "dns", "http", "https", "sql", "sdk", "ui", "ux", "id", "ip", "gpu", "ram", "seo", "roi", "kpi", "vm"]);
+
 export function metricLabel(metric: string): string {
   const spaced = metric
     .replace(/[_.-]+/g, " ")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .trim();
+    .trim()
+    .split(" ")
+    .map((word) => (LABEL_ACRONYMS.has(word.toLowerCase()) ? word.toUpperCase() : word))
+    .join(" ");
   return spaced.length === 0 ? metric : spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 

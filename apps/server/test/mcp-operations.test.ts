@@ -100,6 +100,10 @@ const GUIDE_TOOLS = [
   "ops_agent_ask",
   "ops_digest",
   "ops_dashboard",
+  "ops_save_dashboard",
+  "ops_dashboard_catalog",
+  "ops_dashboard_versions",
+  "ops_dashboard_revert",
 ];
 
 let fake: Server;
@@ -1247,5 +1251,106 @@ describe("hub errors", () => {
     const result = reply?.result as unknown as ToolResult;
     assert.equal(result.isError, true);
     assert.equal(textOf(result), "HTTP 404");
+  });
+});
+
+describe("dashboard tools for building a layout", () => {
+  const viewOf = (extra: Record<string, unknown> = {}) => ({
+    layout: { version: 1, pages: [{ id: "overview", title: "Overview", projectId: null, sections: [{ title: "Huge", widgets: Array.from({ length: 40 }, () => ({ type: "text", markdown: "m".repeat(3000) })) }] }] },
+    source: "custom",
+    updatedAt: 5,
+    versions: Array.from({ length: 12 }, (_, index) => ({ id: `v${index}`, savedAt: index, note: `n${index}`, custom: index % 2 === 0 })),
+    proposals: [{ id: "p1" }, { id: "p2" }],
+    warnings: [{ path: "pages[0].x", reason: "r" }],
+    ...extra,
+  });
+
+  it("saves a whole layout as the human PUT does and answers a compact summary with the warnings", async () => {
+    route("PUT", "/dashboard", { json: viewOf() });
+    const layout = { version: 1, pages: [{ id: "overview", title: "Overview", sections: [] }] };
+    const answer = jsonOf<{ saved: boolean; source: string; pages: { id: string }[]; versions: unknown[]; pendingProposals: number; warnings: unknown[]; layout?: unknown }>(await call("ops_save_dashboard", { layout, note: "From a session" }));
+    assert.equal(answer.saved, true);
+    assert.deepEqual(answer.pages.map((page) => page.id), ["overview"]);
+    assert.equal(answer.versions.length, 10);
+    assert.equal(answer.pendingProposals, 2);
+    assert.equal(answer.warnings.length, 1);
+    assert.equal(answer.layout, undefined);
+    const sent = opsRequests().find((entry) => entry.method === "PUT");
+    assert.equal(sent?.path, `${OPS}/dashboard`);
+    assert.deepEqual(sent?.body, { layout, note: "From a session" });
+    assert.equal(sent?.mask, "1");
+  });
+
+  it("needs the layout, refuses other fields, returns validation errors unchanged and says an older Hub lacks the dashboard", async () => {
+    assert.equal(textOf(await call("ops_save_dashboard", {})), "layout is required: send the whole layout object");
+    assert.match(textOf(await call("ops_save_dashboard", { layout: { version: 1, pages: [] }, state: "x" })), /does not accept the field "state"/);
+    route("PUT", "/dashboard", { status: 400, json: { error: "layout.pages must have at least one page" } });
+    assert.match(textOf(await call("ops_save_dashboard", { layout: { version: 1, pages: [] } })), /layout\.pages must have at least one page\nFix the input and call again/);
+    seen = [];
+    canned = new Map();
+    assert.equal(textOf(await call("ops_save_dashboard", { layout: { version: 1, pages: [] } })), "this Hub version does not have the dashboard yet");
+  });
+
+  it("lists what can be shown with the filters and keeps the answer within the cap", async () => {
+    route("GET", "/dashboard/catalog?projectId=p1&sourceId=s1&metric=cost", { json: { collectedAt: 1, projects: [{ id: "p1", name: "Alpha", sources: [{ sourceId: "s1", sourceName: "Billing", metrics: [{ metric: "cost_billed", label: "Cost billed", unit: "USD", granularity: "month", lastPeriod: null, series: 1, dimensions: [] }] }] }], truncated: [], note: null } });
+    const answer = jsonOf<{ projects: { sources: { metrics: { label: string }[] }[] }[] }>(await call("ops_dashboard_catalog", { projectId: "p1", sourceId: "s1", metric: "cost" }));
+    assert.equal(answer.projects[0]?.sources[0]?.metrics[0]?.label, "Cost billed");
+    route("GET", "/dashboard/catalog", { json: { collectedAt: 1, projects: Array.from({ length: 400 }, (_, index) => ({ id: `p${index}`, name: "n".repeat(300), sources: [] })), truncated: [], note: null } });
+    assert.ok(textOf(await call("ops_dashboard_catalog")).length <= 45_000);
+  });
+
+  it("lists the versions and reverts to one", async () => {
+    route("GET", "/dashboard", { json: viewOf() });
+    const listed = jsonOf<{ versions: { id: string; custom: boolean }[]; source: string }>(await call("ops_dashboard_versions"));
+    assert.equal(listed.source, "custom");
+    assert.deepEqual(listed.versions.slice(0, 2).map((version) => [version.id, version.custom]), [["v0", true], ["v1", false]]);
+    route("POST", "/dashboard/revert", { json: viewOf({ source: "default" }) });
+    const reverted = jsonOf<{ source: string }>(await call("ops_dashboard_revert", { versionId: "v3" }));
+    assert.equal(reverted.source, "default");
+    assert.deepEqual(opsRequests().find((entry) => entry.method === "POST")?.body, { versionId: "v3" });
+    assert.equal(textOf(await call("ops_dashboard_revert", {})), "versionId is required");
+    route("POST", "/dashboard/revert", { status: 404, json: { error: "version not found" } });
+    assert.equal(textOf(await call("ops_dashboard_revert", { versionId: "ghost" })), "version not found");
+  });
+
+  it("describes the layout tools, marks reads as read-only and nothing as destructive", async () => {
+    const { tools } = await listAll();
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    assert.equal(byName.get("ops_dashboard_catalog")?.annotations?.readOnlyHint, true);
+    assert.equal(byName.get("ops_dashboard_versions")?.annotations?.readOnlyHint, true);
+    for (const name of ["ops_save_dashboard", "ops_dashboard_revert"]) {
+      assert.equal(byName.get(name)?.annotations?.readOnlyHint, false, name);
+      assert.equal(byName.get(name)?.annotations?.destructiveHint, false, name);
+    }
+    const save = byName.get("ops_save_dashboard")?.description ?? "";
+    for (const word of ["allocation", "new version", "warnings", "ops_dashboard_catalog", "kpi", "shared", "general"]) assert.ok(save.includes(word), word);
+    assert.deepEqual(byName.get("ops_save_dashboard")?.inputSchema.required, ["layout"]);
+    assert.deepEqual(byName.get("ops_dashboard_revert")?.inputSchema.required, ["versionId"]);
+  });
+
+  it("shows one complete pin example with a limit, a watch and maxMetric on ops_save_project", async () => {
+    const { tools } = await listAll();
+    const description = tools.find((tool) => tool.name === "ops_save_project")?.description ?? "";
+    const example = description.slice(description.indexOf("Complete example"));
+    assert.match(example, /"limits": \{ "criticalMin": 10, "min": 50 \}/);
+    assert.match(example, /"watch": \{ "changePct": 30, "direction": "down", "minBase": 20 \}/);
+    assert.match(example, /"maxMetric": \{ "sourceId": "<source id>", "metric": "hosting_budget" \}/);
+    const json = example.slice(example.indexOf('{ "id"'), example.lastIndexOf("}") + 1);
+    assert.doesNotThrow(() => JSON.parse(json.replaceAll("<project id>", "p").replaceAll("<source id>", "s")));
+  });
+
+  it("explains on ops_save_source what collect mode needs and what tools-only mode gives", async () => {
+    const { tools } = await listAll();
+    const description = tools.find((tool) => tool.name === "ops_save_source")?.description ?? "";
+    for (const word of ["Tools-only mode", "nothing is collected", "table file", "source_health", "source_snapshot", "contractVersion: 1", "revision", "stdio bridge", "*.metrics.csv", "Any third-party stdio MCP server"]) assert.ok(description.includes(word), word);
+  });
+
+  it("mentions the allocation and the freshness on the briefing and the dashboard tools", async () => {
+    const { tools } = await listAll();
+    const byName = new Map(tools.map((tool) => [tool.name, tool.description]));
+    assert.match(byName.get("ops_briefing") ?? "", /allocation/);
+    assert.match(byName.get("ops_briefing") ?? "", /freshness/);
+    assert.match(byName.get("ops_dashboard") ?? "", /freshness/);
+    assert.match(byName.get("ops_dashboard") ?? "", /allocation widget/);
   });
 });
