@@ -228,7 +228,7 @@ describe("default layout", () => {
     assert.equal(key?.columns, 4);
     assert.deepEqual(key?.widgets, [
       { type: "kpi", label: "Revenue", metric: { sourceId: "s1", metric: "revenue", projectId: null } },
-      { type: "kpi", label: "errors", metric: { sourceId: "s2", metric: "errors", projectId: "b", where: { kind: "http" } } },
+      { type: "kpi", label: "Errors", metric: { sourceId: "s2", metric: "errors", projectId: "b", where: { kind: "http" } } },
     ]);
   });
 
@@ -239,8 +239,8 @@ describe("default layout", () => {
 
   it("adds a costs section with a table per source and a share by the most common dimension", () => {
     const costs = layout.pages[0]?.sections.find((item) => item.title === "Costs");
-    assert.deepEqual(costs?.widgets[0], { type: "table", title: "Billing", rows: [{ label: "revenue", metric: { sourceId: "s1", metric: "revenue" } }, { label: "cloud_cost", metric: { sourceId: "s1", metric: "cloud_cost" } }] });
-    assert.deepEqual(costs?.widgets[1], { type: "share", title: "cloud_cost by region", metric: { sourceId: "s1", metric: "cloud_cost" }, by: { dimension: "region" } });
+    assert.deepEqual(costs?.widgets[0], { type: "table", title: "Billing", rows: [{ label: "Revenue", metric: { sourceId: "s1", metric: "revenue" } }, { label: "Cloud cost", metric: { sourceId: "s1", metric: "cloud_cost" } }] });
+    assert.deepEqual(costs?.widgets[1], { type: "share", title: "Cloud cost by region", metric: { sourceId: "s1", metric: "cloud_cost" }, by: { dimension: "region" } });
   });
 
   it("makes one page per project, sorted by name, with unique slug ids", () => {
@@ -252,11 +252,11 @@ describe("default layout", () => {
     assert.deepEqual(zeta?.sections.map((item) => item.title), ["Key numbers", "Billing", "Needs you"]);
     assert.deepEqual(zeta?.sections[0]?.widgets, [
       { type: "kpi", label: "Revenue", metric: { sourceId: "s1", metric: "revenue" } },
-      { type: "kpi", label: "users", metric: { sourceId: "s1", metric: "users" } },
+      { type: "kpi", label: "Users", metric: { sourceId: "s1", metric: "users" } },
     ]);
     const table = zeta?.sections[1]?.widgets[0];
     assert.equal(table?.type, "table");
-    assert.deepEqual(table?.type === "table" ? table.rows.map((row) => [row.label, row.breakdownBy ?? null]) : null, [["revenue", "plan"], ["cloud_cost", "region"], ["users", null]]);
+    assert.deepEqual(table?.type === "table" ? table.rows.map((row) => [row.label, row.breakdownBy ?? null]) : null, [["Revenue", "plan"], ["Cloud cost", "region"], ["Users", null]]);
     assert.deepEqual(zeta?.sections[2]?.widgets, [{ type: "needs", scope: "project" }]);
   });
 

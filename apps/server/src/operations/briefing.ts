@@ -3,7 +3,8 @@ import { listNextRuns } from "./chain-runner.js";
 import { actionViews } from "./decision-action-parse.js";
 import { countFollowUpsDue, listDecisions } from "./decision-store.js";
 import { collapseByFact, listNotifications } from "./hub-actions.js";
-import { overviewKpis, type BriefingKpi } from "./dashboard.js";
+import { overviewSummary, type BriefingAllocation, type BriefingKpi } from "./dashboard.js";
+import type { Freshness } from "./dashboard-freshness.js";
 import { breachCounts, projectGaps, projectsOverview } from "./overview.js";
 import { pinReadings, type PinReading } from "./project-brief.js";
 import { getAgent, listAgents, listReports, listSources } from "./store.js";
@@ -98,6 +99,8 @@ export interface Briefing {
   projectsTotal: number;
   projectsNextCursor: string | null;
   dashboard: BriefingKpi[];
+  allocation: BriefingAllocation | null;
+  freshness: Freshness | null;
   nextRuns: { kind: string; name: string; nextFireAt: number }[];
   sourcesNeedingAttention: { id: string; sourceId: string; name: string; reason: string }[];
   truncated: BriefingCut[];
@@ -187,6 +190,7 @@ interface Keep {
   decisions: number;
   followUps: number;
   dashboard: number;
+  allocation: boolean;
   projects: number;
   reports: number;
   runs: number;
@@ -226,9 +230,10 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
     : [];
   const decisions = firstPage ? decisionsAll.slice(0, BRIEFING_DECISIONS_MAX) : [];
   const followUps = firstPage ? followUpsAll : [];
-  const dashboard = firstPage ? overviewKpis(now) : [];
+  const summary = firstPage ? overviewSummary(now) : { kpis: [], allocation: null, freshness: null };
+  const dashboard = summary.kpis;
   const sources = attention.slice(0, BRIEFING_SOURCES_MAX).map((entry) => ({ id: entry.id, sourceId: entry.id, name: cut(entry.name, NAME_CUT), reason: cut(entry.reason, 300) }));
-  const keep: Keep = { critical: critical.length, decisions: decisions.length, followUps: followUps.length, dashboard: dashboard.length, projects: projects.length, reports: Number.MAX_SAFE_INTEGER, runs: nextRuns.length, sources: sources.length };
+  const keep: Keep = { critical: critical.length, decisions: decisions.length, followUps: followUps.length, dashboard: dashboard.length, allocation: true, projects: projects.length, reports: Number.MAX_SAFE_INTEGER, runs: nextRuns.length, sources: sources.length };
   let bodyMax = BRIEFING_REPORT_BODY_MAX;
   let reports = firstPage ? reportsFor(agentId, bodyMax) : [];
   const reportTotal = reports.length;
@@ -244,6 +249,8 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
     projectsTotal: overviews.length,
     projectsNextCursor: start + keep.projects < overviews.length ? String(start + keep.projects) : null,
     dashboard: dashboard.slice(0, keep.dashboard),
+    allocation: keep.allocation ? summary.allocation : null,
+    freshness: summary.freshness,
     nextRuns: nextRuns.slice(0, keep.runs),
     sourcesNeedingAttention: sources.slice(0, keep.sources),
     truncated: [],
@@ -264,6 +271,7 @@ export function buildBriefing(options: { agentId?: string | null; projectsCursor
   while (!fits() && keep.decisions > 0) keep.decisions -= 1;
   while (!fits() && keep.critical > 0) keep.critical -= 1;
   while (!fits() && keep.dashboard > 0) keep.dashboard -= 1;
+  if (!fits()) keep.allocation = false;
   while (!fits() && keep.sources > 0) keep.sources -= 1;
   while (!fits() && keep.runs > 0) keep.runs -= 1;
   while (!fits() && reports.length > 0) {

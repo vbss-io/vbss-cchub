@@ -1,7 +1,9 @@
 import { NotFoundError } from "../delegation-launch.js";
+import { costHints, readAllocation, type ResolvedAllocation } from "./dashboard-allocation.js";
 import { buildCatalog, type Catalog } from "./dashboard-catalog.js";
 import { defaultLayout } from "./dashboard-default.js";
 import { parseLayout, type KnownReferences, type Layout, type LayoutWarning, type Page, type ParsedLayout, type Section, type Selector, type Widget } from "./dashboard-layout.js";
+import { freshnessOf, type Freshness } from "./dashboard-freshness.js";
 import { collectNeeds, needsFor, type NeedItem, type NeedsView } from "./dashboard-needs.js";
 import { buildSeriesIndex, readBreakdown, readSelector, readShare, readTrend, SHARE_TOP_DEFAULT, type Breakdown, type ResolvedShare, type ResolvedTrend, type ResolvedValue, type SeriesIndex } from "./dashboard-series.js";
 import { currentLayout, listVersions, pendingProposals, getProposal, type DashboardProposal, type DashboardVersion } from "./dashboard-store.js";
@@ -46,7 +48,7 @@ export function knownReferences(index: SeriesIndex): KnownReferences {
 export function effectiveLayout(index: SeriesIndex): EffectiveLayout {
   const stored = currentLayout();
   if (stored.layout !== null) return { layout: stored.layout, source: "custom", updatedAt: stored.updatedAt };
-  return { layout: defaultLayout({ projects: index.projects, catalog: buildCatalog(index, {}, Number.MAX_SAFE_INTEGER) }), source: "default", updatedAt: stored.updatedAt };
+  return { layout: defaultLayout({ projects: index.projects, catalog: buildCatalog(index, {}, Number.MAX_SAFE_INTEGER), costs: costHints(index) }), source: "default", updatedAt: stored.updatedAt };
 }
 
 export function validateLayout(raw: unknown, index: SeriesIndex = buildSeriesIndex()): ParsedLayout {
@@ -69,7 +71,7 @@ export function dashboardView(now: number = Date.now()): DashboardView {
   return { ...effective, versions: listVersions(), proposals: pendingProposals().map(proposalView), warnings: parseLayout(effective.layout, knownReferences(index)).warnings };
 }
 
-export type Resolved = ResolvedValue | ResolvedShare | ResolvedTrend | NeedsView | { rows: { value: ResolvedValue; breakdown: Breakdown | null }[] } | null;
+export type Resolved = ResolvedValue | ResolvedShare | ResolvedTrend | ResolvedAllocation | NeedsView | { rows: { value: ResolvedValue; breakdown: Breakdown | null }[] } | null;
 
 export type RenderedWidget = Widget & { resolved: Resolved };
 
@@ -96,6 +98,7 @@ export interface RenderResult {
   updatedAt: number | null;
   collectedAt: number | null;
   generatedAt: number;
+  freshness: Freshness;
 }
 
 function resolveWidget(widget: Widget, page: Page, index: SeriesIndex, needs: readonly NeedItem[]): Resolved {
@@ -104,6 +107,7 @@ function resolveWidget(widget: Widget, page: Page, index: SeriesIndex, needs: re
   if (widget.type === "kpi") return read(widget.metric);
   if (widget.type === "trend") return readTrend(index, widget.metric, projectId);
   if (widget.type === "share") return readShare(index, widget.metric, widget.by, widget.top ?? SHARE_TOP_DEFAULT);
+  if (widget.type === "allocation") return readAllocation(index, widget);
   if (widget.type === "needs") return needsFor(needs, (widget.scope ?? (projectId === null ? "all" : "project")) === "project" ? projectId : null);
   if (widget.type === "table") {
     return {
@@ -135,7 +139,8 @@ export function renderDashboard(options: { page?: string | null; proposalId?: st
   const effective: EffectiveLayout = proposal === null ? effectiveLayout(index) : { layout: proposal.layout, source: "custom", updatedAt: proposal.createdAt };
   const needs = collectNeeds(pinnedByProject(now), now);
   const { page, pages } = renderLayout(effective.layout, options.page ?? null, index, needs);
-  return { page, pages, source: proposal === null ? effective.source : "proposal", proposalId: proposal?.id ?? null, updatedAt: effective.updatedAt, collectedAt: index.collectedAt, generatedAt: now };
+  const freshness = freshnessOf(page, page.sections.flatMap((section) => section.widgets.map((widget) => widget.resolved)));
+  return { page, pages, source: proposal === null ? effective.source : "proposal", proposalId: proposal?.id ?? null, updatedAt: effective.updatedAt, collectedAt: index.collectedAt, generatedAt: now, freshness };
 }
 
 export interface BriefingKpi {
@@ -151,27 +156,65 @@ export interface BriefingKpi {
 }
 
 export const BRIEFING_KPIS_MAX = 12;
+export const BRIEFING_ALLOCATION_ROWS_MAX = 10;
+export const BRIEFING_ALLOCATION_NOTES_MAX = 3;
 
-export function overviewKpis(now: number = Date.now()): BriefingKpi[] {
+export interface BriefingAllocation {
+  title: string;
+  state: ResolvedAllocation["state"];
+  period: string | null;
+  unit: string | null;
+  rows: { name: string; direct: number; shared: number; total: number; pctOfSplit: number | null }[];
+  more: number;
+  totals: ResolvedAllocation["totals"];
+  lines: { kind: string; label: string; status: string; total: number | null }[];
+  notes: string[];
+}
+
+export interface OverviewSummary {
+  kpis: BriefingKpi[];
+  allocation: BriefingAllocation | null;
+  freshness: Freshness | null;
+}
+
+function briefingAllocation(title: string, resolved: ResolvedAllocation): BriefingAllocation {
+  const rows = resolved.rows.slice(0, BRIEFING_ALLOCATION_ROWS_MAX).map((row) => ({ name: row.name, direct: row.direct, shared: row.shared, total: row.total, pctOfSplit: row.pctOfSplit }));
+  return {
+    title,
+    state: resolved.state,
+    period: resolved.period === null ? null : resolved.period.label,
+    unit: resolved.unit,
+    rows,
+    more: resolved.more + (resolved.rows.length - rows.length),
+    totals: resolved.totals,
+    lines: resolved.lines.map((line) => ({ kind: line.kind, label: line.label, status: line.status, total: line.total })),
+    notes: resolved.notes.slice(0, BRIEFING_ALLOCATION_NOTES_MAX),
+  };
+}
+
+export function overviewSummary(now: number = Date.now()): OverviewSummary {
   const index = buildSeriesIndex(now);
   const { layout } = effectiveLayout(index);
   const page = layout.pages.find((item) => item.id === "overview") ?? layout.pages[0];
-  if (page === undefined) return [];
-  return page.sections
-    .flatMap((section) => section.widgets)
-    .flatMap((widget) => (widget.type === "kpi" ? [{ label: widget.label, value: readSelector(index, widget.metric, page.projectId ?? null) }] : []))
-    .slice(0, BRIEFING_KPIS_MAX)
-    .map(({ label, value }) => ({
-      label,
-      value: value.value,
-      unit: value.unit,
-      period: value.period === null ? null : value.period.label,
-      partial: value.period?.partial ?? false,
-      changePct: value.change?.comparable === true ? value.change.pct : null,
-      current: value.current === null ? null : { value: value.current.value, period: value.current.period.label, elapsedPct: value.current.elapsedPct },
-      better: value.better,
-      state: value.state,
-    }));
+  if (page === undefined) return { kpis: [], allocation: null, freshness: null };
+  const widgets = page.sections.flatMap((section) => section.widgets);
+  const kpiValues = widgets.flatMap((widget) => (widget.type === "kpi" ? [{ label: widget.label, value: readSelector(index, widget.metric, page.projectId ?? null) }] : []));
+  const kpis = kpiValues.slice(0, BRIEFING_KPIS_MAX).map(({ label, value }) => ({
+    label,
+    value: value.value,
+    unit: value.unit,
+    period: value.period === null ? null : value.period.label,
+    partial: value.period?.partial ?? false,
+    changePct: value.change?.comparable === true ? value.change.pct : null,
+    current: value.current === null ? null : { value: value.current.value, period: value.current.period.label, elapsedPct: value.current.elapsedPct },
+    better: value.better,
+    state: value.state,
+  }));
+  const allocationWidget = widgets.find((widget) => widget.type === "allocation");
+  const resolvedAllocation = allocationWidget === undefined || allocationWidget.type !== "allocation" ? null : readAllocation(index, allocationWidget);
+  const allocation = allocationWidget === undefined || allocationWidget.type !== "allocation" || resolvedAllocation === null ? null : briefingAllocation(allocationWidget.title, resolvedAllocation);
+  const freshness = freshnessOf(page, [...kpiValues.map((item) => item.value), ...(resolvedAllocation === null ? [] : [resolvedAllocation])]);
+  return { kpis, allocation, freshness };
 }
 
 export function catalogFor(options: { projectId?: string | null; sourceId?: string | null; metric?: string | null; sourceIds?: ReadonlySet<string> | null; cap?: number; now?: number }): Catalog {

@@ -24,7 +24,10 @@ export type SelectorBetter = (typeof BETTER_DIRECTIONS)[number];
 export const SELECTOR_FORMATS = ["number", "currency", "percent", "duration", "bytes"] as const;
 export type SelectorFormat = (typeof SELECTOR_FORMATS)[number];
 
-export const WIDGET_TYPES = ["kpi", "table", "share", "trend", "needs", "text"] as const;
+export const LAYOUT_ALLOCATION_LINES_MAX = 8;
+export const LAYOUT_ALLOCATION_PROJECTS_MAX = 24;
+
+export const WIDGET_TYPES = ["kpi", "table", "share", "trend", "needs", "text", "allocation"] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
 
 export interface Selector {
@@ -45,13 +48,23 @@ export interface TableRow {
 
 export type ShareBy = "project" | { dimension: string };
 
+export interface AllocationLine {
+  label: string;
+  metric: Selector;
+}
+
+export interface AllocationSharedLine extends AllocationLine {
+  by: Selector | "equal";
+}
+
 export type Widget =
   | { type: "kpi"; label: string; metric: Selector; note?: string }
   | { type: "table"; title?: string; rows: TableRow[] }
   | { type: "share"; title: string; metric: Selector; by: ShareBy; top?: number }
   | { type: "trend"; title: string; metric: Selector }
   | { type: "needs"; title?: string; scope?: "all" | "project" }
-  | { type: "text"; title?: string; markdown: string };
+  | { type: "text"; title?: string; markdown: string }
+  | { type: "allocation"; title: string; direct?: AllocationLine[]; shared?: AllocationSharedLine[]; general?: AllocationLine[]; projects?: string[] };
 
 export interface Section {
   title: string;
@@ -151,6 +164,47 @@ function parseShareBy(value: unknown, path: string): ShareBy {
   return bad(`${path} must be "project" or { "dimension": string }`);
 }
 
+function parseAllocationLines(value: unknown, path: string): AllocationLine[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  const lines = list(value, path, LAYOUT_ALLOCATION_LINES_MAX).map((line, index): AllocationLine => {
+    const at = `${path}[${index}]`;
+    if (!isObject(line)) return bad(`${at} must be an object with label and metric`);
+    only(line, at, ["label", "metric"]);
+    return { label: text(line.label, `${at}.label`, LABEL_MAX), metric: parseSelector(line.metric, `${at}.metric`) };
+  });
+  return lines.length === 0 ? undefined : lines;
+}
+
+function parseAllocationShared(value: unknown, path: string): AllocationSharedLine[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  const lines = list(value, path, LAYOUT_ALLOCATION_LINES_MAX).map((line, index): AllocationSharedLine => {
+    const at = `${path}[${index}]`;
+    if (!isObject(line)) return bad(`${at} must be an object with label, metric and by`);
+    only(line, at, ["label", "metric", "by"]);
+    const by = line.by === undefined || line.by === null || line.by === "equal" ? "equal" : parseSelector(line.by, `${at}.by`);
+    return { label: text(line.label, `${at}.label`, LABEL_MAX), metric: parseSelector(line.metric, `${at}.metric`), by };
+  });
+  return lines.length === 0 ? undefined : lines;
+}
+
+function parseAllocation(value: Record<string, unknown>, path: string): Widget {
+  only(value, path, ["type", "title", "direct", "shared", "general", "projects"]);
+  const direct = parseAllocationLines(value.direct, `${path}.direct`);
+  const shared = parseAllocationShared(value.shared, `${path}.shared`);
+  const general = parseAllocationLines(value.general, `${path}.general`);
+  if (direct === undefined && shared === undefined && general === undefined) return bad(`${path} needs at least one line in direct, shared or general`);
+  const projects =
+    value.projects === undefined || value.projects === null ? undefined : list(value.projects, `${path}.projects`, LAYOUT_ALLOCATION_PROJECTS_MAX).map((item, index) => text(item, `${path}.projects[${index}]`, TEXT_MAX));
+  return {
+    type: "allocation",
+    title: text(value.title, `${path}.title`, TITLE_MAX),
+    ...(direct === undefined ? {} : { direct }),
+    ...(shared === undefined ? {} : { shared }),
+    ...(general === undefined ? {} : { general }),
+    ...(projects === undefined || projects.length === 0 ? {} : { projects }),
+  };
+}
+
 function parseWidget(value: unknown, path: string): Widget {
   if (!isObject(value)) return bad(`${path} must be an object with a type`);
   const type = WIDGET_TYPES.find((item) => item === value.type) ?? bad(`${path}.type must be one of: ${WIDGET_TYPES.join(", ")}`);
@@ -183,6 +237,7 @@ function parseWidget(value: unknown, path: string): Widget {
     const scope = value.scope === undefined || value.scope === null ? undefined : value.scope === "all" || value.scope === "project" ? value.scope : bad(`${path}.scope must be "all" or "project"`);
     return { type, ...(title === undefined ? {} : { title }), ...(scope === undefined ? {} : { scope }) };
   }
+  if (type === "allocation") return parseAllocation(value, path);
   only(value, path, ["type", "title", "markdown"]);
   const title = optionalText(value.title, `${path}.title`, TITLE_MAX);
   return { type, ...(title === undefined ? {} : { title }), markdown: text(value.markdown, `${path}.markdown`, LAYOUT_MARKDOWN_MAX) };
@@ -211,9 +266,16 @@ function parsePage(value: unknown, path: string): Page {
   return page;
 }
 
-function selectorsOf(widget: Widget): { selector: Selector; at: string }[] {
+export function selectorsOf(widget: Widget): { selector: Selector; at: string }[] {
   if (widget.type === "kpi" || widget.type === "share" || widget.type === "trend") return [{ selector: widget.metric, at: "metric" }];
   if (widget.type === "table") return widget.rows.map((row, index) => ({ selector: row.metric, at: `rows[${index}].metric` }));
+  if (widget.type === "allocation") {
+    return [
+      ...(widget.direct ?? []).map((line, index) => ({ selector: line.metric, at: `direct[${index}].metric` })),
+      ...(widget.shared ?? []).flatMap((line, index) => [{ selector: line.metric, at: `shared[${index}].metric` }, ...(line.by === "equal" ? [] : [{ selector: line.by, at: `shared[${index}].by` }])]),
+      ...(widget.general ?? []).map((line, index) => ({ selector: line.metric, at: `general[${index}].metric` })),
+    ];
+  }
   return [];
 }
 
