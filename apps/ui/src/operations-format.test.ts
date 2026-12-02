@@ -214,11 +214,12 @@ describe("labels", () => {
 });
 
 describe("collect sources and change summaries", () => {
-  test("only mcp sources in collect mode are collectable", () => {
+  test("only mcp and folder sources in collect mode are collectable", () => {
     expect(isCollectSource(collectSource())).toBe(true);
     expect(isCollectSource(source())).toBe(false);
     expect(isCollectSource(folderSource())).toBe(false);
-    expect(isCollectSource(folderSource({ mode: "collect" }))).toBe(false);
+    expect(isCollectSource(folderSource({ mode: "collect" }))).toBe(true);
+    expect(isCollectSource(source({ id: "w", kind: "workspace", mode: "collect", config: { kind: "workspace", workspace: "pilot", mcpServers: [], excludePaths: [] } }))).toBe(false);
   });
 
   test("summaries list the kinds that happened", () => {
