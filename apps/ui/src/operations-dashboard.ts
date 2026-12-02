@@ -14,6 +14,7 @@ export interface DashSelector {
 export interface DashAllocationLineDef {
   label: string;
   metric: DashSelector;
+  carry?: boolean;
 }
 
 export type DashWidgetDef =
@@ -23,7 +24,7 @@ export type DashWidgetDef =
   | { type: "trend"; title: string; metric: DashSelector }
   | { type: "needs"; title?: string; scope?: "all" | "project" }
   | { type: "text"; title?: string; markdown: string }
-  | { type: "allocation"; title: string; direct?: DashAllocationLineDef[]; shared?: (DashAllocationLineDef & { by: DashSelector | "equal" })[]; general?: DashAllocationLineDef[]; projects?: string[] };
+  | { type: "allocation"; title: string; direct?: DashAllocationLineDef[]; shared?: (DashAllocationLineDef & { by: DashSelector | "equal" })[]; general?: DashAllocationLineDef[]; projects?: string[]; rates?: Record<string, number>; currency?: string };
 
 export interface DashSectionDef {
   title: string;
@@ -189,6 +190,10 @@ export interface DashAllocationLine {
   projects: number | null;
   driver: string | null;
   fallback: boolean;
+  note?: string | null;
+  carry?: boolean;
+  last?: { total: number; period: DashPeriod | null } | null;
+  converted?: { fromUnit: string; fromTotal: number; rate: number } | null;
 }
 
 export interface DashAllocationRow {
@@ -210,6 +215,7 @@ export interface DashAllocation {
   totals: { direct: number; shared: number; split: number; general: number; grand: number };
   lines: DashAllocationLine[];
   notes: string[];
+  converted?: boolean;
 }
 
 export type DashResolved = DashValue | DashShare | DashTrend | DashNeeds | DashTable | DashAllocation | null;
@@ -405,9 +411,22 @@ export function freshnessView(freshness: DashFreshness, now: number): FreshnessV
 
 export const allocationAmount = (value: number | null, unit: string | null): string => dashNumber(value, unit);
 
-export function allocationSentence(line: DashAllocationLine): string {
-  if (line.status === "no-series" || line.status === "no-data") return `${line.label}: ${NO_DATA_TEXT}`;
-  if (line.status === "otherPeriod") return `${line.label}: not counted, its latest number is for ${line.period?.label ?? "another period"}`;
+function rateText(rate: number): string {
+  const text = String(rate);
+  const decimals = text.includes(".") ? (text.split(".")[1] ?? "").length : 0;
+  return rate.toFixed(Math.min(Math.max(decimals, 2), 6));
+}
+
+export function allocationSentence(line: DashAllocationLine, periodLabel: string | null = null): string {
+  const note = line.note === undefined || line.note === null ? "" : `; ${line.note}`;
+  if (line.status === "no-series" || line.status === "no-data") return `${line.label}: ${NO_DATA_TEXT}${note}`;
+  if (line.status === "otherPeriod") {
+    const last = line.last ?? null;
+    if (line.carry === true && last !== null) return `${line.label}: no charge in ${periodLabel ?? "this period"}; last was ${dashNumber(last.total, line.unit)} in ${last.period?.label ?? "an earlier period"}`;
+    return `${line.label}: not counted, its latest number is for ${line.period?.label ?? "another period"}`;
+  }
   if (line.status === "otherCurrency") return `${line.label}: not counted, it is in ${line.unit ?? "another currency"}`;
-  return `${line.label}: ${dashNumber(line.total, line.unit)} ${line.rule}`;
+  const converted = line.converted ?? null;
+  if (converted === null) return `${line.label}: ${dashNumber(line.total, line.unit)} ${line.rule}${note}`;
+  return `${line.label}: ${dashNumber(line.total, line.unit)}, converted from ${dashNumber(converted.fromTotal, converted.fromUnit)} at ${rateText(converted.rate)} (fixed rate set in this layout); ${line.rule}${note}`;
 }

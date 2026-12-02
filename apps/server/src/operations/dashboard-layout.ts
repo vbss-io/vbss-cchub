@@ -26,6 +26,8 @@ export type SelectorFormat = (typeof SELECTOR_FORMATS)[number];
 
 export const LAYOUT_ALLOCATION_LINES_MAX = 8;
 export const LAYOUT_ALLOCATION_PROJECTS_MAX = 24;
+export const LAYOUT_ALLOCATION_RATES_MAX = 10;
+export const LAYOUT_RATE_MAX = 1_000_000_000;
 
 export const WIDGET_TYPES = ["kpi", "table", "share", "trend", "needs", "text", "allocation"] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
@@ -51,6 +53,7 @@ export type ShareBy = "project" | { dimension: string };
 export interface AllocationLine {
   label: string;
   metric: Selector;
+  carry?: boolean;
 }
 
 export interface AllocationSharedLine extends AllocationLine {
@@ -64,7 +67,7 @@ export type Widget =
   | { type: "trend"; title: string; metric: Selector }
   | { type: "needs"; title?: string; scope?: "all" | "project" }
   | { type: "text"; title?: string; markdown: string }
-  | { type: "allocation"; title: string; direct?: AllocationLine[]; shared?: AllocationSharedLine[]; general?: AllocationLine[]; projects?: string[] };
+  | { type: "allocation"; title: string; direct?: AllocationLine[]; shared?: AllocationSharedLine[]; general?: AllocationLine[]; projects?: string[]; rates?: Record<string, number>; currency?: string };
 
 export interface Section {
   title: string;
@@ -164,13 +167,36 @@ function parseShareBy(value: unknown, path: string): ShareBy {
   return bad(`${path} must be "project" or { "dimension": string }`);
 }
 
+function parseCarry(value: unknown, path: string): { carry?: true } {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "boolean") return bad(`${path} must be true or false`);
+  return value ? { carry: true } : {};
+}
+
+const CURRENCY_CODE = /^[A-Za-z]{3}$/;
+
+function parseRates(value: unknown, path: string): Record<string, number> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) return bad(`${path} must be an object of currency code to rate`);
+  const entries = Object.entries(value);
+  if (entries.length > LAYOUT_ALLOCATION_RATES_MAX) return bad(`${path} must have at most ${LAYOUT_ALLOCATION_RATES_MAX} entries`);
+  const rates: Record<string, number> = {};
+  for (const [code, rate] of entries) {
+    if (!CURRENCY_CODE.test(code)) bad(`${path} has an invalid currency code "${code.slice(0, 20)}" (use three letters, for example USD)`);
+    const key = code.toUpperCase();
+    if (Object.hasOwn(rates, key)) bad(`${path} lists ${key} twice`);
+    rates[key] = typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate <= LAYOUT_RATE_MAX ? rate : bad(`${path}.${code} must be a number above 0`);
+  }
+  return entries.length === 0 ? undefined : rates;
+}
+
 function parseAllocationLines(value: unknown, path: string): AllocationLine[] | undefined {
   if (value === undefined || value === null) return undefined;
   const lines = list(value, path, LAYOUT_ALLOCATION_LINES_MAX).map((line, index): AllocationLine => {
     const at = `${path}[${index}]`;
     if (!isObject(line)) return bad(`${at} must be an object with label and metric`);
-    only(line, at, ["label", "metric"]);
-    return { label: text(line.label, `${at}.label`, LABEL_MAX), metric: parseSelector(line.metric, `${at}.metric`) };
+    only(line, at, ["label", "metric", "carry"]);
+    return { label: text(line.label, `${at}.label`, LABEL_MAX), metric: parseSelector(line.metric, `${at}.metric`), ...parseCarry(line.carry, `${at}.carry`) };
   });
   return lines.length === 0 ? undefined : lines;
 }
@@ -180,21 +206,23 @@ function parseAllocationShared(value: unknown, path: string): AllocationSharedLi
   const lines = list(value, path, LAYOUT_ALLOCATION_LINES_MAX).map((line, index): AllocationSharedLine => {
     const at = `${path}[${index}]`;
     if (!isObject(line)) return bad(`${at} must be an object with label, metric and by`);
-    only(line, at, ["label", "metric", "by"]);
+    only(line, at, ["label", "metric", "by", "carry"]);
     const by = line.by === undefined || line.by === null || line.by === "equal" ? "equal" : parseSelector(line.by, `${at}.by`);
-    return { label: text(line.label, `${at}.label`, LABEL_MAX), metric: parseSelector(line.metric, `${at}.metric`), by };
+    return { label: text(line.label, `${at}.label`, LABEL_MAX), metric: parseSelector(line.metric, `${at}.metric`), by, ...parseCarry(line.carry, `${at}.carry`) };
   });
   return lines.length === 0 ? undefined : lines;
 }
 
 function parseAllocation(value: Record<string, unknown>, path: string): Widget {
-  only(value, path, ["type", "title", "direct", "shared", "general", "projects"]);
+  only(value, path, ["type", "title", "direct", "shared", "general", "projects", "rates", "currency"]);
   const direct = parseAllocationLines(value.direct, `${path}.direct`);
   const shared = parseAllocationShared(value.shared, `${path}.shared`);
   const general = parseAllocationLines(value.general, `${path}.general`);
   if (direct === undefined && shared === undefined && general === undefined) return bad(`${path} needs at least one line in direct, shared or general`);
   const projects =
     value.projects === undefined || value.projects === null ? undefined : list(value.projects, `${path}.projects`, LAYOUT_ALLOCATION_PROJECTS_MAX).map((item, index) => text(item, `${path}.projects[${index}]`, TEXT_MAX));
+  const rates = parseRates(value.rates, `${path}.rates`);
+  const currency = value.currency === undefined || value.currency === null ? undefined : typeof value.currency === "string" && CURRENCY_CODE.test(value.currency) ? value.currency.toUpperCase() : bad(`${path}.currency must be a three letter currency code`);
   return {
     type: "allocation",
     title: text(value.title, `${path}.title`, TITLE_MAX),
@@ -202,6 +230,8 @@ function parseAllocation(value: Record<string, unknown>, path: string): Widget {
     ...(shared === undefined ? {} : { shared }),
     ...(general === undefined ? {} : { general }),
     ...(projects === undefined || projects.length === 0 ? {} : { projects }),
+    ...(rates === undefined ? {} : { rates }),
+    ...(currency === undefined ? {} : { currency }),
   };
 }
 

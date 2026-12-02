@@ -43,7 +43,7 @@ const allocation = (extra: Partial<DashAllocation> = {}): DashAllocation => ({
     { kind: "direct", label: "Euro", status: "otherCurrency", total: null, unit: "EUR", period, rule: "another currency", projects: null, driver: null, fallback: false },
     { kind: "direct", label: "Ghost", status: "no-series", total: null, unit: null, period: null, rule: "no value is known", projects: null, driver: null, fallback: false },
   ],
-  notes: ["\"Euro\" is in EUR and the others are in USD; it is listed apart and not added (currencies are never converted)."],
+  notes: ["Some direct costs belong to a project that does not exist in the Hub."],
   ...extra,
 });
 
@@ -131,7 +131,8 @@ test("how this is split is always visible, one sentence per line, with the lines
   expect(card.getByText("Old: not counted, its latest number is for Oct 2026")).toBeTruthy();
   expect(card.getByText("Euro: not counted, it is in EUR")).toBeTruthy();
   expect(card.getByText("Ghost: no data collected")).toBeTruthy();
-  expect(card.getByText(/is in EUR and the others are in USD/)).toBeTruthy();
+  expect(card.getByText("Some direct costs belong to a project that does not exist in the Hub.")).toBeTruthy();
+  expect(card.queryByText(/is in EUR and the others/)).toBeNull();
 });
 
 test("an allocation with nothing collected says so quietly and still names its lines", async () => {
@@ -185,4 +186,75 @@ test("a hub that sends no freshness keeps the single collected line", async () =
   setup();
   expect(await screen.findByText(/Collected 2 h ago/)).toBeTruthy();
   expect(screen.queryByRole("group", { name: "Dates and freshness" })).toBeNull();
+});
+
+const withLines = (lines: DashAllocation["lines"], extra: Partial<DashAllocation> = {}) => allocation({ lines, notes: [], ...extra });
+
+test("a converted line says where the number came from and the footer says amounts were converted", async () => {
+  api.fetchOpsDashboardRender.mockResolvedValue(
+    renderOf([
+      widget(
+        withLines(
+          [
+            { kind: "direct", label: "Hosting", status: "ok", total: 116.1, unit: "BRL", period, rule: "added up from the series that carry a project", projects: 2, driver: null, fallback: false, converted: { fromUnit: "USD", fromTotal: 21.5, rate: 5.4 } },
+            { kind: "general", label: "Tool", status: "ok", total: 10, unit: "BRL", period, rule: "not split", projects: null, driver: null, fallback: false, converted: { fromUnit: "EUR", fromTotal: 1.5, rate: 6.6667 } },
+          ],
+          { unit: "BRL", converted: true },
+        ),
+      ),
+    ]),
+  );
+  setup();
+  const card = within(await screen.findByRole("article", { name: "Cost by project" }));
+  expect(card.getByText(/^Hosting: R\$\s?116\.10, converted from \$21\.50 at 5\.40 \(fixed rate set in this layout\); added up from the series that carry a project$/)).toBeTruthy();
+  expect(card.getByText(/converted from €1\.50 at 6\.6667 \(fixed rate set in this layout\); not split$/)).toBeTruthy();
+  expect(card.getByText(/includes amounts converted at fixed rates/)).toBeTruthy();
+});
+
+test("the footer says nothing about conversion when nothing was converted", async () => {
+  setup();
+  const card = within(await screen.findByRole("article", { name: "Cost by project" }));
+  expect(card.queryByText(/converted at fixed rates/)).toBeNull();
+});
+
+test("a carry line says there was no charge in the period and what the last one was, while a plain line keeps today's text", async () => {
+  api.fetchOpsDashboardRender.mockResolvedValue(
+    renderOf([
+      widget(
+        withLines([
+          { kind: "direct", label: "AI usage", status: "ok", total: 100, unit: "USD", period, rule: "added up from the series that carry a project", projects: 2, driver: null, fallback: false },
+          { kind: "general", label: "Domains", status: "otherPeriod", total: null, unit: "USD", period: { ...period, label: "Oct 2026" }, rule: "another period", projects: null, driver: null, fallback: false, carry: true, last: { total: 45, period: { ...period, label: "Oct 2026" } } },
+          { kind: "general", label: "Plain", status: "otherPeriod", total: null, unit: "USD", period: { ...period, label: "Oct 2026" }, rule: "another period", projects: null, driver: null, fallback: false, carry: false, last: { total: 7, period: { ...period, label: "Oct 2026" } } },
+        ]),
+      ),
+    ]),
+  );
+  setup();
+  const card = within(await screen.findByRole("article", { name: "Cost by project" }));
+  expect(card.getByText("Domains: no charge in Nov 2026; last was $45.00 in Oct 2026")).toBeTruthy();
+  expect(card.getByText("Plain: not counted, its latest number is for Oct 2026")).toBeTruthy();
+});
+
+test("a line that left series out says so in its own sentence, and the notes list stays for facts that belong to no line", async () => {
+  api.fetchOpsDashboardRender.mockResolvedValue(
+    renderOf([
+      widget(
+        withLines(
+          [
+            { kind: "direct", label: "Tagged", status: "ok", total: 8, unit: "USD", period, rule: "added up from the series that carry a project", projects: 1, driver: null, fallback: false, note: "3 series without a project were left out (put them in a shared line to split them)" },
+            { kind: "direct", label: "Cost", status: "no-series", total: null, unit: null, period: null, rule: "nothing matches this line", projects: null, driver: null, fallback: false, note: "1 series without a project was left out (put them in a shared line to split them)" },
+            { kind: "shared", label: "Platform", status: "ok", total: 10, unit: "USD", period, rule: "split equally across 2 projects (orders has no value for this period)", projects: null, driver: null, fallback: true },
+          ],
+          { notes: ["There is no project to receive the shared costs."] },
+        ),
+      ),
+    ]),
+  );
+  setup();
+  const card = within(await screen.findByRole("article", { name: "Cost by project" }));
+  expect(card.getByText("Tagged: $8.00 added up from the series that carry a project; 3 series without a project were left out (put them in a shared line to split them)")).toBeTruthy();
+  expect(card.getByText("Cost: no data collected; 1 series without a project was left out (put them in a shared line to split them)")).toBeTruthy();
+  expect(card.getByText("Platform: $10.00 split equally across 2 projects (orders has no value for this period)")).toBeTruthy();
+  expect(card.getByText("There is no project to receive the shared costs.")).toBeTruthy();
+  expect(card.queryByText(/falls back/)).toBeNull();
 });

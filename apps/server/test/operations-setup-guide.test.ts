@@ -403,4 +403,8 @@ describe("setup guide build steps and table files", () => {
     const text = sectionText("Build an operation in 6 steps");
     for (const word of ["Any MCP server", "Tools-only mode", "tools/list", "stdio bridge", "Collect mode needs the source contract"]) assert.ok(text.includes(word), word);
   });
+  it("states the project rule, the fixed rates and the target currency of the allocation widget", () => {
+    const text = sectionText("Build an operation in 6 steps");
+    for (const word of ["a project is only an explicit one", "source links are ignored", "`rates`", "`currency`", "fixed rate"]) assert.ok(text.includes(word), word);
+  });
 });

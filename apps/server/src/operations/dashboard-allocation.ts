@@ -30,6 +30,8 @@ export interface AllocationWidget {
   shared?: AllocationSharedLine[];
   general?: AllocationLine[];
   projects?: string[];
+  rates?: Record<string, number>;
+  currency?: string;
 }
 
 export type AllocationLineKind = "direct" | "shared" | "general";
@@ -47,6 +49,10 @@ export interface AllocationLineView {
   projects: number | null;
   driver: string | null;
   fallback: boolean;
+  note: string | null;
+  carry: boolean;
+  last: { total: number; period: ResolvedPeriod | null } | null;
+  converted: { fromUnit: string; fromTotal: number; rate: number } | null;
 }
 
 export interface AllocationRow {
@@ -76,9 +82,10 @@ export interface ResolvedAllocation {
   totals: AllocationTotals;
   lines: AllocationLineView[];
   notes: string[];
+  converted: boolean;
 }
 
-type Scope = "project" | "no-project" | "any";
+type Scope = "project" | "no-project" | "any" | "driver";
 
 interface LineRead {
   state: "ok" | "no-series" | "no-data";
@@ -87,17 +94,22 @@ interface LineRead {
   periods: Map<string, { from: string; to: string; complete: boolean; length: number }>;
   byProject: Map<string, Map<string, number>>;
   headline: string | null;
+  leftOut: number;
 }
 
-const ownerOf = (entry: IndexedSeries): string | null => (entry.explicit || entry.projects.length === 1 ? (entry.projects[0] ?? null) : null);
+const explicitOwner = (entry: IndexedSeries): string | null => (entry.explicit ? (entry.projects[0] ?? null) : null);
 
-const emptyRead = (state: "no-series" | "no-data"): LineRead => ({ state, unit: null, granularity: null, periods: new Map(), byProject: new Map(), headline: null });
+const usageOwner = (entry: IndexedSeries): string | null => (entry.explicit || entry.projects.length === 1 ? (entry.projects[0] ?? null) : null);
 
-function selectScope(found: readonly IndexedSeries[], scope: Scope): IndexedSeries[] {
-  if (scope === "project") return found.filter((entry) => ownerOf(entry) !== null);
-  const loose = found.filter((entry) => ownerOf(entry) === null);
-  if (scope === "no-project") return loose;
-  return loose.length > 0 ? loose : [...found];
+const emptyRead = (state: "no-series" | "no-data", leftOut = 0): LineRead => ({ state, unit: null, granularity: null, periods: new Map(), byProject: new Map(), headline: null, leftOut });
+
+function selectScope(found: readonly IndexedSeries[], scope: Scope): { used: IndexedSeries[]; leftOut: number } {
+  if (scope === "driver") return { used: found.filter((entry) => usageOwner(entry) !== null), leftOut: 0 };
+  const withProject = found.filter((entry) => explicitOwner(entry) !== null);
+  const without = found.filter((entry) => explicitOwner(entry) === null);
+  if (scope === "project") return { used: withProject, leftOut: without.length };
+  if (scope === "no-project") return { used: without, leftOut: withProject.length };
+  return { used: without.length > 0 ? without : [...found], leftOut: 0 };
 }
 
 function headlineOf(periods: ReadonlyMap<string, { from: string; complete: boolean }>): string | null {
@@ -107,15 +119,16 @@ function headlineOf(periods: ReadonlyMap<string, { from: string; complete: boole
 }
 
 function readLine(index: SeriesIndex, selector: Selector, scope: Scope): LineRead {
-  const found = selectScope(candidatesOf(index, selector, scopeProject(index, selector, null)), scope);
-  if (found.length === 0) return emptyRead("no-series");
-  const filled = found.filter(hasPoints);
-  if (filled.length === 0) return emptyRead("no-data");
+  const { used, leftOut } = selectScope(candidatesOf(index, selector, scopeProject(index, selector, null)), scope);
+  if (used.length === 0) return emptyRead("no-series", leftOut);
+  const filled = used.filter(hasPoints);
+  if (filled.length === 0) return emptyRead("no-data", leftOut);
   const excluded = excludedOf(selector);
-  const groups = scope === "project" ? groupBy(filled, ownerOf) : new Map<string, IndexedSeries[]>([[UNASSIGNED_KEY, filled]]);
+  const owner = scope === "driver" ? usageOwner : explicitOwner;
+  const groups = scope === "project" || scope === "driver" ? groupBy(filled, owner) : new Map<string, IndexedSeries[]>([[UNASSIGNED_KEY, filled]]);
   const picked = [...groups.entries()].map(([key, entries]) => ({ key, series: chooseLevel(entries, excluded).series }));
   const units = new Set(picked.flatMap((group) => group.series.map((entry) => entry.series.unit)));
-  if (units.size > 1) return emptyRead("no-data");
+  if (units.size > 1) return emptyRead("no-data", leftOut);
   const unit = (picked[0]?.series[0] as IndexedSeries).series.unit;
   const aggregate = selector.aggregate ?? defaultAggregate(unit);
   const granularity = coarsest(picked.flatMap((group) => group.series));
@@ -132,7 +145,7 @@ function readLine(index: SeriesIndex, selector: Selector, scope: Scope): LineRea
     }
     byProject.set(group.key, values);
   }
-  return { state: periods.size === 0 ? "no-data" : "ok", unit, granularity, periods, byProject, headline: headlineOf(periods) };
+  return { state: periods.size === 0 ? "no-data" : "ok", unit, granularity, periods, byProject, headline: headlineOf(periods), leftOut };
 }
 
 interface Spec {
@@ -140,18 +153,21 @@ interface Spec {
   label: string;
   selector: Selector;
   by: Selector | "equal";
+  carry: boolean;
 }
 
 interface Read {
   spec: Spec;
   line: LineRead;
+  original: LineRead;
+  rate: number | null;
   status: AllocationLineStatus;
 }
 
 const specsOf = (widget: AllocationWidget): Spec[] => [
-  ...(widget.direct ?? []).map((line): Spec => ({ kind: "direct", label: line.label, selector: line.metric, by: "equal" })),
-  ...(widget.shared ?? []).map((line): Spec => ({ kind: "shared", label: line.label, selector: line.metric, by: line.by })),
-  ...(widget.general ?? []).map((line): Spec => ({ kind: "general", label: line.label, selector: line.metric, by: "equal" })),
+  ...(widget.direct ?? []).map((line): Spec => ({ kind: "direct", label: line.label, selector: line.metric, by: "equal", carry: line.carry === true })),
+  ...(widget.shared ?? []).map((line): Spec => ({ kind: "shared", label: line.label, selector: line.metric, by: line.by, carry: line.carry === true })),
+  ...(widget.general ?? []).map((line): Spec => ({ kind: "general", label: line.label, selector: line.metric, by: "equal", carry: line.carry === true })),
 ];
 
 const SCOPE_OF: Readonly<Record<AllocationLineKind, Scope>> = { direct: "project", shared: "no-project", general: "any" };
@@ -175,24 +191,48 @@ const periodView = (line: LineRead, key: string | null): ResolvedPeriod | null =
 
 const zeroTotals = (): AllocationTotals => ({ direct: 0, shared: 0, split: 0, general: 0, grand: 0 });
 
+function scaled(line: LineRead, rate: number, unit: string): LineRead {
+  const byProject = new Map<string, Map<string, number>>();
+  for (const [key, values] of line.byProject) byProject.set(key, new Map([...values].map(([period, value]) => [period, value * rate])));
+  return { ...line, unit, byProject };
+}
+
+function totalAt(line: LineRead, kind: AllocationLineKind, key: string | null): number | null {
+  if (key === null) return null;
+  if (kind === "direct") return [...line.byProject.values()].reduce((acc, values) => acc + (values.get(key) ?? 0), 0);
+  return line.byProject.get(UNASSIGNED_KEY)?.get(key) ?? null;
+}
+
+function leftOutNote(kind: AllocationLineKind, count: number): string | null {
+  if (count === 0) return null;
+  const noun = `${count} series`;
+  if (kind === "direct") return `${noun} without a project ${count === 1 ? "was" : "were"} left out (put them in a shared line to split them)`;
+  if (kind === "shared") return `${noun} with a project ${count === 1 ? "was" : "were"} left out (they belong in a direct line)`;
+  return null;
+}
+
 export function readAllocation(index: SeriesIndex, widget: AllocationWidget): ResolvedAllocation {
   const reads: Read[] = specsOf(widget).map((spec) => {
     const line = readLine(index, spec.selector, SCOPE_OF[spec.kind]);
-    return { spec, line, status: line.state };
+    return { spec, line, original: line, rate: null, status: line.state };
   });
   const notes: string[] = [];
-  const base = (state: ResolvedAllocation["state"], unit: string | null): ResolvedAllocation => ({ state, unit, format: unit === null ? "number" : defaultFormat(unit), period: null, rows: [], more: 0, totals: zeroTotals(), lines: [], notes });
+  const base = (state: ResolvedAllocation["state"], unit: string | null): ResolvedAllocation => ({ state, unit, format: unit === null ? "number" : defaultFormat(unit), period: null, rows: [], more: 0, totals: zeroTotals(), lines: [], notes, converted: false });
   const live = reads.filter((read) => read.status === "ok");
   if (live.length === 0) {
     const state = reads.every((read) => read.status === "no-series") ? "no-series" : "no-data";
     return { ...base(state, null), lines: reads.map((read) => lineView(read, null, null, "no value is known", null, null, false)) };
   }
 
-  const unit = (mostCommon(live, (read) => read.line.unit as string, () => 0)?.line.unit ?? null) as string;
+  const rates = new Map(Object.entries(widget.rates ?? {}).map(([code, rate]) => [code.toUpperCase(), rate]));
+  const unit = (widget.currency?.toUpperCase() ?? mostCommon(live, (read) => read.line.unit as string, () => 0)?.line.unit ?? null) as string;
   for (const read of live) {
-    if (read.line.unit !== unit) {
-      read.status = "otherCurrency";
-      notes.push(`"${read.spec.label}" is in ${read.line.unit} and the others are in ${unit}; it is listed apart and not added (currencies are never converted).`);
+    if ((read.line.unit as string).toUpperCase() === unit.toUpperCase()) continue;
+    const rate = rates.get((read.line.unit as string).toUpperCase());
+    if (rate === undefined) read.status = "otherCurrency";
+    else {
+      read.rate = rate;
+      read.line = scaled(read.line, rate, unit);
     }
   }
   const sameUnit = live.filter((read) => read.status === "ok");
@@ -202,15 +242,9 @@ export function readAllocation(index: SeriesIndex, widget: AllocationWidget): Re
     (a, b) => (a.to < b.to ? 1 : a.to > b.to ? -1 : 0),
   );
   const targetKey = target?.key ?? null;
-  const targetLabel = target === null ? "" : (periodView(target.read.line, targetKey)?.label ?? "");
-  for (const read of sameUnit) {
-    if (targetKey !== null && !read.line.periods.has(targetKey)) {
-      read.status = "otherPeriod";
-      notes.push(`"${read.spec.label}" has no number for the period shown (${targetLabel}); its latest is ${periodView(read.line, read.line.headline)?.label ?? "unknown"}, so it is not added.`);
-    }
-  }
+  for (const read of sameUnit) if (targetKey !== null && !read.line.periods.has(targetKey)) read.status = "otherPeriod";
   const used = reads.filter((read) => read.status === "ok");
-  const periodShown = used[0] === undefined ? null : periodView(used[0].line, targetKey);
+  const periodShown = target === null ? null : periodView(target.read.line, targetKey);
 
   const known = new Map(index.projects.map((project) => [project.id, project.name]));
   const limited = widget.projects === undefined ? null : [...new Set(widget.projects.map((reference) => projectRef(index, reference)))];
@@ -234,7 +268,7 @@ export function readAllocation(index: SeriesIndex, widget: AllocationWidget): Re
   const sharedReads = used.filter((item) => item.spec.kind === "shared");
   sharedReads.forEach((read, at) => {
     if (read.spec.by === "equal" || targetKey === null) return;
-    const driver = readLine(index, read.spec.by, "project");
+    const driver = readLine(index, read.spec.by, "driver");
     if (driver.state !== "ok" || !driver.periods.has(targetKey)) return;
     const weights = new Map<string, number>();
     for (const [key, values] of driver.byProject) {
@@ -261,12 +295,12 @@ export function readAllocation(index: SeriesIndex, widget: AllocationWidget): Re
     if (total === undefined) return;
     const byDriver = read.spec.by !== "equal" && weights !== undefined && driverTotal > 0;
     const fallback = read.spec.by !== "equal" && !byDriver;
-    if (fallback) notes.push(`"${read.spec.label}" falls back to an equal split because ${driverLabel} has no value for the period shown.`);
     for (const key of receivers) {
       const part = byDriver ? (Math.max(weights?.get(key) ?? 0, 0) / driverTotal) * total : receivers.length === 0 ? 0 : total / receivers.length;
       sharedByProject.set(key, (sharedByProject.get(key) ?? 0) + part);
     }
-    const rule = byDriver ? `split by ${driverLabel}` : `split equally across ${receivers.length} project${receivers.length === 1 ? "" : "s"}`;
+    const equal = `split equally across ${receivers.length} project${receivers.length === 1 ? "" : "s"}`;
+    const rule = byDriver ? `split by ${driverLabel}` : fallback ? `${equal} (${driverLabel} has no value for this period)` : equal;
     sharedViews.set(read, { rule, driver: byDriver ? driverLabel : null, fallback, total });
   });
   if (sharedReads.length > 0 && receivers.length === 0) notes.push("There is no project to receive the shared costs.");
@@ -282,7 +316,7 @@ export function readAllocation(index: SeriesIndex, widget: AllocationWidget): Re
   for (const row of rowsAll) row.pctOfSplit = split > 0 ? (row.total / split) * 100 : null;
   rowsAll.sort((a, b) => b.total - a.total || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
-  const generalTotal = used.filter((read) => read.spec.kind === "general").reduce((acc, read) => acc + (targetKey === null ? 0 : (read.line.byProject.get(UNASSIGNED_KEY)?.get(targetKey) ?? 0)), 0);
+  const generalTotal = used.filter((read) => read.spec.kind === "general").reduce((acc, read) => acc + (totalAt(read.line, "general", targetKey) ?? 0), 0);
   const totals: AllocationTotals = {
     direct: rowsAll.reduce((acc, row) => acc + row.direct, 0),
     shared: rowsAll.reduce((acc, row) => acc + row.shared, 0),
@@ -294,18 +328,17 @@ export function readAllocation(index: SeriesIndex, widget: AllocationWidget): Re
   const lines = reads.map((read): AllocationLineView => {
     if (read.status !== "ok") {
       const reason = read.status === "no-series" ? "nothing matches this line" : read.status === "no-data" ? "no value is known" : read.status === "otherPeriod" ? "another period" : "another currency";
-      return lineView(read, read.status === "otherPeriod" || read.status === "otherCurrency" ? read.line.unit : null, read.line.headline, reason, null, null, false);
+      const view = lineView(read, read.status === "otherPeriod" || read.status === "otherCurrency" ? read.line.unit : null, read.line.headline, reason, null, null, false);
+      const last = read.status === "otherPeriod" ? totalAt(read.line, read.spec.kind, read.line.headline) : null;
+      return { ...view, last: last === null ? null : { total: last, period: view.period } };
     }
     const at = targetKey as string;
-    if (read.spec.kind === "direct") {
-      const total = [...read.line.byProject.values()].reduce((acc, values) => acc + (values.get(at) ?? 0), 0);
-      return lineView(read, unit, at, "added up from the series that carry a project", read.line.byProject.size, null, false, total);
-    }
+    if (read.spec.kind === "direct") return lineView(read, unit, at, "added up from the series that carry a project", read.line.byProject.size, null, false, totalAt(read.line, "direct", at));
     if (read.spec.kind === "shared") {
       const view = sharedViews.get(read);
       return lineView(read, unit, at, view?.rule ?? "no shared cost", null, view?.driver ?? null, view?.fallback ?? false, view?.total ?? null);
     }
-    return lineView(read, unit, at, "not split", null, null, false, read.line.byProject.get(UNASSIGNED_KEY)?.get(at) ?? 0);
+    return lineView(read, unit, at, "not split", null, null, false, totalAt(read.line, "general", at) ?? 0);
   });
 
   const rows = rowsAll.slice(0, ALLOCATION_ROWS_MAX);
@@ -319,6 +352,7 @@ export function readAllocation(index: SeriesIndex, widget: AllocationWidget): Re
     totals,
     lines,
     notes,
+    converted: lines.some((line) => line.converted !== null),
   };
 }
 
@@ -337,8 +371,8 @@ export function costHints(index: SeriesIndex): CostHints {
   const shared = new Map<string, CostMetric>();
   for (const entry of index.entries) {
     if (!isCurrencyCode(entry.series.unit.trim().toUpperCase()) || !hasPoints(entry)) continue;
-    const key = `${entry.sourceId} ${entry.series.metric}`;
-    (ownerOf(entry) === null ? shared : direct).set(key, { sourceId: entry.sourceId, metric: entry.series.metric });
+    const key = `${entry.sourceId} ${entry.series.metric}`;
+    (explicitOwner(entry) === null ? shared : direct).set(key, { sourceId: entry.sourceId, metric: entry.series.metric });
   }
   const ordered = (items: Map<string, CostMetric>): CostMetric[] => [...items.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, item]) => item).slice(0, LAYOUT_ALLOCATION_LINES_MAX);
   return { direct: ordered(direct), shared: ordered(shared) };
@@ -351,6 +385,7 @@ function sum(values: ReadonlyMap<string, number>): number {
 }
 
 function lineView(read: Read, unit: string | null, headline: string | null, rule: string, projects: number | null, driver: string | null, fallback: boolean, total: number | null = null): AllocationLineView {
+  const converted = read.status === "ok" && read.rate !== null && total !== null ? { fromUnit: read.original.unit as string, fromTotal: totalAt(read.original, read.spec.kind, headline) ?? total / read.rate, rate: read.rate } : null;
   return {
     kind: read.spec.kind,
     label: read.spec.label,
@@ -362,5 +397,9 @@ function lineView(read: Read, unit: string | null, headline: string | null, rule
     projects,
     driver,
     fallback,
+    note: leftOutNote(read.spec.kind, read.line.leftOut),
+    carry: read.spec.carry,
+    last: null,
+    converted,
   };
 }

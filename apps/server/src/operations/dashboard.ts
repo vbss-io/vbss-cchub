@@ -169,6 +169,7 @@ export interface BriefingAllocation {
   totals: ResolvedAllocation["totals"];
   lines: { kind: string; label: string; status: string; total: number | null }[];
   notes: string[];
+  converted: boolean;
 }
 
 export interface OverviewSummary {
@@ -189,6 +190,7 @@ function briefingAllocation(title: string, resolved: ResolvedAllocation): Briefi
     totals: resolved.totals,
     lines: resolved.lines.map((line) => ({ kind: line.kind, label: line.label, status: line.status, total: line.total })),
     notes: resolved.notes.slice(0, BRIEFING_ALLOCATION_NOTES_MAX),
+    converted: resolved.converted,
   };
 }
 
