@@ -197,7 +197,7 @@ describe("GET /projects/:id/brief", () => {
         sources: { id: string; state: string }[];
       };
       assert.equal(body.project.id, "alpha");
-      assert.deepEqual(body.pinned.map((pin) => [pin.label, pin.value, pin.previous?.value ?? null, pin.delta.kind, pin.unknown]), [["Traffic", 150, 100, "change", null], ["revenue", null, null, "unknown", "no series matches this pin"]]);
+      assert.deepEqual(body.pinned.map((pin) => [pin.label, pin.value, pin.previous?.value ?? null, pin.delta.kind, pin.unknown]), [["Traffic", 150, 100, "change", null], ["Revenue", null, null, "unknown", "no series matches this pin"]]);
       assert.equal(body.pinned[0]?.delta.pct, 50);
       assert.equal(body.pinned[0]?.sourceName, "Source s1");
       assert.equal(body.pinned[0]?.basis, "latest complete period");
