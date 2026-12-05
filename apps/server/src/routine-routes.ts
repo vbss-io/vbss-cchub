@@ -3,10 +3,14 @@ import { isAbsolute } from "node:path";
 import { BadRequestError, resolveWorkspaceTarget } from "./delegation-launch.js";
 import { RUNNERS, type Runner } from "./delegation-types.js";
 import { asString, sendError } from "./route-helpers.js";
+import { dependencyError, dependentsOf } from "./routine-deps.js";
 import { parseSchedule, upcomingFires } from "./routine-schedule.js";
 import {
   CATCH_UP_HOURS_MAX,
   CATCH_UP_HOURS_MIN,
+  ROUTINE_ACTIONS,
+  WAIT_LIMIT_MINUTES_MAX,
+  WAIT_LIMIT_MINUTES_MIN,
   createRoutine,
   deleteRoutine,
   getRoutine,
@@ -23,6 +27,7 @@ import {
   setRoutineSettings,
   unreadInboxCount,
   updateRoutine,
+  type RoutineAction,
   type RoutineInput,
   type RoutineRecord,
 } from "./routine-store.js";
@@ -32,13 +37,17 @@ import { isDirectory } from "./workspaces.js";
 
 const NAME_MAX = 80;
 const MANAGED_BY_OPERATIONS = "this routine is managed by Operations; change the agent or chain instead";
+const MANAGED_EDITABLE = ["waitFor", "waitLimitMinutes", "onlyIfActivity"] as const;
+const MANAGED_PARTIAL = `${MANAGED_BY_OPERATIONS} (only ${MANAGED_EDITABLE.join(", ")} can be changed here)`;
 const PROMPT_MAX = 20_000;
 const PREVIEW_COUNT = 5;
 
 export function routineView(routine: RoutineRecord) {
+  const active = runningRoutineRun(routine.id);
   return {
     ...routine,
-    running: runningRoutineRun(routine.id) !== null,
+    running: active?.status === "running",
+    waiting: active?.status === "waiting",
     lastRun: lastRoutineRun(routine.id),
     cost: routineCost(routine.id),
   };
@@ -77,6 +86,68 @@ function parseTarget(body: Record<string, unknown>, current: RoutineRecord | nul
   throw new BadRequestError("workspace or cwd required");
 }
 
+const hasTarget = (body: Record<string, unknown>): boolean => Boolean(field(body, "workspace") || field(body, "cwd"));
+
+function parseAction(body: Record<string, unknown>, current: RoutineRecord | null, patch: Partial<RoutineInput>): RoutineAction {
+  if (!("action" in body)) return current?.action ?? "default";
+  const raw = body.action === null || body.action === undefined ? "default" : body.action;
+  if (typeof raw !== "string" || !(ROUTINE_ACTIONS as readonly string[]).includes(raw)) throw new BadRequestError(`action must be one of: ${ROUTINE_ACTIONS.join(", ")}`);
+  const action = raw as RoutineAction;
+  if (action === "daily" && ("agentId" in body || "chainId" in body || current?.agentId || current?.chainId)) throw new BadRequestError("the daily action cannot be combined with an agent or chain");
+  patch.action = action;
+  return action;
+}
+
+function parsePrompt(body: Record<string, unknown>, current: RoutineRecord | null, action: RoutineAction, patch: Partial<RoutineInput>): void {
+  if (action === "daily") {
+    if ("prompt" in body) {
+      const prompt = asString(body.prompt)?.trim() ?? "";
+      if (prompt.length > PROMPT_MAX) throw new BadRequestError(`prompt must be at most ${PROMPT_MAX} characters`);
+      patch.prompt = prompt;
+    } else if (!current) {
+      patch.prompt = "";
+    }
+    return;
+  }
+  if (!current || "prompt" in body || !current.prompt) {
+    const prompt = asString(body.prompt)?.trim() ?? "";
+    if (!prompt || prompt.length > PROMPT_MAX) throw new BadRequestError(`prompt must be 1-${PROMPT_MAX} characters`);
+    patch.prompt = prompt;
+  }
+}
+
+function parseRoutineTarget(body: Record<string, unknown>, current: RoutineRecord | null, action: RoutineAction, patch: Partial<RoutineInput>): void {
+  if (action === "daily") {
+    if (hasTarget(body)) Object.assign(patch, parseTarget(body, current));
+    else if (!current) Object.assign(patch, { workspace: null, repo: null, cwd: null });
+    return;
+  }
+  const targetTouched = !current || "workspace" in body || "repo" in body || "cwd" in body || (!current.workspace && !current.cwd);
+  if (targetTouched) Object.assign(patch, parseTarget(body, current));
+}
+
+function parseRoutineOptions(body: Record<string, unknown>, current: RoutineRecord | null, patch: Partial<RoutineInput>): void {
+  if ("onlyIfActivity" in body) {
+    if (typeof body.onlyIfActivity !== "boolean") throw new BadRequestError("onlyIfActivity must be a boolean");
+    patch.onlyIfActivity = body.onlyIfActivity;
+  }
+  if ("waitLimitMinutes" in body) {
+    const minutes = body.waitLimitMinutes;
+    if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < WAIT_LIMIT_MINUTES_MIN || minutes > WAIT_LIMIT_MINUTES_MAX) {
+      throw new BadRequestError(`waitLimitMinutes must be an integer between ${WAIT_LIMIT_MINUTES_MIN} and ${WAIT_LIMIT_MINUTES_MAX}`);
+    }
+    patch.waitLimitMinutes = minutes;
+  }
+  if ("waitFor" in body) {
+    const raw = body.waitFor === null ? [] : body.waitFor;
+    if (!Array.isArray(raw) || !raw.every((item) => typeof item === "string" && item.trim() !== "")) throw new BadRequestError("waitFor must be an array of routine ids");
+    const waitFor = [...new Set((raw as string[]).map((item) => item.trim()))];
+    const problem = dependencyError(current?.id ?? null, waitFor);
+    if (problem) throw new BadRequestError(problem);
+    patch.waitFor = waitFor;
+  }
+}
+
 function parseRoutineBody(body: Record<string, unknown>, current: RoutineRecord | null): Partial<RoutineInput> {
   const patch: Partial<RoutineInput> = {};
   if (!current || "name" in body) {
@@ -84,11 +155,8 @@ function parseRoutineBody(body: Record<string, unknown>, current: RoutineRecord 
     if (!name || name.length > NAME_MAX || /[\r\n]/.test(name)) throw new BadRequestError(`name must be 1-${NAME_MAX} characters on one line`);
     patch.name = name;
   }
-  if (!current || "prompt" in body) {
-    const prompt = asString(body.prompt)?.trim() ?? "";
-    if (!prompt || prompt.length > PROMPT_MAX) throw new BadRequestError(`prompt must be 1-${PROMPT_MAX} characters`);
-    patch.prompt = prompt;
-  }
+  const action = parseAction(body, current, patch);
+  parsePrompt(body, current, action, patch);
   if (!current || "runner" in body) {
     const runner = body.runner === undefined || body.runner === null ? "claude" : asString(body.runner);
     if (!runner || !(RUNNERS as readonly string[]).includes(runner)) throw new BadRequestError(`runner must be one of: ${RUNNERS.join(", ")}`);
@@ -98,14 +166,25 @@ function parseRoutineBody(body: Record<string, unknown>, current: RoutineRecord 
   if (!current || "schedule" in body) {
     const schedule = parseSchedule(body.schedule);
     if (typeof schedule === "string") throw new BadRequestError(schedule);
+    if (schedule.kind === "interval" && current) {
+      const dependent = dependentsOf(current.id)[0];
+      if (dependent) throw new BadRequestError(`"${dependent.name}" waits for this routine; a routine that others wait for cannot run on an interval schedule`);
+    }
     patch.schedule = schedule;
   }
   if (!current || "enabled" in body) {
     if (body.enabled !== undefined && typeof body.enabled !== "boolean") throw new BadRequestError("enabled must be a boolean");
     patch.enabled = body.enabled !== false;
   }
-  const targetTouched = !current || "workspace" in body || "repo" in body || "cwd" in body;
-  if (targetTouched) Object.assign(patch, parseTarget(body, current));
+  parseRoutineTarget(body, current, action, patch);
+  parseRoutineOptions(body, current, patch);
+  return patch;
+}
+
+function parseManagedBody(body: Record<string, unknown>, current: RoutineRecord): Partial<RoutineInput> | null {
+  if (Object.keys(body).some((key) => !(MANAGED_EDITABLE as readonly string[]).includes(key))) return null;
+  const patch: Partial<RoutineInput> = {};
+  parseRoutineOptions(body, current, patch);
   return patch;
 }
 
@@ -215,12 +294,15 @@ export function routinesRouter(): Router {
       res.status(404).json({ error: "routine not found" });
       return;
     }
-    if (current.agentId || current.chainId) {
-      res.status(409).json({ error: MANAGED_BY_OPERATIONS });
-      return;
-    }
+    const body = req.body as Record<string, unknown>;
     try {
-      const updated = updateRoutine(current.id, parseRoutineBody(req.body as Record<string, unknown>, current));
+      const managed = current.agentId || current.chainId;
+      const patch = managed ? parseManagedBody(body, current) : parseRoutineBody(body, current);
+      if (!patch) {
+        res.status(409).json({ error: MANAGED_PARTIAL });
+        return;
+      }
+      const updated = updateRoutine(current.id, patch);
       changed();
       res.json(updated ? routineView(updated) : null);
     } catch (err) {
@@ -238,7 +320,7 @@ export function routinesRouter(): Router {
       res.status(409).json({ error: MANAGED_BY_OPERATIONS });
       return;
     }
-    if (runningRoutineRun(routine.id)) {
+    if (runningRoutineRun(routine.id)?.status === "running") {
       res.status(409).json({ error: "the routine is running; cancel its task first" });
       return;
     }

@@ -135,3 +135,16 @@ export function detectClockJump(previousTickAt: number | null, now: number, tick
   if (previousTickAt === null) return false;
   return now - previousTickAt > tickMs * 3 || now < previousTickAt - 60_000;
 }
+
+export function localDayBounds(at: number): { start: number; end: number } {
+  const day = new Date(at);
+  return {
+    start: new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime(),
+    end: new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime(),
+  };
+}
+
+export function hasSlotOnLocalDay(schedule: RoutineSchedule, at: number): boolean {
+  if (schedule.kind === "interval") return false;
+  return schedule.kind === "daily" || schedule.days.includes(new Date(at).getDay());
+}
