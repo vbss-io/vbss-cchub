@@ -1,10 +1,10 @@
 import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { createOpsProject, deleteOpsProject, exportOpsPack, exportOpsReports, fetchOpsPresets, importOpsPack, saveOpsLimits, saveOpsPresetDirs, saveOpsReportDir, updateOpsProject } from "../../operations-api";
+import { createOpsProject, deleteOpsProject, exportOpsPack, exportOpsReports, fetchOpsPresets, importOpsPack, saveOpsLimits, saveOpsPresetDirs, saveOpsReportDir, saveOpsReportGit, updateOpsProject } from "../../operations-api";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { bucketTotal, cleanList, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL, SLUG_MAX, validateSlug } from "../../operations-model";
-import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject, OpsReportExportSummary } from "../../operations-types";
+import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject, OpsReportExportSummary, OpsReportGit } from "../../operations-types";
 import { ErrorLine, LoadableBlock, ProjectSlug, Section, StringListEditor } from "./parts";
 import { PresetProblems } from "./PresetPicker";
 
@@ -184,6 +184,13 @@ function ReportDirPanel({ state }: { state: OperationsState }) {
       return cleaned === "" ? "Reports stay only in the hub." : "Report folder saved.";
     }, "Could not save the report folder.");
   const exportAll = () => act(async () => exportSummaryText(await exportOpsReports()), "Could not export the reports.");
+  const git = settings.reportGit;
+  const saveGit = (change: Partial<OpsReportGit>) =>
+    act(async () => {
+      await saveOpsReportGit(change);
+      await state.reload();
+      return "Git setting saved.";
+    }, "Could not save the git setting.");
 
   return (
     <Section title="Report files">
@@ -201,6 +208,24 @@ function ReportDirPanel({ state }: { state: OperationsState }) {
         />
       </label>
       {problem !== null && <p className="hint">{problem}</p>}
+      {git !== undefined && (
+        <fieldset className="ops__list">
+          <legend>Git</legend>
+          <label className="ops__pincheck">
+            <input type="checkbox" checked={git.commit} disabled={busy || saved === null} onChange={(event) => void saveGit(event.target.checked ? { commit: true } : { commit: false, push: false })} />
+            <span>Commit each report to git</span>
+          </label>
+          <label className="ops__pincheck">
+            <input type="checkbox" checked={git.push} disabled={busy || saved === null || !git.commit} onChange={(event) => void saveGit({ push: event.target.checked })} />
+            <span>Push after committing</span>
+          </label>
+          <small className="hint">
+            {saved === null
+              ? "Set a report folder first. It must be inside a git repository."
+              : "Each report becomes its own commit with only that report file, plus the day's daily note for agents that opt in. Nothing else in the repository is staged, changed or committed."}
+          </small>
+        </fieldset>
+      )}
       <ErrorLine text={error} />
       <div className="actions">
         {status !== null && (

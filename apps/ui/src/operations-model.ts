@@ -15,6 +15,7 @@ import type {
   OpsHealthValue,
   OpsPlanBucket,
   OpsProject,
+  OpsReportGitOutcome,
   OpsRunStatus,
   OpsRunTrigger,
   OpsSource,
@@ -350,6 +351,7 @@ export interface AgentForm {
   memoryMode: OpsMemoryMode;
   memoryMaxNotes: string;
   memoryTtlDays: string;
+  commitDailyNote: boolean;
   base: OpsAgentConfig | null;
 }
 
@@ -382,6 +384,7 @@ export const emptyAgentForm = (): AgentForm => ({
   memoryMode: "off",
   memoryMaxNotes: DEFAULT_MEMORY.maxNotes,
   memoryTtlDays: DEFAULT_MEMORY.ttlDays,
+  commitDailyNote: false,
   base: null,
 });
 
@@ -483,6 +486,7 @@ export function formFromAgent(agent: OpsAgent): AgentForm {
     memoryMode: config.memory?.mode ?? base.memoryMode,
     memoryMaxNotes: config.memory === undefined ? base.memoryMaxNotes : String(config.memory.maxNotes),
     memoryTtlDays: config.memory === undefined ? base.memoryTtlDays : String(config.memory.ttlDays),
+    commitDailyNote: config.commitDailyNote === true,
     base: structuredClone(config),
   };
 }
@@ -527,6 +531,20 @@ function memoryFrom(form: AgentForm): OpsAgentMemory | null | string {
   return { mode: "notes", maxNotes, ttlDays };
 }
 
+export interface ReportGitLine {
+  text: string;
+  error: string | null;
+}
+
+export function reportGitLine(git: OpsReportGitOutcome | null | undefined): ReportGitLine | null {
+  if (git === null || git === undefined) return null;
+  const sha = git.commit === null ? "" : ` ${git.commit.slice(0, 7)}`;
+  if (git.status === "pushed") return { text: `Git: pushed${sha}`, error: git.error };
+  if (git.status === "committed") return { text: `Git: committed${sha}, not pushed`, error: git.error };
+  if (git.status === "no-changes") return { text: "Git: no changes to commit", error: null };
+  return { text: "Git: could not commit this report", error: git.error ?? "No details were recorded." };
+}
+
 export interface AgentPayload {
   name: string;
   config: OpsAgentConfig;
@@ -562,6 +580,7 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
   delete kept.permissions;
   delete kept.area;
   delete kept.memory;
+  delete kept.commitDailyNote;
   return {
     name,
     config: {
@@ -581,6 +600,7 @@ export function buildAgentPayload(form: AgentForm): AgentPayload | string {
       ...(hadPermissions || form.permissionLevel !== "read" || form.consults.length > 0 ? { permissions: { level: form.permissionLevel, consults: form.consults } } : {}),
       ...(area.length > 0 ? { area } : form.base?.area !== undefined ? { area: null } : {}),
       ...(memory === null ? {} : { memory }),
+      ...(form.commitDailyNote ? { commitDailyNote: true } : form.base?.commitDailyNote !== undefined ? { commitDailyNote: false } : {}),
     },
   };
 }

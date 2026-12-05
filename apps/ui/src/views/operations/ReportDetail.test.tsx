@@ -193,3 +193,34 @@ test("Back calls the back handler", async () => {
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(onBack).toHaveBeenCalledTimes(1);
 });
+
+const gitOf = (git: OpsReport["git"]) => setup(operationsState({ reports: [report({ readAt: NOW, git })] }));
+
+test("a report with no git outcome shows no git line", () => {
+  gitOf(null);
+  expect(screen.queryByText(/^Git:/)).toBeNull();
+});
+
+test("a pushed report shows the short sha", () => {
+  gitOf({ status: "pushed", commit: "abcdef0123456789", error: null, at: NOW });
+  expect(screen.getByText("Git: pushed abcdef0")).toBeTruthy();
+});
+
+test("a committed but not pushed report says so and keeps a recorded problem behind the line", () => {
+  gitOf({ status: "committed", commit: "1234567890", error: "push was rejected", at: NOW });
+  const line = screen.getByText("Git: committed 1234567, not pushed");
+  expect(line.closest("details")?.getAttribute("title")).toBe("push was rejected");
+  expect(screen.getByText("push was rejected")).toBeTruthy();
+});
+
+test("a report with nothing to commit says there were no changes", () => {
+  gitOf({ status: "no-changes", commit: null, error: null, at: NOW });
+  expect(screen.getByText("Git: no changes to commit")).toBeTruthy();
+});
+
+test("a failed git step shows the error on hover and when expanded", () => {
+  gitOf({ status: "failed", commit: null, error: "not a git repository", at: NOW });
+  const line = screen.getByText("Git: could not commit this report");
+  expect(line.closest("details")?.getAttribute("title")).toBe("not a git repository");
+  expect(screen.getByText("not a git repository")).toBeTruthy();
+});

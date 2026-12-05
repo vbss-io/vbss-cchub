@@ -378,7 +378,10 @@ export type RoutineSchedule =
 
 export type RoutineTrigger = "schedule" | "catch-up" | "manual";
 
-export type RoutineRunStatus = "running" | "completed" | "attention" | "failed" | "cancelled" | "interrupted" | "missed" | "skipped";
+export type RoutineRunStatus = "running" | "waiting" | "completed" | "attention" | "failed" | "cancelled" | "interrupted" | "missed" | "skipped";
+
+export type RoutineAction = "default" | "daily";
+
 
 export interface RoutineRunRecord {
   id: string;
@@ -415,7 +418,14 @@ export interface RoutineRecord {
   lastFiredAt: number | null;
   createdAt: number;
   updatedAt: number;
+  agentId: string | null;
+  chainId: string | null;
+  action: RoutineAction;
+  onlyIfActivity: boolean;
+  waitFor: string[];
+  waitLimitMinutes: number;
   running: boolean;
+  waiting: boolean;
   lastRun: RoutineRunRecord | null;
   cost: CostTotals;
 }
@@ -441,6 +451,10 @@ export interface RoutineInput {
   model?: string | null;
   schedule: RoutineSchedule;
   enabled?: boolean;
+  action?: RoutineAction;
+  onlyIfActivity?: boolean;
+  waitFor?: string[];
+  waitLimitMinutes?: number;
 }
 
 export interface RoutineSettings {

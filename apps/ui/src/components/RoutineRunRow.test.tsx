@@ -93,3 +93,10 @@ test("a run without a summary, detail or cost shows only its header", () => {
   expect(document.querySelector(".rt__detail")).toBeNull();
   expect(document.querySelector(".rt__summary")).toBeNull();
 });
+
+test("a waiting run shows the Waiting tag with its note", () => {
+  setup(routineRun({ status: "waiting", taskId: null, summary: null, note: "waiting for Daily note", startedAt: at(9, 0) }));
+  expect(screen.getByText("Waiting").getAttribute("data-status")).toBe("waiting");
+  expect(screen.getByText("waiting for Daily note")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open run" })).toBeNull();
+});

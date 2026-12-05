@@ -3,7 +3,7 @@ import { errorText } from "../../hub-request";
 import { Markdown } from "../../markdown";
 import { followUpOpsReport, markOpsReportRead } from "../../operations-api";
 import type { OperationsState } from "../../operations-hooks";
-import { agentName, dataOf, formatPeriod, sourceName } from "../../operations-model";
+import { agentName, dataOf, formatPeriod, reportGitLine, sourceName } from "../../operations-model";
 import type { OpsReport, OpsSource } from "../../operations-types";
 import { relativeTime } from "../../time";
 import { BackBar, ErrorLine, Section } from "./parts";
@@ -111,6 +111,18 @@ function StructuredSections({ report, sources }: { report: OpsReport; sources: O
   );
 }
 
+function GitLine({ report }: { report: OpsReport }) {
+  const line = reportGitLine(report.git);
+  if (line === null) return null;
+  if (line.error === null) return <p className="ops__meta">{line.text}</p>;
+  return (
+    <details className="ops__meta" title={line.error}>
+      <summary>{line.text}</summary>
+      <span className="ops__text">{line.error}</span>
+    </details>
+  );
+}
+
 export function ReportDetail({ report, state, onBack, onOpen }: { report: OpsReport; state: OperationsState; onBack: (() => void) | null; onOpen: (id: string) => void }) {
   const { reload } = state;
   const agents = dataOf(state.agents) ?? [];
@@ -150,6 +162,7 @@ export function ReportDetail({ report, state, onBack, onOpen }: { report: OpsRep
         {agentName(agents, report.agentId)} · {relativeTime(report.createdAt)} · {formatPeriod(report.periodFrom, report.periodTo)}
         {report.audience !== null && <> · For {report.audience}</>}
       </p>
+      <GitLine report={report} />
       {parent !== null && (
         <p className="ops__meta">
           Follow-up to{" "}

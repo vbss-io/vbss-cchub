@@ -451,3 +451,82 @@ test("the relative times move on every minute", async () => {
   await act(async () => vi.advanceTimersByTime(60_000));
   expect(card("Morning triage").textContent).toContain("Next Yesterday 15:30");
 });
+
+test("a waiting routine shows its state, its run note in the inbox and cannot be run by hand", async () => {
+  const waitingRun = routineRun({ id: "w1", routineName: "Chief of staff", status: "waiting", read: false, startedAt: at(9, 0), taskId: null, summary: null, note: "waiting for Daily note" });
+  api.fetchInbox.mockResolvedValue({ items: [waitingRun], unread: 1 });
+  api.fetchRoutines.mockResolvedValue(listOf([routineRecord({ id: "r9", name: "Chief of staff", waiting: true, running: false, nextFireAt: at(18, 0), lastRun: waitingRun })]));
+  setup();
+  const inbox = within(section("Inbox"));
+  expect(await inbox.findByText("Waiting")).toBeTruthy();
+  expect(inbox.getByText("waiting for Daily note")).toBeTruthy();
+  const item = card("Chief of staff");
+  expect(within(item).getByText("Waiting for other routines")).toBeTruthy();
+  expect((within(item).getByRole("button", { name: "Run now" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(within(item).getByText("Waiting").className).toContain("tag--pend");
+});
+
+test("an idle routine can be run now and a running one cannot", async () => {
+  api.fetchRoutines.mockResolvedValue(listOf([routineRecord({ id: "a", name: "Idle one" }), routineRecord({ id: "b", name: "Busy one", running: true })]));
+  setup();
+  await screen.findByText("Idle one");
+  expect((within(card("Idle one")).getByRole("button", { name: "Run now" }) as HTMLButtonElement).disabled).toBe(false);
+  expect((within(card("Busy one")).getByRole("button", { name: "Run now" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(within(card("Busy one")).getByText("Running now")).toBeTruthy();
+});
+
+test("a daily note routine and its conditions are described in the list", async () => {
+  api.fetchRoutines.mockResolvedValue(
+    listOf([
+      routineRecord({ id: "d1", name: "Daily note", action: "daily", prompt: "", workspace: null, onlyIfActivity: true }),
+      routineRecord({ id: "c1", name: "Chief of staff", agentId: "a1", waitFor: ["d1", "gone"], waitLimitMinutes: 90 }),
+    ]),
+  );
+  setup();
+  await screen.findByText("Chief of staff");
+  const note = within(card("Daily note"));
+  expect(note.getByText(/Generates the daily note/)).toBeTruthy();
+  expect(note.getByText("Only if there was activity today")).toBeTruthy();
+  expect(within(card("Chief of staff")).getByText("Waits for Daily note, a deleted routine (up to 90 min)")).toBeTruthy();
+});
+
+test("creating a daily note routine sends the daily action without a prompt", async () => {
+  setup();
+  await loaded();
+  await userEvent.click(screen.getByRole("button", { name: "New routine" }));
+  await userEvent.type(screen.getByPlaceholderText("Morning triage"), "Daily note");
+  await userEvent.selectOptions(screen.getByText("Action", { selector: "span" }).closest("label")?.querySelector("select") as HTMLSelectElement, "daily");
+  await userEvent.click(screen.getByRole("button", { name: "Create routine" }));
+  expect(api.createRoutine).toHaveBeenCalledWith(expect.objectContaining({ name: "Daily note", action: "daily", prompt: "" }));
+});
+
+test("editing an agent owned routine offers only the dependency controls and patches only those keys", async () => {
+  api.fetchRoutines.mockResolvedValue(
+    listOf([
+      routineRecord({ id: "d1", name: "Daily note", action: "daily", prompt: "", workspace: null }),
+      routineRecord({ id: "c1", name: "Chief of staff", agentId: "a1", prompt: "" }),
+      routineRecord({ id: "i1", name: "Hourly sweep", schedule: { kind: "interval", everyHours: 1 } }),
+    ]),
+  );
+  setup();
+  await screen.findByText("Chief of staff");
+  await userEvent.click(within(card("Chief of staff")).getByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("region", { name: "Edit routine" }));
+  expect(form.queryByPlaceholderText("Morning triage")).toBeNull();
+  const group = within(form.getByRole("group", { name: "Wait for" }));
+  expect(group.queryByRole("checkbox", { name: /Chief of staff/ })).toBeNull();
+  expect(group.queryByRole("checkbox", { name: /Hourly sweep/ })).toBeNull();
+  await userEvent.click(group.getByRole("checkbox", { name: /Daily note/ }));
+  await userEvent.click(form.getByRole("button", { name: "Save routine" }));
+  expect(api.updateRoutine).toHaveBeenCalledWith("c1", { onlyIfActivity: false, waitFor: ["d1"], waitLimitMinutes: 180 });
+});
+
+test("a validation message from the hub is shown when saving the routine fails", async () => {
+  api.fetchRoutines.mockResolvedValue(listOf([routineRecord({ id: "c1", name: "Chief of staff", agentId: "a1" })]));
+  api.updateRoutine.mockRejectedValue(new Error('waiting for "Daily note" would create a cycle'));
+  const { onError } = setup();
+  await screen.findByText("Chief of staff");
+  await userEvent.click(within(card("Chief of staff")).getByRole("button", { name: "Edit" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save routine" }));
+  await waitFor(() => expect(onError).toHaveBeenCalledWith('waiting for "Daily note" would create a cycle'));
+});
