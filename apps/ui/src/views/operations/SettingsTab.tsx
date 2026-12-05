@@ -1,10 +1,10 @@
 import { useEffect, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { errorText } from "../../hub-request";
-import { createOpsProject, deleteOpsProject, exportOpsPack, fetchOpsPresets, importOpsPack, saveOpsLimits, saveOpsPresetDirs, updateOpsProject } from "../../operations-api";
+import { createOpsProject, deleteOpsProject, exportOpsPack, exportOpsReports, fetchOpsPresets, importOpsPack, saveOpsLimits, saveOpsPresetDirs, saveOpsReportDir, updateOpsProject } from "../../operations-api";
 import { useRemote, type OperationsState } from "../../operations-hooks";
 import { bucketTotal, cleanList, dataOf, downloadJson, failedOf, limitField, LOADING, loadedOf, NAME_MAX, parseLimitField, parsePackText, PLAN_ENTITIES, PLAN_ENTITY_LABEL, SLUG_MAX, validateSlug } from "../../operations-model";
-import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject } from "../../operations-types";
+import type { Loadable, OpsExportWarning, OpsImportPlan, OpsProject, OpsReportExportSummary } from "../../operations-types";
 import { ErrorLine, LoadableBlock, ProjectSlug, Section, StringListEditor } from "./parts";
 import { PresetProblems } from "./PresetPicker";
 
@@ -136,6 +136,83 @@ function PresetDirsPanel({ state }: { state: OperationsState }) {
         )}
         <button type="button" className="act act--focus" disabled={busy || problem !== null || sameList(cleaned, saved)} onClick={() => void save()}>
           Save preset folders
+        </button>
+      </div>
+    </Section>
+  );
+}
+
+export const exportSummaryText = (summary: OpsReportExportSummary): string => {
+  const parts = [`${summary.written} written`, `${summary.skipped} already there`];
+  if (summary.failed.length > 0) parts.push(`${summary.failed.length} could not be written`);
+  return `Exported to ${summary.dir}: ${parts.join(", ")}.`;
+};
+
+function ReportDirPanel({ state }: { state: OperationsState }) {
+  const settings = dataOf(state.settings);
+  const saved = settings?.reportDir;
+  const [dir, setDir] = useState(saved ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDir(saved ?? "");
+  }, [saved]);
+
+  if (settings === undefined || settings === null || saved === undefined) return null;
+
+  const cleaned = dir.trim();
+  const problem = cleaned === "" ? null : presetDirsProblem([cleaned]);
+  const changed = cleaned !== (saved ?? "");
+  const act = async (action: () => Promise<string>, failure: string) => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      setStatus(await action());
+    } catch (err) {
+      setError(errorText(err, failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = () =>
+    act(async () => {
+      await saveOpsReportDir(cleaned === "" ? null : cleaned);
+      await state.reload();
+      return cleaned === "" ? "Reports stay only in the hub." : "Report folder saved.";
+    }, "Could not save the report folder.");
+  const exportAll = () => act(async () => exportSummaryText(await exportOpsReports()), "Could not export the reports.");
+
+  return (
+    <Section title="Report files">
+      <p className="hint">Every new report is also written to this folder as a Markdown file, one folder per agent, so any tool that reads the folder (a notes vault, a repository) sees them. Files are never overwritten. Leave it empty to keep reports only in the hub.</p>
+      <label className="field">
+        <span>Report folder</span>
+        <input
+          className="in"
+          value={dir}
+          placeholder="Absolute path of a folder"
+          onChange={(event) => {
+            setDir(event.target.value);
+            setStatus(null);
+          }}
+        />
+      </label>
+      {problem !== null && <p className="hint">{problem}</p>}
+      <ErrorLine text={error} />
+      <div className="actions">
+        {status !== null && (
+          <span className="muted small" role="status">
+            {status}
+          </span>
+        )}
+        <button type="button" className="act" disabled={busy || saved === null || changed} onClick={() => void exportAll()}>
+          Export existing reports
+        </button>
+        <button type="button" className="act act--focus" disabled={busy || problem !== null || !changed} onClick={() => void save()}>
+          Save report folder
         </button>
       </div>
     </Section>
@@ -431,6 +508,7 @@ export function SettingsTab({ state }: { state: OperationsState }) {
     <div className="ops__stack">
       <LimitsPanel state={state} />
       <PresetDirsPanel state={state} />
+      <ReportDirPanel state={state} />
       <PackPanel state={state} />
       <ProjectsPanel state={state} />
     </div>

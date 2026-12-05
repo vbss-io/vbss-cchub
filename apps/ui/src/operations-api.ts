@@ -46,6 +46,7 @@ import type {
   OpsProposalStatus,
   OpsReport,
   OpsRun,
+  OpsReportExportSummary,
   OpsSettings,
   OpsSnapshotRecord,
   OpsSource,
@@ -69,6 +70,10 @@ export const fetchOpsSettings = (): Promise<OpsSettings> => hubRequest("GET", `$
 export const saveOpsLimits = (limits: OpsGlobalLimits): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { limits });
 
 export const saveOpsPresetDirs = (limits: OpsGlobalLimits, presetDirs: string[]): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { limits, presetDirs });
+
+export const saveOpsReportDir = (reportDir: string | null): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { reportDir });
+
+export const exportOpsReports = (): Promise<OpsReportExportSummary> => hubRequest("POST", `${root}/reports/export`, {});
 
 async function orMissing<T>(load: () => Promise<T>, fallback: T): Promise<T> {
   try {
