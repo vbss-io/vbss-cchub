@@ -44,6 +44,7 @@ if (!notificationTableColumns.has("project_id")) db.exec(`ALTER TABLE ops_notifi
 if (!notificationTableColumns.has("decision_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN decision_id TEXT`);
 if (!notificationTableColumns.has("report_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN report_id TEXT`);
 if (!notificationTableColumns.has("pin_key")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN pin_key TEXT`);
+if (!notificationTableColumns.has("off_budget")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN off_budget INTEGER NOT NULL DEFAULT 0`);
 
 const LIST_DEFAULT = 50;
 const LIST_MAX = 500;
@@ -146,7 +147,7 @@ export function collapseByFact<T extends Pick<NotificationRecord, "projectId" | 
 }
 
 export function countAgentNotificationsSince(agentId: string, since: number): number {
-  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ?`).get(agentId, since) as { total: number }).total;
+  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE agent_id = ? AND created_at >= ? AND off_budget = 0`).get(agentId, since) as { total: number }).total;
 }
 
 export type MonitorCapScope = "critical" | "other";
@@ -159,7 +160,7 @@ export function countMonitorNotificationsSince(since: number, scope: MonitorCapS
 }
 
 export function countRunNotifications(runId: string): number {
-  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE run_id = ?`).get(runId) as { total: number }).total;
+  return (db.prepare(`SELECT COUNT(*) AS total FROM ops_notifications WHERE run_id = ? AND off_budget = 0`).get(runId) as { total: number }).total;
 }
 
 function setDesktop(id: string, desktop: NotificationRecord["desktop"], reason: string | null): void {
@@ -196,6 +197,7 @@ export interface NewNotification {
   decisionId?: string | null;
   reportId?: string | null;
   pinKey?: string | null;
+  offBudget?: boolean;
   title: string;
   body: string;
   severity: NotifySeverity;
@@ -204,7 +206,7 @@ export interface NewNotification {
 
 export function createNotification(input: NewNotification): { record: NotificationRecord; delivery: Promise<NotificationRecord> } {
   const id = randomUUID();
-  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?)`).run(
+  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}, off_budget) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?, ?)`).run(
     id,
     input.agentId ?? MONITOR_AGENT_ID,
     input.projectId ?? null,
@@ -216,6 +218,7 @@ export function createNotification(input: NewNotification): { record: Notificati
     input.severity,
     input.now ?? Date.now(),
     input.pinKey ?? null,
+    input.offBudget === true ? 1 : 0,
   );
   const record = getNotification(id) as NotificationRecord;
   notifyChanged();
