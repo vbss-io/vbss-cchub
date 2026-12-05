@@ -67,6 +67,10 @@ test("Create sends the payload of a workspace routine with the chosen repo and a
     enabled: false,
     workspace: "acme",
     repo: "ui",
+    action: "default",
+    onlyIfActivity: false,
+    waitFor: [],
+    waitLimitMinutes: 180,
   });
 });
 

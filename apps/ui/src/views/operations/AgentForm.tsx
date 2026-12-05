@@ -16,6 +16,7 @@ interface Props {
   sourcesNote: string | null;
   projectsNote: string | null;
   agentsNote: string | null;
+  reportGitCommit?: boolean;
   stale: StaleItem[];
   busy: boolean;
   error: string | null;
@@ -23,7 +24,7 @@ interface Props {
   onCancel: () => void;
 }
 
-export function AgentForm({ initial, editing, sources, projects, agents, selfId, sourcesNote, projectsNote, agentsNote, stale, busy, error, onSubmit, onCancel }: Props) {
+export function AgentForm({ initial, editing, sources, projects, agents, selfId, sourcesNote, projectsNote, agentsNote, reportGitCommit = false, stale, busy, error, onSubmit, onCancel }: Props) {
   const [form, setForm] = useState<AgentFormState>(initial);
   const patch = (change: Partial<AgentFormState>) => setForm((current) => ({ ...current, ...change }));
   const built = buildAgentPayload(form);
@@ -175,6 +176,15 @@ export function AgentForm({ initial, editing, sources, projects, agents, selfId,
           <span>Output format</span>
           <input className="in" value={form.outputFormat} onChange={(event) => patch({ outputFormat: event.target.value })} />
         </label>
+        <label className="ops__pincheck">
+          <input type="checkbox" checked={form.commitDailyNote} onChange={(event) => patch({ commitDailyNote: event.target.checked })} />
+          <span>Also commit the day's daily note with this agent's report</span>
+        </label>
+        <small className="hint">
+          {reportGitCommit
+            ? "When this agent's report is committed to git, the daily note of the report's date goes into the same commit, if it exists and has changes."
+            : "Takes effect once reports are committed to git. Turn that on in the Settings tab."}
+        </small>
         <StringListEditor
           label="Stop conditions"
           items={form.stopConditions}

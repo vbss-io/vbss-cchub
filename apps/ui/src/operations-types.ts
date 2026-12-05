@@ -246,6 +246,7 @@ export interface OpsAgentConfig {
   permissions?: OpsAgentPermissions;
   area?: string | null;
   memory?: OpsAgentMemory;
+  commitDailyNote?: boolean;
 }
 
 export interface OpsAgent {
@@ -341,6 +342,7 @@ export interface OpsReport {
   createdAt: number;
   readAt: number | null;
   parentReportId?: string | null;
+  git?: OpsReportGitOutcome | null;
 }
 
 export type OpsDecisionAction =
@@ -802,6 +804,21 @@ export interface OpsSettings {
   limits: OpsGlobalLimits;
   presetDirs?: string[];
   reportDir?: string | null;
+  reportGit?: OpsReportGit;
+}
+
+export interface OpsReportGit {
+  commit: boolean;
+  push: boolean;
+}
+
+export type OpsReportGitStatus = "committed" | "pushed" | "no-changes" | "failed";
+
+export interface OpsReportGitOutcome {
+  status: OpsReportGitStatus;
+  commit: string | null;
+  error: string | null;
+  at: number;
 }
 
 export interface OpsReportExportSummary {

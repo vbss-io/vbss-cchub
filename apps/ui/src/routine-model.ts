@@ -1,4 +1,4 @@
-import type { RoutineInput, RoutineRecord, RoutineRunEvent, RoutineRunRecord, RoutineRunStatus, RoutineSchedule, RoutineTrigger } from "./types";
+import type { RoutineAction, RoutineInput, RoutineRecord, RoutineRunEvent, RoutineRunRecord, RoutineRunStatus, RoutineSchedule, RoutineTrigger } from "./types";
 
 export type ScheduleKind = RoutineSchedule["kind"];
 
@@ -17,7 +17,39 @@ export interface RoutineForm {
   days: number[];
   everyHours: string;
   enabled: boolean;
+  action: RoutineAction;
+  onlyIfActivity: boolean;
+  waitFor: string[];
+  waitLimit: string;
 }
+
+export type ManagedPatch = Pick<RoutineInput, "onlyIfActivity" | "waitFor" | "waitLimitMinutes">;
+
+export const WAIT_LIMIT_MINUTES_MIN = 5;
+
+export const WAIT_LIMIT_MINUTES_MAX = 1440;
+
+export const WAIT_LIMIT_MINUTES_DEFAULT = 180;
+
+export const ACTION_CHOICES: readonly { key: RoutineAction; label: string }[] = [
+  { key: "default", label: "Run a prompt" },
+  { key: "daily", label: "Generate the daily note" },
+];
+
+export const isManagedRoutine = (routine: Pick<RoutineRecord, "agentId" | "chainId">): boolean => routine.agentId !== null || routine.chainId !== null;
+
+export function conditionsNote(routine: Pick<RoutineRecord, "onlyIfActivity" | "waitFor" | "waitLimitMinutes">, all: readonly Pick<RoutineRecord, "id" | "name">[]): string | null {
+  const parts: string[] = [];
+  if (routine.onlyIfActivity) parts.push("Only if there was activity today");
+  if (routine.waitFor.length > 0) {
+    const names = routine.waitFor.map((id) => all.find((item) => item.id === id)?.name ?? "a deleted routine");
+    parts.push(`Waits for ${names.join(", ")} (up to ${routine.waitLimitMinutes} min)`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+export const waitableRoutines = (routines: readonly RoutineRecord[], selfId: string | null): RoutineRecord[] =>
+  routines.filter((routine) => routine.id !== selfId && routine.schedule.kind !== "interval");
 
 export const DEFAULT_TIME = "09:00";
 
@@ -58,6 +90,10 @@ export const emptyRoutineForm = (workspace = ""): RoutineForm => ({
   days: [...WORKDAYS],
   everyHours: "6",
   enabled: true,
+  action: "default",
+  onlyIfActivity: false,
+  waitFor: [],
+  waitLimit: String(WAIT_LIMIT_MINUTES_DEFAULT),
 });
 
 export function formFromRoutine(routine: RoutineRecord): RoutineForm {
@@ -76,6 +112,10 @@ export function formFromRoutine(routine: RoutineRecord): RoutineForm {
     time: schedule.kind === "interval" ? DEFAULT_TIME : schedule.time,
     days: schedule.kind === "weekdays" ? [...schedule.days] : base.days,
     everyHours: schedule.kind === "interval" ? String(schedule.everyHours) : base.everyHours,
+    action: routine.action,
+    onlyIfActivity: routine.onlyIfActivity,
+    waitFor: [...routine.waitFor],
+    waitLimit: String(routine.waitLimitMinutes),
   };
 }
 
@@ -100,17 +140,40 @@ export function scheduleFromForm(form: RoutineForm): RoutineSchedule | string {
   return days.length === 0 ? "Pick at least one day." : { kind: "weekdays", days, time: form.time };
 }
 
-export function formProblem(form: RoutineForm): string | null {
+const parseWaitLimit = (raw: string): number | null => {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number(text);
+  return value >= WAIT_LIMIT_MINUTES_MIN && value <= WAIT_LIMIT_MINUTES_MAX ? value : null;
+};
+
+const waitLimitProblem = (form: RoutineForm): string | null =>
+  form.waitFor.length > 0 && parseWaitLimit(form.waitLimit) === null ? `Wait up to a whole number of minutes from ${WAIT_LIMIT_MINUTES_MIN} to ${WAIT_LIMIT_MINUTES_MAX}.` : null;
+
+export function formProblem(form: RoutineForm, managed = false): string | null {
+  if (managed) return waitLimitProblem(form);
   const name = form.name.trim();
   if (name.length === 0) return "Give the routine a name.";
   if (name.length > NAME_MAX) return `The name can have up to ${NAME_MAX} characters.`;
+  const daily = form.action === "daily";
   const prompt = form.prompt.trim();
-  if (prompt.length === 0) return "Write what the routine should do.";
-  if (prompt.length > PROMPT_MAX) return `The prompt can have up to ${PROMPT_MAX.toLocaleString("en-US")} characters.`;
-  if (form.target === "workspace" && form.workspace.trim().length === 0) return "Pick a workspace.";
-  if (form.target === "cwd" && form.cwd.trim().length === 0) return "Enter the folder to run in.";
+  if (!daily && prompt.length === 0) return "Write what the routine should do.";
+  if (!daily && prompt.length > PROMPT_MAX) return `The prompt can have up to ${PROMPT_MAX.toLocaleString("en-US")} characters.`;
+  if (!daily && form.target === "workspace" && form.workspace.trim().length === 0) return "Pick a workspace.";
+  if (!daily && form.target === "cwd" && form.cwd.trim().length === 0) return "Enter the folder to run in.";
   const schedule = scheduleFromForm(form);
-  return typeof schedule === "string" ? schedule : null;
+  if (typeof schedule === "string") return schedule;
+  return waitLimitProblem(form);
+}
+
+const optionsOf = (form: RoutineForm): ManagedPatch => ({
+  onlyIfActivity: form.onlyIfActivity,
+  waitFor: form.waitFor,
+  waitLimitMinutes: parseWaitLimit(form.waitLimit) ?? WAIT_LIMIT_MINUTES_DEFAULT,
+});
+
+export function buildManagedPayload(form: RoutineForm): ManagedPatch | string {
+  return waitLimitProblem(form) ?? optionsOf(form);
 }
 
 export function buildPayload(form: RoutineForm): RoutineInput | string {
@@ -118,9 +181,11 @@ export function buildPayload(form: RoutineForm): RoutineInput | string {
   if (problem !== null) return problem;
   const schedule = scheduleFromForm(form);
   if (typeof schedule === "string") return schedule;
+  const options = optionsOf(form);
+  if (form.action === "daily") return { name: form.name.trim(), prompt: "", action: "daily", schedule, enabled: form.enabled, ...options };
   const target =
     form.target === "cwd" ? { cwd: form.cwd.trim() } : { workspace: form.workspace.trim(), repo: form.repo.trim().length > 0 ? form.repo.trim() : null };
-  return { name: form.name.trim(), prompt: form.prompt.trim(), runner: form.runner, schedule, enabled: form.enabled, ...target };
+  return { name: form.name.trim(), prompt: form.prompt.trim(), action: "default", runner: form.runner, schedule, enabled: form.enabled, ...target, ...options };
 }
 
 const clockOf = (hour: number, minute: number): string => `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
@@ -158,15 +223,17 @@ export function describeSchedule(schedule: RoutineSchedule): string {
   return `${days.map((day) => WEEKDAY_SHORT[day] ?? "").join(", ")} at ${schedule.time}`;
 }
 
-export function nextFireLabel(routine: Pick<RoutineRecord, "enabled" | "nextFireAt" | "running">, now: number): string {
+export function nextFireLabel(routine: Pick<RoutineRecord, "enabled" | "nextFireAt" | "running" | "waiting">, now: number): string {
   if (!routine.enabled) return "Paused";
   if (routine.running) return "Running now";
+  if (routine.waiting) return "Waiting for other routines";
   if (routine.nextFireAt === null) return "Not scheduled";
   return `Next ${formatLocalTime(routine.nextFireAt, now)}`;
 }
 
 export const RUN_STATUS_LABEL: Readonly<Record<RoutineRunStatus, string>> = {
   running: "Running",
+  waiting: "Waiting",
   completed: "OK",
   attention: "Needs you",
   failed: "Failed",
@@ -180,7 +247,7 @@ export type RoutineTone = "go" | "pend" | "hold" | "muted";
 
 export const runTone = (status: RoutineRunStatus): RoutineTone => {
   if (status === "running") return "go";
-  if (status === "attention" || status === "missed") return "pend";
+  if (status === "attention" || status === "missed" || status === "waiting") return "pend";
   if (status === "failed" || status === "interrupted") return "hold";
   return "muted";
 };

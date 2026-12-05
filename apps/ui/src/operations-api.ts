@@ -47,6 +47,7 @@ import type {
   OpsReport,
   OpsRun,
   OpsReportExportSummary,
+  OpsReportGit,
   OpsSettings,
   OpsSnapshotRecord,
   OpsSource,
@@ -72,6 +73,8 @@ export const saveOpsLimits = (limits: OpsGlobalLimits): Promise<OpsSettings> => 
 export const saveOpsPresetDirs = (limits: OpsGlobalLimits, presetDirs: string[]): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { limits, presetDirs });
 
 export const saveOpsReportDir = (reportDir: string | null): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { reportDir });
+
+export const saveOpsReportGit = (reportGit: Partial<OpsReportGit>): Promise<OpsSettings> => hubRequest("PUT", `${root}/settings`, { reportGit });
 
 export const exportOpsReports = (): Promise<OpsReportExportSummary> => hubRequest("POST", `${root}/reports/export`, {});
 

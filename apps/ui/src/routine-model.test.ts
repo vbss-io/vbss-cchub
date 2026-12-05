@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
+  buildManagedPayload,
   buildPayload,
   catchUpLabel,
   catchUpOptions,
+  conditionsNote,
   describeSchedule,
   emptyRoutineForm,
   formFromRoutine,
@@ -17,6 +19,7 @@ import {
   markItem,
   nextFireLabel,
   routineIdOfTask,
+  RUN_STATUS_LABEL,
   runDetail,
   runTone,
   scheduleFromForm,
@@ -25,6 +28,7 @@ import {
   shouldNotifyTask,
   targetLabel,
   toggleDay,
+  waitableRoutines,
   unreadOf,
   WEEKDAY_SHORT,
   type RoutineForm,
@@ -53,11 +57,20 @@ const routine = (patch: Partial<RoutineRecord> = {}): RoutineRecord => ({
   lastFiredAt: null,
   createdAt: 0,
   updatedAt: 0,
+  agentId: null,
+  chainId: null,
+  action: "default",
+  onlyIfActivity: false,
+  waitFor: [],
+  waitLimitMinutes: 180,
   running: false,
+  waiting: false,
   lastRun: null,
   cost: noCost,
   ...patch,
 });
+
+const defaultOptions = { action: "default", onlyIfActivity: false, waitFor: [], waitLimitMinutes: 180 } as const;
 
 const run = (patch: Partial<RoutineRunRecord> = {}): RoutineRunRecord => ({
   id: "x1",
@@ -130,6 +143,7 @@ describe("buildPayload", () => {
       enabled: true,
       workspace: "acme",
       repo: "vbss-cchub",
+      ...defaultOptions,
     });
   });
 
@@ -147,6 +161,7 @@ describe("buildPayload", () => {
       schedule: { kind: "daily", time: "09:00" },
       enabled: false,
       cwd: "C:\\tmp\\scratch",
+      ...defaultOptions,
     });
   });
 
@@ -167,6 +182,7 @@ describe("formFromRoutine", () => {
       enabled: false,
       workspace: "acme",
       repo: "vbss-cchub",
+      ...defaultOptions,
     });
   });
 
@@ -182,6 +198,7 @@ describe("formFromRoutine", () => {
       schedule: { kind: "interval", everyHours: 12 },
       enabled: true,
       cwd: "C:\\tmp\\scratch",
+      ...defaultOptions,
     });
   });
 });
@@ -364,5 +381,70 @@ describe("targetLabel and gateNote", () => {
     assert.equal(gateNote("Delegated is off", "scheduler paused"), "Delegated is off");
     assert.equal(gateNote(null, "scheduler paused"), "scheduler paused");
     assert.equal(gateNote(null, null), null);
+  });
+});
+
+describe("routine options", () => {
+  it("builds a daily note payload without a prompt or a target", () => {
+    assert.deepEqual(buildPayload(filled({ action: "daily", prompt: "", workspace: "" })), {
+      name: "Morning triage",
+      prompt: "",
+      action: "daily",
+      schedule: { kind: "daily", time: "09:00" },
+      enabled: true,
+      onlyIfActivity: false,
+      waitFor: [],
+      waitLimitMinutes: 180,
+    });
+  });
+
+  it("only asks for a valid wait limit once something is waited for", () => {
+    assert.equal(formProblem(filled({ waitLimit: "1" })), null);
+    assert.match(formProblem(filled({ waitFor: ["x"], waitLimit: "4" })) ?? "", /from 5 to 1440/);
+    assert.match(formProblem(filled({ waitFor: ["x"], waitLimit: "1441" })) ?? "", /from 5 to 1440/);
+    assert.equal(formProblem(filled({ waitFor: ["x"], waitLimit: "1440" })), null);
+  });
+
+  it("builds a managed payload with only the dependency and activity keys", () => {
+    assert.deepEqual(buildManagedPayload(filled({ name: "", onlyIfActivity: true, waitFor: ["a"], waitLimit: "30" })), { onlyIfActivity: true, waitFor: ["a"], waitLimitMinutes: 30 });
+    assert.equal(typeof buildManagedPayload(filled({ waitFor: ["a"], waitLimit: "x" })), "string");
+    assert.equal(formProblem(filled({ name: "" }), true), null);
+  });
+
+  it("offers every routine except itself and interval ones", () => {
+    const list = [routine({ id: "a" }), routine({ id: "b", schedule: { kind: "interval", everyHours: 2 } }), routine({ id: "c", schedule: { kind: "weekdays", days: [1], time: "08:00" } })];
+    assert.deepEqual(waitableRoutines(list, "a").map((item) => item.id), ["c"]);
+    assert.deepEqual(waitableRoutines(list, null).map((item) => item.id), ["a", "c"]);
+  });
+
+  it("round trips the options of a routine through the form", () => {
+    const form = formFromRoutine(routine({ action: "daily", onlyIfActivity: true, waitFor: ["a", "b"], waitLimitMinutes: 60 }));
+    assert.equal(form.action, "daily");
+    assert.equal(form.waitLimit, "60");
+    assert.deepEqual(buildPayload(form), {
+      name: "Morning triage",
+      prompt: "",
+      action: "daily",
+      schedule: { kind: "daily", time: "09:00" },
+      enabled: true,
+      onlyIfActivity: true,
+      waitFor: ["a", "b"],
+      waitLimitMinutes: 60,
+    });
+  });
+
+  it("describes the conditions of a routine and tells deleted dependencies apart", () => {
+    assert.equal(conditionsNote(routine(), []), null);
+    assert.equal(conditionsNote(routine({ onlyIfActivity: true, waitFor: ["a", "z"], waitLimitMinutes: 30 }), [{ id: "a", name: "Daily note" }]), "Only if there was activity today · Waits for Daily note, a deleted routine (up to 30 min)");
+  });
+
+  it("treats a waiting routine as neither idle nor running", () => {
+    const base = { enabled: true, nextFireAt: at(20, 9), running: false, waiting: false };
+    assert.equal(nextFireLabel({ ...base, waiting: true }, at(20, 8)), "Waiting for other routines");
+    assert.equal(nextFireLabel({ ...base, running: true }, at(20, 8)), "Running now");
+    assert.match(nextFireLabel(base, at(20, 8)), /^Next /);
+    assert.equal(RUN_STATUS_LABEL.waiting, "Waiting");
+    assert.equal(runTone("waiting"), "pend");
+    assert.equal(runDetail({ status: "waiting", note: "waiting for Daily note", error: null, summary: null, missedSlots: null }), "waiting for Daily note");
   });
 });

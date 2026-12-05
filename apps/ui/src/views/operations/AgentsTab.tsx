@@ -95,6 +95,7 @@ export function AgentsTab({ state, now, pause, inlineBack = true, selectedId, on
         sourcesNote={loadNote(sources, "sources")}
         projectsNote={loadNote(projects, "projects")}
         agentsNote={loadNote(agents, "agents")}
+        reportGitCommit={dataOf(state.settings)?.reportGit?.commit === true}
         stale={[
           { what: "the sources", info: staleInfo(sources, since.sources) },
           { what: "the projects", info: staleInfo(projects, since.projects) },

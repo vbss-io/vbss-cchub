@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { RoutineForm } from "../components/RoutineForm";
+import { RoutineForm, type ManagedBy } from "../components/RoutineForm";
 import { RoutineRunRow } from "../components/RoutineRunRow";
 import { ClampScope, ShowMoreList } from "../components/ShowMore";
 import { costLabel, costTitle } from "../cost-model";
@@ -8,9 +8,12 @@ import type { WorkspaceRecord } from "../delegation";
 import { errorText } from "../hub-request";
 import {
   catchUpOptions,
+  conditionsNote,
   describeSchedule,
   formFromRoutine,
   gateNote,
+  isManagedRoutine,
+  type ManagedPatch,
   markAll,
   markItem,
   nextFireLabel,
@@ -51,6 +54,13 @@ type FormMode = { kind: "new" } | { kind: "edit"; routine: RoutineRecord } | nul
 type InboxFilter = "unread" | "all";
 
 const NOW_TICK_MS = 60_000;
+
+const isFullInput = (payload: RoutineInput | ManagedPatch): payload is RoutineInput => "name" in payload;
+
+const managedByOf = (mode: FormMode): ManagedBy | null => {
+  if (mode === null || mode.kind !== "edit" || !isManagedRoutine(mode.routine)) return null;
+  return mode.routine.chainId !== null ? "chain" : "agent";
+};
 
 function History({ routineId, version, now, onOpen }: { routineId: string; version: unknown; now: number; onOpen: (run: RoutineRunRecord) => void }) {
   const [runs, setRuns] = useState<RoutineRunRecord[] | null>(null);
@@ -143,10 +153,11 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
     });
   };
 
-  const submit = async (payload: RoutineInput) => {
+  const submit = async (payload: RoutineInput | ManagedPatch) => {
     const mode = formMode;
     if (mode === null) return;
-    const done = await act("form", () => (mode.kind === "edit" ? updateRoutine(mode.routine.id, payload) : createRoutine(payload)), "Could not save the routine.");
+    const save = () => (mode.kind === "edit" ? updateRoutine(mode.routine.id, payload) : isFullInput(payload) ? createRoutine(payload) : Promise.resolve(null));
+    const done = await act("form", save, "Could not save the routine.");
     if (done) setFormMode(null);
   };
 
@@ -242,6 +253,9 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
               initial={initialForm(formMode)}
               workspaces={workspaces}
               editing={formMode.kind === "edit"}
+              routines={routines}
+              selfId={formMode.kind === "edit" ? formMode.routine.id : null}
+              managedBy={managedByOf(formMode)}
               busy={busy === "form"}
               onSubmit={(payload) => void submit(payload)}
               onCancel={() => setFormMode(null)}
@@ -257,6 +271,7 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
               const open = expanded.has(routine.id);
               const cost = costLabel(routine.cost);
               const last = routine.lastRun;
+              const conditions = conditionsNote(routine, routines);
               return (
                 <li key={routine.id} className={`rt__card ${routine.enabled ? "" : "rt__card--paused"}`}>
                   <div className="rt__cardhead">
@@ -265,7 +280,7 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
                     </strong>
                     <span className="muted small">{nextFireLabel(routine, now)}</span>
                     <span className="spacer" />
-                    <button type="button" className="act" disabled={busy !== null || routine.running} onClick={() => void act(`run:${routine.id}`, () => runRoutineNow(routine.id), "Could not start the routine.")}>
+                    <button type="button" className="act" disabled={busy !== null || routine.running || routine.waiting} onClick={() => void act(`run:${routine.id}`, () => runRoutineNow(routine.id), "Could not start the routine.")}>
                       Run now
                     </button>
                     <button type="button" className="act" disabled={busy !== null} onClick={() => void act(`toggle:${routine.id}`, () => setRoutineEnabled(routine.id, !routine.enabled), "Could not change the routine.")}>
@@ -282,7 +297,14 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
                     </button>
                   </div>
                   <p className="rt__meta">
-                    {describeSchedule(routine.schedule)} · {routine.runner === "codex" ? "Codex" : "Claude"} · <span className="path">{targetLabel(routine)}</span>
+                    {describeSchedule(routine.schedule)} ·{" "}
+                    {routine.action === "daily" ? (
+                      "Generates the daily note"
+                    ) : (
+                      <>
+                        {routine.runner === "codex" ? "Codex" : "Claude"} · <span className="path">{targetLabel(routine)}</span>
+                      </>
+                    )}
                     {cost !== null && (
                       <>
                         {" "}
@@ -290,6 +312,7 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
                       </>
                     )}
                   </p>
+                  {conditions !== null && <p className="rt__meta">{conditions}</p>}
                   {last !== null && (
                     <p className="rt__meta">
                       Last run <span className={`tag tag--${runTone(last.status)}`}>{RUN_STATUS_LABEL[last.status]}</span> {runWhen(last, now)}
