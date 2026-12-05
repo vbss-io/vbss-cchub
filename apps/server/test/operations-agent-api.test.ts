@@ -390,6 +390,7 @@ describe("daily notification cap", () => {
     const yesterday = new Date();
     yesterday.setHours(0, 0, 0, 0);
     await actions.createNotification({ agentId: agent.id, runId: "old", title: "Yesterday", body: "b", severity: "info", now: yesterday.getTime() - 1 }).delivery;
+    await actions.createNotification({ agentId: agent.id, runId: null, reportId: "r1", offBudget: true, title: "Report not published to git: X", body: "b", severity: "warning", now: yesterday.getTime() + 1000 }).delivery;
     for (let index = 0; index < 3; index += 1) {
       const { token: valid } = analyzing(agent.id);
       for (let sent = 0; sent < 3; sent += 1) assert.equal((await call("POST", "/notify", valid, { title: `N${index}-${sent}`, body: "b" })).status, 201);

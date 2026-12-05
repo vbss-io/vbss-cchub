@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { serverDir } from "./helpers.js";
 import { s2Sandbox, s2StartHub, type S2Hub } from "./helpers/s2-env.js";
 import type { AgentConfig } from "../src/operations/types.js";
 
@@ -295,5 +298,70 @@ describe("Operations save refuses an interval schedule while a routine waits for
     runner.syncAgentRoutine(agent.id);
     const res = await hub.http("PUT", `${OPS}/agents/${agent.id}`, { config: config({ schedule: INTERVAL }) });
     assert.equal(res.status, 200, res.text);
+  });
+});
+
+describe("interval guard on the agent pack import and the MCP save", () => {
+  const INTERVAL = { kind: "interval" as const, everyHours: 4 };
+  const OPS = "/delegation/operations";
+
+  async function guarded() {
+    const agent = store.createAgent("Chief", config(), undefined, "active");
+    runner.syncAgentRoutine(agent.id);
+    const managed = routineStore.getRoutineByAgent(agent.id);
+    assert.ok(managed);
+    await createRoutine({ name: "Report writer", waitFor: [managed.id] });
+    return { agent, managed };
+  }
+
+  it("rejects an agent in a pack import with an interval schedule, as a plan and as an apply, and changes nothing", async () => {
+    const { agent, managed } = await guarded();
+    const exported = (await hub.http("GET", `${OPS}/pack/export`)).json as { agents: { id: string; config: { schedule: unknown } }[] };
+    const entry = exported.agents.find((item) => item.id === agent.id);
+    assert.ok(entry);
+    entry.config.schedule = INTERVAL;
+    for (const dryRun of [true, false]) {
+      const imported = await hub.http("POST", `${OPS}/pack/import`, { pack: exported, dryRun });
+      assert.equal(imported.status, 400, imported.text);
+      assert.match(errorOf(imported.json), /"Report writer" waits for the routine "Chief"/);
+    }
+    assert.deepEqual(store.getAgent(agent.id)?.config.schedule, DAILY);
+    assert.deepEqual(routineStore.getRoutine(managed.id)?.schedule, DAILY);
+    entry.config.schedule = { kind: "daily", time: "11:00" };
+    const allowed = await hub.http("POST", `${OPS}/pack/import`, { pack: exported, dryRun: false });
+    assert.equal(allowed.status, 200, allowed.text);
+    assert.deepEqual(store.getAgent(agent.id)?.config.schedule, { kind: "daily", time: "11:00" });
+  });
+
+  function mcpCall(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ["--import", "tsx", join(serverDir, "src", "mcp.ts")], {
+        cwd: serverDir,
+        env: { ...process.env, HUB_URL: hub.web.base },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let out = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => (out += chunk));
+      child.on("error", reject);
+      child.on("close", () => {
+        const reply = out
+          .split("\n")
+          .filter((line) => line.trim().length > 0)
+          .map((line) => JSON.parse(line) as { id: number; result?: { content: { text: string }[]; isError: boolean } })
+          .find((item) => item.id === 1);
+        resolve({ text: reply?.result?.content[0]?.text ?? "", isError: reply?.result?.isError ?? true });
+      });
+      child.stdin.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })}\n`);
+    });
+  }
+
+  it("refuses ops_save_agent with an interval schedule while a routine waits for the agent, through the real hub", async () => {
+    const { agent, managed } = await guarded();
+    const refused = await mcpCall("ops_save_agent", { id: agent.id, config: config({ schedule: INTERVAL }) });
+    assert.equal(refused.isError, true, refused.text);
+    assert.match(refused.text, /"Report writer" waits for the routine "Chief"/);
+    assert.deepEqual(store.getAgent(agent.id)?.config.schedule, DAILY);
+    assert.deepEqual(routineStore.getRoutine(managed.id)?.schedule, DAILY);
   });
 });

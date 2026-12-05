@@ -170,6 +170,7 @@ function recordGitOutcome(report: ReportRecord, outcome: ReportGitOutcome): void
     agentId: report.agentId,
     runId: report.runId,
     reportId: report.id,
+    offBudget: true,
     title: `Report not published to git: ${oneLineName(report.title).slice(0, 120)}`,
     body: outcome.error ?? "The git job failed.",
     severity: "warning",

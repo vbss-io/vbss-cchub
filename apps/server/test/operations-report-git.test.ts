@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import express from "express";
@@ -235,6 +235,99 @@ describe("runReportGit", () => {
     assert.ok(existsSync(join(dir, "remote.txt")));
   });
 
+  it("aborts a conflicting retry pull, leaving the repository and the local file as they were and the commit local", async () => {
+    const { dir, remote } = makeRepo({ "daily/2026-12-05.md": "# day\nline\n" });
+    const other = otherClone(remote);
+    write(join(other, "daily", "2026-12-05.md"), "# day\nfrom the remote\n");
+    s2Git(other, "add", "daily/2026-12-05.md");
+    s2Git(other, "commit", "-q", "-m", "remote edits the daily note");
+    s2Git(other, "push", "-q");
+    const dailyNote = join(dir, "daily", "2026-12-05.md");
+    write(dailyNote, "# day\nfrom this machine\n");
+    const reportFile = join(dir, "reports", "chief", "conflict.md");
+    write(reportFile, "# report\n");
+
+    const outcome = await gitJobs.runReportGit({ reportFile, dailyNote, subject: "docs(report): Chief 2026-12-05", push: true });
+
+    assert.equal(outcome.status, "failed");
+    assert.equal(outcome.commit, s2Git(dir, "rev-parse", "HEAD"));
+    assert.match(outcome.error ?? "", /remote has conflicting changes/);
+    assert.match(outcome.error ?? "", /CONFLICT/);
+    assert.match(outcome.error ?? "", /the commit stays local/);
+    assert.equal(existsSync(join(dir, ".git", "MERGE_HEAD")), false);
+    assert.equal(s2Git(dir, "status", "--porcelain").split("\n").filter((line) => /^(U.|.U|AA|DD)/.test(line)).length, 0);
+    assert.equal(s2Git(dir, "diff", "--name-only", "--diff-filter=U"), "");
+    assert.equal(readFileSync(dailyNote, "utf8").replace(/\r\n/g, "\n"), "# day\nfrom this machine\n");
+    assert.equal(s2Git(dir, "status", "--porcelain", "--", "daily"), "");
+    assert.deepEqual(filesOf(dir, "HEAD"), ["daily/2026-12-05.md", "reports/chief/conflict.md"]);
+    assert.notEqual(s2Git(box.tmp, "--git-dir", remote, "rev-parse", "main"), outcome.commit);
+
+    const next = join(dir, "reports", "chief", "after-conflict.md");
+    write(next, "# next\n");
+    const again = await gitJobs.runReportGit({ reportFile: next, dailyNote: null, subject: "docs(report): Chief 2026-12-05", push: false });
+    assert.equal(again.status, "committed", again.error ?? "");
+  });
+
+  it("does not commit while a merge is already in progress and says so", async () => {
+    const { dir, remote } = makeRepo({ "daily/2026-12-05.md": "# day\nline\n" });
+    const other = otherClone(remote);
+    write(join(other, "daily", "2026-12-05.md"), "# day\nremote\n");
+    s2Git(other, "commit", "-q", "-a", "-m", "remote edit");
+    s2Git(other, "push", "-q");
+    write(join(dir, "daily", "2026-12-05.md"), "# day\nlocal\n");
+    s2Git(dir, "commit", "-q", "-a", "-m", "local edit");
+    s2Git(dir, "fetch", "-q");
+    assert.throws(() => s2Git(dir, "merge", "--no-edit", "origin/main"));
+    assert.equal(existsSync(join(dir, ".git", "MERGE_HEAD")), true);
+    const head = s2Git(dir, "rev-parse", "HEAD");
+    const reportFile = join(dir, "reports", "chief", "midmerge.md");
+    write(reportFile, "# report\n");
+
+    const outcome = await gitJobs.runReportGit({ reportFile, dailyNote: null, subject: "docs(report): Chief 2026-12-05", push: true });
+
+    assert.equal(outcome.status, "failed");
+    assert.equal(outcome.commit, null);
+    assert.match(outcome.error ?? "", /a merge is in progress in /);
+    assert.equal(s2Git(dir, "rev-parse", "HEAD"), head);
+    assert.equal(existsSync(join(dir, ".git", "MERGE_HEAD")), true);
+    assert.equal(s2Git(dir, "status", "--porcelain", "--untracked-files=all", "--", "reports"), "?? reports/chief/midmerge.md");
+  });
+
+  it("unstages only what it staged when the commit fails, and puts the git output in the error", async () => {
+    const { dir } = makeRepo({ "daily/2026-12-05.md": "# day\n" });
+    writeFileSync(join(dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho 'hook says no to this commit'\nexit 1\n", { mode: 0o755 });
+    write(join(dir, "staged.txt"), "staged\n");
+    s2Git(dir, "add", "staged.txt");
+    const dailyNote = join(dir, "daily", "2026-12-05.md");
+    write(dailyNote, "# day\nmore\n");
+    const reportFile = join(dir, "reports", "chief", "hooked.md");
+    write(reportFile, "# report\n");
+    const before = commitCount(dir);
+
+    const outcome = await gitJobs.runReportGit({ reportFile, dailyNote, subject: "docs(report): Chief 2026-12-05", push: false });
+
+    assert.equal(outcome.status, "failed");
+    assert.equal(outcome.commit, null);
+    assert.match(outcome.error ?? "", /git commit failed/);
+    assert.match(outcome.error ?? "", /hook says no to this commit/);
+    assert.equal(commitCount(dir), before);
+    assert.equal(s2Git(dir, "diff", "--cached", "--name-only"), "staged.txt");
+    assert.equal(s2Git(dir, "status", "--porcelain", "--untracked-files=all", "--", "reports"), "?? reports/chief/hooked.md");
+    assert.equal(s2Git(dir, "status", "--porcelain", "--", "daily"), "M daily/2026-12-05.md");
+    assert.equal(readFileSync(dailyNote, "utf8").replace(/\r\n/g, "\n"), "# day\nmore\n");
+  });
+
+  it("leaves a path staged before the job staged when the commit fails", async () => {
+    const { dir } = makeRepo();
+    writeFileSync(join(dir, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const reportFile = join(dir, "reports", "chief", "pre-staged.md");
+    write(reportFile, "# report\n");
+    s2Git(dir, "add", "reports/chief/pre-staged.md");
+    const outcome = await gitJobs.runReportGit({ reportFile, dailyNote: null, subject: "docs(report): Chief 2026-12-05", push: false });
+    assert.equal(outcome.status, "failed");
+    assert.equal(s2Git(dir, "diff", "--cached", "--name-only"), "reports/chief/pre-staged.md");
+  });
+
   it("keeps the commit local and records the error when the push cannot succeed", async () => {
     const dir = fresh("no-remote");
     s2InitRepo(dir);
@@ -410,5 +503,26 @@ describe("exportNewReport with git", () => {
     assert.equal(alert?.severity, "warning");
     assert.match(alert?.title ?? "", /Report not published to git: Lost/);
     assert.match(alert?.body ?? "", /not inside a git repository/);
+  });
+
+  it("keeps its failure notifications out of the agent's daily and per-run notification counts", async () => {
+    const agent = store.createAgent("Chief", config(), "chief");
+    exporter.setReportDir(fresh("plain-reports-budget"));
+    gitJobs.setReportGitSettings({ commit: true, push: false });
+    const created = store.createReport({ agentId: agent.id, title: "Budget", body: "The body.", runId: "run-1" });
+    db.prepare(`UPDATE ops_reports SET created_at = ? WHERE id = ?`).run(at(2026, 12, 5, 9, 0), created.id);
+    const record = store.getReport(created.id) as NonNullable<ReturnType<typeof store.getReport>>;
+    assert.ok(exporter.exportNewReport(record));
+    await drain();
+    await settleNotifications();
+    const [alert] = hubActions.listNotifications({ limit: 5 });
+    assert.equal(alert?.agentId, agent.id);
+    assert.equal(alert?.runId, "run-1");
+    assert.equal(alert?.reportId, record.id);
+    assert.equal(hubActions.countAgentNotificationsSince(agent.id, 0), 0);
+    assert.equal(hubActions.countRunNotifications("run-1"), 0);
+    await hubActions.createNotification({ agentId: agent.id, runId: "run-1", title: "Agent note", body: "b", severity: "info" }).delivery;
+    assert.equal(hubActions.countAgentNotificationsSince(agent.id, 0), 1);
+    assert.equal(hubActions.countRunNotifications("run-1"), 1);
   });
 });
