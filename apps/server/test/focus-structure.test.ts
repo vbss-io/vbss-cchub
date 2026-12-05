@@ -48,7 +48,7 @@ after(async () => {
 });
 
 function projectOf(id: string, title: string): BoardProject {
-  return { id, name: id, title, parent: null, depth: 0, path: `${id}.md`, workspace: null, workspaceSource: null };
+  return { id, name: id, title, parent: null, depth: 0, path: `${id}.md`, workspace: null, workspaceSource: null, pickerHidden: false };
 }
 
 function boardOf(projects: Record<string, string[]>): { projects: BoardProject[]; tasks: BoardTask[] } {

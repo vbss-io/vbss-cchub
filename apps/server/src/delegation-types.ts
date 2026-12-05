@@ -212,6 +212,7 @@ export interface TasksFeatureSettings {
   prefixes: TasksPrefixes;
   separator: string;
   exclude: string[];
+  pickerHide: string[];
   workspaceKey: string;
   parentKey: string;
   delegatePrompt: string | null;
@@ -227,6 +228,7 @@ export const TASKS_DEFAULT_SECTION = "Open loops";
 export const TASKS_DEFAULT_PREFIXES: TasksPrefixes = { blocked: ["BLOCK", "BLOCKED"], hold: ["HOLD"], archived: ["ARCHIVED"] };
 export const TASKS_DEFAULT_SEPARATOR = " - ";
 export const TASKS_DEFAULT_EXCLUDE: string[] = ["_*"];
+export const TASKS_DEFAULT_PICKER_HIDE: string[] = [];
 export const TASKS_DEFAULT_WORKSPACE_KEY = "workspace";
 export const TASKS_DEFAULT_PARENT_KEY = "parent";
 export const TASKS_DEFAULT_REASON_SEPARATOR = " - ";

@@ -28,7 +28,7 @@ export function makeNote(line: number, text: string): BoardNoteItem {
 }
 
 export function makeProject(id: string, patch: Partial<BoardProject> = {}): BoardProject {
-  return { id, name: id, title: id, parent: null, depth: 0, path: `/vault/${id}.md`, workspace: null, workspaceSource: null, ...patch };
+  return { id, name: id, title: id, parent: null, depth: 0, path: `/vault/${id}.md`, workspace: null, workspaceSource: null, pickerHidden: false, ...patch };
 }
 
 export function makeToday(patch: Partial<BoardToday> = {}): BoardToday {

@@ -221,6 +221,14 @@ export function settingsRouter(): Router {
         }
         tasksPatch.exclude = patterns;
       }
+      if ("pickerHide" in tasksBody) {
+        const patterns = stringList(tasksBody.pickerHide);
+        if (!patterns) {
+          res.status(400).json({ error: "tasks.pickerHide must be an array of non-empty strings" });
+          return;
+        }
+        tasksPatch.pickerHide = patterns;
+      }
       for (const key of ["workspaceKey", "parentKey"] as const) {
         if (!(key in tasksBody)) continue;
         const value = tasksBody[key];

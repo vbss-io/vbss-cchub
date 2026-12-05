@@ -90,6 +90,7 @@ function settingsFor(root: string): DelegationSettings {
       prefixes: { blocked: ["BLOCK", "BLOCKED"], hold: ["HOLD"], archived: ["ARCHIVED"] },
       separator: " - ",
       exclude: ["_*"],
+      pickerHide: [],
       workspaceKey: "workspace",
       parentKey: "parent",
       delegatePrompt: null,

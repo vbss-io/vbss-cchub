@@ -58,6 +58,7 @@ test("editing any field and saving sends the whole tasks block, trimmed and pars
   change(field("p"), " q ");
   change(field("4"), " 5 ");
   change(field("_*"), "arquivo, _*");
+  change(field("low-volume"), " baixo-volume , clients/old ");
   const keys = document.querySelectorAll<HTMLInputElement>("input.in:not([placeholder])");
   change(keys[0] as HTMLInputElement, " ws ");
   change(keys[1] as HTMLInputElement, " up ");
@@ -75,6 +76,7 @@ test("editing any field and saving sends the whole tasks block, trimmed and pars
       doneSection: "Finished",
       doneStamp: " ✓ {{date}}",
       exclude: ["arquivo", "_*"],
+      pickerHide: ["baixo-volume", "clients/old"],
       workspaceKey: "ws",
       parentKey: "up",
       delegatePrompt: "Do {{task}}",
@@ -106,6 +108,7 @@ test("every kind of change makes the form dirty, and reverting it makes it clean
     [field("Done loops"), "X", "Done loops"],
     [field("p"), "x", "p"],
     [field("_*"), "x", "arquivo"],
+    [field("low-volume"), "x", ""],
   ];
   for (const [element, value, original] of checks) {
     change(element, value);

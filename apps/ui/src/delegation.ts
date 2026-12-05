@@ -122,6 +122,7 @@ export interface TasksFeatureSettings {
   doneSection: string;
   doneStamp: string;
   exclude: string[];
+  pickerHide: string[];
   workspaceKey: string;
   parentKey: string;
   delegatePrompt: string | null;
@@ -1221,6 +1222,7 @@ export interface BoardProject {
   path: string;
   workspace: string | null;
   workspaceSource: "own" | "inherited" | null;
+  pickerHidden: boolean;
 }
 
 export interface BoardToday {

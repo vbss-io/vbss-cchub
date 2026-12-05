@@ -97,7 +97,7 @@ import type { BoardNoteItem, BoardProject, BoardStatus, BoardTask, BoardToday } 
 
 function project(id: string, parent: string | null, depth: number, extra: Partial<BoardProject> = {}): BoardProject {
   const name = id.split("/").pop() as string;
-  return { id, name, title: name.toUpperCase(), parent, depth, path: `/vault/${id}.md`, workspace: null, workspaceSource: null, ...extra };
+  return { id, name, title: name.toUpperCase(), parent, depth, path: `/vault/${id}.md`, workspace: null, workspaceSource: null, pickerHidden: false, ...extra };
 }
 
 function task(projectId: string, line: number, title: string, status: BoardStatus = "todo", extra: Partial<BoardTask> = {}): BoardTask {
@@ -262,6 +262,21 @@ test("countedProjectOptions rolls descendants into the parent when subprojects a
     [4, 3, 1, 0, 1],
   );
   assert.equal(result.total, 5);
+});
+
+test("withoutPickerHidden drops hidden projects from the picker but keeps the selected one", () => {
+  const projects = PROJECTS.map((item) => (item.id.startsWith("acme/globex") ? { ...item, pickerHidden: true } : item));
+  const options = countedProjectOptions(projects, COUNTED_TASKS, true).options;
+  assert.deepEqual(
+    withoutPickerHidden(options, projects, null).map((option) => option.id),
+    ["acme", "personal"],
+  );
+  assert.deepEqual(
+    withoutPickerHidden(options, projects, "acme/globex/hooli").map((option) => option.id),
+    ["acme", "acme/globex/hooli", "personal"],
+  );
+  assert.equal(withoutPickerHidden(options, projects, null)[0]?.count, 4);
+  assert.equal(withoutPickerHidden(options, PROJECTS, null).length, options.length);
 });
 
 test("countedProjectOptions counts only the tasks it is given and leaves projectOptions alone", () => {
@@ -1228,6 +1243,7 @@ test("todayStatusBadge shows one badge, and an out of sync task shows only the o
 
 import {
   countedProjectOptions,
+  withoutPickerHidden,
   dailyItemOutOfSync,
   dailyItemRecurredToday,
   dueChip,

@@ -14,6 +14,7 @@ export function TasksTab({ enabled, settings, onSaveSettings }: SettingsTabProps
   const [doneSection, setDoneSection] = useState(settings?.tasks.doneSection ?? "");
   const [doneStamp, setDoneStamp] = useState(settings?.tasks.doneStamp ?? " ✅ {{date}}");
   const [exclude, setExclude] = useState(formatList(settings?.tasks.exclude ?? ["_*"]));
+  const [pickerHide, setPickerHide] = useState(formatList(settings?.tasks.pickerHide ?? []));
   const [workspaceKey, setWorkspaceKey] = useState(settings?.tasks.workspaceKey ?? "workspace");
   const [parentKey, setParentKey] = useState(settings?.tasks.parentKey ?? "parent");
   const [prompt, setPrompt] = useState(settings?.tasks.delegatePrompt ?? "");
@@ -33,6 +34,7 @@ export function TasksTab({ enabled, settings, onSaveSettings }: SettingsTabProps
     setDoneSection(settings?.tasks.doneSection ?? "");
     setDoneStamp(settings?.tasks.doneStamp ?? " ✅ {{date}}");
     setExclude(formatList(settings?.tasks.exclude ?? ["_*"]));
+    setPickerHide(formatList(settings?.tasks.pickerHide ?? []));
     setWorkspaceKey(settings?.tasks.workspaceKey ?? "workspace");
     setParentKey(settings?.tasks.parentKey ?? "parent");
     setPrompt(settings?.tasks.delegatePrompt ?? "");
@@ -52,6 +54,7 @@ export function TasksTab({ enabled, settings, onSaveSettings }: SettingsTabProps
     doneSection.trim() !== (settings?.tasks.doneSection ?? "") ||
     doneStamp !== (settings?.tasks.doneStamp ?? " ✅ {{date}}") ||
     exclude !== formatList(settings?.tasks.exclude ?? ["_*"]) ||
+    pickerHide !== formatList(settings?.tasks.pickerHide ?? []) ||
     workspaceKey.trim() !== (settings?.tasks.workspaceKey ?? "workspace") ||
     parentKey.trim() !== (settings?.tasks.parentKey ?? "parent") ||
     prompt !== (settings?.tasks.delegatePrompt ?? "") ||
@@ -77,6 +80,7 @@ export function TasksTab({ enabled, settings, onSaveSettings }: SettingsTabProps
           doneSection: doneSection.trim(),
           doneStamp,
           exclude: parseList(exclude),
+          pickerHide: parseList(pickerHide),
           workspaceKey: workspaceKey.trim(),
           parentKey: parentKey.trim(),
           delegatePrompt: prompt.trim() ? prompt : null,
@@ -195,6 +199,11 @@ export function TasksTab({ enabled, settings, onSaveSettings }: SettingsTabProps
             <span>Exclude</span>
             <input className="in" placeholder="_*" value={exclude} onChange={(event) => setExclude(event.target.value)} disabled={!enabled} />
             <small>Comma separated name patterns for files and folders to skip. Names starting with a dot are always skipped.</small>
+          </label>
+          <label className="field">
+            <span>Hide from project filter</span>
+            <input className="in" placeholder="low-volume" value={pickerHide} onChange={(event) => setPickerHide(event.target.value)} disabled={!enabled} />
+            <small>Comma separated name patterns for folders or pages left out of the Project filter. Their tasks still show under All projects and the parent project. A pattern with a slash matches the whole path, like clients/acme.</small>
           </label>
           <div className="frow frow--fields">
             <label className="field">

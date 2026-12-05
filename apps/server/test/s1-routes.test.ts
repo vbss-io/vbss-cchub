@@ -118,6 +118,8 @@ describe("settings routes", () => {
     ["tasks.prefixes.archived", { tasks: { prefixes: { archived: [] } } }],
     ["tasks.separator", { tasks: { separator: "x" } }],
     ["tasks.exclude", { tasks: { exclude: [1] } }],
+    ["tasks.pickerHide", { tasks: { pickerHide: [""] } }],
+    ["tasks.pickerHide", { tasks: { pickerHide: "low-volume" } }],
     ["tasks.workspaceKey", { tasks: { workspaceKey: "a b" } }],
     ["tasks.parentKey", { tasks: { parentKey: 3 } }],
     ["tasks.delegatePrompt", { tasks: { delegatePrompt: 5 } }],
