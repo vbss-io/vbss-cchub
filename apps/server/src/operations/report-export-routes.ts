@@ -2,13 +2,17 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { BadRequestError } from "../delegation-launch.js";
 import { sendError } from "../route-helpers.js";
 import { exportAllReports, getReportDir, parseReportDir, setReportDir } from "./report-export.js";
+import { getReportGitSettings, parseReportGitSettings, setReportGitSettings, type ReportGitSettings } from "./report-git.js";
 import { isObject } from "./validation.js";
 
 function withReportDir(req: Request, res: Response, next: NextFunction): void {
-  let pending: { dir: string | null } | undefined;
-  if (req.method === "PUT" && isObject(req.body) && req.body.reportDir !== undefined) {
+  let pending: { dir?: string | null; git?: Partial<ReportGitSettings> } | undefined;
+  if (req.method === "PUT" && isObject(req.body) && (req.body.reportDir !== undefined || req.body.reportGit !== undefined)) {
     try {
-      pending = { dir: parseReportDir(req.body.reportDir) };
+      pending = {
+        ...(req.body.reportDir === undefined ? {} : { dir: parseReportDir(req.body.reportDir) }),
+        ...(req.body.reportGit === undefined ? {} : { git: parseReportGitSettings(req.body.reportGit) }),
+      };
     } catch (err) {
       sendError(res, err);
       return;
@@ -17,8 +21,9 @@ function withReportDir(req: Request, res: Response, next: NextFunction): void {
   const send = res.json.bind(res);
   res.json = ((body: unknown): Response => {
     if (res.statusCode >= 400 || !isObject(body)) return send(body);
-    if (pending !== undefined) setReportDir(pending.dir);
-    return send({ ...body, reportDir: getReportDir() });
+    if (pending?.dir !== undefined) setReportDir(pending.dir);
+    if (pending?.git !== undefined) setReportGitSettings(pending.git);
+    return send({ ...body, reportDir: getReportDir(), reportGit: getReportGitSettings() });
   }) as Response["json"];
   next();
 }

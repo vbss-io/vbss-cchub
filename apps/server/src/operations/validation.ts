@@ -219,6 +219,7 @@ export function parseAgentConfig(value: unknown): AgentConfig {
     ...(source.permissions === undefined || source.permissions === null ? {} : { permissions: parseAgentPermissions(source.permissions) }),
     ...(source.area === undefined ? {} : { area: parseAgentArea(source.area) }),
     ...(source.memory === undefined || source.memory === null ? {} : { memory: parseAgentMemory(source.memory) }),
+    ...(source.commitDailyNote === undefined || source.commitDailyNote === null ? {} : { commitDailyNote: typeof source.commitDailyNote === "boolean" ? source.commitDailyNote : bad("config.commitDailyNote must be true or false") }),
   };
 }
 

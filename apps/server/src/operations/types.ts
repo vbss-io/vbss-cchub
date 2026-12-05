@@ -133,6 +133,7 @@ export interface AgentConfig {
   permissions?: AgentPermissions;
   area?: string | null;
   memory?: AgentMemoryConfig;
+  commitDailyNote?: boolean;
 }
 
 export interface GlobalLimits {
@@ -262,6 +263,16 @@ export interface OpsReportPayload {
   sourcesUsed: { sourceId: string; freshness: string | null }[];
 }
 
+export const REPORT_GIT_STATUSES = ["committed", "pushed", "no-changes", "failed"] as const;
+export type ReportGitStatus = (typeof REPORT_GIT_STATUSES)[number];
+
+export interface ReportGitOutcome {
+  status: ReportGitStatus;
+  commit: string | null;
+  error: string | null;
+  at: number;
+}
+
 export interface ReportRecord {
   id: string;
   agentId: string;
@@ -275,6 +286,7 @@ export interface ReportRecord {
   parentReportId: string | null;
   createdAt: number;
   readAt: number | null;
+  git: ReportGitOutcome | null;
 }
 
 export const DECISION_STATUSES = ["open", "acknowledged", "snoozed", "resolved"] as const;

@@ -1,12 +1,15 @@
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { getSetting, setSetting } from "../delegation-store.js";
+import { dailyFile } from "../daily.js";
+import { getSettings, getSetting, setSetting } from "../delegation-store.js";
 import { writeBrainFileAtomic } from "../second-brain.js";
 import { redactSecrets } from "../secrets.js";
+import { createNotification } from "./hub-actions.js";
 import { windowsPathProblem } from "./presets.js";
 import { SLUG_FALLBACK, slugify } from "./project-slug.js";
-import { getAgent, getProject, getReport, getSource, listReportIds } from "./store.js";
-import type { OpsReportPayload, ReportRecord } from "./types.js";
+import { enqueueReportGit, getReportGitSettings, runReportGit } from "./report-git.js";
+import { getAgent, getProject, getReport, getSource, listReportIds, setReportGit } from "./store.js";
+import type { OpsReportPayload, ReportGitOutcome, ReportRecord } from "./types.js";
 import { bad } from "./validation.js";
 
 const REPORT_DIR_KEY = "operations.reportDir";
@@ -149,11 +152,66 @@ function writeReport(dir: string, report: ReportRecord): string | null {
   return target;
 }
 
+const oneLineName = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+function dailyNoteFor(report: ReportRecord): string | null {
+  if (getAgent(report.agentId)?.config.commitDailyNote !== true) return null;
+  try {
+    return dailyFile(getSettings(), localDay(new Date(report.createdAt)));
+  } catch {
+    return null;
+  }
+}
+
+function recordGitOutcome(report: ReportRecord, outcome: ReportGitOutcome): void {
+  setReportGit(report.id, outcome);
+  if (outcome.status !== "failed") return;
+  createNotification({
+    agentId: report.agentId,
+    runId: report.runId,
+    reportId: report.id,
+    title: `Report not published to git: ${oneLineName(report.title).slice(0, 120)}`,
+    body: outcome.error ?? "The git job failed.",
+    severity: "warning",
+  });
+}
+
+export function scheduleReportGit(report: ReportRecord, file: string): Promise<ReportGitOutcome | null> {
+  const settings = getReportGitSettings();
+  if (!settings.commit) return Promise.resolve(null);
+  const name = getAgent(report.agentId)?.name ?? report.agentId;
+  const job = { reportFile: file, dailyNote: dailyNoteFor(report), subject: `docs(report): ${oneLineName(name)} ${localDay(new Date(report.createdAt))}`, push: settings.push };
+  return enqueueReportGit(async () => {
+    let outcome: ReportGitOutcome;
+    try {
+      outcome = await runReportGit(job);
+    } catch (err) {
+      outcome = { status: "failed", commit: null, error: err instanceof Error ? err.message : String(err), at: Date.now() };
+    }
+    try {
+      recordGitOutcome(report, outcome);
+    } catch (err) {
+      console.error(`operations report ${report.id} git outcome could not be recorded: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return outcome;
+  });
+}
+
+function startReportGit(report: ReportRecord, file: string): void {
+  try {
+    void scheduleReportGit(report, file);
+  } catch (err) {
+    console.error(`operations report ${report.id} git job could not start: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 export function exportNewReport(report: ReportRecord): string | null {
   const dir = getReportDir();
   if (dir === null) return null;
   try {
-    return writeReport(dir, report);
+    const written = writeReport(dir, report);
+    if (written !== null) startReportGit(report, written);
+    return written;
   } catch (err) {
     console.error(`operations report ${report.id} could not be exported to ${dir}: ${err instanceof Error ? err.message : String(err)}`);
     return null;

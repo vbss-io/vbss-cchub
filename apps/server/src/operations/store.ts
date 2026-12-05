@@ -18,6 +18,7 @@ import {
   type OperationsOverview,
   type OpsReportPayload,
   type ProjectRecord,
+  type ReportGitOutcome,
   type ReportRecord,
   type RunStatus,
   type RunTrigger,
@@ -114,6 +115,7 @@ if (!opsRunColumns.has("executed_at")) db.exec(`ALTER TABLE ops_agent_runs ADD C
 
 const opsReportColumns = new Set((db.prepare(`PRAGMA table_info(ops_reports)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsReportColumns.has("parent_report_id")) db.exec(`ALTER TABLE ops_reports ADD COLUMN parent_report_id TEXT`);
+if (!opsReportColumns.has("git_outcome")) db.exec(`ALTER TABLE ops_reports ADD COLUMN git_outcome TEXT`);
 
 const opsSourceColumns = new Set((db.prepare(`PRAGMA table_info(ops_sources)`).all() as { name: string }[]).map((column) => column.name));
 if (!opsSourceColumns.has("last_collected_at")) db.exec(`ALTER TABLE ops_sources ADD COLUMN last_collected_at INTEGER`);
@@ -202,6 +204,7 @@ interface ReportRow {
   parent_report_id: string | null;
   created_at: number;
   read_at: number | null;
+  git_outcome: string | null;
 }
 
 const toProject = (row: ProjectRow): ProjectRecord => ({
@@ -266,6 +269,7 @@ const toReport = (row: ReportRow): ReportRecord => ({
   parentReportId: row.parent_report_id,
   createdAt: row.created_at,
   readAt: row.read_at,
+  git: row.git_outcome ? (JSON.parse(row.git_outcome) as ReportGitOutcome) : null,
 });
 
 const projectColumns = `id, name, slug, key_metrics, created_at, updated_at`;
@@ -463,7 +467,7 @@ export interface NewReport {
   parentReportId?: string | null;
 }
 
-const reportColumns = `id, agent_id, run_id, title, period_from, period_to, body, structured, audience, parent_report_id, created_at, read_at`;
+const reportColumns = `id, agent_id, run_id, title, period_from, period_to, body, structured, audience, parent_report_id, created_at, read_at, git_outcome`;
 
 export function createReport(input: NewReport): ReportRecord {
   const id = randomUUID();
@@ -497,6 +501,10 @@ export function listReports(options: { agentId?: string | null; limit?: number }
     ? db.prepare(`SELECT ${reportColumns} FROM ops_reports WHERE agent_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(options.agentId, limit)
     : db.prepare(`SELECT ${reportColumns} FROM ops_reports ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(limit);
   return (rows as ReportRow[]).map(toReport);
+}
+
+export function setReportGit(id: string, outcome: ReportGitOutcome): void {
+  db.prepare(`UPDATE ops_reports SET git_outcome = ? WHERE id = ?`).run(JSON.stringify(outcome), id);
 }
 
 export function listReportIds(): string[] {

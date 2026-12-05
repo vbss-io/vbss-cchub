@@ -7,6 +7,7 @@ import { cancelChainRun, chainRunView, chainView, reconcileChain, startChainRun 
 import { createChain, getChain, listChainRuns, listChains, updateChain } from "./chain-store.js";
 import { OpsConflictError } from "./hub-actions.js";
 import { OpsRunRefused } from "./runner.js";
+import { assertChainScheduleFree } from "./schedule-deps.js";
 import { getAgent } from "./store.js";
 import { bad, object } from "./validation.js";
 
@@ -79,7 +80,10 @@ export function chainRouter(): Router {
       const current = existingChain(req);
       const body = bodyOf(req);
       const config = body.config === undefined ? undefined : parseChainConfigPatch(body.config, current.config);
-      if (config) assertChainAgents(config, usableAgent);
+      if (config) {
+        assertChainAgents(config, usableAgent);
+        assertChainScheduleFree(current.id, config.schedule);
+      }
       const chain = updateChain(current.id, { name: body.name === undefined ? undefined : parseChainName(body.name), config });
       reconcileChain(chain.id);
       notifyChanged();

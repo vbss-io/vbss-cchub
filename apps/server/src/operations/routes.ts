@@ -26,6 +26,7 @@ import { reportExportRouter } from "./report-export-routes.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { runRouter } from "./run-routes.js";
 import { syncAgentRoutine } from "./runner.js";
+import { assertAgentScheduleFree } from "./schedule-deps.js";
 import { sourceTestRouter } from "./source-routes.js";
 import { uploadRouter } from "./upload-routes.js";
 import {
@@ -224,6 +225,7 @@ function agentsRouter(): Router {
       if (config) {
         assertSourcesExist(config);
         assertConsults(config, id, consultable);
+        assertAgentScheduleFree(id, config.schedule);
       }
       updateAgent(id, { name: body.name === undefined ? undefined : parseName(body.name, "name"), config });
       syncAgentRoutine(id);
