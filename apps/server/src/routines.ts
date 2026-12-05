@@ -4,14 +4,21 @@ import { config } from "./config.js";
 import { createInternalTask, delegateTask, onRunFinished, startRun, type RunFinishedInfo } from "./delegation-launch.js";
 import { getSettings, listReports, listTasks } from "./delegation-store.js";
 import type { TaskRecord } from "./delegation-types.js";
+import { hadUserActivityOn } from "./routine-activity.js";
+import { launchDailyAction, RoutineSkip } from "./routine-daily.js";
+import { pendingDependencies } from "./routine-deps.js";
 import { decideDue, detectClockJump } from "./routine-schedule.js";
 import {
   advanceRoutine,
   finishRoutineRun,
+  getRoutine,
+  getRoutineRun,
   getRoutineSettings,
   insertRoutineRun,
   listRoutines,
+  listWaitingRuns,
   markRoutineRunsInterrupted,
+  resumeWaitingRun,
   runningRoutineRun,
   runningRoutineRunForTask,
   unreadInboxCount,
@@ -20,6 +27,7 @@ import {
   type RoutineRunStatus,
   type RoutineTrigger,
 } from "./routine-store.js";
+import { localDate } from "./second-brain.js";
 import { broadcast } from "./sse.js";
 import { isDirectory, samePath } from "./workspaces.js";
 import { addChainHooks, evaluateRunningChains, startChainRun, syncChainRoutines } from "./operations/chain-runner.js";
@@ -86,7 +94,8 @@ function folderBusy(routine: RoutineRecord): boolean {
   );
 }
 
-function launchRoutineTask(routine: RoutineRecord, trigger: RoutineTrigger, routineRunId: string): TaskRecord {
+function launchRoutineTask(routine: RoutineRecord, trigger: RoutineTrigger, routineRunId: string, now: number): TaskRecord {
+  if (routine.action === "daily") return launchDailyAction({ manual: trigger === "manual", now });
   if (routine.agentId) return runAgent(routine.agentId, { trigger, routineRunId }).task;
   const source = routineSource(routine.id);
   if (routine.workspace) {
@@ -127,28 +136,80 @@ export function settleChainRoutineRun(run: ChainRunRecord): RoutineRunRecord | n
   return finished;
 }
 
-function fireChainRoutine(routine: RoutineRecord, chainId: string, options: FireOptions, now: number): RoutineRunRecord {
-  const routineRunId = randomUUID();
+interface RunSlot {
+  id: string;
+  routine: RoutineRecord;
+  trigger: RoutineTrigger;
+  dueAt: number | null;
+  note: string | null;
+  missedSlots: number | null;
+  resumed: boolean;
+}
+
+function recordRun(slot: RunSlot, status: RoutineRunStatus, now: number, fields: { taskId?: string | null; note?: string | null; error?: string | null } = {}): RoutineRunRecord {
+  const note = fields.note === undefined ? slot.note : fields.note;
+  const taskId = fields.taskId ?? null;
+  const error = fields.error ?? null;
+  if (slot.resumed) return resumeWaitingRun(slot.id, { status, taskId, note, error }, now) ?? (getRoutineRun(slot.id) as RoutineRunRecord);
+  return insertRoutineRun({ id: slot.id, routineId: slot.routine.id, taskId, trigger: slot.trigger, status, dueAt: slot.dueAt, startedAt: now, note, error, missedSlots: slot.missedSlots });
+}
+
+function skipRun(slot: RunSlot, reason: string, note: string, now: number): RoutineRunRecord {
+  if (slot.trigger === "manual") throw new RoutineGateError(reason);
+  const skipped = recordRun(slot, "skipped", now, { note });
+  broadcastInbox(skipped, slot.routine.name);
+  return skipped;
+}
+
+function launchFailed(slot: RunSlot, err: unknown, now: number): RoutineRunRecord {
+  if (err instanceof OpsRunRefused && err.skip) return skipRun(slot, err.message, `Operations skipped this run: ${err.message}`, now);
+  if (err instanceof RoutineSkip) return skipRun(slot, err.message, err.message, now);
+  const failed = recordRun(slot, "failed", now, { error: err instanceof Error ? err.message : String(err) });
+  broadcastInbox(failed, slot.routine.name);
+  return failed;
+}
+
+function launchChain(slot: RunSlot, chainId: string, now: number): RoutineRunRecord {
   let chainRun: ChainRunRecord;
   try {
-    chainRun = startChainRun(chainId, { trigger: options.trigger, routineRunId, now });
+    chainRun = startChainRun(chainId, { trigger: slot.trigger, routineRunId: slot.id, now });
   } catch (err) {
-    if (err instanceof OpsRunRefused && err.skip) {
-      if (options.trigger === "manual") throw new RoutineGateError(err.message);
-      const skipped = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "skipped", dueAt: options.dueAt, startedAt: now, note: `Operations skipped this run: ${err.message}`, missedSlots: options.missedSlots ?? null });
-      broadcastInbox(skipped, routine.name);
-      return skipped;
-    }
-    const failed = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "failed", dueAt: options.dueAt, startedAt: now, error: err instanceof Error ? err.message : String(err), note: options.note ?? null, missedSlots: options.missedSlots ?? null });
-    broadcastInbox(failed, routine.name);
-    return failed;
+    return launchFailed(slot, err, now);
   }
-  const run = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "running", dueAt: options.dueAt, startedAt: now, note: options.note ?? null, missedSlots: options.missedSlots ?? null });
-  advanceRoutine(routine.id, routine.nextFireAt, now);
+  const run = recordRun(slot, "running", now);
+  advanceRoutine(slot.routine.id, slot.routine.nextFireAt, now);
   broadcast("routines", { changedAt: now });
   const current = getChainRun(chainRun.id);
   return (current && current.status !== "running" ? settleChainRoutineRun(current) : null) ?? run;
 }
+
+function launch(slot: RunSlot, now: number): RoutineRunRecord {
+  const { routine } = slot;
+  if (folderBusy(routine)) {
+    if (slot.trigger === "manual") throw new RoutineGateError("the folder is busy with another running task");
+    const skipped = recordRun(slot, "skipped", now, { note: "folder busy with another running task" });
+    broadcastInbox(skipped);
+    return skipped;
+  }
+  if (routine.chainId && routine.action !== "daily") return launchChain(slot, routine.chainId, now);
+  let task: TaskRecord;
+  try {
+    task = launchRoutineTask(routine, slot.trigger, slot.id, now);
+  } catch (err) {
+    return launchFailed(slot, err, now);
+  }
+  const run = recordRun(slot, "running", now, { taskId: task.id });
+  advanceRoutine(routine.id, routine.nextFireAt, now);
+  broadcast("routines", { changedAt: now });
+  return run;
+}
+
+const joinNotes = (...parts: (string | null)[]): string | null => {
+  const kept = parts.filter((part): part is string => part !== null && part !== "");
+  return kept.length > 0 ? kept.join("; ") : null;
+};
+
+const namesOf = (names: string[]): string => names.map((name) => `"${name}"`).join(", ");
 
 export interface FireOptions {
   trigger: RoutineTrigger;
@@ -164,48 +225,88 @@ export function fireRoutine(routine: RoutineRecord, options: FireOptions): Routi
   const now = options.now ?? Date.now();
   const busy = runningRoutineRun(routine.id);
   if (busy) {
-    if (options.trigger === "manual") throw new RoutineGateError("this routine is still running");
+    if (options.trigger === "manual") throw new RoutineGateError(busy.status === "waiting" ? "this routine is waiting for other routines" : "this routine is still running");
     const skipped = insertRoutineRun({ routineId: routine.id, taskId: null, trigger: options.trigger, status: "skipped", dueAt: options.dueAt, startedAt: now, note: "the previous run was still in progress", missedSlots: options.missedSlots ?? null });
     broadcastInbox(skipped);
     return skipped;
   }
-  if (folderBusy(routine)) {
-    if (options.trigger === "manual") throw new RoutineGateError("the folder is busy with another running task");
-    const skipped = insertRoutineRun({ routineId: routine.id, taskId: null, trigger: options.trigger, status: "skipped", dueAt: options.dueAt, startedAt: now, note: "folder busy with another running task", missedSlots: options.missedSlots ?? null });
-    broadcastInbox(skipped);
-    return skipped;
-  }
-  if (routine.chainId) return fireChainRoutine(routine, routine.chainId, options, now);
-  let task: TaskRecord;
-  const routineRunId = randomUUID();
-  try {
-    task = launchRoutineTask(routine, options.trigger, routineRunId);
-  } catch (err) {
-    if (err instanceof OpsRunRefused && err.skip) {
-      if (options.trigger === "manual") throw new RoutineGateError(err.message);
-      const skipped = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: null, trigger: options.trigger, status: "skipped", dueAt: options.dueAt, startedAt: now, note: `Operations skipped this run: ${err.message}`, missedSlots: options.missedSlots ?? null });
+  const slot: RunSlot = { id: randomUUID(), routine, trigger: options.trigger, dueAt: options.dueAt, note: options.note ?? null, missedSlots: options.missedSlots ?? null, resumed: false };
+  if (options.trigger !== "manual") {
+    if (routine.onlyIfActivity && !hadUserActivityOn(localDate(new Date(now)))) {
+      const skipped = recordRun(slot, "skipped", now, { note: "no activity today" });
       broadcastInbox(skipped, routine.name);
       return skipped;
     }
-    const failed = insertRoutineRun({
-      id: routineRunId,
-      routineId: routine.id,
-      taskId: null,
-      trigger: options.trigger,
-      status: "failed",
-      dueAt: options.dueAt,
-      startedAt: now,
-      error: err instanceof Error ? err.message : String(err),
-      note: options.note ?? null,
-      missedSlots: options.missedSlots ?? null,
-    });
-    broadcastInbox(failed, routine.name);
-    return failed;
+    const pending = pendingDependencies(routine, options.dueAt ?? now);
+    if (pending.length > 0) {
+      const names = pending.map((item) => item.name);
+      const waiting = insertRoutineRun({
+        id: slot.id,
+        routineId: routine.id,
+        taskId: null,
+        trigger: options.trigger,
+        status: "waiting",
+        dueAt: options.dueAt,
+        startedAt: now,
+        note: joinNotes(slot.note, `waiting for ${namesOf(names)}`),
+        missedSlots: slot.missedSlots,
+        waitState: { baseNote: slot.note, names },
+      });
+      broadcastInbox(waiting, routine.name);
+      return waiting;
+    }
   }
-  const run = insertRoutineRun({ id: routineRunId, routineId: routine.id, taskId: task.id, trigger: options.trigger, status: "running", dueAt: options.dueAt, startedAt: now, note: options.note ?? null, missedSlots: options.missedSlots ?? null });
-  advanceRoutine(routine.id, routine.nextFireAt, now);
-  broadcast("routines", { changedAt: now });
-  return run;
+  return launch(slot, now);
+}
+
+const MINUTE_MS = 60_000;
+const RESUME_PASSES = 10;
+let resuming = false;
+
+function resumeOne(run: RoutineRunRecord, baseNote: string | null, names: string[], now: number): RoutineRunRecord | null {
+  const routine = getRoutine(run.routineId);
+  if (!routine) return null;
+  const slot: RunSlot = { id: run.id, routine, trigger: run.trigger, dueAt: run.dueAt, note: baseNote, missedSlots: run.missedSlots, resumed: true };
+  if (!routine.enabled) {
+    const skipped = recordRun(slot, "skipped", now, { note: joinNotes(baseNote, "the routine was paused while it waited") });
+    broadcastInbox(skipped, routine.name);
+    return skipped;
+  }
+  const pending = pendingDependencies(routine, run.dueAt ?? run.startedAt);
+  const waitedMs = Math.max(now - run.startedAt, 0);
+  if (pending.length > 0 && waitedMs < routine.waitLimitMinutes * MINUTE_MS) return null;
+  const waitNote =
+    pending.length === 0
+      ? `waited for ${namesOf(names)}`
+      : `waited ${Math.round(waitedMs / MINUTE_MS)} min for ${namesOf(pending.map((item) => item.name))}, started without them`;
+  slot.note = joinNotes(baseNote, waitNote);
+  return launch(slot, now);
+}
+
+export function resumeWaitingRuns(now: number = Date.now()): RoutineRunRecord[] {
+  if (resuming || schedulerGate()) return [];
+  resuming = true;
+  const resumed: RoutineRunRecord[] = [];
+  try {
+    for (let pass = 0; pass < RESUME_PASSES; pass += 1) {
+      let progressed = false;
+      for (const { run, wait } of listWaitingRuns()) {
+        try {
+          const outcome = resumeOne(run, wait.baseNote, wait.names, now);
+          if (outcome) {
+            resumed.push(outcome);
+            progressed = true;
+          }
+        } catch (err) {
+          console.error(`waiting routine run ${run.id} could not resume: ${String(err)}`);
+        }
+      }
+      if (!progressed) break;
+    }
+  } finally {
+    resuming = false;
+  }
+  return resumed;
 }
 
 function summaryFor(info: RunFinishedInfo): string | null {
@@ -227,7 +328,8 @@ const STATUS_BY_OUTCOME: Record<string, RoutineRunStatus> = {
 
 export function handleRunFinished(info: RunFinishedInfo): RoutineRunRecord | null {
   const fromOperations = parseOpsCreatedBy(info.task.createdBy) !== null;
-  if (routineIdOfTask(info.task) === null && !fromOperations) return null;
+  const fromDaily = info.task.createdBy === "daily";
+  if (routineIdOfTask(info.task) === null && !fromOperations && !fromDaily) return null;
   const pending = runningRoutineRunForTask(info.task.id);
   if (!pending) return null;
   const status = STATUS_BY_OUTCOME[info.status] ?? "failed";
@@ -235,12 +337,13 @@ export function handleRunFinished(info: RunFinishedInfo): RoutineRunRecord | nul
   const finished = finishRoutineRun(pending.id, { status, summary, error: status === "completed" ? null : info.error });
   if (!finished) return null;
   broadcastInbox(finished, info.task.title);
+  resumeWaitingRuns();
   return finished;
 }
 
 export interface TickOutcome {
   routineId: string;
-  action: "run" | "catch-up" | "missed" | "wait" | "blocked";
+  action: "run" | "catch-up" | "missed" | "wait" | "blocked" | "resume";
   run: RoutineRunRecord | null;
 }
 
@@ -258,6 +361,10 @@ export function runSchedulerTick(now: number = Date.now(), resumed = false): Tic
   const gate = schedulerGate();
   const catchUpMs = getRoutineSettings().catchUpHours * 3_600_000;
   const outcomes: TickOutcome[] = [];
+  const pushResumed = (runs: RoutineRunRecord[]): void => {
+    for (const run of runs) outcomes.push({ routineId: run.routineId, action: "resume", run });
+  };
+  pushResumed(resumeWaitingRuns(now));
   for (const routine of listRoutines()) {
     if (!routine.enabled || routine.nextFireAt === null) continue;
     const decision = decideDue({ schedule: routine.schedule, anchor: routine.anchorAt, nextFireAt: routine.nextFireAt, now, catchUpMs });
@@ -296,6 +403,7 @@ export function runSchedulerTick(now: number = Date.now(), resumed = false): Tic
       outcomes.push({ routineId: routine.id, action: "blocked", run: null });
     }
   }
+  pushResumed(resumeWaitingRuns(now));
   return outcomes;
 }
 
@@ -308,7 +416,11 @@ let chainUnsubscribe: (() => void) | null = null;
 export function ensureRoutineListener(): void {
   ensureOperationsListener();
   ensureDecisionActions();
-  chainUnsubscribe ??= addChainHooks({ finished: (run) => void settleChainRoutineRun(run) });
+  chainUnsubscribe ??= addChainHooks({
+    finished: (run) => {
+      if (settleChainRoutineRun(run)) resumeWaitingRuns();
+    },
+  });
   if (unsubscribe) return;
   unsubscribe = onRunFinished((info) => {
     handleRunFinished(info);

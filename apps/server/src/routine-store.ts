@@ -42,17 +42,33 @@ db.exec(`
 `);
 
 const hubRoutineColumns = new Set((db.prepare(`PRAGMA table_info(hub_routines)`).all() as { name: string }[]).map((column) => column.name));
-for (const [name, type] of [["agent_id", "TEXT"], ["chain_id", "TEXT"]] as const) {
+for (const [name, type] of [
+  ["agent_id", "TEXT"],
+  ["chain_id", "TEXT"],
+  ["action", "TEXT"],
+  ["only_if_activity", "INTEGER NOT NULL DEFAULT 0"],
+  ["wait_for", "TEXT"],
+  ["wait_limit_minutes", "INTEGER"],
+] as const) {
   if (!hubRoutineColumns.has(name)) db.exec(`ALTER TABLE hub_routines ADD COLUMN ${name} ${type}`);
 }
+const hubRoutineRunColumns = new Set((db.prepare(`PRAGMA table_info(hub_routine_runs)`).all() as { name: string }[]).map((column) => column.name));
+if (!hubRoutineRunColumns.has("wait_state")) db.exec(`ALTER TABLE hub_routine_runs ADD COLUMN wait_state TEXT`);
 db.exec(`CREATE INDEX IF NOT EXISTS idx_hub_routines_agent ON hub_routines(agent_id)`);
 db.exec(`CREATE INDEX IF NOT EXISTS idx_hub_routines_chain ON hub_routines(chain_id)`);
 
 export const ROUTINE_TRIGGERS = ["schedule", "catch-up", "manual"] as const;
 export type RoutineTrigger = (typeof ROUTINE_TRIGGERS)[number];
 
-export const ROUTINE_RUN_STATUSES = ["running", "completed", "attention", "failed", "cancelled", "interrupted", "missed", "skipped"] as const;
+export const ROUTINE_RUN_STATUSES = ["running", "completed", "attention", "failed", "cancelled", "interrupted", "missed", "skipped", "waiting"] as const;
 export type RoutineRunStatus = (typeof ROUTINE_RUN_STATUSES)[number];
+
+export const ROUTINE_ACTIONS = ["default", "daily"] as const;
+export type RoutineAction = (typeof ROUTINE_ACTIONS)[number];
+
+export const WAIT_LIMIT_MINUTES_DEFAULT = 180;
+export const WAIT_LIMIT_MINUTES_MIN = 5;
+export const WAIT_LIMIT_MINUTES_MAX = 1440;
 
 export interface RoutineRecord {
   id: string;
@@ -72,6 +88,15 @@ export interface RoutineRecord {
   updatedAt: number;
   agentId: string | null;
   chainId: string | null;
+  action: RoutineAction;
+  onlyIfActivity: boolean;
+  waitFor: string[];
+  waitLimitMinutes: number;
+}
+
+export interface RoutineWaitState {
+  baseNote: string | null;
+  names: string[];
 }
 
 export interface RoutineRunRecord {
@@ -111,6 +136,10 @@ interface RoutineRow {
   updated_at: number;
   agent_id: string | null;
   chain_id: string | null;
+  action: string | null;
+  only_if_activity: number | null;
+  wait_for: string | null;
+  wait_limit_minutes: number | null;
 }
 
 interface RoutineRunRow {
@@ -128,6 +157,7 @@ interface RoutineRunRow {
   note: string | null;
   missed_slots: number | null;
   read_at: number | null;
+  wait_state?: string | null;
 }
 
 const FALLBACK_SCHEDULE: RoutineSchedule = { kind: "daily", time: "09:00" };
@@ -140,6 +170,32 @@ function parseStoredSchedule(raw: string): RoutineSchedule {
     return FALLBACK_SCHEDULE;
   }
 }
+
+function parseWaitFor(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseWaitState(raw: string | null | undefined): RoutineWaitState {
+  if (!raw) return { baseNote: null, names: [] };
+  try {
+    const parsed = JSON.parse(raw) as { baseNote?: unknown; names?: unknown };
+    return {
+      baseNote: typeof parsed.baseNote === "string" ? parsed.baseNote : null,
+      names: Array.isArray(parsed.names) ? parsed.names.filter((item): item is string => typeof item === "string") : [],
+    };
+  } catch {
+    return { baseNote: null, names: [] };
+  }
+}
+
+const waitLimitOf = (value: number | null): number =>
+  value !== null && Number.isInteger(value) && value >= WAIT_LIMIT_MINUTES_MIN && value <= WAIT_LIMIT_MINUTES_MAX ? value : WAIT_LIMIT_MINUTES_DEFAULT;
 
 const toRoutine = (row: RoutineRow): RoutineRecord => ({
   id: row.id,
@@ -159,6 +215,10 @@ const toRoutine = (row: RoutineRow): RoutineRecord => ({
   updatedAt: row.updated_at,
   agentId: row.agent_id ?? null,
   chainId: row.chain_id ?? null,
+  action: row.action === "daily" ? "daily" : "default",
+  onlyIfActivity: row.only_if_activity === 1,
+  waitFor: parseWaitFor(row.wait_for),
+  waitLimitMinutes: waitLimitOf(row.wait_limit_minutes),
 });
 
 const toRoutineRun = (row: RoutineRunRow): RoutineRunRecord => ({
@@ -183,8 +243,8 @@ const toRoutineRun = (row: RoutineRunRow): RoutineRunRecord => ({
 const RUN_SELECT = `SELECT rr.*, r.name AS routine_name FROM hub_routine_runs rr LEFT JOIN hub_routines r ON r.id = rr.routine_id`;
 
 const insertRoutineStmt = db.prepare(`
-  INSERT INTO hub_routines (id, name, prompt, workspace, repo, cwd, runner, model, schedule, enabled, anchor_at, next_fire_at, last_fired_at, created_at, updated_at, agent_id, chain_id)
-  VALUES (@id, @name, @prompt, @workspace, @repo, @cwd, @runner, @model, @schedule, @enabled, @anchorAt, @nextFireAt, NULL, @now, @now, @agentId, @chainId)
+  INSERT INTO hub_routines (id, name, prompt, workspace, repo, cwd, runner, model, schedule, enabled, anchor_at, next_fire_at, last_fired_at, created_at, updated_at, agent_id, chain_id, action, only_if_activity, wait_for, wait_limit_minutes)
+  VALUES (@id, @name, @prompt, @workspace, @repo, @cwd, @runner, @model, @schedule, @enabled, @anchorAt, @nextFireAt, NULL, @now, @now, @agentId, @chainId, @action, @onlyIfActivity, @waitFor, @waitLimitMinutes)
 `);
 const getRoutineStmt = db.prepare(`SELECT * FROM hub_routines WHERE id = ?`);
 const getRoutineByAgentStmt = db.prepare(`SELECT * FROM hub_routines WHERE agent_id = ? ORDER BY created_at ASC, rowid ASC LIMIT 1`);
@@ -192,19 +252,28 @@ const getRoutineByChainStmt = db.prepare(`SELECT * FROM hub_routines WHERE chain
 const listRoutinesStmt = db.prepare(`SELECT * FROM hub_routines ORDER BY created_at ASC, rowid ASC`);
 const updateRoutineStmt = db.prepare(`
   UPDATE hub_routines SET name = @name, prompt = @prompt, workspace = @workspace, repo = @repo, cwd = @cwd, runner = @runner, model = @model,
-    schedule = @schedule, enabled = @enabled, anchor_at = @anchorAt, next_fire_at = @nextFireAt, updated_at = @now
+    schedule = @schedule, enabled = @enabled, anchor_at = @anchorAt, next_fire_at = @nextFireAt, updated_at = @now,
+    action = @action, only_if_activity = @onlyIfActivity, wait_for = @waitFor, wait_limit_minutes = @waitLimitMinutes
   WHERE id = @id
 `);
 const deleteRoutineStmt = db.prepare(`DELETE FROM hub_routines WHERE id = ?`);
 const deleteRoutineRunsStmt = db.prepare(`DELETE FROM hub_routine_runs WHERE routine_id = ?`);
 const advanceRoutineStmt = db.prepare(`UPDATE hub_routines SET next_fire_at = @nextFireAt, last_fired_at = COALESCE(@firedAt, last_fired_at) WHERE id = @id`);
 const insertRunStmt = db.prepare(`
-  INSERT INTO hub_routine_runs (id, routine_id, task_id, trigger, status, due_at, started_at, finished_at, summary, error, note, missed_slots, read_at)
-  VALUES (@id, @routineId, @taskId, @trigger, @status, @dueAt, @startedAt, @finishedAt, @summary, @error, @note, @missedSlots, NULL)
+  INSERT INTO hub_routine_runs (id, routine_id, task_id, trigger, status, due_at, started_at, finished_at, summary, error, note, missed_slots, read_at, wait_state)
+  VALUES (@id, @routineId, @taskId, @trigger, @status, @dueAt, @startedAt, @finishedAt, @summary, @error, @note, @missedSlots, NULL, @waitState)
 `);
 const getRunStmt = db.prepare(`${RUN_SELECT} WHERE rr.id = ?`);
 const runningForTaskStmt = db.prepare(`${RUN_SELECT} WHERE rr.task_id = ? AND rr.status = 'running' LIMIT 1`);
-const runningForRoutineStmt = db.prepare(`${RUN_SELECT} WHERE rr.routine_id = ? AND rr.status = 'running' ORDER BY rr.started_at DESC LIMIT 1`);
+const runningForRoutineStmt = db.prepare(`${RUN_SELECT} WHERE rr.routine_id = ? AND rr.status IN ('running', 'waiting') ORDER BY rr.started_at DESC LIMIT 1`);
+const waitingRunsStmt = db.prepare(`${RUN_SELECT} WHERE rr.status = 'waiting' ORDER BY rr.started_at ASC, rr.rowid ASC`);
+const resumeWaitingStmt = db.prepare(`
+  UPDATE hub_routine_runs SET status = @status, task_id = @taskId, note = @note, error = @error, finished_at = @finishedAt, read_at = NULL WHERE id = @id AND status = 'waiting'
+`);
+const settledOnDayStmt = db.prepare(`
+  SELECT 1 AS settled FROM hub_routine_runs WHERE routine_id = ? AND due_at >= ? AND due_at < ? AND status NOT IN ('running', 'waiting') LIMIT 1
+`);
+const setWaitForStmt = db.prepare(`UPDATE hub_routines SET wait_for = @waitFor WHERE id = @id`);
 const runsForRoutineStmt = db.prepare(`${RUN_SELECT} WHERE rr.routine_id = ? ORDER BY rr.started_at DESC, rr.rowid DESC LIMIT ?`);
 const lastRunForRoutineStmt = db.prepare(`${RUN_SELECT} WHERE rr.routine_id = ? ORDER BY rr.started_at DESC, rr.rowid DESC LIMIT 1`);
 const finishRunStmt = db.prepare(`
@@ -232,7 +301,13 @@ export interface RoutineInput {
   enabled: boolean;
   agentId?: string | null;
   chainId?: string | null;
+  action?: RoutineAction;
+  onlyIfActivity?: boolean;
+  waitFor?: string[];
+  waitLimitMinutes?: number;
 }
+
+const waitForColumn = (ids: string[]): string | null => (ids.length > 0 ? JSON.stringify(ids) : null);
 
 export function createRoutine(input: RoutineInput, now: number = Date.now()): RoutineRecord {
   const id = randomUUID();
@@ -252,6 +327,10 @@ export function createRoutine(input: RoutineInput, now: number = Date.now()): Ro
     now,
     agentId: input.agentId ?? null,
     chainId: input.chainId ?? null,
+    action: input.action === "daily" ? "daily" : null,
+    onlyIfActivity: input.onlyIfActivity ? 1 : 0,
+    waitFor: waitForColumn(input.waitFor ?? []),
+    waitLimitMinutes: input.waitLimitMinutes ?? null,
   });
   return getRoutine(id) as RoutineRecord;
 }
@@ -297,12 +376,19 @@ export function updateRoutine(id: string, patch: Partial<RoutineInput>, now: num
     anchorAt,
     nextFireAt,
     now,
+    action: next.action === "daily" ? "daily" : null,
+    onlyIfActivity: next.onlyIfActivity ? 1 : 0,
+    waitFor: waitForColumn(next.waitFor),
+    waitLimitMinutes: next.waitLimitMinutes,
   });
   return getRoutine(id);
 }
 
 export function deleteRoutine(id: string): boolean {
   const remove = db.transaction(() => {
+    for (const routine of listRoutines()) {
+      if (routine.waitFor.includes(id)) setWaitForStmt.run({ id: routine.id, waitFor: waitForColumn(routine.waitFor.filter((item) => item !== id)) });
+    }
     deleteRoutineRunsStmt.run(id);
     return deleteRoutineStmt.run(id).changes > 0;
   });
@@ -325,6 +411,7 @@ export function insertRoutineRun(input: {
   error?: string | null;
   note?: string | null;
   missedSlots?: number | null;
+  waitState?: RoutineWaitState | null;
 }): RoutineRunRecord {
   const id = input.id ?? randomUUID();
   const startedAt = input.startedAt ?? Date.now();
@@ -336,11 +423,12 @@ export function insertRoutineRun(input: {
     status: input.status,
     dueAt: input.dueAt,
     startedAt,
-    finishedAt: input.status === "running" ? null : startedAt,
+    finishedAt: input.status === "running" || input.status === "waiting" ? null : startedAt,
     summary: input.summary ?? null,
     error: input.error ?? null,
     note: input.note ?? null,
     missedSlots: input.missedSlots ?? null,
+    waitState: input.waitState ? JSON.stringify(input.waitState) : null,
   });
   return getRoutineRun(id) as RoutineRunRecord;
 }
@@ -358,6 +446,24 @@ export function runningRoutineRunForTask(taskId: string): RoutineRunRecord | nul
 export function runningRoutineRun(routineId: string): RoutineRunRecord | null {
   const row = runningForRoutineStmt.get(routineId) as RoutineRunRow | undefined;
   return row ? toRoutineRun(row) : null;
+}
+
+export function listWaitingRuns(): { run: RoutineRunRecord; wait: RoutineWaitState }[] {
+  return (waitingRunsStmt.all() as RoutineRunRow[]).map((row) => ({ run: toRoutineRun(row), wait: parseWaitState(row.wait_state) }));
+}
+
+export function resumeWaitingRun(
+  id: string,
+  input: { status: RoutineRunStatus; taskId: string | null; note: string | null; error: string | null },
+  now: number = Date.now(),
+): RoutineRunRecord | null {
+  const finishedAt = input.status === "running" || input.status === "waiting" ? null : now;
+  if (resumeWaitingStmt.run({ id, status: input.status, taskId: input.taskId, note: input.note, error: input.error, finishedAt }).changes === 0) return null;
+  return getRoutineRun(id);
+}
+
+export function hasSettledRunBetween(routineId: string, start: number, end: number): boolean {
+  return settledOnDayStmt.get(routineId, start, end) !== undefined;
 }
 
 export function lastRoutineRun(routineId: string): RoutineRunRecord | null {
