@@ -21,6 +21,7 @@ import {
 import { slugify, uniqueSlug } from "./project-slug.js";
 import { assertChainAgents, parseChainConfig, parseChainName } from "./chain-validation.js";
 import { reconcileChain } from "./chain-runner.js";
+import { assertAgentScheduleFree, assertChainScheduleFree } from "./schedule-deps.js";
 import { createChain, getChain, listChains, updateChain } from "./chain-store.js";
 import { parseLayout, type Layout } from "./dashboard-layout.js";
 import { currentLayout, saveLayout } from "./dashboard-store.js";
@@ -366,6 +367,7 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
       plan.agents.unchanged.push(entry.id);
       continue;
     }
+    assertAgentScheduleFree(entry.id, entry.config.schedule);
     plan.agents.update.push(entry.id);
     steps.push(() => void updateAgent(entry.id, { name: entry.name, config: entry.config, state: configChanged ? "draft" : undefined }));
   }
@@ -382,6 +384,7 @@ export function importPack(raw: unknown, options: { dryRun: boolean }): ImportRe
       plan.chains.unchanged.push(entry.id);
       continue;
     }
+    assertChainScheduleFree(entry.id, entry.config.schedule);
     plan.chains.update.push(entry.id);
     steps.push(() => void updateChain(entry.id, { name: entry.name, config: entry.config, state: configChanged || existing.state === "archived" ? "paused" : undefined }));
   }

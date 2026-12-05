@@ -228,3 +228,72 @@ describe("Operations-owned routines", () => {
     assert.equal(refused.status, 409);
   });
 });
+
+describe("Operations save refuses an interval schedule while a routine waits for it", () => {
+  const INTERVAL = { kind: "interval" as const, everyHours: 4 };
+  const OPS = "/delegation/operations";
+
+  async function waiter(name: string, waitFor: string[]): Promise<RoutineJson> {
+    return createRoutine({ name, waitFor });
+  }
+
+  it("rejects the agent save over HTTP naming the waiting routines, keeps the schedule, and allows it once nobody waits", async () => {
+    const agent = store.createAgent("Chief", config(), undefined, "active");
+    runner.syncAgentRoutine(agent.id);
+    const managed = routineStore.getRoutineByAgent(agent.id);
+    assert.ok(managed);
+    const first = await waiter("Report writer", [managed.id]);
+    const second = await waiter("Archiver", [managed.id]);
+
+    const refused = await hub.http("PUT", `${OPS}/agents/${agent.id}`, { config: config({ schedule: INTERVAL }) });
+    assert.equal(refused.status, 400, refused.text);
+    assert.match(errorOf(refused.json), /"Report writer", "Archiver" wait for the routine "Chief"/);
+    assert.match(errorOf(refused.json), /interval/);
+    assert.deepEqual(store.getAgent(agent.id)?.config.schedule, DAILY);
+    assert.deepEqual(routineStore.getRoutine(managed.id)?.schedule, DAILY);
+
+    const sameKind = await hub.http("PUT", `${OPS}/agents/${agent.id}`, { config: config({ schedule: { kind: "daily", time: "10:00" } }) });
+    assert.equal(sameKind.status, 200, sameKind.text);
+
+    await hub.http("PATCH", `/delegation/routines/${first.id}`, { waitFor: null });
+    const stillOne = await hub.http("PUT", `${OPS}/agents/${agent.id}`, { config: config({ schedule: INTERVAL }) });
+    assert.equal(stillOne.status, 400, stillOne.text);
+    assert.match(errorOf(stillOne.json), /"Archiver" waits for the routine "Chief"/);
+
+    await hub.http("PATCH", `/delegation/routines/${second.id}`, { waitFor: null });
+    const allowed = await hub.http("PUT", `${OPS}/agents/${agent.id}`, { config: config({ schedule: INTERVAL }) });
+    assert.equal(allowed.status, 200, allowed.text);
+    assert.deepEqual(routineStore.getRoutine(managed.id)?.schedule, INTERVAL);
+  });
+
+  it("rejects the chain save over HTTP and the pack import, and leaves the chain schedule alone", async () => {
+    const member = store.createAgent("Member", config({ schedule: null }));
+    const chain = chainStore.createChain("Morning chain", { description: null, stages: [{ agents: [member.id] }], schedule: DAILY, onFailure: "continue" }, undefined, "active");
+    chainRunner.syncChainRoutine(chain.id);
+    const mirrored = routineStore.getRoutineByChain(chain.id);
+    assert.ok(mirrored);
+    await waiter("After the chain", [mirrored.id]);
+
+    const refused = await hub.http("PUT", `${OPS}/chains/${chain.id}`, { config: { schedule: INTERVAL } });
+    assert.equal(refused.status, 400, refused.text);
+    assert.match(errorOf(refused.json), /"After the chain" waits for the routine "Morning chain"/);
+    assert.deepEqual(chainStore.getChain(chain.id)?.config.schedule, DAILY);
+    assert.deepEqual(routineStore.getRoutine(mirrored.id)?.schedule, DAILY);
+
+    const exported = (await hub.http("GET", `${OPS}/pack/export`)).json as { chains: { id: string; config: { schedule: unknown } }[] };
+    const entry = exported.chains.find((item) => item.id === chain.id);
+    assert.ok(entry);
+    entry.config.schedule = INTERVAL;
+    const imported = await hub.http("POST", `${OPS}/pack/import`, { pack: exported, dryRun: false });
+    assert.equal(imported.status, 400, imported.text);
+    assert.match(errorOf(imported.json), /"After the chain" waits for the routine "Morning chain"/);
+    assert.deepEqual(chainStore.getChain(chain.id)?.config.schedule, DAILY);
+  });
+
+  it("does not block an interval schedule on an agent nobody waits for", async () => {
+    const agent = store.createAgent("Solo", config(), undefined, "active");
+    runner.syncAgentRoutine(agent.id);
+    const res = await hub.http("PUT", `${OPS}/agents/${agent.id}`, { config: config({ schedule: INTERVAL }) });
+    assert.equal(res.status, 200, res.text);
+  });
+});
