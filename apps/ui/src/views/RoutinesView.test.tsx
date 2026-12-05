@@ -521,6 +521,19 @@ test("editing an agent owned routine offers only the dependency controls and pat
   expect(api.updateRoutine).toHaveBeenCalledWith("c1", { onlyIfActivity: false, waitFor: ["d1"], waitLimitMinutes: 180 });
 });
 
+test("routines owned by an agent or a chain offer no Pause or Delete", async () => {
+  api.fetchRoutines.mockResolvedValue(listOf([routineRecord({ id: "c1", name: "Chief of staff", agentId: "a1" }), routineRecord({ id: "c2", name: "Weekly", chainId: "ch1" }), routineRecord({ id: "p1", name: "Plain" })]));
+  setup();
+  await screen.findByText("Chief of staff");
+  for (const name of ["Chief of staff", "Weekly"]) {
+    expect(within(card(name)).queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(within(card(name)).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(card(name)).getByRole("button", { name: "Edit" })).toBeTruthy();
+  }
+  expect(within(card("Plain")).getByRole("button", { name: "Pause" })).toBeTruthy();
+  expect(within(card("Plain")).getByRole("button", { name: "Delete" })).toBeTruthy();
+});
+
 test("a validation message from the hub is shown when saving the routine fails", async () => {
   api.fetchRoutines.mockResolvedValue(listOf([routineRecord({ id: "c1", name: "Chief of staff", agentId: "a1" })]));
   api.updateRoutine.mockRejectedValue(new Error('waiting for "Daily note" would create a cycle'));
