@@ -29,6 +29,7 @@ export const fullSettings = (overrides: Partial<DelegationSettings> = {}): Deleg
     doneSection: "Done loops",
     doneStamp: " ✅ {{date}}",
     exclude: ["arquivo"],
+    pickerHide: [],
     workspaceKey: "workspace",
     parentKey: "parent",
     delegatePrompt: null,

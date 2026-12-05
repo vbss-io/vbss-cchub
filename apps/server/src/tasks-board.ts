@@ -67,6 +67,7 @@ export interface BoardProject {
   path: string;
   workspace: string | null;
   workspaceSource: "own" | "inherited" | null;
+  pickerHidden: boolean;
 }
 
 export interface BoardToday {
@@ -357,6 +358,14 @@ function isExcludedName(name: string, patterns: string[]): boolean {
   return patterns.some((pattern) => {
     const re = globToRegExp(pattern);
     return re.test(name) || re.test(bare);
+  });
+}
+
+export function isPickerHidden(id: string, patterns: readonly string[]): boolean {
+  const segments = id.split("/");
+  return patterns.some((pattern) => {
+    const re = globToRegExp(pattern.replace(/^\/+|\/+$/g, "").replace(MARKDOWN_RE, ""));
+    return pattern.includes("/") ? re.test(id) : segments.some((segment) => re.test(segment));
   });
 }
 
@@ -1295,6 +1304,7 @@ function loadBoard(root: string, config: TasksFeatureSettings): LoadedBoard {
       path: file.abs,
       workspace: workspace ?? null,
       workspaceSource,
+      pickerHidden: isPickerHidden(file.id, config.pickerHide ?? []),
     };
   };
   const built = new Map(files.map((file) => [file.id, projectOf(file)]));

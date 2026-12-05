@@ -11,6 +11,7 @@ import {
   capDoneSection,
   cardMeta,
   countedProjectOptions,
+  withoutPickerHidden,
   dueChip,
   filterChips,
   removeFilterChip,
@@ -652,6 +653,7 @@ export function BoardView({ workspaces, settings, subscribeBoard, subscribeDaily
     () => countedProjectOptions(projects, filterBoardTasks(allTasks, projects, { ...filters, projectId: null }, todayIds), filters.includeSubprojects),
     [allTasks, projects, filters, todayIds],
   );
+  const pickerOptions = useMemo(() => withoutPickerHidden(projectCounts.options, projects, filters.projectId), [projectCounts, projects, filters.projectId]);
   const columns = useMemo(() => groupByStatus(sortByPriority(visible)), [visible]);
   const doneView = useMemo(() => doneColumnView(columns.done, doneShown), [columns, doneShown]);
   const tableView = useMemo(() => capDoneSection(sortTableTasks(visible, prefs.tableSort, breadcrumbs), doneShown), [visible, prefs.tableSort, breadcrumbs, doneShown]);
@@ -1255,7 +1257,7 @@ export function BoardView({ workspaces, settings, subscribeBoard, subscribeDaily
             onChange={(event) => setFilters({ projectId: event.target.value === "" ? null : event.target.value })}
           >
             <option value="">All projects ({projectCounts.total})</option>
-            {projectCounts.options.map((option) => (
+            {pickerOptions.map((option) => (
               <option key={option.id} value={option.id}>
                 {option.label}
               </option>

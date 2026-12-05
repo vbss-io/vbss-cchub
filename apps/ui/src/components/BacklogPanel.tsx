@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import "../today.css";
-import { BOARD_STATUS_LABEL, countedProjectOptions, dueTone, formatDayMonth, priorityFilterLevels, priorityLabel, subtaskProgress, toggleHiddenPriority, type FilterChip, type FilterChipId } from "../board-model";
+import { BOARD_STATUS_LABEL, countedProjectOptions, withoutPickerHidden, dueTone, formatDayMonth, priorityFilterLevels, priorityLabel, subtaskProgress, toggleHiddenPriority, type FilterChip, type FilterChipId } from "../board-model";
 import type { BoardProject, BoardTask } from "../delegation";
 import { InlineText } from "../markdown";
 import { doingTarget } from "../outliner-model";
@@ -91,6 +91,7 @@ export function BacklogPanel({ tasks, projects, projectOrder, excluded, inToday 
     () => countedProjectOptions(projects, backlogTasks(tasks, projects, excluded, { ...filters, projectId: null }, inToday), false),
     [tasks, projects, excluded, filters, inToday],
   );
+  const pickerOptions = useMemo(() => withoutPickerHidden(counted.options, projects, filters.projectId), [counted, projects, filters.projectId]);
   const unfiltered = useMemo(() => backlogTasks(tasks, projects, excluded, { ...filters, hiddenPriorities: [] }, inToday), [tasks, projects, excluded, filters, inToday]);
   const priorityCounts = useMemo(() => backlogPriorityCounts(unfiltered), [unfiltered]);
   const priorityLevels = useMemo<(number | null)[]>(() => [...priorityFilterLevels(levels, unfiltered), null], [levels, unfiltered]);
@@ -249,7 +250,7 @@ export function BacklogPanel({ tasks, projects, projectOrder, excluded, inToday 
             onChange={(event) => setFilters({ ...filters, projectId: event.target.value === "" ? null : event.target.value })}
           >
             <option value="">All projects ({counted.total})</option>
-            {counted.options.map((option) => (
+            {pickerOptions.map((option) => (
               <option key={option.id} value={option.id} disabled={option.count === 0 && option.id !== filters.projectId}>
                 {option.label}
               </option>

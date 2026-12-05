@@ -607,6 +607,11 @@ export function countedProjectOptions(projects: BoardProject[], tasks: readonly 
   return { total: tasks.length, options };
 }
 
+export function withoutPickerHidden<T extends { id: string }>(options: readonly T[], projects: readonly BoardProject[], keepId: string | null): T[] {
+  const hidden = new Set(projects.filter((project) => project.pickerHidden && project.id !== keepId).map((project) => project.id));
+  return options.filter((option) => !hidden.has(option.id));
+}
+
 export function subtaskProgress(task: BoardTask): { done: number; total: number } {
   let done = 0;
   let total = 0;
@@ -833,7 +838,7 @@ export interface ProjectTaskGroup {
 }
 
 function unknownProject(projectId: string): BoardProject {
-  return { id: projectId, name: projectId, title: projectId, parent: null, depth: 0, path: "", workspace: null, workspaceSource: null };
+  return { id: projectId, name: projectId, title: projectId, parent: null, depth: 0, path: "", workspace: null, workspaceSource: null, pickerHidden: false };
 }
 
 export function groupTasksByProject(tasks: BoardTask[], projects: BoardProject[], order: readonly string[]): ProjectTaskGroup[] {

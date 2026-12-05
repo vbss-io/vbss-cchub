@@ -104,6 +104,7 @@ describe("settings", () => {
       prefixes: { blocked: ["BLOCK", "BLOCKED"], hold: ["HOLD"], archived: ["ARCHIVED"] },
       separator: " - ",
       exclude: ["_*"],
+      pickerHide: [],
       workspaceKey: "workspace",
       parentKey: "parent",
       delegatePrompt: null,
@@ -125,6 +126,7 @@ describe("settings", () => {
         prefixes: { blocked: ["STOP"], hold: ["PAUSE", "WAIT"], archived: [] },
         separator: ": ",
         exclude: ["_*", "private"],
+        pickerHide: ["low-volume"],
         workspaceKey: "wk",
         parentKey: "up",
         delegatePrompt: "do {{task}}",
@@ -143,6 +145,7 @@ describe("settings", () => {
       prefixes: { blocked: ["STOP"], hold: ["PAUSE", "WAIT"], archived: [] },
       separator: ": ",
       exclude: ["_*", "private"],
+      pickerHide: ["low-volume"],
       workspaceKey: "wk",
       parentKey: "up",
       delegatePrompt: "do {{task}}",
@@ -164,6 +167,7 @@ describe("settings", () => {
         prefixes: { blocked: ["BLOCK", "BLOCKED"], hold: ["HOLD"], archived: ["ARCHIVED"] },
         separator: " - ",
         exclude: ["_*"],
+        pickerHide: [],
         workspaceKey: "workspace",
         parentKey: "parent",
         delegatePrompt: null,
@@ -267,6 +271,27 @@ describe("project hierarchy", () => {
     assert.equal(byId(snapshot, "acme-corp/globex/hooli")?.parent, "acme-corp/globex/globex");
     assert.equal(byId(snapshot, "acme-corp/globex/hooli")?.title, "Hooli Titled");
     assert.equal(byId(snapshot, "dup/pointer")?.parent, null);
+  });
+
+  it("flags projects whose folder or page matches a pickerHide pattern without changing the hierarchy", () => {
+    const plain = board.readBoard(settingsFor(root));
+    assert.ok(plain.projects.every((project) => project.pickerHidden === false));
+    const snapshot = board.readBoard(settingsFor(root, { pickerHide: ["GLOB*", "acme-corp/acme-corp.md"] }));
+    assert.equal(byId(snapshot, "acme-corp/globex/globex")?.pickerHidden, true);
+    assert.equal(byId(snapshot, "acme-corp/globex/accounts")?.pickerHidden, true);
+    assert.equal(byId(snapshot, "acme-corp/globex/accounts")?.parent, "acme-corp/globex/globex");
+    assert.equal(byId(snapshot, "acme-corp/acme-corp")?.pickerHidden, true);
+    assert.equal(byId(snapshot, "loose")?.pickerHidden, false);
+    assert.equal(byId(snapshot, "cyc/a")?.pickerHidden, false);
+    assert.equal(snapshot.projects.length, plain.projects.length);
+  });
+
+  it("matches a slash pattern against the whole path only", () => {
+    assert.equal(board.isPickerHidden("clients/acme/notes", ["clients/acme"]), false);
+    assert.equal(board.isPickerHidden("clients/acme", ["/clients/acme/"]), true);
+    assert.equal(board.isPickerHidden("clients/acme", ["clients/*"]), true);
+    assert.equal(board.isPickerHidden("clients/acme", ["acme.md"]), true);
+    assert.equal(board.isPickerHidden("clients/acme", []), false);
   });
 
   it("falls back to the folder rule on parent cycles", () => {
@@ -790,7 +815,7 @@ describe("delegate prompt", () => {
 
   it("builds prompt vars with a markdown subtask list, or none", () => {
     const tasks = board.parseBoardTasks("## Open loops\n\n- [ ] Parent\n  - [ ] one\n    - [x] deep\n  - BLOCK - not a task, a note\n- [ ] Solo\n", "p", defaults());
-    const project = { id: "p", name: "p", title: "Project P", parent: null, depth: 0, path: "/v/p.md", workspace: null, workspaceSource: null };
+    const project = { id: "p", name: "p", title: "Project P", parent: null, depth: 0, path: "/v/p.md", workspace: null, workspaceSource: null, pickerHidden: false };
     const withSubs = board.taskPromptVars(project, tasks[0] as NonNullable<(typeof tasks)[number]>);
     assert.equal(withSubs.project, "Project P");
     assert.equal(withSubs.projectPath, "/v/p.md");
@@ -1231,7 +1256,7 @@ describe("reason separator", () => {
 
   it("exposes the reason in prompt vars as none when absent", () => {
     const tasks = board.parseBoardTasks("## Open loops\n\n- [ ] HOLD - Acme - legal\n  - [ ] BLOCK - Sub - vendor\n- [ ] Solo\n", "p", defaults());
-    const project = { id: "p", name: "p", title: "P", parent: null, depth: 0, path: "/v/p.md", workspace: null, workspaceSource: null };
+    const project = { id: "p", name: "p", title: "P", parent: null, depth: 0, path: "/v/p.md", workspace: null, workspaceSource: null, pickerHidden: false };
     const held = board.taskPromptVars(project, tasks[0] as NonNullable<(typeof tasks)[number]>);
     assert.equal(held.reason, "legal");
     assert.equal(held.task, "Acme");
@@ -2107,7 +2132,7 @@ describe("priority tag parsing", () => {
   });
 
   it("exposes the priority in the delegate prompt vars", () => {
-    const project = { id: "p", name: "p", title: "Project P", parent: null, depth: 0, path: "/v/p.md", workspace: null, workspaceSource: null };
+    const project = { id: "p", name: "p", title: "Project P", parent: null, depth: 0, path: "/v/p.md", workspace: null, workspaceSource: null, pickerHidden: false };
     const withPriority = board.taskPromptVars(project, first("- [ ] Urgent thing #p1"));
     assert.equal(withPriority.priority, "P1");
     assert.equal(board.renderTaskDelegatePrompt("pri={{priority}} task={{task}}", withPriority), "pri=P1 task=Urgent thing");

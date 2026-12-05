@@ -28,6 +28,7 @@ interface Overrides {
   date?: string;
   busyIds?: ReadonlySet<string>;
   levels?: number;
+  projects?: typeof projects;
 }
 
 const handlers = () => ({ onSchedule: vi.fn(), onDone: vi.fn(), onDoing: vi.fn(), onOpen: vi.fn(), onDragActive: vi.fn() });
@@ -37,7 +38,7 @@ const mount = (overrides: Overrides = {}) => {
   const element = (next: Overrides) => (
     <BacklogPanel
       tasks={next.tasks ?? allTasks}
-      projects={projects}
+      projects={next.projects ?? projects}
       projectOrder={[]}
       excluded={next.excluded ?? new Set()}
       inToday={next.inToday}
@@ -122,6 +123,13 @@ describe("BacklogPanel", () => {
     expect(titles()).toEqual(["Plan trip", "Blocked thing"]);
     expect(stored()).toMatchObject({ projectId: "beta" });
     fireEvent.change(select, { target: { value: "" } });
+    expect(titles()).toHaveLength(4);
+  });
+
+  it("leaves picker-hidden projects out of the project filter while their tasks stay under All projects", () => {
+    mount({ projects: [boardProject("alpha", "Alpha"), boardProject("beta", "Beta", { pickerHidden: true })] });
+    const select = screen.getByLabelText("Filter by project") as HTMLSelectElement;
+    expect([...select.options].map((option) => option.value)).toEqual(["", "alpha"]);
     expect(titles()).toHaveLength(4);
   });
 

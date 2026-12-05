@@ -33,6 +33,7 @@ export const boardProject = (id: string, title: string, patch: Partial<BoardProj
   path: `/${id}.md`,
   workspace: null,
   workspaceSource: null,
+  pickerHidden: false,
   ...patch,
 });
 

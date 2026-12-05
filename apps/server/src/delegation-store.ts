@@ -55,6 +55,7 @@ import {
   TASKS_DEFAULT_DONE_SECTION,
   TASKS_DEFAULT_DONE_STAMP,
   TASKS_DEFAULT_EXCLUDE,
+  TASKS_DEFAULT_PICKER_HIDE,
   TASKS_DEFAULT_PARENT_KEY,
   TASKS_DEFAULT_PREFIXES,
   TASKS_DEFAULT_PRIORITY_LEVELS,
@@ -448,6 +449,7 @@ export function getSettings(): DelegationSettings {
       },
       separator: stored.get("tasks.separator") ?? TASKS_DEFAULT_SEPARATOR,
       exclude: storedStringArray(stored, "tasks.exclude", TASKS_DEFAULT_EXCLUDE),
+      pickerHide: storedStringArray(stored, "tasks.pickerHide", TASKS_DEFAULT_PICKER_HIDE),
       workspaceKey: stored.get("tasks.workspaceKey") ?? TASKS_DEFAULT_WORKSPACE_KEY,
       parentKey: stored.get("tasks.parentKey") ?? TASKS_DEFAULT_PARENT_KEY,
       delegatePrompt: stored.get("tasks.delegatePrompt") ?? null,
@@ -693,6 +695,7 @@ export function updateSettings(patch: UpdateSettingsInput): DelegationSettings {
     if (patch.tasks?.prefixes?.archived !== undefined) upsertSettingStmt.run("tasks.prefixes.archived", JSON.stringify(patch.tasks.prefixes.archived));
     if (patch.tasks?.separator !== undefined) upsertSettingStmt.run("tasks.separator", patch.tasks.separator);
     if (patch.tasks?.exclude !== undefined) upsertSettingStmt.run("tasks.exclude", JSON.stringify(patch.tasks.exclude));
+    if (patch.tasks?.pickerHide !== undefined) upsertSettingStmt.run("tasks.pickerHide", JSON.stringify(patch.tasks.pickerHide));
     if (patch.tasks?.workspaceKey !== undefined) upsertSettingStmt.run("tasks.workspaceKey", patch.tasks.workspaceKey);
     if (patch.tasks?.parentKey !== undefined) upsertSettingStmt.run("tasks.parentKey", patch.tasks.parentKey);
     if (patch.tasks?.delegatePrompt !== undefined) upsertSettingStmt.run("tasks.delegatePrompt", patch.tasks.delegatePrompt);
