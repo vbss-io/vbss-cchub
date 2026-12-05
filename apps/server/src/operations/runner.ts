@@ -10,6 +10,7 @@ import { listActiveNotes } from "./agent-memory.js";
 import { answerDelivered, markDelivered, pendingDeferredFor } from "./deferred-store.js";
 import { findDecisionByAgentRun, isFollowUpDue, listDecisions, recordDecisions, RESOLVED_WINDOW_DAYS, TOPIC_RE } from "./decision-store.js";
 import { hubToolsFor, OPS_HUB_SERVER } from "./hub-tools.js";
+import { exportNewReport } from "./report-export.js";
 import { revokeRunToken } from "./run-token.js";
 import { buildMcpConfig, cleanupStaleOpsMcpConfigs, opsCreatedBy, opsWorkDir, parseOpsCreatedBy, planSources, type SourcePlan, type UnavailableSource } from "./profile.js";
 import {
@@ -829,6 +830,7 @@ export function handleOpsRunFinished(info: RunFinishedInfo): AgentRunRecord | nu
     parentReportId: run.parentReportId,
   });
   answerDelivered(run.id, report.id, finishedAt);
+  exportNewReport(report);
   const droppedNote = parsed.payload ? storeDecisions(report, agent, parsed.payload, run.trigger) : null;
   const finished = updateAgentRun(run.id, {
     status: parsed.payload ? "completed" : "partial",

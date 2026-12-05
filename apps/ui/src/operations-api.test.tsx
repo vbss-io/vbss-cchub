@@ -132,6 +132,9 @@ test("the OPS2 calls use the contract methods, URLs and bodies", async () => {
   const limits = { maxRunsPerDay: 3, maxTokensPerDay: null };
   const cases: [() => Promise<unknown>, string, string, unknown][] = [
     [() => ops.saveOpsPresetDirs(limits, ["/presets"]), "PUT", "/settings", { limits, presetDirs: ["/presets"] }],
+    [() => ops.saveOpsReportDir("/vault/report"), "PUT", "/settings", { reportDir: "/vault/report" }],
+    [() => ops.saveOpsReportDir(null), "PUT", "/settings", { reportDir: null }],
+    [() => ops.exportOpsReports(), "POST", "/reports/export", {}],
     [() => ops.mergeOpsDecision("d/1", "d2"), "POST", "/decisions/d%2F1/merge", { into: "d2" }],
     [() => ops.createOpsEnvTemplate("web/analytics", "/home/me/a.env"), "POST", "/presets/web%2Fanalytics/env-template", { path: "/home/me/a.env" }],
     [() => ops.deleteOpsAgentNote("a1", "n/1"), "DELETE", "/agents/a1/memory/n%2F1", undefined],

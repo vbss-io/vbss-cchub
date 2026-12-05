@@ -22,6 +22,7 @@ import { exportPack, importPack } from "./pack.js";
 import { monitorAllProjects, monitorProject, monitorProjectsOfSource } from "./pin-monitor.js";
 import { presetRouter } from "./preset-routes.js";
 import { resolveProjectRef } from "./project-slug.js";
+import { reportExportRouter } from "./report-export-routes.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { runRouter } from "./run-routes.js";
 import { syncAgentRoutine } from "./runner.js";
@@ -368,6 +369,7 @@ export function operationsRouter(): Router {
   router.use("/agent-api", agentApiRouter());
   router.use(noRunTokens);
   router.use(presetRouter());
+  router.use(reportExportRouter());
   router.use(briefingRouter());
   router.use(projectsRouter());
   router.use(sourcesRouter());

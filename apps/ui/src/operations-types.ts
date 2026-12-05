@@ -801,6 +801,14 @@ export interface OpsSettings {
   paused: boolean;
   limits: OpsGlobalLimits;
   presetDirs?: string[];
+  reportDir?: string | null;
+}
+
+export interface OpsReportExportSummary {
+  dir: string;
+  written: number;
+  skipped: number;
+  failed: { reportId: string; error: string }[];
 }
 
 export interface OpsNextRun {

@@ -499,6 +499,10 @@ export function listReports(options: { agentId?: string | null; limit?: number }
   return (rows as ReportRow[]).map(toReport);
 }
 
+export function listReportIds(): string[] {
+  return (db.prepare(`SELECT id FROM ops_reports ORDER BY created_at ASC, rowid ASC`).all() as { id: string }[]).map((row) => row.id);
+}
+
 export function markReportRead(id: string): ReportRecord {
   if (!getReport(id)) throw new NotFoundError("report not found");
   db.prepare(`UPDATE ops_reports SET read_at = COALESCE(read_at, ?) WHERE id = ?`).run(Date.now(), id);

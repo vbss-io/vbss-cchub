@@ -392,14 +392,14 @@ describe("settings and overview", () => {
   beforeEach(clearAll);
 
   it("reads defaults and persists paused and limits", async () => {
-    assert.deepEqual((await hub.http("GET", `${BASE}/settings`)).json, { paused: false, limits: { maxRunsPerDay: null, maxTokensPerDay: null }, presetDirs: [] });
+    assert.deepEqual((await hub.http("GET", `${BASE}/settings`)).json, { paused: false, limits: { maxRunsPerDay: null, maxTokensPerDay: null }, presetDirs: [], reportDir: null });
     const updated = await hub.http("PUT", `${BASE}/settings`, { paused: true, limits: { maxRunsPerDay: 4 } });
     assert.equal(updated.status, 200, updated.text);
-    assert.deepEqual(updated.json, { paused: true, limits: { maxRunsPerDay: 4, maxTokensPerDay: null }, presetDirs: [] });
+    assert.deepEqual(updated.json, { paused: true, limits: { maxRunsPerDay: 4, maxTokensPerDay: null }, presetDirs: [], reportDir: null });
     const partial = await hub.http("PUT", `${BASE}/settings`, { limits: { maxTokensPerDay: 1000 } });
-    assert.deepEqual(partial.json, { paused: true, limits: { maxRunsPerDay: 4, maxTokensPerDay: 1000 }, presetDirs: [] });
+    assert.deepEqual(partial.json, { paused: true, limits: { maxRunsPerDay: 4, maxTokensPerDay: 1000 }, presetDirs: [], reportDir: null });
     const cleared = await hub.http("PUT", `${BASE}/settings`, { paused: false, limits: { maxRunsPerDay: null } });
-    assert.deepEqual(cleared.json, { paused: false, limits: { maxRunsPerDay: null, maxTokensPerDay: 1000 }, presetDirs: [] });
+    assert.deepEqual(cleared.json, { paused: false, limits: { maxRunsPerDay: null, maxTokensPerDay: 1000 }, presetDirs: [], reportDir: null });
     assert.equal(operationsEvents(), 3);
   });
 
