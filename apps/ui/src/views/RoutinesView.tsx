@@ -283,18 +283,22 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
                     <button type="button" className="act" disabled={busy !== null || routine.running || routine.waiting} onClick={() => void act(`run:${routine.id}`, () => runRoutineNow(routine.id), "Could not start the routine.")}>
                       Run now
                     </button>
-                    <button type="button" className="act" disabled={busy !== null} onClick={() => void act(`toggle:${routine.id}`, () => setRoutineEnabled(routine.id, !routine.enabled), "Could not change the routine.")}>
-                      {routine.enabled ? "Pause" : "Resume"}
-                    </button>
+                    {!isManagedRoutine(routine) && (
+                      <button type="button" className="act" disabled={busy !== null} onClick={() => void act(`toggle:${routine.id}`, () => setRoutineEnabled(routine.id, !routine.enabled), "Could not change the routine.")}>
+                        {routine.enabled ? "Pause" : "Resume"}
+                      </button>
+                    )}
                     <button type="button" className="act" disabled={busy !== null || formMode !== null} onClick={() => setFormMode({ kind: "edit", routine })}>
                       Edit
                     </button>
                     <button type="button" className="act act--ghost" aria-expanded={open} onClick={() => toggleExpanded(routine.id)}>
                       History
                     </button>
-                    <button type="button" className="act act--ghost" disabled={busy !== null || routine.running} onClick={() => setConfirmDelete(routine)}>
-                      Delete
-                    </button>
+                    {!isManagedRoutine(routine) && (
+                      <button type="button" className="act act--ghost" disabled={busy !== null || routine.running} onClick={() => setConfirmDelete(routine)}>
+                        Delete
+                      </button>
+                    )}
                   </div>
                   <p className="rt__meta">
                     {describeSchedule(routine.schedule)} ·{" "}

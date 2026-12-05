@@ -417,6 +417,12 @@ describe("routine options", () => {
     assert.deepEqual(waitableRoutines(list, null).map((item) => item.id), ["a", "c"]);
   });
 
+  it("leaves out routines that already wait for this one, directly or through others", () => {
+    const list = [routine({ id: "a" }), routine({ id: "b", waitFor: ["a"] }), routine({ id: "c", waitFor: ["b"] }), routine({ id: "d" })];
+    assert.deepEqual(waitableRoutines(list, "a").map((item) => item.id), ["d"]);
+    assert.deepEqual(waitableRoutines(list, "c").map((item) => item.id), ["a", "b", "d"]);
+  });
+
   it("round trips the options of a routine through the form", () => {
     const form = formFromRoutine(routine({ action: "daily", onlyIfActivity: true, waitFor: ["a", "b"], waitLimitMinutes: 60 }));
     assert.equal(form.action, "daily");

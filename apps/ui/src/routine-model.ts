@@ -48,8 +48,22 @@ export function conditionsNote(routine: Pick<RoutineRecord, "onlyIfActivity" | "
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+function waitsOn(routines: readonly RoutineRecord[], fromId: string, targetId: string): boolean {
+  const byId = new Map(routines.map((routine) => [routine.id, routine]));
+  const seen = new Set<string>();
+  const pending = [fromId];
+  while (pending.length > 0) {
+    const id = pending.pop() as string;
+    if (id === targetId) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    pending.push(...(byId.get(id)?.waitFor ?? []));
+  }
+  return false;
+}
+
 export const waitableRoutines = (routines: readonly RoutineRecord[], selfId: string | null): RoutineRecord[] =>
-  routines.filter((routine) => routine.id !== selfId && routine.schedule.kind !== "interval");
+  routines.filter((routine) => routine.id !== selfId && routine.schedule.kind !== "interval" && (selfId === null || !waitsOn(routines, routine.id, selfId)));
 
 export const DEFAULT_TIME = "09:00";
 
