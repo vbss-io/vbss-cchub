@@ -25,7 +25,7 @@ export const previewSchedule = (schedule: RoutineSchedule): Promise<{ next: numb
 
 export const fetchRoutineSettings = (): Promise<RoutineSettings> => hubRequest("GET", `${root}/settings`);
 
-export const saveRoutineSettings = (settings: RoutineSettings): Promise<RoutineSettings> => hubRequest("PUT", `${root}/settings`, settings);
+export const saveRoutineSettings = (settings: Partial<RoutineSettings>): Promise<RoutineSettings> => hubRequest("PUT", `${root}/settings`, settings);
 
 export const fetchInbox = (unreadOnly: boolean, limit = 50): Promise<RoutinesInbox> => hubRequest("GET", `${root}/inbox?${unreadOnly ? "unread=1&" : ""}limit=${limit}`);
 

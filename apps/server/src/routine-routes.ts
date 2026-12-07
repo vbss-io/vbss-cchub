@@ -9,6 +9,8 @@ import {
   CATCH_UP_HOURS_MAX,
   CATCH_UP_HOURS_MIN,
   ROUTINE_ACTIONS,
+  START_DELAY_MINUTES_MAX,
+  START_DELAY_MINUTES_MIN,
   WAIT_LIMIT_MINUTES_MAX,
   WAIT_LIMIT_MINUTES_MIN,
   createRoutine,
@@ -30,8 +32,9 @@ import {
   type RoutineAction,
   type RoutineInput,
   type RoutineRecord,
+  type RoutineSettings,
 } from "./routine-store.js";
-import { fireRoutine, RoutineGateError, routinesGate, schedulerGate } from "./routines.js";
+import { fireRoutine, RoutineGateError, routinesGate, schedulerGate, startDelayUntil } from "./routines.js";
 import { broadcast } from "./sse.js";
 import { isDirectory } from "./workspaces.js";
 
@@ -188,6 +191,24 @@ function parseManagedBody(body: Record<string, unknown>, current: RoutineRecord)
   return patch;
 }
 
+const isIntegerBetween = (value: unknown, min: number, max: number): value is number => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+
+function parseSettingsBody(body: Record<string, unknown>): Partial<RoutineSettings> {
+  const patch: Partial<RoutineSettings> = {};
+  if ("catchUpHours" in body) {
+    if (!isIntegerBetween(body.catchUpHours, CATCH_UP_HOURS_MIN, CATCH_UP_HOURS_MAX)) throw new BadRequestError(`catchUpHours must be an integer between ${CATCH_UP_HOURS_MIN} and ${CATCH_UP_HOURS_MAX}`);
+    patch.catchUpHours = body.catchUpHours;
+  }
+  if ("startDelayMinutes" in body) {
+    if (!isIntegerBetween(body.startDelayMinutes, START_DELAY_MINUTES_MIN, START_DELAY_MINUTES_MAX)) {
+      throw new BadRequestError(`startDelayMinutes must be an integer between ${START_DELAY_MINUTES_MIN} and ${START_DELAY_MINUTES_MAX}`);
+    }
+    patch.startDelayMinutes = body.startDelayMinutes;
+  }
+  if (Object.keys(patch).length === 0) throw new BadRequestError("give catchUpHours or startDelayMinutes");
+  return patch;
+}
+
 function changed(): void {
   broadcast("routines", { changedAt: Date.now() });
 }
@@ -196,7 +217,7 @@ export function routinesRouter(): Router {
   const router = Router();
 
   router.get("/routines", (_req, res) => {
-    res.json({ routines: listRoutines().map(routineView), gate: routinesGate(), schedulerGate: schedulerGate(), unread: unreadInboxCount() });
+    res.json({ routines: listRoutines().map(routineView), gate: routinesGate(), schedulerGate: schedulerGate(), unread: unreadInboxCount(), startDelayUntil: startDelayUntil() });
   });
 
   router.get("/routines/settings", (_req, res) => {
@@ -204,15 +225,13 @@ export function routinesRouter(): Router {
   });
 
   router.put("/routines/settings", (req, res) => {
-    const body = req.body as Record<string, unknown>;
-    const hours = body.catchUpHours;
-    if (typeof hours !== "number" || !Number.isInteger(hours) || hours < CATCH_UP_HOURS_MIN || hours > CATCH_UP_HOURS_MAX) {
-      res.status(400).json({ error: `catchUpHours must be an integer between ${CATCH_UP_HOURS_MIN} and ${CATCH_UP_HOURS_MAX}` });
-      return;
+    try {
+      const settings = setRoutineSettings(parseSettingsBody(req.body as Record<string, unknown>));
+      changed();
+      res.json(settings);
+    } catch (err) {
+      fail(res, err);
     }
-    const settings = setRoutineSettings({ catchUpHours: hours });
-    changed();
-    res.json(settings);
   });
 
   router.post("/routines/schedule/preview", (req, res) => {

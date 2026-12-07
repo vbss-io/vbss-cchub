@@ -73,6 +73,45 @@ describe("routine settings and schedule preview", () => {
     }
   });
 
+  it("reads and validates the start delay, and shows when scheduled runs start", async () => {
+    const read = await hub.http("GET", "/delegation/routines/settings");
+    assert.equal((read.json as { startDelayMinutes: number }).startDelayMinutes, 0);
+    for (const startDelayMinutes of ["5", 2.5, -1, 121, null]) {
+      const bad = await hub.http("PUT", "/delegation/routines/settings", { startDelayMinutes, catchUpHours: 3 });
+      assert.equal(bad.status, 400);
+      assert.match(errorOf(bad.json), /startDelayMinutes must be an integer between 0 and 120/);
+    }
+    assert.equal(((await hub.http("GET", "/delegation/routines/settings")).json as { catchUpHours: number }).catchUpHours, 6);
+    const empty = await hub.http("PUT", "/delegation/routines/settings", {});
+    assert.equal(empty.status, 400);
+    assert.match(errorOf(empty.json), /give catchUpHours or startDelayMinutes/);
+    assert.equal(((await hub.http("GET", "/delegation/routines")).json as { startDelayUntil: number | null }).startDelayUntil, null);
+    const written = await hub.http("PUT", "/delegation/routines/settings", { startDelayMinutes: 120 });
+    assert.equal(written.status, 200, written.text);
+    assert.deepEqual(written.json, { catchUpHours: 6, startDelayMinutes: 120 });
+    const startedAt = Date.now();
+    routines.restartStartDelay(startedAt);
+    try {
+      const list = (await hub.http("GET", "/delegation/routines")).json as { startDelayUntil: number | null };
+      assert.equal(list.startDelayUntil, startedAt + 120 * 60_000);
+    } finally {
+      routines.restartStartDelay(null);
+      assert.equal((await hub.http("PUT", "/delegation/routines/settings", { startDelayMinutes: 0 })).status, 200);
+    }
+  });
+
+  it("refuses Run now with 409 while the working folder is not available and records no run", async () => {
+    const folder = join(box.tmp, "unplugged");
+    s2InitRepo(folder);
+    const created = await createRoutine({ name: "Unplugged", workspace: undefined, cwd: folder });
+    rmSync(folder, { recursive: true, force: true });
+    const refused = await hub.http("POST", `/delegation/routines/${created.id}/run`);
+    assert.equal(refused.status, 409);
+    assert.equal(errorOf(refused.json), `${folder} is not available`);
+    assert.equal(((await hub.http("GET", `/delegation/routines/${created.id}/runs`)).json as RunJson[]).length, 0);
+    assert.equal((await hub.http("DELETE", `/delegation/routines/${created.id}`)).status, 200);
+  });
+
   it("previews the next fire times and rejects bad schedules", async () => {
     const ok = await hub.http("POST", "/delegation/routines/schedule/preview", { schedule: { kind: "interval", everyHours: 4 } });
     assert.equal(ok.status, 200, ok.text);
@@ -231,9 +270,10 @@ describe("routine runs, inbox and delete", () => {
     s2InitRepo(vanishing);
     const doomed = routineStore.createRoutine({ name: "Doomed", prompt: "x", runner: "claude", model: null, schedule: { kind: "daily", time: "06:00" }, enabled: true, workspace: null, repo: null, cwd: vanishing });
     rmSync(vanishing, { recursive: true, force: true });
-    const failed = routines.fireRoutine(doomed, { trigger: "schedule", dueAt: 5, note: "n", missedSlots: 2 });
-    assert.equal(failed.status, "failed");
-    assert.match(failed.error ?? "", /working directory no longer exists/);
+    const parked = routines.fireRoutine(doomed, { trigger: "schedule", dueAt: 5, note: "n", missedSlots: 2 });
+    assert.equal(parked.status, "waiting");
+    assert.match(parked.note ?? "", /waiting for .*vanishing to be available/);
+    assert.throws(() => routines.fireRoutine(routineStore.createRoutine({ name: "Doomed by hand", prompt: "x", runner: "claude", model: null, schedule: { kind: "daily", time: "06:00" }, enabled: true, workspace: null, repo: null, cwd: vanishing }), { trigger: "manual", dueAt: null }), /vanishing is not available/);
 
     const original = config.delegationEnabled;
     (config as { delegationEnabled: boolean }).delegationEnabled = false;

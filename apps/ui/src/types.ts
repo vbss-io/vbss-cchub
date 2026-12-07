@@ -439,6 +439,7 @@ export interface RoutinesList {
   gate: string | null;
   schedulerGate: string | null;
   unread: number;
+  startDelayUntil: number | null;
 }
 
 export interface RoutineInput {
@@ -459,6 +460,7 @@ export interface RoutineInput {
 
 export interface RoutineSettings {
   catchUpHours: number;
+  startDelayMinutes: number;
 }
 
 export interface RoutinesInbox {

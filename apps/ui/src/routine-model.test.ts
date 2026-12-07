@@ -18,6 +18,7 @@ import {
   markAll,
   markItem,
   nextFireLabel,
+  parseStartDelay,
   routineIdOfTask,
   RUN_STATUS_LABEL,
   runDetail,
@@ -26,9 +27,13 @@ import {
   sessionsBadgeWithRoutines,
   routineFailureNotice,
   shouldNotifyTask,
+  startDelayLine,
+  START_DELAY_MINUTES_MAX,
+  START_DELAY_MINUTES_MIN,
   targetLabel,
   toggleDay,
   waitableRoutines,
+  waitsForFolder,
   unreadOf,
   WEEKDAY_SHORT,
   type RoutineForm,
@@ -452,5 +457,38 @@ describe("routine options", () => {
     assert.equal(RUN_STATUS_LABEL.waiting, "Waiting");
     assert.equal(runTone("waiting"), "pend");
     assert.equal(runDetail({ status: "waiting", note: "waiting for Daily note", error: null, summary: null, missedSlots: null }), "waiting for Daily note");
+  });
+});
+
+describe("start delay and folder waits", () => {
+  it("accepts whole minutes from 0 to 120 and explains anything else", () => {
+    assert.equal(START_DELAY_MINUTES_MIN, 0);
+    assert.equal(START_DELAY_MINUTES_MAX, 120);
+    assert.equal(parseStartDelay("0"), 0);
+    assert.equal(parseStartDelay(" 10 "), 10);
+    assert.equal(parseStartDelay("120"), 120);
+    for (const raw of ["", "121", "-1", "2.5", "1e1", "ten"]) assert.equal(parseStartDelay(raw), "Use a whole number of minutes from 0 to 120.");
+  });
+
+  it("shows when scheduled runs start only while the delay is running", () => {
+    const until = at(20, 8, 31);
+    assert.equal(startDelayLine(until, at(20, 8, 22)), "Scheduled runs start at 08:31 (start delay)");
+    assert.equal(startDelayLine(until, until), null);
+    assert.equal(startDelayLine(null, at(20, 8, 22)), null);
+    assert.equal(startDelayLine(undefined, at(20, 8, 22)), null);
+  });
+
+  it("tells a folder wait apart from a dependency wait", () => {
+    const base = { enabled: true, nextFireAt: at(20, 9), running: false, waiting: true };
+    const folderNote = "catch-up run: the slot was missed while the hub was off; waiting for D:/brain to be available";
+    assert.equal(waitsForFolder(folderNote), true);
+    assert.equal(waitsForFolder('waiting for "Daily note"'), false);
+    assert.equal(waitsForFolder("waited 7 min for D:/brain"), false);
+    assert.equal(waitsForFolder(null), false);
+    assert.equal(nextFireLabel({ ...base, lastRun: { status: "waiting", note: folderNote } }, at(20, 8)), "Waiting for its folder");
+    assert.equal(nextFireLabel({ ...base, lastRun: { status: "waiting", note: 'waiting for "Daily note"' } }, at(20, 8)), "Waiting for other routines");
+    assert.equal(nextFireLabel({ ...base, lastRun: { status: "completed", note: folderNote } }, at(20, 8)), "Waiting for other routines");
+    assert.equal(runDetail({ status: "waiting", note: "waiting for D:/brain to be available", error: null, summary: null, missedSlots: null }), "waiting for D:/brain to be available");
+    assert.equal(runDetail({ status: "failed", note: null, error: "D:/brain was not available for 180 min", summary: null, missedSlots: null }), "D:/brain was not available for 180 min");
   });
 });

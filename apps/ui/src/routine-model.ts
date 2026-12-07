@@ -237,10 +237,16 @@ export function describeSchedule(schedule: RoutineSchedule): string {
   return `${days.map((day) => WEEKDAY_SHORT[day] ?? "").join(", ")} at ${schedule.time}`;
 }
 
-export function nextFireLabel(routine: Pick<RoutineRecord, "enabled" | "nextFireAt" | "running" | "waiting">, now: number): string {
+const FOLDER_WAIT_PATTERN = / to be available(;|$)/;
+
+export const waitsForFolder = (note: string | null): boolean => note !== null && FOLDER_WAIT_PATTERN.test(note);
+
+type NextFireRoutine = Pick<RoutineRecord, "enabled" | "nextFireAt" | "running" | "waiting"> & { lastRun?: Pick<RoutineRunRecord, "status" | "note"> | null };
+
+export function nextFireLabel(routine: NextFireRoutine, now: number): string {
   if (!routine.enabled) return "Paused";
   if (routine.running) return "Running now";
-  if (routine.waiting) return "Waiting for other routines";
+  if (routine.waiting) return routine.lastRun?.status === "waiting" && waitsForFolder(routine.lastRun.note) ? "Waiting for its folder" : "Waiting for other routines";
   if (routine.nextFireAt === null) return "Not scheduled";
   return `Next ${formatLocalTime(routine.nextFireAt, now)}`;
 }
@@ -342,6 +348,22 @@ export const targetLabel = (routine: Pick<RoutineRecord, "workspace" | "repo" | 
   if (routine.cwd !== null) return routine.cwd;
   return routine.repo ? `${routine.workspace ?? ""} / ${routine.repo}` : (routine.workspace ?? "");
 };
+
+export const START_DELAY_MINUTES_MIN = 0;
+
+export const START_DELAY_MINUTES_MAX = 120;
+
+export function parseStartDelay(raw: string): number | string {
+  const text = raw.trim();
+  const value = Number(text);
+  if (text === "" || !/^\d+$/.test(text) || !Number.isInteger(value) || value < START_DELAY_MINUTES_MIN || value > START_DELAY_MINUTES_MAX) {
+    return `Use a whole number of minutes from ${START_DELAY_MINUTES_MIN} to ${START_DELAY_MINUTES_MAX}.`;
+  }
+  return value;
+}
+
+export const startDelayLine = (until: number | null | undefined, now: number): string | null =>
+  until !== null && until !== undefined && now < until ? `Scheduled runs start at ${formatClock(until)} (start delay)` : null;
 
 export function gateNote(gate: string | null, schedulerGate: string | null): string | null {
   return gate ?? schedulerGate;

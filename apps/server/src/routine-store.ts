@@ -97,6 +97,9 @@ export interface RoutineRecord {
 export interface RoutineWaitState {
   baseNote: string | null;
   names: string[];
+  folder: string | null;
+  folderSince: number | null;
+  folderNote: string | null;
 }
 
 export interface RoutineRunRecord {
@@ -181,16 +184,21 @@ function parseWaitFor(raw: string | null): string[] {
   }
 }
 
+const EMPTY_WAIT_STATE: RoutineWaitState = { baseNote: null, names: [], folder: null, folderSince: null, folderNote: null };
+
 function parseWaitState(raw: string | null | undefined): RoutineWaitState {
-  if (!raw) return { baseNote: null, names: [] };
+  if (!raw) return { ...EMPTY_WAIT_STATE };
   try {
-    const parsed = JSON.parse(raw) as { baseNote?: unknown; names?: unknown };
+    const parsed = JSON.parse(raw) as { baseNote?: unknown; names?: unknown; folder?: unknown; folderSince?: unknown; folderNote?: unknown };
     return {
       baseNote: typeof parsed.baseNote === "string" ? parsed.baseNote : null,
       names: Array.isArray(parsed.names) ? parsed.names.filter((item): item is string => typeof item === "string") : [],
+      folder: typeof parsed.folder === "string" ? parsed.folder : null,
+      folderSince: typeof parsed.folderSince === "number" && Number.isFinite(parsed.folderSince) ? parsed.folderSince : null,
+      folderNote: typeof parsed.folderNote === "string" ? parsed.folderNote : null,
     };
   } catch {
-    return { baseNote: null, names: [] };
+    return { ...EMPTY_WAIT_STATE };
   }
 }
 
@@ -270,6 +278,7 @@ const waitingRunsStmt = db.prepare(`${RUN_SELECT} WHERE rr.status = 'waiting' OR
 const resumeWaitingStmt = db.prepare(`
   UPDATE hub_routine_runs SET status = @status, task_id = @taskId, note = @note, error = @error, finished_at = @finishedAt, read_at = NULL WHERE id = @id AND status = 'waiting'
 `);
+const updateWaitingStmt = db.prepare(`UPDATE hub_routine_runs SET note = @note, wait_state = @waitState WHERE id = @id AND status = 'waiting'`);
 const settledOnDayStmt = db.prepare(`
   SELECT 1 AS settled FROM hub_routine_runs WHERE routine_id = ? AND due_at >= ? AND due_at < ? AND status NOT IN ('running', 'waiting') LIMIT 1
 `);
@@ -462,6 +471,11 @@ export function resumeWaitingRun(
   return getRoutineRun(id);
 }
 
+export function updateWaitingRun(id: string, input: { note: string | null; waitState: RoutineWaitState }): RoutineRunRecord | null {
+  if (updateWaitingStmt.run({ id, note: input.note, waitState: JSON.stringify(input.waitState) }).changes === 0) return null;
+  return getRoutineRun(id);
+}
+
 export function hasSettledRunBetween(routineId: string, start: number, end: number): boolean {
   return settledOnDayStmt.get(routineId, start, end) !== undefined;
 }
@@ -512,18 +526,31 @@ export const CATCH_UP_HOURS_DEFAULT = 12;
 export const CATCH_UP_HOURS_MIN = 0;
 export const CATCH_UP_HOURS_MAX = 72;
 
+export const START_DELAY_MINUTES_KEY = "routines.startDelayMinutes";
+export const START_DELAY_MINUTES_DEFAULT = 0;
+export const START_DELAY_MINUTES_MIN = 0;
+export const START_DELAY_MINUTES_MAX = 120;
+
 export interface RoutineSettings {
   catchUpHours: number;
+  startDelayMinutes: number;
+}
+
+function integerSetting(key: string, min: number, max: number, fallback: number): number {
+  const raw = getSetting(key);
+  const value = raw === null ? Number.NaN : Number(raw);
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
 }
 
 export function getRoutineSettings(): RoutineSettings {
-  const raw = getSetting(CATCH_UP_HOURS_KEY);
-  const value = raw === null ? Number.NaN : Number(raw);
-  const catchUpHours = Number.isInteger(value) && value >= CATCH_UP_HOURS_MIN && value <= CATCH_UP_HOURS_MAX ? value : CATCH_UP_HOURS_DEFAULT;
-  return { catchUpHours };
+  return {
+    catchUpHours: integerSetting(CATCH_UP_HOURS_KEY, CATCH_UP_HOURS_MIN, CATCH_UP_HOURS_MAX, CATCH_UP_HOURS_DEFAULT),
+    startDelayMinutes: integerSetting(START_DELAY_MINUTES_KEY, START_DELAY_MINUTES_MIN, START_DELAY_MINUTES_MAX, START_DELAY_MINUTES_DEFAULT),
+  };
 }
 
 export function setRoutineSettings(patch: Partial<RoutineSettings>): RoutineSettings {
   if (patch.catchUpHours !== undefined) setSetting(CATCH_UP_HOURS_KEY, String(patch.catchUpHours));
+  if (patch.startDelayMinutes !== undefined) setSetting(START_DELAY_MINUTES_KEY, String(patch.startDelayMinutes));
   return getRoutineSettings();
 }
