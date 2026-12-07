@@ -7,6 +7,7 @@ import type { TaskRecord } from "./delegation-types.js";
 import { hadUserActivityOn } from "./routine-activity.js";
 import { launchDailyAction, RoutineSkip } from "./routine-daily.js";
 import { pendingDependencies } from "./routine-deps.js";
+import { unreachableFolder } from "./routine-folder.js";
 import { decideDue, detectClockJump } from "./routine-schedule.js";
 import {
   advanceRoutine,
@@ -22,10 +23,12 @@ import {
   runningRoutineRun,
   runningRoutineRunForTask,
   unreadInboxCount,
+  updateWaitingRun,
   type RoutineRecord,
   type RoutineRunRecord,
   type RoutineRunStatus,
   type RoutineTrigger,
+  type RoutineWaitState,
 } from "./routine-store.js";
 import { localDate } from "./second-brain.js";
 import { broadcast } from "./sse.js";
@@ -211,6 +214,13 @@ const joinNotes = (...parts: (string | null)[]): string | null => {
 
 const namesOf = (names: string[]): string => names.map((name) => `"${name}"`).join(", ");
 
+const MINUTE_MS = 60_000;
+
+const minutesOf = (ms: number): number => Math.round(Math.max(ms, 0) / MINUTE_MS);
+
+const waitingNote = (baseNote: string | null, names: string[], folder: string | null): string | null =>
+  joinNotes(baseNote, names.length > 0 ? `waiting for ${namesOf(names)}` : null, folder !== null ? `waiting for ${folder} to be available` : null);
+
 export interface FireOptions {
   trigger: RoutineTrigger;
   dueAt: number | null;
@@ -231,14 +241,18 @@ export function fireRoutine(routine: RoutineRecord, options: FireOptions): Routi
     return skipped;
   }
   const slot: RunSlot = { id: randomUUID(), routine, trigger: options.trigger, dueAt: options.dueAt, note: options.note ?? null, missedSlots: options.missedSlots ?? null, resumed: false };
-  if (options.trigger !== "manual") {
+  if (options.trigger === "manual") {
+    const folder = unreachableFolder(routine);
+    if (folder !== null) throw new RoutineGateError(`${folder} is not available`);
+  } else {
     if (routine.onlyIfActivity && !hadUserActivityOn(localDate(new Date(now)))) {
       const skipped = recordRun(slot, "skipped", now, { note: "no activity today" });
       broadcastInbox(skipped, routine.name);
       return skipped;
     }
     const pending = pendingDependencies(routine, options.dueAt ?? now);
-    if (pending.length > 0) {
+    const folder = unreachableFolder(routine);
+    if (pending.length > 0 || folder !== null) {
       const names = pending.map((item) => item.name);
       const waiting = insertRoutineRun({
         id: slot.id,
@@ -248,9 +262,9 @@ export function fireRoutine(routine: RoutineRecord, options: FireOptions): Routi
         status: "waiting",
         dueAt: options.dueAt,
         startedAt: now,
-        note: joinNotes(slot.note, `waiting for ${namesOf(names)}`),
+        note: waitingNote(slot.note, names, folder),
         missedSlots: slot.missedSlots,
-        waitState: { baseNote: slot.note, names },
+        waitState: { baseNote: slot.note, names, folder, folderSince: folder === null ? null : now, folderNote: null },
       });
       broadcastInbox(waiting, routine.name);
       return waiting;
@@ -259,13 +273,44 @@ export function fireRoutine(routine: RoutineRecord, options: FireOptions): Routi
   return launch(slot, now);
 }
 
-const MINUTE_MS = 60_000;
 const RESUME_PASSES = 10;
 let resuming = false;
+let delayStartedAt: number | null = null;
+let delayAfterSleep = false;
 
-function resumeOne(run: RoutineRunRecord, baseNote: string | null, names: string[], now: number): RoutineRunRecord | null {
+export function restartStartDelay(at: number | null, afterSleep = false): void {
+  delayStartedAt = at;
+  delayAfterSleep = afterSleep;
+}
+
+function startDelayEnd(): number | null {
+  const minutes = getRoutineSettings().startDelayMinutes;
+  return delayStartedAt === null || minutes <= 0 ? null : delayStartedAt + minutes * MINUTE_MS;
+}
+
+export function startDelayUntil(now: number = Date.now()): number | null {
+  const end = startDelayEnd();
+  return end !== null && now < end ? end : null;
+}
+
+function startDelayNote(dueAt: number | null): string | null {
+  const end = startDelayEnd();
+  if (end === null || dueAt === null || dueAt >= end) return null;
+  return `after the ${getRoutineSettings().startDelayMinutes}-min start delay`;
+}
+
+function keepWaiting(run: RoutineRunRecord, previous: RoutineWaitState, next: RoutineWaitState, pendingNames: string[], missingFolder: string | null, now: number): null {
+  if (previous.folder === null && next.folder === null) return null;
+  const note = waitingNote(next.baseNote, pendingNames, missingFolder);
+  if (run.note === note && JSON.stringify(previous) === JSON.stringify(next)) return null;
+  if (updateWaitingRun(run.id, { note, waitState: next })) broadcast("routines", { changedAt: now });
+  return null;
+}
+
+function resumeOne(run: RoutineRunRecord, wait: RoutineWaitState, now: number): RoutineRunRecord | null {
   const routine = getRoutine(run.routineId);
   if (!routine) return null;
+  const { baseNote } = wait;
   const slot: RunSlot = { id: run.id, routine, trigger: run.trigger, dueAt: run.dueAt, note: baseNote, missedSlots: run.missedSlots, resumed: true };
   if (!routine.enabled) {
     const skipped = recordRun(slot, "skipped", now, { note: joinNotes(baseNote, "the routine was paused while it waited") });
@@ -273,18 +318,29 @@ function resumeOne(run: RoutineRunRecord, baseNote: string | null, names: string
     return skipped;
   }
   const pending = pendingDependencies(routine, run.dueAt ?? run.startedAt);
+  const pendingNames = pending.map((item) => item.name);
   const waitedMs = Math.max(now - run.startedAt, 0);
-  if (pending.length > 0 && waitedMs < routine.waitLimitMinutes * MINUTE_MS) return null;
-  const waitNote =
-    pending.length === 0
-      ? `waited for ${namesOf(names)}`
-      : `waited ${Math.round(waitedMs / MINUTE_MS)} min for ${namesOf(pending.map((item) => item.name))}, started without them`;
-  slot.note = joinNotes(baseNote, waitNote);
+  const overLimit = waitedMs >= routine.waitLimitMinutes * MINUTE_MS;
+  const folder = unreachableFolder(routine);
+  if (folder !== null) {
+    const folderSince = wait.folder !== null && wait.folderSince !== null ? wait.folderSince : now;
+    if (overLimit) {
+      const failed = recordRun(slot, "failed", now, { error: `${folder} was not available for ${minutesOf(now - folderSince)} min` });
+      broadcastInbox(failed, routine.name);
+      return failed;
+    }
+    return keepWaiting(run, wait, { ...wait, folder, folderSince, folderNote: null }, pendingNames, folder, now);
+  }
+  const folderNote = wait.folder === null ? null : (wait.folderNote ?? `waited ${minutesOf(now - (wait.folderSince ?? run.startedAt))} min for ${wait.folder}`);
+  if (pending.length > 0 && !overLimit) return keepWaiting(run, wait, { ...wait, folderNote }, pendingNames, null, now);
+  const dependencyNote =
+    pending.length > 0 ? `waited ${minutesOf(waitedMs)} min for ${namesOf(pendingNames)}, started without them` : wait.names.length > 0 ? `waited for ${namesOf(wait.names)}` : null;
+  slot.note = joinNotes(baseNote, dependencyNote, folderNote);
   return launch(slot, now);
 }
 
 export function resumeWaitingRuns(now: number = Date.now()): RoutineRunRecord[] {
-  if (resuming || schedulerGate()) return [];
+  if (resuming || schedulerGate() || startDelayUntil(now) !== null) return [];
   resuming = true;
   const resumed: RoutineRunRecord[] = [];
   try {
@@ -292,7 +348,7 @@ export function resumeWaitingRuns(now: number = Date.now()): RoutineRunRecord[] 
       let progressed = false;
       for (const { run, wait } of listWaitingRuns()) {
         try {
-          const outcome = resumeOne(run, wait.baseNote, wait.names, now);
+          const outcome = resumeOne(run, wait, now);
           if (outcome) {
             resumed.push(outcome);
             progressed = true;
@@ -343,7 +399,7 @@ export function handleRunFinished(info: RunFinishedInfo): RoutineRunRecord | nul
 
 export interface TickOutcome {
   routineId: string;
-  action: "run" | "catch-up" | "missed" | "wait" | "blocked" | "resume";
+  action: "run" | "catch-up" | "missed" | "wait" | "blocked" | "resume" | "delayed";
   run: RoutineRunRecord | null;
 }
 
@@ -358,7 +414,9 @@ export function runSchedulerTick(now: number = Date.now(), resumed = false): Tic
   void Promise.resolve()
     .then(() => runCollectionTick(now).done)
     .catch((err: unknown) => console.error(`operations collection failed: ${String(err)}`));
+  if (resumed) restartStartDelay(now, true);
   const gate = schedulerGate();
+  const holdUntil = startDelayUntil(now);
   const catchUpMs = getRoutineSettings().catchUpHours * 3_600_000;
   const outcomes: TickOutcome[] = [];
   const pushResumed = (runs: RoutineRunRecord[]): void => {
@@ -373,7 +431,12 @@ export function runSchedulerTick(now: number = Date.now(), resumed = false): Tic
       outcomes.push({ routineId: routine.id, action: "blocked", run: null });
       continue;
     }
-    const why = resumed ? "the computer was asleep" : "the hub was off";
+    if (holdUntil !== null) {
+      outcomes.push({ routineId: routine.id, action: "delayed", run: null });
+      continue;
+    }
+    const delayNote = startDelayNote(decision.dueAt);
+    const why = resumed || (delayNote !== null && delayAfterSleep) ? "the computer was asleep" : "the hub was off";
     if (decision.action === "missed") {
       advanceRoutine(routine.id, decision.nextFireAt, null);
       const hours = Math.round(((now - (decision.dueAt ?? now)) / 3_600_000) * 10) / 10;
@@ -394,7 +457,8 @@ export function runSchedulerTick(now: number = Date.now(), resumed = false): Tic
     advanceRoutine(routine.id, decision.nextFireAt, null);
     const advanced = { ...routine, nextFireAt: decision.nextFireAt };
     const trigger: RoutineTrigger = decision.action === "catch-up" ? "catch-up" : "schedule";
-    const note = decision.action === "catch-up" ? `catch-up run: the slot was missed while ${why}` : decision.missedSlots > 0 ? `${decision.missedSlots} earlier slot(s) skipped while ${why}` : null;
+    const scheduleNote = decision.action === "catch-up" ? `catch-up run: the slot was missed while ${why}` : decision.missedSlots > 0 ? `${decision.missedSlots} earlier slot(s) skipped while ${why}` : null;
+    const note = joinNotes(scheduleNote, delayNote);
     try {
       const run = fireRoutine(advanced, { trigger, dueAt: decision.dueAt, note, missedSlots: decision.missedSlots, now });
       outcomes.push({ routineId: routine.id, action: decision.action, run });
@@ -452,6 +516,7 @@ export function startRoutineScheduler(): void {
   if (interrupted > 0) console.log(`marked ${interrupted} routine runs interrupted on restart`);
   const recovered = recoverOperationsRuns();
   if (recovered > 0) console.log(`marked ${recovered} operations runs failed on restart`);
+  restartStartDelay(Date.now());
   const tickMs = Math.max(envMs("HUB_ROUTINES_TICK_MS", DEFAULT_TICK_MS), 50);
   bootTimer = setTimeout(() => tick(tickMs), envMs("HUB_ROUTINES_BOOT_DELAY_MS", DEFAULT_BOOT_DELAY_MS));
   bootTimer.unref();
@@ -465,4 +530,5 @@ export function stopRoutineScheduler(): void {
   tickTimer = null;
   bootTimer = null;
   lastTickAt = null;
+  restartStartDelay(null);
 }

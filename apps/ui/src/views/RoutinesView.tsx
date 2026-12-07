@@ -17,9 +17,13 @@ import {
   markAll,
   markItem,
   nextFireLabel,
+  parseStartDelay,
   RUN_STATUS_LABEL,
   runTone,
   runWhen,
+  startDelayLine,
+  START_DELAY_MINUTES_MAX,
+  START_DELAY_MINUTES_MIN,
   targetLabel,
   unreadOf,
   type RoutineForm as RoutineFormState,
@@ -90,6 +94,43 @@ function History({ routineId, version, now, onOpen }: { routineId: string; versi
   );
 }
 
+function StartDelayField({ value, disabled, onSave }: { value: number | null; disabled: boolean; onSave: (minutes: number) => void }) {
+  const [draft, setDraft] = useState(value === null ? "" : String(value));
+  useEffect(() => {
+    if (value !== null) setDraft(String(value));
+  }, [value]);
+  const parsed = parseStartDelay(draft);
+  const problem = value !== null && typeof parsed === "string" ? parsed : null;
+  const commit = () => {
+    if (typeof parsed === "number" && parsed !== value) onSave(parsed);
+  };
+  return (
+    <label className="rt__catchup">
+      <span className="muted small">Start delay</span>
+      <input
+        className="in rt__time"
+        inputMode="numeric"
+        aria-label="Start delay in minutes"
+        aria-invalid={problem !== null}
+        title={`Minutes to wait after the hub starts or the computer wakes before scheduled runs, from ${START_DELAY_MINUTES_MIN} to ${START_DELAY_MINUTES_MAX}`}
+        value={draft}
+        disabled={disabled}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+        }}
+      />
+      <span className="muted small">min</span>
+      {problem !== null && (
+        <span className="error small" role="alert">
+          {problem}
+        </span>
+      )}
+    </label>
+  );
+}
+
 export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onError }: Props) {
   const state = useRoutines(subscribe, enabled);
   const { list, inbox, settings, reload } = state;
@@ -126,6 +167,7 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
   const shown = filter === "unread" ? inbox.filter((item) => !item.read) : inbox;
   const routines = list?.routines ?? [];
   const gate = gateNote(list?.gate ?? null, list?.schedulerGate ?? null);
+  const delayLine = startDelayLine(list?.startDelayUntil, now);
 
   const openRun = (run: RoutineRunRecord) => {
     if (run.taskId === null) return;
@@ -239,13 +281,24 @@ export function RoutinesView({ workspaces, subscribe, enabled, onOpenTask, onErr
                 ))}
               </select>
             </label>
+            <StartDelayField
+              value={settings?.startDelayMinutes ?? null}
+              disabled={settings === null || busy === "settings"}
+              onSave={(startDelayMinutes) => void act("settings", async () => state.setSettings(await saveRoutineSettings({ startDelayMinutes })), "Could not save the setting.")}
+            />
             <button type="button" className="act act--focus" disabled={formMode !== null} onClick={() => setFormMode({ kind: "new" })}>
               New routine
             </button>
           </div>
           <p className="hint">
-            Runs missed while the hub was off are caught up once when they are newer than the limit above, otherwise they are listed as missed. A slot is never run twice.
+            Runs missed while the hub was off are caught up once when they are newer than the limit above, otherwise they are listed as missed. A slot is never run twice. The start delay holds
+            scheduled runs for that many minutes after the hub starts or the computer wakes up.
           </p>
+          {delayLine !== null && (
+            <p className="callout" role="status">
+              {delayLine}
+            </p>
+          )}
 
           {formMode !== null && (
             <RoutineForm

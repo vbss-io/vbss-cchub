@@ -167,9 +167,9 @@ describe("G4 routines API", () => {
   });
 
   it("validates the catch-up setting", async () => {
-    assert.deepEqual((await http("GET", "/delegation/routines/settings")).json, { catchUpHours: 12 });
+    assert.deepEqual((await http("GET", "/delegation/routines/settings")).json, { catchUpHours: 12, startDelayMinutes: 0 });
     assert.equal((await http("PUT", "/delegation/routines/settings", { catchUpHours: 100 })).status, 400);
-    assert.deepEqual((await http("PUT", "/delegation/routines/settings", { catchUpHours: 6 })).json, { catchUpHours: 6 });
+    assert.deepEqual((await http("PUT", "/delegation/routines/settings", { catchUpHours: 6 })).json, { catchUpHours: 6, startDelayMinutes: 0 });
     await http("PUT", "/delegation/routines/settings", { catchUpHours: 12 });
   });
 

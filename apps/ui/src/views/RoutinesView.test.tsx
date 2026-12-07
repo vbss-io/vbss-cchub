@@ -38,7 +38,14 @@ const at = (hour: number, minute: number): number => new Date(2026, 10, 16, hour
 
 const workspaces = [{ name: "main", file: "main.code-workspace", contextPath: null, repos: [], error: null }] as WorkspaceRecord[];
 
-const listOf = (routines: RoutineRecord[], extra: Partial<{ gate: string | null; schedulerGate: string | null }> = {}) => ({ routines, gate: null, schedulerGate: null, unread: 0, ...extra });
+const listOf = (routines: RoutineRecord[], extra: Partial<{ gate: string | null; schedulerGate: string | null; startDelayUntil: number | null }> = {}) => ({
+  routines,
+  gate: null,
+  schedulerGate: null,
+  unread: 0,
+  startDelayUntil: null,
+  ...extra,
+});
 
 let listeners: Set<(event: RoutineStreamEvent) => void>;
 const subscribe = (listener: (event: RoutineStreamEvent) => void): (() => void) => {
@@ -52,14 +59,14 @@ beforeEach(() => {
   for (const mock of Object.values(api)) mock.mockReset();
   api.fetchRoutines.mockResolvedValue(listOf([]));
   api.fetchInbox.mockResolvedValue({ items: [], unread: 0 });
-  api.fetchRoutineSettings.mockResolvedValue({ catchUpHours: 12 });
+  api.fetchRoutineSettings.mockResolvedValue({ catchUpHours: 12, startDelayMinutes: 0 });
   api.fetchRoutineDetail.mockResolvedValue({ ...routineRecord(), runs: [] } as RoutineDetail);
   api.createRoutine.mockResolvedValue(routineRecord());
   api.updateRoutine.mockResolvedValue(routineRecord());
   api.deleteRoutine.mockResolvedValue({ ok: true });
   api.runRoutineNow.mockResolvedValue(routineRun());
   api.setRoutineEnabled.mockResolvedValue(routineRecord());
-  api.saveRoutineSettings.mockResolvedValue({ catchUpHours: 24 });
+  api.saveRoutineSettings.mockResolvedValue({ catchUpHours: 24, startDelayMinutes: 0 });
   api.markInboxRead.mockResolvedValue({ item: routineRun(), unread: 0 });
   api.markInboxUnread.mockResolvedValue({ item: routineRun(), unread: 1 });
   api.markInboxAllRead.mockResolvedValue({ changed: 1, unread: 0 });
@@ -542,4 +549,75 @@ test("a validation message from the hub is shown when saving the routine fails",
   await userEvent.click(within(card("Chief of staff")).getByRole("button", { name: "Edit" }));
   await userEvent.click(screen.getByRole("button", { name: "Save routine" }));
   await waitFor(() => expect(onError).toHaveBeenCalledWith('waiting for "Daily note" would create a cycle'));
+});
+
+test("the start delay setting validates the minutes and saves a valid value", async () => {
+  const { onError } = setup();
+  await loaded();
+  const input = screen.getByLabelText("Start delay in minutes") as HTMLInputElement;
+  await waitFor(() => expect(input.disabled).toBe(false));
+  expect(input.value).toBe("0");
+  await userEvent.clear(input);
+  await userEvent.type(input, "121");
+  expect(screen.getByRole("alert").textContent).toBe("Use a whole number of minutes from 0 to 120.");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  await userEvent.tab();
+  expect(api.saveRoutineSettings).not.toHaveBeenCalled();
+  api.saveRoutineSettings.mockResolvedValue({ catchUpHours: 12, startDelayMinutes: 10 });
+  api.fetchRoutineSettings.mockResolvedValue({ catchUpHours: 12, startDelayMinutes: 10 });
+  await userEvent.clear(input);
+  await userEvent.type(input, "10{Enter}");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(api.saveRoutineSettings).toHaveBeenCalledWith({ startDelayMinutes: 10 });
+  await waitFor(() => expect((screen.getByLabelText("Start delay in minutes") as HTMLInputElement).value).toBe("10"));
+  await userEvent.tab();
+  expect(api.saveRoutineSettings).toHaveBeenCalledTimes(1);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+test("the start delay field waits for the settings and reports a failed save", async () => {
+  api.fetchRoutineSettings.mockReturnValue(new Promise(() => undefined));
+  const first = setup();
+  const pending = screen.getByLabelText("Start delay in minutes") as HTMLInputElement;
+  expect(pending.disabled).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+  first.unmount();
+  api.fetchRoutineSettings.mockResolvedValue({ catchUpHours: 12, startDelayMinutes: 5 });
+  api.saveRoutineSettings.mockRejectedValue(new Error("nope"));
+  const { onError } = setup();
+  await loaded();
+  const input = screen.getByLabelText("Start delay in minutes") as HTMLInputElement;
+  await waitFor(() => expect(input.value).toBe("5"));
+  await userEvent.clear(input);
+  await userEvent.type(input, "15");
+  await userEvent.tab();
+  await waitFor(() => expect(onError).toHaveBeenCalledWith("nope"));
+});
+
+test("shows when scheduled runs start while the start delay is running", async () => {
+  api.fetchRoutines.mockResolvedValue(listOf([routineRecord()], { startDelayUntil: at(15, 10) }));
+  setup();
+  await within(section("Routines")).findByText("Morning triage");
+  expect(within(section("Routines")).getByText("Scheduled runs start at 15:10 (start delay)")).toBeTruthy();
+});
+
+test("hides the start delay line once the delay is over", async () => {
+  api.fetchRoutines.mockResolvedValue(listOf([routineRecord()], { startDelayUntil: at(14, 50) }));
+  setup();
+  await within(section("Routines")).findByText("Morning triage");
+  expect(screen.queryByText(/Scheduled runs start at/)).toBeNull();
+});
+
+test("a routine waiting for its folder says so and its run notes render", async () => {
+  const waitingRun = routineRun({ id: "w2", routineName: "Daily note", status: "waiting", read: false, startedAt: at(8, 21), taskId: null, summary: null, note: "catch-up run: the slot was missed while the hub was off; waiting for D:/brain to be available" });
+  const failedRun = routineRun({ id: "f2", routineName: "Old daily", status: "failed", read: false, startedAt: at(5, 0), taskId: null, summary: null, note: null, error: "D:/brain was not available for 180 min" });
+  const waitedRun = routineRun({ id: "d2", routineName: "Notes", status: "completed", read: false, startedAt: at(9, 0), summary: null, note: "after the 10-min start delay; waited 7 min for D:/brain" });
+  api.fetchInbox.mockResolvedValue({ items: [waitingRun, failedRun, waitedRun], unread: 3 });
+  api.fetchRoutines.mockResolvedValue(listOf([routineRecord({ id: "r8", name: "Daily note", waiting: true, running: false, lastRun: waitingRun })]));
+  setup();
+  const inbox = within(section("Inbox"));
+  expect(await inbox.findByText("catch-up run: the slot was missed while the hub was off; waiting for D:/brain to be available")).toBeTruthy();
+  expect(inbox.getByText("D:/brain was not available for 180 min")).toBeTruthy();
+  expect(inbox.getByText("after the 10-min start delay; waited 7 min for D:/brain")).toBeTruthy();
+  expect(within(card("Daily note")).getByText("Waiting for its folder")).toBeTruthy();
 });
