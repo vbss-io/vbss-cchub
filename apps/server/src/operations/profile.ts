@@ -5,6 +5,7 @@ import { getSettings } from "../delegation-store.js";
 import { envFileSecrets } from "../secrets.js";
 import { ASK_DISALLOWED_TOOLS, READ_TOOLS, type GuardPolicy, type GuardRoot, type RunProfile } from "../share-types.js";
 import { findWorkspace, isDirectory } from "../workspaces.js";
+import { approvedActionRules, HUB_MCP_SERVER } from "./approved-actions.js";
 import { ACTION_HUB_TOOLS, AGENT_API_MOUNT, hubToolName, hubToolsFor, OPS_HUB_SCRIPT, OPS_HUB_SERVER } from "./hub-tools.js";
 import { parseEnvText } from "./mcp-client.js";
 import { issueRunToken } from "./run-token.js";
@@ -434,7 +435,7 @@ export function buildOpsProfile(ref: OpsTaskRef, taskId: string): OpsRunProfile 
     permissionPrompts: "none",
     tools: builtIns,
     allowedTools: [...builtIns, ...serverNames.map((name) => `mcp__${name}__*`), ...hubTools],
-    disallowedTools: [...ASK_DISALLOWED_TOOLS, ...OPS_SECRET_READ_RULES, ...blockedHubTools],
+    disallowedTools: [...ASK_DISALLOWED_TOOLS, ...OPS_SECRET_READ_RULES, ...blockedHubTools, ...approvedActionRules([...serverNames, OPS_HUB_SERVER, HUB_MCP_SERVER])],
     maxTurns: agentConfig.limits.maxTurns,
     guard: "readonly",
     guardPolicy: { mcp: [...serverNames, OPS_HUB_SERVER], roots, deny: [config.dataDir, mcpConfigPath] },

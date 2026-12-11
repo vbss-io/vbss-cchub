@@ -4,10 +4,11 @@ import { delegateTask, NotFoundError, resolveWorkspaceTarget } from "../delegati
 import type { TaskDetail } from "../delegation-types.js";
 import { desktopNotifier, type DesktopNotifyResult, type DesktopNotifyStatus } from "../desktop-notify.js";
 import { broadcast } from "../sse.js";
+import type { ApprovalInput } from "./approved-actions.js";
 import { raiseDecision, type RaiseResult } from "./decision-store.js";
 import { opsProposalCreatedBy } from "./profile.js";
 import { isGitRoot, NotRepoRootError, REPO_ROOT_PROBLEM } from "./repo-root.js";
-import { MONITOR_AGENT_ID, type DecisionAction, type NotificationRecord, type NotifySeverity, type ProposalRecord, type ProposalStatus } from "./types.js";
+import { MONITOR_AGENT_ID, type DecisionAction, type NotificationApproval, type NotificationRecord, type NotifySeverity, type ProposalRecord, type ProposalStatus } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS ops_notifications (
@@ -45,6 +46,7 @@ if (!notificationTableColumns.has("decision_id")) db.exec(`ALTER TABLE ops_notif
 if (!notificationTableColumns.has("report_id")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN report_id TEXT`);
 if (!notificationTableColumns.has("pin_key")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN pin_key TEXT`);
 if (!notificationTableColumns.has("off_budget")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN off_budget INTEGER NOT NULL DEFAULT 0`);
+if (!notificationTableColumns.has("read_approval")) db.exec(`ALTER TABLE ops_notifications ADD COLUMN read_approval TEXT`);
 
 const LIST_DEFAULT = 50;
 const LIST_MAX = 500;
@@ -86,6 +88,7 @@ interface NotificationRow {
   created_at: number;
   read_at: number | null;
   pin_key: string | null;
+  read_approval: string | null;
 }
 
 const toNotification = (row: NotificationRow): NotificationRecord => ({
@@ -103,9 +106,10 @@ const toNotification = (row: NotificationRow): NotificationRecord => ({
   desktopReason: row.desktop_reason,
   createdAt: row.created_at,
   readAt: row.read_at,
+  readApproval: row.read_approval === null ? null : (JSON.parse(row.read_approval) as NotificationApproval),
 });
 
-const notificationColumns = `id, agent_id, project_id, decision_id, report_id, run_id, title, body, severity, desktop, desktop_reason, created_at, read_at, pin_key`;
+const notificationColumns = `id, agent_id, project_id, decision_id, report_id, run_id, title, body, severity, desktop, desktop_reason, created_at, read_at, pin_key, read_approval`;
 
 export function getNotification(id: string): NotificationRecord | null {
   const row = db.prepare(`SELECT ${notificationColumns} FROM ops_notifications WHERE id = ?`).get(id) as NotificationRow | undefined;
@@ -125,11 +129,14 @@ export function listNotifications(filter: { unread?: boolean; severity?: NotifyS
   return rows.map(toNotification);
 }
 
-export function markNotificationRead(id: string, now: number = Date.now()): NotificationRecord {
+export function markNotificationRead(id: string, now: number = Date.now(), approval: ApprovalInput | null = null): NotificationRecord {
   if (!getNotification(id)) throw new NotFoundError("notification not found");
-  db.prepare(`UPDATE ops_notifications SET read_at = COALESCE(read_at, ?) WHERE id = ?`).run(now, id);
-  const found = getNotification(id) as NotificationRecord;
-  if (found.pinKey !== null) db.prepare(`UPDATE ops_notifications SET read_at = COALESCE(read_at, ?) WHERE pin_key = ? AND project_id IS ?`).run(now, found.pinKey, found.projectId);
+  const audit = approval === null ? null : JSON.stringify({ at: now, tool: approval.tool, text: approval.text } satisfies NotificationApproval);
+  db.transaction((): void => {
+    db.prepare(`UPDATE ops_notifications SET read_approval = CASE WHEN read_at IS NULL THEN ? ELSE read_approval END, read_at = COALESCE(read_at, ?) WHERE id = ?`).run(audit, now, id);
+    const found = getNotification(id) as NotificationRecord;
+    if (found.pinKey !== null) db.prepare(`UPDATE ops_notifications SET read_approval = CASE WHEN read_at IS NULL THEN ? ELSE read_approval END, read_at = COALESCE(read_at, ?) WHERE pin_key = ? AND project_id IS ?`).run(audit, now, found.pinKey, found.projectId);
+  })();
   return getNotification(id) as NotificationRecord;
 }
 
@@ -206,7 +213,7 @@ export interface NewNotification {
 
 export function createNotification(input: NewNotification): { record: NotificationRecord; delivery: Promise<NotificationRecord> } {
   const id = randomUUID();
-  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}, off_budget) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?, ?)`).run(
+  db.prepare(`INSERT INTO ops_notifications (${notificationColumns}, off_budget) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?, NULL, ?)`).run(
     id,
     input.agentId ?? MONITOR_AGENT_ID,
     input.projectId ?? null,

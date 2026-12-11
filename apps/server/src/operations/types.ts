@@ -318,8 +318,19 @@ export interface DecisionRecord {
   actionHistory: DecisionActionRun[];
   done: boolean;
   attempts: DecisionAttempt[];
+  approvals: DecisionApproval[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface DecisionApproval {
+  at: number;
+  tool: string;
+  text: string;
+  status: DecisionStatus;
+  chosenOption: string | null;
+  outcome: string | null;
+  done: boolean;
 }
 
 export interface DecisionAttempt {
@@ -440,6 +451,13 @@ export interface NotificationRecord {
   desktopReason: string | null;
   createdAt: number;
   readAt: number | null;
+  readApproval: NotificationApproval | null;
+}
+
+export interface NotificationApproval {
+  at: number;
+  tool: string;
+  text: string;
 }
 
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;

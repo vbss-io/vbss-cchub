@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.js";
 import { BadRequestError, NotFoundError } from "../delegation-launch.js";
+import { APPROVALS_KEPT, type ApprovalInput } from "./approved-actions.js";
 import { cleanOptions, parseDecisionActions, stripHiddenText } from "./decision-action-parse.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { getAgent, listProjects } from "./store.js";
 import { bad } from "./validation.js";
-import { DECISION_STATUSES, type DecisionAction, type DecisionActionRun, type DecisionAttempt, type DecisionRecord, type DecisionStatus, type OpsReportPayload, type RunTrigger } from "./types.js";
+import { DECISION_STATUSES, type DecisionAction, type DecisionActionRun, type DecisionApproval, type DecisionAttempt, type DecisionRecord, type DecisionStatus, type OpsReportPayload, type RunTrigger } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS ops_decisions (
@@ -43,6 +44,7 @@ if (!decisionTableColumns.has("action_run")) db.exec(`ALTER TABLE ops_decisions 
 if (!decisionTableColumns.has("done")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN done INTEGER NOT NULL DEFAULT 0`);
 if (!decisionTableColumns.has("attempts")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN attempts TEXT NOT NULL DEFAULT '[]'`);
 if (!decisionTableColumns.has("action_history")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN action_history TEXT NOT NULL DEFAULT '[]'`);
+if (!decisionTableColumns.has("approvals")) db.exec(`ALTER TABLE ops_decisions ADD COLUMN approvals TEXT NOT NULL DEFAULT '[]'`);
 
 export const MAX_RESOLUTION = 2000;
 export const MAX_OUTCOME = 2000;
@@ -96,12 +98,13 @@ interface DecisionRow {
   action_history: string;
   done: number;
   attempts: string;
+  approvals: string;
   created_at: number;
   updated_at: number;
 }
 
 const columns = `id, report_id, agent_id, projects, question, options, owner, due, status, snoozed_until, resolution, topic, duplicate_of, chosen_option, raised_count,
-  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, follow_up_at, outcome, outcome_at, resolved_at, actions, action_run, action_history, done, attempts, created_at, updated_at`;
+  CASE WHEN similar_to IS NOT NULL AND EXISTS (SELECT 1 FROM ops_decisions target WHERE target.id = ops_decisions.similar_to) THEN similar_to END AS similar_to, follow_up_at, outcome, outcome_at, resolved_at, actions, action_run, action_history, done, attempts, approvals, created_at, updated_at`;
 
 const parseJson = <T>(text: string | null, fallback: T): T => {
   if (text === null) return fallback;
@@ -152,6 +155,7 @@ const toRecord = (row: DecisionRow, actionRun: DecisionActionRun | null): Decisi
   actionHistory: readHistory(row.action_history, actionRun),
   done: row.done === 1,
   attempts: parseJson<DecisionAttempt[]>(row.attempts, []).slice(0, ATTEMPTS_MAX),
+  approvals: parseJson<DecisionApproval[]>(row.approvals, []).slice(0, APPROVALS_KEPT),
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -589,6 +593,14 @@ export function recordVerdict(id: string, verdict: Verdict, now: number = Date.n
   db.prepare(
     `UPDATE ops_decisions SET status = 'open', snoozed_until = NULL, chosen_option = NULL, resolution = NULL, outcome = NULL, outcome_at = NULL, follow_up_at = NULL, resolved_at = NULL, done = 0, attempts = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?`,
   ).run(JSON.stringify(attempts), now, id);
+  return getDecision(id, now) as DecisionRecord;
+}
+
+export function recordDecisionApproval(id: string, approval: ApprovalInput, now: number = Date.now()): DecisionRecord {
+  const current = getDecision(id, now);
+  if (!current) throw new NotFoundError("decision not found");
+  const entry: DecisionApproval = { at: now, tool: approval.tool, text: approval.text, status: current.status, chosenOption: current.chosenOption, outcome: current.outcome, done: current.done };
+  db.prepare(`UPDATE ops_decisions SET approvals = ? WHERE id = ?`).run(JSON.stringify([entry, ...current.approvals].slice(0, APPROVALS_KEPT)), id);
   return getDecision(id, now) as DecisionRecord;
 }
 

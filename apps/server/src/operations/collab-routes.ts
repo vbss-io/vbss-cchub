@@ -5,6 +5,8 @@ import { asString, sendError } from "../route-helpers.js";
 import { broadcast } from "../sse.js";
 import { ACTIVITY_LIMIT_MAX, listActivity } from "./activity.js";
 import { getInvestigation, listInvestigations, listMessages } from "./collab-store.js";
+import { parseApproval } from "./approval.js";
+import { ALERT_APPROVAL_TOOLS } from "./approved-actions.js";
 import { RUN_TOKEN_HEADER } from "./run-token.js";
 import { approveProposal, getProposal, listNotifications, listProposals, markNotificationRead, OpsConflictError, rejectProposal, collapseByFact } from "./hub-actions.js";
 import { INVESTIGATION_STATUSES, PROPOSAL_STATUSES, type InvestigationStatus, type ProposalStatus } from "./types.js";
@@ -110,7 +112,8 @@ export function collabRouter(): Router {
   router.post(
     "/notifications/:id/read",
     handle((req, res) => {
-      const notification = markNotificationRead(String(req.params.id));
+      const approval = parseApproval(object(req.body ?? {}, "body").approval, ALERT_APPROVAL_TOOLS);
+      const notification = markNotificationRead(String(req.params.id), Date.now(), approval);
       broadcast("operations", { changedAt: Date.now() });
       res.json(notification);
     }),
