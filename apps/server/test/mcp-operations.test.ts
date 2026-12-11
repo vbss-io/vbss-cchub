@@ -104,6 +104,9 @@ const GUIDE_TOOLS = [
   "ops_dashboard_catalog",
   "ops_dashboard_versions",
   "ops_dashboard_revert",
+  "ops_decision_resolve",
+  "ops_decision_outcome",
+  "ops_alerts_mark_read",
 ];
 
 let fake: Server;
@@ -205,7 +208,7 @@ after(async () => {
 });
 
 describe("operations tools in the listing", () => {
-  it("lists the 27 tools owned by the Operations plugin, each with a title and annotations", async () => {
+  it("lists the 35 tools owned by the Operations plugin, each with a title and annotations", async () => {
     const { tools, instructions } = await listAll();
     const ops = tools.filter((tool) => tool.name.startsWith("ops_"));
     assert.deepEqual(ops.map((tool) => tool.name).sort(), [...GUIDE_TOOLS].sort());
@@ -837,10 +840,13 @@ describe("limits, goals and follow-ups on the tools", () => {
     assert.ok("followUp" in (list?.inputSchema.properties ?? {}));
   });
 
-  it("offers no tool that writes an outcome or resolves a decision", async () => {
+  it("writes an outcome or resolves a decision only through the tools that need the person's approval", async () => {
     const { tools } = await listAll();
-    for (const tool of tools.filter((item) => item.name.startsWith("ops_"))) assert.doesNotMatch(tool.name, /outcome|resolve|follow/);
-    assert.ok(!tools.some((tool) => Object.keys(tool.inputSchema.properties ?? {}).some((key) => ["outcome", "followUpInDays"].includes(key))));
+    const approved = ["ops_decision_resolve", "ops_decision_outcome"];
+    for (const tool of tools.filter((item) => item.name.startsWith("ops_") && !approved.includes(item.name))) assert.doesNotMatch(tool.name, /outcome|resolve|follow/);
+    const writers = tools.filter((tool) => Object.keys(tool.inputSchema.properties ?? {}).some((key) => ["outcome", "followUpInDays"].includes(key)));
+    assert.deepEqual(writers.map((tool) => tool.name).sort(), [...approved].sort());
+    for (const tool of writers) assert.ok(tool.inputSchema.required.includes("approval"), tool.name);
   });
 
   it("tells the model what a decision action is, returns it as the Hub stores it and offers no tool that runs one", async () => {
@@ -865,7 +871,7 @@ describe("limits, goals and follow-ups on the tools", () => {
     const { tools } = await listAll();
     assert.match(tools.find((item) => item.name === "ops_list")?.description ?? "", /actions .*actionRun .*Only a person starts an action, from the Hub app: no tool does/);
     const getText = tools.find((item) => item.name === "ops_get")?.description ?? "";
-    assert.match(getText, /no tool can run or change them/);
+    assert.match(getText, /no tool can run or change the actions/);
     assert.match(getText, /long action text may be cut and then says truncated true: the Hub app shows the full text before anything runs/);
     assert.doesNotMatch(getText, /in full text/);
     const keys = tools.flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
@@ -899,7 +905,7 @@ describe("the run origin and the action history of a decision", () => {
     assert.deepEqual(items[1], plain);
   });
 
-  it("shows done and attempts in ops_get and ops_list with the long texts cut and no tool to write them", async () => {
+  it("shows done and attempts in ops_get and ops_list with the long texts cut and only the approved outcome tool to write them", async () => {
     const attempt = (index: number, text: string) => ({ at: index, chosenOption: "Wait", resolution: text, outcome: text, actionKind: "investigate", actionStatus: "completed" });
     const attempts = [attempt(3, "z".repeat(5_000)), attempt(2, "short"), attempt(1, "w".repeat(400))];
     route("GET", "/decisions/d11", { json: { id: "d11", status: "open", question: "q", actions: [], actionRun: null, actionHistory: [], done: false, attempts } });
@@ -914,8 +920,9 @@ describe("the run origin and the action history of a decision", () => {
     assert.equal(items[0]?.attempts?.[2]?.outcome, `${"w".repeat(300)}...[truncated 100 characters]`);
     assert.deepEqual(items[1], { id: "d13", status: "open", question: "q" });
     const { tools } = await listAll();
-    const keys = tools.filter((tool) => tool.name.startsWith("ops_")).flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
+    const keys = tools.filter((tool) => tool.name.startsWith("ops_") && tool.name !== "ops_decision_outcome").flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
     assert.ok(!keys.some((key) => ["worked", "done", "attempts"].includes(key)));
+    assert.deepEqual(tools.find((tool) => tool.name === "ops_decision_outcome")?.inputSchema.required, ["id", "outcome", "approval"]);
     assert.match(tools.find((item) => item.name === "ops_list")?.description ?? "", /done \(a person judged that it worked\) and attempts/);
   });
 
@@ -935,8 +942,9 @@ describe("the run origin and the action history of a decision", () => {
     const listText = tools.find((item) => item.name === "ops_list")?.description ?? "";
     for (const word of ["origin \"option\"", "\"owner\" when the person started it", "actionHistory (the last 5 runs, newest first"]) assert.ok(listText.includes(word), word);
     assert.ok((tools.find((item) => item.name === "ops_get")?.description ?? "").includes("actionHistory (the last 5 runs, newest first"));
-    const keys = tools.filter((tool) => tool.name.startsWith("ops_")).flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
+    const keys = tools.filter((tool) => tool.name.startsWith("ops_") && tool.name !== "ops_decision_resolve").flatMap((tool) => Object.keys(tool.inputSchema.properties ?? {}));
     assert.ok(!keys.some((key) => ["resolve", "chosenOption", "resolution", "kind"].includes(key)));
+    assert.ok(!Object.keys(tools.find((tool) => tool.name === "ops_decision_resolve")?.inputSchema.properties ?? {}).some((key) => /action|kind/i.test(key)));
   });
 });
 
@@ -1356,3 +1364,132 @@ describe("dashboard tools for building a layout", () => {
     assert.match(byName.get("ops_briefing") ?? "", /fixed rates/);
   });
 });
+
+describe("approved actions", () => {
+  const APPROVED = ["ops_decision_resolve", "ops_decision_outcome", "ops_alerts_mark_read"];
+  const decision = { id: "d1", question: "Raise the budget?", options: ["Raise it", "Keep it"], status: "resolved", actions: [], approvals: [{ at: 1, tool: "ops_decision_resolve", text: "yes, raise it" }] };
+
+  it("says in every description that only an explicit approval in the conversation allows the call", async () => {
+    const { tools } = await listAll();
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    for (const name of APPROVED) {
+      const tool = byName.get(name);
+      assert.ok(tool, name);
+      assert.match(tool.description, /only after the person explicitly approved this exact change in this conversation, naming the decision or alert/, name);
+      assert.match(tool.description, /never on your own initiative/, name);
+      assert.match(tool.description, /an empty approval is refused/, name);
+      assert.ok(tool.inputSchema.required.includes("approval"), name);
+      assert.equal(tool.annotations?.readOnlyHint, false, name);
+      assert.equal(tool.annotations?.destructiveHint, false, name);
+    }
+    assert.match(byName.get("ops_decision_resolve")?.description ?? "", /never starts the action of an option \(investigate or delegate\): that stays in the Hub app/);
+    assert.equal("runAction" in (byName.get("ops_decision_resolve")?.inputSchema.properties ?? {}), false);
+    assert.match(byName.get("ops_get")?.description ?? "", /approvals/);
+  });
+
+  it("refuses a missing or blank approval without calling the Hub", async () => {
+    for (const [name, args] of [
+      ["ops_decision_resolve", { id: "d1", status: "resolved" }],
+      ["ops_decision_outcome", { id: "d1", outcome: "Held", approval: "   " }],
+      ["ops_alerts_mark_read", { ids: ["n1"], approval: 7 }],
+    ] as const) {
+      const result = await call(name, args);
+      assert.equal(result.isError, true, name);
+      assert.match(textOf(result), new RegExp(`^approval is required: quote the words in which the person approved this change. Never call ${name} on your own initiative.$`), name);
+    }
+    assert.deepEqual(opsRequests(), []);
+  });
+
+  it("refuses fields outside the tool, such as starting an action", async () => {
+    const result = await call("ops_decision_resolve", { id: "d1", status: "resolved", chosenOption: "Raise it", runAction: true, approval: "yes" });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /does not accept the field "runAction"/);
+    assert.match(textOf(await call("ops_decision_resolve", { id: "d1", status: "closed", approval: "yes" })), /status must be one of: resolved, acknowledged, snoozed, open/);
+    assert.equal(textOf(await call("ops_decision_resolve", { status: "open", approval: "yes" })), "id is required");
+    assert.match(textOf(await call("ops_decision_resolve", { id: "d1", status: "snoozed", snoozedUntil: "someday", approval: "yes" })), /snoozedUntil must be a timestamp/);
+    assert.deepEqual(opsRequests(), []);
+  });
+
+  it("resolves with the chosen option written the way the app writes it and sends the approval", async () => {
+    route("PATCH", "/decisions/d1", { json: decision });
+    const answer = jsonOf<{ approvals: unknown[] }>(await call("ops_decision_resolve", { id: "d1", status: "resolved", chosenOption: "Raise it", resolution: " Cash allows it ", followUpInDays: 7, approval: " Yes, raise it " }));
+    assert.equal(answer.approvals.length, 1);
+    const [sent] = opsRequests();
+    assert.equal(sent?.method, "PATCH");
+    assert.equal(sent?.path, `${OPS}/decisions/d1`);
+    assert.deepEqual(sent?.body, { status: "resolved", chosenOption: "Raise it", resolution: "Chosen: Raise it. Cash allows it", followUpInDays: 7, approval: { text: "Yes, raise it", tool: "ops_decision_resolve" } });
+  });
+
+  it("writes only the option, a plain note or a snooze time when that is all there is", async () => {
+    route("PATCH", "/decisions/d1", { json: decision });
+    await call("ops_decision_resolve", { id: "d1", status: "resolved", chosenOption: "Keep it", approval: "keep" });
+    await call("ops_decision_resolve", { id: "d1", status: "resolved", resolution: "Handled by hand", approval: "ok" });
+    await call("ops_decision_resolve", { id: "d1", status: "snoozed", snoozedUntil: "2027-01-02T00:00:00Z", approval: "snooze" });
+    await call("ops_decision_resolve", { id: "d1", status: "snoozed", snoozedUntil: 1_800_000_000_000, approval: "snooze" });
+    await call("ops_decision_resolve", { id: "d1", status: "acknowledged", resolution: "   ", approval: "ack" });
+    assert.deepEqual(
+      opsRequests().map((entry) => without(entry.body)),
+      [
+        { status: "resolved", chosenOption: "Keep it", resolution: "Chosen: Keep it" },
+        { status: "resolved", resolution: "Handled by hand" },
+        { status: "snoozed", snoozedUntil: Date.parse("2027-01-02T00:00:00Z") },
+        { status: "snoozed", snoozedUntil: 1_800_000_000_000 },
+        { status: "acknowledged" },
+      ],
+    );
+  });
+
+  it("passes the Hub's refusal of an option that is not one of the decision's options", async () => {
+    route("PATCH", "/decisions/d1", { status: 400, json: { error: "chosenOption must be one of the options of the decision" } });
+    const result = await call("ops_decision_resolve", { id: "d1", status: "resolved", chosenOption: "Raise it a lot", approval: "yes" });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /^chosenOption must be one of the options of the decision\n/);
+  });
+
+  it("records an outcome as the app does: worked, did not work or only the result", async () => {
+    route("PATCH", "/decisions/d1", { json: decision });
+    await call("ops_decision_outcome", { id: "d1", outcome: " The budget held ", done: true, approval: "record it" });
+    await call("ops_decision_outcome", { id: "d1", outcome: "Costs went up", done: false, approval: "record it" });
+    await call("ops_decision_outcome", { id: "d1", outcome: "Too early", approval: "record it" });
+    assert.deepEqual(
+      opsRequests().map((entry) => entry.body),
+      [
+        { status: "resolved", outcome: "The budget held", worked: true, approval: { text: "record it", tool: "ops_decision_outcome" } },
+        { status: "resolved", outcome: "Costs went up", worked: false, approval: { text: "record it", tool: "ops_decision_outcome" } },
+        { status: "resolved", outcome: "Too early", approval: { text: "record it", tool: "ops_decision_outcome" } },
+      ],
+    );
+    assert.match(textOf(await call("ops_decision_outcome", { id: "d1", approval: "ok" })), /^outcome is required/);
+    assert.match(textOf(await call("ops_decision_outcome", { id: "d1", outcome: "x", done: "yes", approval: "ok" })), /^done must be true or false$/);
+  });
+
+  it("marks each alert read with the approval and reports the ones that failed", async () => {
+    route("POST", "/notifications/n1/read", { json: { id: "n1", title: "Cost critical", severity: "critical", readAt: 5, body: "long body" } });
+    route("POST", "/notifications/n2/read", { status: 404, json: { error: "notification not found" } });
+    const answer = jsonOf<{ marked: unknown[]; failed: unknown[] }>(await call("ops_alerts_mark_read", { ids: ["n1", "n2", "n1"], approval: "archive both" }));
+    assert.deepEqual(answer, { marked: [{ id: "n1", title: "Cost critical", severity: "critical", readAt: 5 }], failed: [{ id: "n2", error: "notification not found" }] });
+    assert.deepEqual(
+      opsRequests().map((entry) => [entry.method, entry.path, entry.body]),
+      [
+        ["POST", `${OPS}/notifications/n1/read`, { approval: { text: "archive both", tool: "ops_alerts_mark_read" } }],
+        ["POST", `${OPS}/notifications/n2/read`, { approval: { text: "archive both", tool: "ops_alerts_mark_read" } }],
+      ],
+    );
+  });
+
+  it("fails when no alert could be marked and refuses empty or long id lists", async () => {
+    route("POST", "/notifications/n2/read", { status: 404, json: { error: "notification not found" } });
+    const none = await call("ops_alerts_mark_read", { ids: ["n2"], approval: "archive" });
+    assert.equal(none.isError, true);
+    assert.equal(textOf(none), "no alert was marked read: n2: notification not found");
+    seen = [];
+    for (const ids of [[], ["n1", ""], "n1", Array.from({ length: 21 }, (_, index) => `n${index}`)]) assert.equal((await call("ops_alerts_mark_read", { ids, approval: "archive" })).isError, true, JSON.stringify(ids));
+    assert.deepEqual(opsRequests(), []);
+  });
+});
+
+function without(body: unknown): unknown {
+  if (typeof body !== "object" || body === null) return body;
+  const { approval: _approval, ...rest } = body as Record<string, unknown>;
+  return rest;
+}

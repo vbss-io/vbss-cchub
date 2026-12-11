@@ -8,6 +8,7 @@ import { ACTION_LIST_CUT, ACTION_PROMPT_MAX, ACTION_QUESTION_MAX, ACTION_TITLE_M
 import { DECISION_OPTIONS_MAX, FOLLOW_UP_DAYS_MAX, OPTION_SIMILARITY, MAX_OUTCOME, RESOLVED_WINDOW_DAYS, SIMILAR_CANDIDATES_MAX, SIMILARITY_THRESHOLD, TOPIC_RE } from "./decision-store.js";
 import { DIGEST_CHANGES_MAX, DIGEST_EXPIRING_MAX, DIGEST_LIMIT_DEFAULT, DIGEST_LIMIT_MAX, DIGEST_OUTLIERS_MAX, DIGEST_SOURCE_CHARS, EXPIRY_WITHIN_DAYS, OUTLIER_MIN_POINTS, OUTLIER_WINDOW } from "./digest.js";
 import { DEFERRED_PER_PAIR, DEFERRED_TTL_DAYS } from "./deferred-store.js";
+import { APPROVED_ACTION_TOOLS } from "./approved-actions.js";
 import { ACTION_HUB_TOOLS, READ_HUB_TOOLS } from "./hub-tools.js";
 import { DEPTH_MAX, FILE_SIZE_MAX, LIST_ENTRIES_MAX, SEARCH_MATCHES_MAX } from "./ops-files.js";
 import { PACK_FORMAT } from "./pack.js";
@@ -92,6 +93,7 @@ export const OPERATIONS_MCP_TOOLS = [
   "ops_dashboard_catalog",
   "ops_dashboard_versions",
   "ops_dashboard_revert",
+  ...APPROVED_ACTION_TOOLS,
 ] as const;
 
 export const GUIDE_LIMITS = {
@@ -259,7 +261,7 @@ const working = (): GuideSection =>
   section(
     "working-with-the-hub",
     "Working through the Hub tools",
-    text(`When you set Operations up for a person with the Hub MCP tools (${joined(OPERATIONS_MCP_TOOLS)}), these rules apply:`),
+    text(`When you set Operations up for a person with the Hub MCP tools (${joined(OPERATIONS_MCP_TOOLS.filter((tool) => !(APPROVED_ACTION_TOOLS as readonly string[]).includes(tool)))}), these rules apply:`),
     list(
       "Call ops_setup_guide first (this guide), then ops_status to see what exists, then ops_list before creating anything so you do not duplicate a project, source or agent.",
       "ops_save_project, ops_save_source, ops_save_agent and ops_save_chain create when you pass no id and update when you pass an id, with exactly the body this guide describes; validation errors come back unchanged and say what to fix. New agents are always created as draft: run a draft agent with ops_agent_run, read its report, and only then switch it to active with ops_agent_state.",
@@ -502,11 +504,11 @@ const session = (): GuideSection =>
   section(
     "using-operations-from-a-claude-session",
     "Using Operations from a Claude session",
-    text("Once Operations is set up, a Claude session can read it without opening the app and can plug it into a routine such as a good-morning check. The tools only read, except ops_agent_ask (it starts a run) and ops_save_dashboard and ops_dashboard_revert (they change the dashboard)."),
+    text("A Claude session can read Operations without opening the app, for example in a good-morning routine. The tools only read, except ops_agent_ask (it starts a run), ops_save_dashboard and ops_dashboard_revert (they change the dashboard) and ops_decision_resolve, ops_decision_outcome and ops_alerts_mark_read (they change a decision or an alert, only after the person approved that exact change in the conversation, quoted in `approval`; never on your own initiative)."),
     list(
       "ops_briefing first: the latest management summary (the latest report of each hub-actions or consulting agent), what needs a decision (overdue first), unread critical alerts (including the Monitor's), each project's pins with their state against limits, the Overview numbers as `dashboard`, the cost split as `allocation`, `freshness`, the follow-ups due, the next runs and the sources that need attention. Pass `agentId` to brief on one agent's latest report instead.",
       "ops_project for one project (id or slug): its pins resolved, other notable changes, open decisions, gaps and sources.",
-      "ops_dashboard reads the page the person sees (kpi, table, share, trend, allocation, needs and text widgets: the headline is the latest complete period with the open one as `current`, a selector may set `better`, no data is shown as no data, never 0) with `freshness` (the numbers period, each source with its collection time, the last and next assistant run). ops_dashboard_catalog lists what can be shown, ops_save_dashboard stores a whole layout as a new version, ops_dashboard_versions lists the versions and ops_dashboard_revert returns to one. A hub-actions agent only proposes a layout with ops_dashboard_propose, which the person previews.",
+      "ops_dashboard reads the page the person sees (the headline is the latest complete period with the open one as `current`; no data is shown as no data, never 0) with `freshness`. ops_dashboard_catalog lists what can be shown, ops_save_dashboard stores a whole layout as a new version, ops_dashboard_versions lists the versions and ops_dashboard_revert returns to one. A hub-actions agent only proposes a layout with ops_dashboard_propose, which the person previews.",
       `ops_digest first when you want to know what is notable: see "Reading cheaply with the digest".`,
       "ops_metrics for the collected numbers: filter by projectId, sourceId and a metric name substring; answers are paged with `nextCursor`, and `history: true` returns full points for a narrow filter.",
       "ops_reports for the latest reports and ops_get with `what: reports` for one in full (a long body comes in parts with `cursor`).",

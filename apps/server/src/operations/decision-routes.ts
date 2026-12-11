@@ -5,7 +5,9 @@ import { broadcast } from "../sse.js";
 import { actionDigest, actionViews } from "./decision-action-parse.js";
 import { actOptions, parseActBody } from "./decision-act.js";
 import { actOnDecision, DecisionActionRefused, ensureDecisionActions, resolveAndRunAction } from "./decision-actions.js";
-import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, recordVerdict, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch, type Verdict } from "./decision-store.js";
+import { DecisionConflictError, getDecision, listDecisions, mergeDecision, parseDecisionStatus, recordDecisionApproval, recordVerdict, updateDecision, updateDecisionProjects, updateFollowUp, type DecisionPatch, type FollowUpPatch, type Verdict } from "./decision-store.js";
+import { parseApproval } from "./approval.js";
+import { DECISION_APPROVAL_TOOLS } from "./approved-actions.js";
 import { resolveProjectRef } from "./project-slug.js";
 import { listProjects } from "./store.js";
 import type { DecisionRecord } from "./types.js";
@@ -98,6 +100,12 @@ function parseProjects(value: unknown): string[] {
   return found;
 }
 
+function assertApprovedChange(body: Record<string, unknown>): void {
+  if (body.runAction !== undefined && body.runAction !== null && body.runAction !== false) bad("an approved change cannot start an action: actions start only from the Hub app");
+  if (body.projects !== undefined) bad("an approved change cannot move a decision between projects");
+  if (body.status === undefined) bad("an approved change needs status");
+}
+
 export function decisionRouter(): Router {
   ensureDecisionActions();
   const router = Router();
@@ -126,10 +134,13 @@ export function decisionRouter(): Router {
     handle((req, res) => {
       const body = object(req.body ?? {}, "body");
       const id = String(req.params.id);
+      const approval = parseApproval(body.approval, DECISION_APPROVAL_TOOLS);
+      if (approval !== null) assertApprovedChange(body);
+      const approved = (decision: DecisionRecord): DecisionRecord => (approval === null ? decision : recordDecisionApproval(id, approval));
       const verdict = parseVerdict(body);
       if (verdict !== null) {
         if (!verdict.worked && getDecision(id)?.actionRun?.status === "running") throw new DecisionActionRefused("already-ran", "the action is still running");
-        const judged = recordVerdict(id, verdict);
+        const judged = approved(recordVerdict(id, verdict));
         broadcast("operations", { changedAt: Date.now() });
         res.json(decisionFullView(judged));
         return;
@@ -146,10 +157,12 @@ export function decisionRouter(): Router {
       if (!current) throw new NotFoundError("decision not found");
       const followOnly = current.status === "resolved" && hasFollowUp(body) && (body.status === undefined || body.status === "resolved");
       if (!followOnly && body.outcome !== undefined && body.outcome !== null) bad("outcome applies to a resolved decision");
+      if (approval !== null && followOnly && current.outcome !== null) throw new DecisionConflictError("the outcome is already recorded; an approved change never replaces it");
       const unchanged = (field: "chosenOption" | "resolution"): boolean => body[field] === undefined || body[field] === null || body[field] === current[field];
       const repeatsResolved = current.status === "resolved" && body.status === "resolved" && !hasFollowUp(body) && unchanged("chosenOption") && unchanged("resolution");
       let decision = followOnly ? updateFollowUp(id, parseFollowUpPatch(body)) : repeatsResolved ? current : body.status === undefined && projects !== null ? null : updateDecision(id, parsePatch(body));
       if (projects !== null) decision = updateDecisionProjects(id, projects);
+      if (decision !== null) decision = approved(decision);
       broadcast("operations", { changedAt: Date.now() });
       res.json(decision === null ? decision : decisionFullView(decision));
     }),
