@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const allowlistPath = join(repoRoot, '.github', 'audit-allowlist.json')
-const workspace = process.env.AUDIT_WORKSPACE ?? '@cch/landing'
+const workspace = process.env.AUDIT_WORKSPACE ?? 'apps/landing'
 const DAY_MS = 86_400_000
 const WARN_WITHIN_DAYS = 3
 const MAX_UNTIL_DAYS = 30
@@ -34,10 +34,8 @@ const readAllowlist = (today) => {
 }
 
 const readAdvisories = () => {
-  if (!existsSync(join(repoRoot, 'package-lock.json'))) throw new Error(`package-lock.json not found in ${repoRoot}`)
-  const args = ['audit', '--omit=dev', '--json']
-  if (workspace !== 'all') args.push('-w', workspace)
-  const audit = spawnSync('npm', args, {
+  if (!existsSync(join(repoRoot, 'pnpm-lock.yaml'))) throw new Error(`pnpm-lock.yaml not found in ${repoRoot}`)
+  const audit = spawnSync('pnpm', ['audit', '--prod', '--json'], {
     cwd: repoRoot,
     encoding: 'utf8',
     shell: process.platform === 'win32',
@@ -48,27 +46,25 @@ const readAdvisories = () => {
   try {
     report = JSON.parse(audit.stdout)
   } catch {
-    throw new Error(`npm audit returned no JSON (exit ${audit.status}): ${audit.stderr}`)
+    throw new Error(`pnpm audit returned no JSON (exit ${audit.status}): ${audit.stderr}`)
   }
-  if (report.error) throw new Error(`npm audit failed: ${JSON.stringify(report.error)}`)
-  if (report.auditReportVersion !== 2 || !report.vulnerabilities || !(report.metadata?.dependencies?.prod > 0)) {
-    throw new Error(`npm audit report not recognized or inspected no production dependencies (exit ${audit.status})`)
+  if (report.error) throw new Error(`pnpm audit failed: ${JSON.stringify(report.error)}`)
+  if (!report.advisories || !(report.metadata?.dependencies > 0)) {
+    throw new Error(`pnpm audit report not recognized or inspected no production dependencies (exit ${audit.status})`)
   }
+  const scope = workspace === 'all' ? null : `${workspace.replaceAll('/', '__')}>`
   const advisories = new Map()
-  for (const vulnerability of Object.values(report.vulnerabilities)) {
-    for (const via of vulnerability.via) {
-      if (typeof via === 'string') continue
-      const ghsa = via.url.split('/').pop()
-      const current = advisories.get(ghsa) ?? {
-        ghsa,
-        module: via.name,
-        severity: via.severity,
-        title: via.title,
-        paths: new Set()
-      }
-      for (const node of report.vulnerabilities[via.name]?.nodes ?? vulnerability.nodes) current.paths.add(node)
-      advisories.set(ghsa, current)
-    }
+  for (const advisory of Object.values(report.advisories)) {
+    const paths = (advisory.findings ?? []).flatMap((finding) => finding.paths ?? []).filter((path) => scope === null || path.startsWith(scope))
+    if (paths.length === 0) continue
+    const ghsa = advisory.github_advisory_id ?? advisory.url.split('/').pop()
+    advisories.set(ghsa, {
+      ghsa,
+      module: advisory.module_name,
+      severity: advisory.severity,
+      title: advisory.title,
+      paths: new Set(paths)
+    })
   }
   return [...advisories.values()]
 }

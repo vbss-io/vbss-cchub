@@ -6,7 +6,8 @@ on:
     branches: [prd]
     paths:
       - 'apps/landing/**'
-      - package-lock.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - .github/workflows/deploy.yml
       - '.github/deploy/**'
 
@@ -24,44 +25,28 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+          cache: pnpm
 
-      - name: Install (locked, no scripts)
-        run: npm ci -w @cch/landing --ignore-scripts --no-audit --no-fund
-
-      - name: Lock guard (lockfile diff and installed tree)
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -o pipefail
-          BASE=origin/main
-          if [ "$EVENT_NAME" = "push" ]; then
-            BASE="$BEFORE_SHA"
-            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-              BASE=HEAD~1
-            fi
-          fi
-          echo "lock-guard base: $BASE"
-          node .github/lock-guard.mjs --base "$BASE"
-          node .github/lock-guard.mjs --base HEAD --installed .
+      - name: Install (frozen)
+        run: pnpm install --frozen-lockfile --filter @cch/landing
 
       - name: Audit production dependencies
         run: node .github/audit-gate.mjs
 
       - name: Typecheck
-        run: npm run typecheck -w @cch/landing
+        run: pnpm --filter @cch/landing typecheck
 
       - name: Coverage gate
-        run: npm run test:coverage -w @cch/landing
+        run: pnpm --filter @cch/landing test:coverage
 
       - name: Build
-        run: npm run build -w @cch/landing
+        run: pnpm --filter @cch/landing build
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # audited
         with:
@@ -79,7 +64,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
 
@@ -89,7 +76,7 @@ jobs:
           path: apps/landing/dist
 
       - name: Install publish tool
-        run: npm ci --prefix .github/deploy --ignore-scripts --no-audit --no-fund
+        run: pnpm --dir .github/deploy install --frozen-lockfile
 
       - name: Publish
         env:

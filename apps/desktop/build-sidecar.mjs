@@ -1,10 +1,16 @@
-import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { execPath } from "node:process";
 import { build } from "esbuild";
 
 const root = process.cwd();
 const sidecar = join(root, "apps", "desktop", "src-tauri", "sidecar");
+
+function packageDir(name, fromDir) {
+  const manifest = createRequire(join(fromDir, "package.json")).resolve(`${name}/package.json`);
+  return dirname(realpathSync(manifest));
+}
 
 const appVersion = JSON.parse(readFileSync(join(root, "apps", "server", "package.json"), "utf8")).version;
 
@@ -38,8 +44,19 @@ await build({
 
 cpSync(join(root, "apps/server/shell"), join(sidecar, "shell"), { recursive: true });
 
-for (const dep of ["better-sqlite3", "bindings", "file-uri-to-path"]) {
-  cpSync(join(root, "node_modules", dep), join(sidecar, "node_modules", dep), { recursive: true });
+const nativeModules = {};
+nativeModules["better-sqlite3"] = packageDir("better-sqlite3", join(root, "apps", "server"));
+nativeModules.bindings = packageDir("bindings", nativeModules["better-sqlite3"]);
+nativeModules["file-uri-to-path"] = packageDir("file-uri-to-path", nativeModules.bindings);
+for (const [dep, source] of Object.entries(nativeModules)) {
+  cpSync(source, join(sidecar, "node_modules", dep), {
+    recursive: true,
+    dereference: true,
+    filter: (path) => !path.startsWith(join(source, "node_modules")),
+  });
+}
+if (!existsSync(join(sidecar, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node"))) {
+  throw new Error("better-sqlite3 native binding is missing; its install script did not run");
 }
 
 copyFileSync(execPath, join(sidecar, "node.exe"));

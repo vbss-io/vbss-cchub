@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+minimumReleaseAge: 20160
+trustPolicy: no-downgrade
+blockExoticSubdeps: true
+allowBuilds:
+  better-sqlite3: true
+overrides: {}
+trustPolicyExclude:
+  - undici-types@6.21.0
