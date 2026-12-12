@@ -1,0 +1,6 @@
+minimumReleaseAge: 20160
+trustPolicy: no-downgrade
+blockExoticSubdeps: true
+allowBuilds: {}
+overrides:
+  undici: 7.30.1

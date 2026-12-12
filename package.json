@@ -2,39 +2,20 @@
   "name": "vbss-cchub",
   "version": "2.0.0",
   "private": true,
-  "workspaces": [
-    "apps/*"
-  ],
   "scripts": {
-    "dev": "concurrently -k -n server,ui -c blue,magenta \"npm run dev -w @cch/server\" \"npm run dev -w @cch/ui\"",
-    "build": "npm run build -w @cch/server && npm run build -w @cch/ui",
-    "build:app": "npm run build -w @cch/ui && node apps/desktop/build-sidecar.mjs",
+    "dev": "concurrently -k -n server,ui -c blue,magenta \"pnpm --filter @cch/server dev\" \"pnpm --filter @cch/ui dev\"",
+    "build": "pnpm --filter @cch/server build && pnpm --filter @cch/ui build",
+    "build:app": "pnpm --filter @cch/ui build && node apps/desktop/build-sidecar.mjs",
     "build:sidecar": "node apps/desktop/build-sidecar.mjs",
-    "typecheck": "npm run typecheck -w @cch/server && npm run typecheck -w @cch/ui",
-    "desktop:dev": "npm run dev -w @cch/desktop",
-    "desktop:build": "npm run build -w @cch/desktop",
+    "typecheck": "pnpm --filter @cch/server typecheck && pnpm --filter @cch/ui typecheck",
+    "desktop:dev": "pnpm --filter @cch/desktop dev",
+    "desktop:build": "pnpm --filter @cch/desktop build",
     "release": "node scripts/release.mjs",
-    "test": "npm test -w @cch/server",
+    "test": "pnpm --filter @cch/server test",
     "coverage": "node scripts/coverage.mjs"
   },
   "devDependencies": {
-    "concurrently": "^10.0.6"
+    "concurrently": "10.0.6"
   },
-  "overrides": {
-    "@asamuzakjp/css-color": "7.1.7",
-    "@asamuzakjp/dom-selector": "10.0.4",
-    "@babel/helper-string-parser": "7.29.7",
-    "@babel/parser": "7.29.8",
-    "@babel/runtime": "7.29.10",
-    "@babel/types": "7.29.8",
-    "@csstools/css-color-parser": "4.2.6",
-    "@csstools/css-syntax-patches-for-csstree": "1.1.15",
-    "@types/estree": "1.0.9",
-    "magic-string": "1.4.3",
-    "parse5": "8.0.1",
-    "qs": "6.16.1",
-    "rolldown": "1.1.5",
-    "tinybench": "6.2.2",
-    "tldts-core": "7.4.19"
-  }
+  "packageManager": "pnpm@10.34.9+sha512.f49b5a8ea0fdedb44bb3c0c1d6575092a53c2950d95b7ad15df11f17974877a2de3a01c07e934e9b28ce716e51c09a94962c7306d09be2e1e4b18a8c8762fd32"
 }
