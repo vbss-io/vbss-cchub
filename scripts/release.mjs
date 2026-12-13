@@ -65,7 +65,7 @@ const notes = entry.highlights.map((line) => `- ${line}`).join("\n");
 
 console.log("release: running coverage gate");
 try {
-  run("npm run coverage");
+  run("pnpm run coverage");
 } catch {
   fail("coverage gate failed; fix coverage before publishing");
 }
@@ -77,15 +77,6 @@ for (const dir of ["", ...workspaces]) {
   pkg.version = version;
   writeJson(path, pkg);
 }
-
-const lockPath = join(root, "package-lock.json");
-const lock = readJson(lockPath);
-lock.version = version;
-lock.packages[""].version = version;
-for (const dir of workspaces) {
-  if (lock.packages[dir]) lock.packages[dir].version = version;
-}
-writeJson(lockPath, lock);
 
 const tauriConfPath = join(root, "apps/desktop/src-tauri/tauri.conf.json");
 const tauriConf = readJson(tauriConfPath);
@@ -99,7 +90,7 @@ writeFileSync(
 );
 
 console.log("release: building installer");
-run("npm run desktop:build");
+run("pnpm run desktop:build");
 
 const bundleDir = join(root, "apps/desktop/src-tauri/target/release/bundle/msi");
 const built = join(bundleDir, `VBSS CCHUB_${version}_x64_en-US.msi`);

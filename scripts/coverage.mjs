@@ -263,9 +263,9 @@ function runUi() {
   const summaryPath = join(coverageDir, "coverage-summary.json");
   rmSync(summaryPath, { force: true });
   rmSync(resultsPath, { force: true });
-  const args = ["run", "coverage", "--", "--maxWorkers=2", "--reporter=default", "--reporter=json", `--outputFile.json=${posix(relative(cwd, resultsPath))}`];
-  console.log(`\n[ui] npm ${args.join(" ")}  (cwd apps/ui)`);
-  const result = spawnSync("npm", args, { cwd, stdio: "inherit", shell: isWindows });
+  const args = ["run", "coverage", "--maxWorkers=2", "--reporter=default", "--reporter=json", `--outputFile.json=${posix(relative(cwd, resultsPath))}`];
+  console.log(`\n[ui] pnpm ${args.join(" ")}  (cwd apps/ui)`);
+  const result = spawnSync("pnpm", args, { cwd, stdio: "inherit", shell: isWindows });
   const notes = [];
   let testsOk = result.status === 0;
   if (existsSync(resultsPath)) {
