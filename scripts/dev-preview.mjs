@@ -417,7 +417,7 @@ if (seed) await seedData();
 
 const viteBin = [join(repoRoot, "node_modules", "vite", "bin", "vite.js"), join(repoRoot, "apps", "ui", "node_modules", "vite", "bin", "vite.js")].find(existsSync);
 if (!viteBin) {
-  console.error("[ui] vite not found; run npm install first");
+  console.error("[ui] vite not found; run pnpm install first");
   shutdown();
 }
 spawnChild("ui", nodeBin, [viteBin, "--host", "127.0.0.1", "--port", String(UI_PORT), "--strictPort"], join(repoRoot, "apps", "ui"), { ...process.env, VITE_HUB_URL: base });

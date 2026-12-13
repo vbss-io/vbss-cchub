@@ -36,7 +36,7 @@ Nothing is configured twice:
 ## Enable
 
 ```bash
-HUB_DELEGATION=1 npm run dev -w @cch/server
+HUB_DELEGATION=1 pnpm --filter @cch/server run dev
 ```
 
 | Var | Default | Meaning |
@@ -413,7 +413,7 @@ echo '{"action":"connect-mcp","client":"codex"}' | node apps/server/dist/cli.js
 Actions: `overview`, `settings`, `set-settings`, `workspaces`, `create-workspace`,
 `update-workspace`, `open`, `connect`, `connect-shell`, `connect-mcp`, `list`, `get`, `delegate`,
 `continue`, `cancel`, `report`, `reports`, `brain`, `sessions`, `codex-sessions`, `runtimes`,
-`focus`. In dev use `npm run -s delegate -w @cch/server`.
+`focus`. In dev use `pnpm --filter @cch/server run -s delegate`.
 
 ## UI
 
@@ -462,7 +462,7 @@ node scripts/dev-preview.mjs --seed
 ## Tests
 
 ```bash
-npm test
+pnpm test
 ```
 
 Deterministic tests use fake `claude` and `codex` executables (`test/fixtures`), a temporary data

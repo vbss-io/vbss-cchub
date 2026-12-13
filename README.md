@@ -74,12 +74,12 @@ the **Empty** filter instead of the board, and the server drops it after
 ## Run (dev)
 
 ```bash
-npm install
-npm run dev          # server :4317 + ui :1420
+pnpm install
+pnpm run dev          # server :4317 + ui :1420
 # in another terminal, the desktop app:
-npm run desktop:dev
+pnpm run desktop:dev
 # landing page (optional):
-npm run dev -w @cch/landing   # :1500
+pnpm --filter @cch/landing dev   # :1500
 ```
 
 Isolated preview with its own data folder and seeded sessions (does not touch your hub):
@@ -300,7 +300,7 @@ and Haiku), and switches to 1M when a session goes past 200k.
 ## Release
 
 ```bash
-npm run release -- 1.3.0
+pnpm run release 1.3.0
 ```
 
 One command from a clean `main`, for a version greater than the current one: bumps every
