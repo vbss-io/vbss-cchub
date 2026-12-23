@@ -102,6 +102,11 @@ export function StartForm({ workspaces, sessions, onStarted, onRejected }: Props
         <textarea className="in area" value={form.focus} placeholder="What is this meeting about? What should the cards focus on?" onChange={(event) => patch({ focus: event.target.value })} />
       </label>
       <label className="field">
+        <span>Participants (optional)</span>
+        <input className="in" value={form.participants} maxLength={1000} aria-describedby={`${errorId}-people`} onChange={(event) => patch({ participants: event.target.value })} />
+        <small id={`${errorId}-people`}>Names and roles, for example: Ana (security), Bruno (network)</small>
+      </label>
+      <label className="field">
         <span>Title (optional)</span>
         <input className="in" value={form.title} onChange={(event) => patch({ title: event.target.value })} />
       </label>
@@ -115,7 +120,7 @@ export function StartForm({ workspaces, sessions, onStarted, onRejected }: Props
         </p>
       )}
       <ul className="meet__notes">
-        <li className="hint">Audio stays on this PC and is never saved. The transcript and excerpts of documents from the workspace are sent to Claude to create cards.</li>
+        <li className="hint">Audio stays on this PC and is never saved. The transcript, excerpts of workspace documents and the history of the sessions you pick are sent to Claude to create cards.</li>
         <li className="hint">Use headphones to avoid echo.</li>
       </ul>
       {action.error && (

@@ -16,10 +16,12 @@ export function exportMarkdown({ meeting, segments, cards, summary }: MeetingDet
     `- Workspace: ${meeting.workspace}`,
     `- Started: ${new Date(meeting.startedAt).toISOString()}`,
     ...(meeting.endedAt === null ? [] : [`- Ended: ${new Date(meeting.endedAt).toISOString()}`]),
+    ...(meeting.participants ? [`- Participants: ${oneLine(meeting.participants)}`] : []),
     "",
   ];
   if (summary) {
     out.push("## Summary", "", oneLine(summary.overview), "");
+    out.push(...listOf("People", summary.people.map((person) => (person.role ? `${person.name} (${person.role})` : person.name))));
     out.push(...listOf("Decisions", summary.decisions), ...listOf("Action items", summary.actions), ...listOf("Open questions", summary.openQuestions));
   }
   const kept = cards.filter((card) => !card.dismissed);

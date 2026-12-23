@@ -7,6 +7,7 @@ import { sealInput } from "./lane-text.js";
 import { ClaudeLane } from "./lane.js";
 
 const QUICK_MODEL = "haiku";
+const ANSWER_MODEL = "sonnet";
 const DEEP_MODEL = "sonnet";
 const DEEP_TOOLS = ["Read", "Grep", "Glob"];
 const DEEP_MAX_TURNS = "30";
@@ -22,6 +23,7 @@ export interface DeepScope {
 
 export interface LaneFactory {
   quick: (systemPrompt: string) => ClaudeLane;
+  answer: (systemPrompt: string) => ClaudeLane;
   deep: (systemPrompt: string, scope: DeepScope) => Promise<ClaudeLane>;
 }
 
@@ -30,10 +32,10 @@ export interface ClaudeCommand {
   argsPrefix: readonly string[];
 }
 
-export const quickArgs = (systemPrompt: string): string[] => [
+const textArgs = (model: string): string[] => [
   ...STREAM_ARGS,
   "--model",
-  QUICK_MODEL,
+  model,
   "--effort",
   "low",
   "--tools",
@@ -44,11 +46,13 @@ export const quickArgs = (systemPrompt: string): string[] => [
   "--disallowedTools",
   ...SECRET_DENY_RULES,
   ...PRIVACY_ARGS,
-  "--system-prompt",
-  systemPrompt,
 ];
 
-export const deepArgs = (systemPrompt: string, addDirs: readonly string[]): string[] => [
+export const quickArgs = (): string[] => textArgs(QUICK_MODEL);
+
+export const answerArgs = (): string[] => [...textArgs(ANSWER_MODEL), "--include-partial-messages"];
+
+export const deepArgs = (addDirs: readonly string[]): string[] => [
   ...STREAM_ARGS,
   "--model",
   DEEP_MODEL,
@@ -71,8 +75,6 @@ export const deepArgs = (systemPrompt: string, addDirs: readonly string[]): stri
   ...SECRET_DENY_RULES,
   "--settings",
   shareSettingsJson(true),
-  "--append-system-prompt",
-  systemPrompt,
   ...addDirs.flatMap((dir) => ["--add-dir", dir]),
 ];
 
@@ -80,21 +82,25 @@ function laneEnv(): NodeJS.ProcessEnv {
   return { ...shareEnv(false, "meetings"), HUB_SKIP: "1" };
 }
 
-export async function deepLaunch(systemPrompt: string, scope: DeepScope): Promise<{ args: string[]; env: NodeJS.ProcessEnv; cwd: string }> {
+export async function deepLaunch(scope: DeepScope): Promise<{ args: string[]; env: NodeJS.ProcessEnv; cwd: string }> {
   const policy = guardPolicyOf(scope.scan ?? (await scanTree([scope.cwd, ...scope.addDirs])), [config.dataDir]);
-  return { args: deepArgs(sealInput(systemPrompt), scope.addDirs), env: { ...laneEnv(), HUB_GUARD_POLICY: JSON.stringify(policy) }, cwd: scope.cwd };
+  return { args: deepArgs(scope.addDirs), env: { ...laneEnv(), HUB_GUARD_POLICY: JSON.stringify(policy) }, cwd: scope.cwd };
 }
 
 export function laneFactory(command: ClaudeCommand, quickCwd: string): LaneFactory {
+  const toolless = (args: readonly string[], systemPrompt: string): ClaudeLane => {
+    mkdirSync(quickCwd, { recursive: true });
+    const prompt = { flag: "--system-prompt-file", text: sealInput(systemPrompt) } as const;
+    return new ClaudeLane({ bin: command.bin, args: [...command.argsPrefix, ...args], cwd: quickCwd, env: { ...laneEnv(), ...NO_PERSONAL_CONTEXT }, guard: null, prompt });
+  };
   return {
-    quick: (systemPrompt) => {
-      mkdirSync(quickCwd, { recursive: true });
-      return new ClaudeLane({ bin: command.bin, args: [...command.argsPrefix, ...quickArgs(sealInput(systemPrompt))], cwd: quickCwd, env: { ...laneEnv(), ...NO_PERSONAL_CONTEXT }, guard: null });
-    },
+    quick: (systemPrompt) => toolless(quickArgs(), systemPrompt),
+    answer: (systemPrompt) => toolless(answerArgs(), systemPrompt),
     deep: async (systemPrompt, scope) => {
-      const { args, env, cwd } = await deepLaunch(systemPrompt, scope);
+      const { args, env, cwd } = await deepLaunch(scope);
       const guard = createStartupGuard(startupExpectations({ cwd, env, hooksViaSettings: true, guardHooks: true, strictMcpConfig: true, restricted: true }));
-      return new ClaudeLane({ bin: command.bin, args: [...command.argsPrefix, ...args], cwd, env, guard });
+      const prompt = { flag: "--append-system-prompt-file", text: sealInput(systemPrompt) } as const;
+      return new ClaudeLane({ bin: command.bin, args: [...command.argsPrefix, ...args], cwd, env, guard, prompt });
     },
   };
 }

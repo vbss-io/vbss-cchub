@@ -282,12 +282,98 @@
   font-size: 13px;
 }
 
-.meet__focus,
-.meet__answer {
+.meet__focus {
   margin: 0;
   font-size: 13px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.meet__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 3em;
+}
+
+.meet__answer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.meet__cardlist--live .meet__answer {
+  font-size: 16px;
+}
+
+.meet__answer p,
+.meet__answer ul {
+  margin: 0;
+}
+
+.meet__answer p {
+  white-space: pre-wrap;
+}
+
+.meet__answer ul {
+  padding-left: 20px;
+}
+
+.meet__state {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.meet__state--updated {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.meet__evidence {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.meet__prepared {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--border-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.meet__prepared:hover {
+  color: var(--text);
+  border-color: var(--brand);
+}
+
+.meet__dock {
+  position: sticky;
+  top: var(--head-h, 0px);
+  z-index: 15;
+  padding: 6px 0;
+  margin: -6px 0;
+  background: var(--bg);
+}
+
+.meet__newcard {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 .panel.meet__summary {
@@ -367,8 +453,39 @@
   min-width: 0;
 }
 
+.meet__card {
+  scroll-margin-top: calc(var(--head-h, 96px) + 64px);
+}
+
 .meet__card--pinned {
   border-left-color: var(--brand);
+}
+
+.meet__card:focus-visible,
+.meet__prepared:focus-visible {
+  outline: 2px solid var(--brand-2);
+  outline-offset: 2px;
+}
+
+.meet__card--fresh {
+  border-color: var(--brand-2);
+  animation: meet-arrive 1.8s ease-out;
+}
+
+@keyframes meet-arrive {
+  from {
+    background: var(--selection);
+  }
+
+  to {
+    background: var(--panel);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meet__card--fresh {
+    animation: none;
+  }
 }
 
 .meet__card article {
@@ -400,6 +517,14 @@
 .meet__transcript {
   position: sticky;
   top: calc(var(--head-h, 96px) + 8px);
+}
+
+.meet__cols--live .meet__transcript {
+  top: calc(var(--head-h, 96px) + 58px);
+}
+
+.meet__cols--live .meet__scroll {
+  max-height: max(220px, calc(100vh - 430px));
 }
 
 .meet__scroll {
@@ -443,7 +568,8 @@
     position: static;
   }
 
-  .meet__scroll {
+  .meet__scroll,
+  .meet__cols--live .meet__scroll {
     max-height: 45vh;
   }
 }

@@ -37,7 +37,7 @@ const DATA_TYPES = ["json", "yaml", "yml", "toml", "ini", "cfg", "conf", "txt", 
 const SECRET_DATA_FILES = DATA_TYPES.flatMap((type) => [`**/*secret*.${type}`, `**/*secret*/**/*.${type}`]);
 const SOURCE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs|py|rs|go|java|cs|rb|php|kt|swift|c|h|cpp|hpp|vue|svelte|css|scss|html|sql|sh|ps1)$/i;
 const SECRET_WORD = /secret/i;
-const DOC_FILE = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
+const DOC_FILE = /\.(md|mdx|markdown|txt|rst|adoc|html?|ya?ml|tf|drawio)$/i;
 
 const nameMatcher = (glob: string): RegExp => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`, "i");
 

@@ -26,6 +26,20 @@ export function SummaryPanel({ summary, open = false }: { summary: MeetingSummar
           <SummaryList title="Decisions" items={summary.decisions} />
           <SummaryList title="Actions" items={summary.actions} />
           <SummaryList title="Open questions" items={summary.openQuestions} />
+          {summary.people !== undefined && summary.people.length > 0 && (
+            <div>
+              <h3 className="meet__subtitle">People</h3>
+              <ul>
+                {summary.people.map((person, index) => (
+                  <li key={`${index}-${person.name}`}>
+                    <strong>{person.name}</strong>
+                    {person.role && ` (${person.role})`}
+                    {person.evidence && <span className="meet__evidence">{person.evidence}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </details>

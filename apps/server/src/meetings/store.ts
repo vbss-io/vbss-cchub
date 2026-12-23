@@ -1,5 +1,5 @@
 import { db } from "../db.js";
-import type { Meeting, MeetingCard, MeetingSegment, MeetingSummary } from "./types.js";
+import type { Meeting, MeetingCard, MeetingPerson, MeetingSegment, MeetingSummary } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS meetings_meetings (
@@ -57,12 +57,22 @@ db.exec(`
   );
 `);
 
+function addColumn(table: string, column: string, type: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!columns.some((item) => item.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+
+addColumn("meetings_meetings", "participants", "TEXT NOT NULL DEFAULT ''");
+addColumn("meetings_cards", "check_state", "TEXT NOT NULL DEFAULT 'none'");
+addColumn("meetings_summaries", "people", "TEXT NOT NULL DEFAULT '[]'");
+
 interface MeetingRow {
   id: string;
   title: string;
   workspace: string;
   session_ids: string;
   focus: string;
+  participants: string;
   listen_me: number;
   listen_others: number;
   state: Meeting["state"];
@@ -92,6 +102,7 @@ interface CardRow {
   confidence: MeetingCard["confidence"];
   depth: MeetingCard["depth"];
   status: MeetingCard["status"];
+  check_state: MeetingCard["check"];
   sources: string;
   segment_id: number | null;
   pinned: number;
@@ -106,6 +117,7 @@ interface SummaryRow {
   decisions: string;
   actions: string;
   open_questions: string;
+  people: string;
   updated_at: number;
 }
 
@@ -118,12 +130,27 @@ function stringsOf(raw: string): string[] {
   }
 }
 
+function peopleOf(raw: string): MeetingPerson[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item: unknown) => {
+      const person = (item ?? {}) as Record<string, unknown>;
+      if (typeof person.name !== "string") return [];
+      return [{ name: person.name, role: typeof person.role === "string" ? person.role : "", evidence: typeof person.evidence === "string" ? person.evidence : "" }];
+    });
+  } catch {
+    return [];
+  }
+}
+
 const meetingOf = (row: MeetingRow): Meeting => ({
   id: row.id,
   title: row.title,
   workspace: row.workspace,
   sessionIds: stringsOf(row.session_ids),
   focus: row.focus,
+  participants: row.participants,
   listenMe: row.listen_me === 1,
   listenOthers: row.listen_others === 1,
   state: row.state,
@@ -143,6 +170,7 @@ const cardOf = (row: CardRow): MeetingCard => ({
   confidence: row.confidence,
   depth: row.depth,
   status: row.status,
+  check: row.check_state,
   sources: stringsOf(row.sources),
   segmentId: row.segment_id,
   pinned: row.pinned === 1,
@@ -154,8 +182,8 @@ const cardOf = (row: CardRow): MeetingCard => ({
 
 export function saveMeeting(meeting: Meeting): void {
   db.prepare(
-    `INSERT INTO meetings_meetings (id, title, workspace, session_ids, focus, listen_me, listen_others, state, prep, warning, error, started_at, ended_at, cost_usd)
-     VALUES (@id, @title, @workspace, @sessionIds, @focus, @listenMe, @listenOthers, @state, @prep, @warning, @error, @startedAt, @endedAt, @costUsd)
+    `INSERT INTO meetings_meetings (id, title, workspace, session_ids, focus, participants, listen_me, listen_others, state, prep, warning, error, started_at, ended_at, cost_usd)
+     VALUES (@id, @title, @workspace, @sessionIds, @focus, @participants, @listenMe, @listenOthers, @state, @prep, @warning, @error, @startedAt, @endedAt, @costUsd)
      ON CONFLICT(id) DO UPDATE SET state = @state, prep = @prep, warning = @warning, error = @error, ended_at = @endedAt, cost_usd = @costUsd`,
   ).run({ ...meeting, sessionIds: JSON.stringify(meeting.sessionIds), listenMe: meeting.listenMe ? 1 : 0, listenOthers: meeting.listenOthers ? 1 : 0 });
 }
@@ -183,9 +211,9 @@ export function listSegments(meetingId: string): MeetingSegment[] {
 
 export function saveCard(meetingId: string, card: MeetingCard): void {
   db.prepare(
-    `INSERT INTO meetings_cards (id, meeting_id, origin, question, answer, confidence, depth, status, sources, segment_id, pinned, dismissed, latency_ms, created_at, updated_at)
-     VALUES (@id, @meetingId, @origin, @question, @answer, @confidence, @depth, @status, @sources, @segmentId, @pinned, @dismissed, @latencyMs, @createdAt, @updatedAt)
-     ON CONFLICT(id) DO UPDATE SET question = @question, answer = @answer, confidence = @confidence, depth = @depth, status = @status, sources = @sources,
+    `INSERT INTO meetings_cards (id, meeting_id, origin, question, answer, confidence, depth, status, check_state, sources, segment_id, pinned, dismissed, latency_ms, created_at, updated_at)
+     VALUES (@id, @meetingId, @origin, @question, @answer, @confidence, @depth, @status, @check, @sources, @segmentId, @pinned, @dismissed, @latencyMs, @createdAt, @updatedAt)
+     ON CONFLICT(id) DO UPDATE SET question = @question, answer = @answer, confidence = @confidence, depth = @depth, status = @status, check_state = @check, sources = @sources,
        segment_id = @segmentId, pinned = @pinned, dismissed = @dismissed, latency_ms = @latencyMs, updated_at = @updatedAt`,
   ).run({ ...card, meetingId, sources: JSON.stringify(card.sources), pinned: card.pinned ? 1 : 0, dismissed: card.dismissed ? 1 : 0 });
 }
@@ -201,15 +229,16 @@ export function listCards(meetingId: string): MeetingCard[] {
 
 export function saveSummary(meetingId: string, summary: MeetingSummary): void {
   db.prepare(
-    `INSERT INTO meetings_summaries (meeting_id, overview, decisions, actions, open_questions, updated_at)
-     VALUES (@meetingId, @overview, @decisions, @actions, @openQuestions, @updatedAt)
-     ON CONFLICT(meeting_id) DO UPDATE SET overview = @overview, decisions = @decisions, actions = @actions, open_questions = @openQuestions, updated_at = @updatedAt`,
+    `INSERT INTO meetings_summaries (meeting_id, overview, decisions, actions, open_questions, people, updated_at)
+     VALUES (@meetingId, @overview, @decisions, @actions, @openQuestions, @people, @updatedAt)
+     ON CONFLICT(meeting_id) DO UPDATE SET overview = @overview, decisions = @decisions, actions = @actions, open_questions = @openQuestions, people = @people, updated_at = @updatedAt`,
   ).run({
     meetingId,
     overview: summary.overview,
     decisions: JSON.stringify(summary.decisions),
     actions: JSON.stringify(summary.actions),
     openQuestions: JSON.stringify(summary.openQuestions),
+    people: JSON.stringify(summary.people),
     updatedAt: summary.updatedAt,
   });
 }
@@ -222,6 +251,7 @@ export function getSummary(meetingId: string): MeetingSummary | null {
     decisions: stringsOf(row.decisions),
     actions: stringsOf(row.actions),
     openQuestions: stringsOf(row.open_questions),
+    people: peopleOf(row.people),
     updatedAt: row.updated_at,
   };
 }
@@ -236,6 +266,7 @@ export const deleteMeeting = db.transaction((id: string): void => {
 export const recoverInterrupted = db.transaction((now: number): number => {
   const active = `('starting', 'listening', 'paused', 'finishing')`;
   db.prepare(`UPDATE meetings_cards SET status = CASE WHEN answer = '' THEN 'failed' ELSE 'ready' END WHERE status = 'pending' AND meeting_id IN (SELECT id FROM meetings_meetings WHERE state IN ${active})`).run();
+  db.prepare(`UPDATE meetings_cards SET check_state = 'none' WHERE check_state = 'running' AND meeting_id IN (SELECT id FROM meetings_meetings WHERE state IN ${active})`).run();
   return db
     .prepare(`UPDATE meetings_meetings SET state = 'failed', error = 'interrupted', ended_at = ?, prep = CASE WHEN prep = 'running' THEN 'failed' ELSE prep END WHERE state IN ${active}`)
     .run(now).changes;

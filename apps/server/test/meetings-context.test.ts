@@ -75,7 +75,7 @@ describe("meeting context", () => {
     const [first, second, third, ...rest] = await sessionHistory(["long-one", "short-one", "ghost", "silent-one"]);
     assert.equal(rest.length, 0);
     assert.equal(first?.title, "project-a");
-    assert.ok((first?.lines.length ?? 0) > 0 && (first?.lines.join("").length ?? 0) <= 3000);
+    assert.ok((first?.lines.length ?? 0) > 0 && (first?.lines.join("").length ?? 0) <= 12_500);
     assert.match(first?.lines.at(-1) ?? "", /^assistant: 29 /);
     assert.deepEqual([second?.title, second?.lines], ["short-one", ["user: hello"]]);
     assert.ok(!second?.lines.join("").includes("SKIP-ME"));

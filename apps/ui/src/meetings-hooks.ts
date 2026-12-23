@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { errorText } from "./hub-request";
 import { fetchMeeting, fetchMeetings, fetchMeetingsStatus } from "./meetings-api";
-import { createLevelStore, EMPTY_DATA, meetingsReducer, type LevelStore, type MeetingsData } from "./meetings-model";
+import { createLevelStore, EMPTY_DATA, failureText, meetingsReducer, type LevelStore, type MeetingsData } from "./meetings-model";
 import type { Meeting, MeetingCard, MeetingDetail, MeetingEvent, MeetingsStatus, MeetingsSubscribe } from "./meetings-types";
 
 export interface MeetingsStore {
@@ -77,7 +76,7 @@ export function useMeetings(subscribe: MeetingsSubscribe, enabled: boolean, para
         dispatch({ type: "overview", status, meetings, replay });
         setLoadError(null);
       },
-      (err) => setLoadError(errorText(err, "Could not load Meetings.")),
+      (err) => setLoadError(failureText("Could not load Meetings.", err)),
     );
   }, [enabled, generation, load]);
 
@@ -89,7 +88,7 @@ export function useMeetings(subscribe: MeetingsSubscribe, enabled: boolean, para
         dispatch({ type: "detail", detail, replay });
         setFailedDetail(null);
       },
-      (err) => setFailedDetail({ id: shownId, text: errorText(err, "Could not load this meeting.") }),
+      (err) => setFailedDetail({ id: shownId, text: failureText("Could not load this meeting.", err) }),
     );
   }, [enabled, shownId, generation, load]);
 
@@ -112,19 +111,19 @@ export function useMeetings(subscribe: MeetingsSubscribe, enabled: boolean, para
 export interface Action {
   busy: boolean;
   error: string | null;
-  run: (task: () => Promise<void>, fallback: string) => Promise<void>;
+  run: (task: () => Promise<void>, what: string) => Promise<void>;
 }
 
 export function useAction(): Action {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const run = useCallback(async (task: () => Promise<void>, fallback: string) => {
+  const run = useCallback(async (task: () => Promise<void>, what: string) => {
     setBusy(true);
     setError(null);
     try {
       await task();
     } catch (err) {
-      setError(errorText(err, fallback));
+      setError(failureText(what, err));
     } finally {
       setBusy(false);
     }

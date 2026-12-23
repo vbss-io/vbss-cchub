@@ -13,6 +13,7 @@ process.env.HUB_PORT = "4395";
 
 const { deepLaunch } = await import("../src/meetings/lane-config.js");
 const { isSecretFile, meetingGuardPolicy, SECRET_DENY_RULES } = await import("../src/meetings/lane-guard.js");
+const { PROMPT_FOLDER } = await import("../src/meetings/prompt-file.js");
 
 const guard = fileURLToPath(new URL("../hooks/guard.mjs", import.meta.url));
 const workspace = join(tmp.path, "ws");
@@ -72,7 +73,7 @@ mkdirSync(join(workspace, "notes"), { recursive: true });
 symlinkSync(join(workspace, ".local"), join(workspace, "notes", "shortcut"), "junction");
 symlinkSync(outside, join(workspace, "notes", "away"), "junction");
 
-const launch = await deepLaunch("system", { cwd: workspace, addDirs: [repo] });
+const launch = await deepLaunch({ cwd: workspace, addDirs: [repo] });
 
 function verdict(tool: string, input: Record<string, string>, env: NodeJS.ProcessEnv = launch.env): string | null {
   const run = spawnSync(process.execPath, [guard], { input: JSON.stringify({ tool_name: tool, tool_input: input, cwd: workspace }), env, encoding: "utf8" });
@@ -160,6 +161,19 @@ describe("the guard policy of the deep lane, run through the real guard hook", (
     for (const path of readable) allowed("Read", { file_path: join(workspace, path) }, env);
     refused("Grep", { pattern: "FAKE", path: join(workspace, "docs") }, env);
     allowed("Grep", { pattern: "FAKE", path: join(workspace, "docs/plan.md") }, env);
+  });
+
+  it("keeps the folder of the system prompt files closed even when a root contains it", async () => {
+    put(PROMPT_FOLDER, "abc.txt");
+    const wide = await deepLaunch({ cwd: tmp.path, addDirs: [PROMPT_FOLDER] });
+    const file = join(PROMPT_FOLDER, "abc.txt");
+    for (const env of [launch.env, wide.env]) {
+      refused("Read", { file_path: file }, env);
+      refused("Grep", { pattern: "FAKE", path: file }, env);
+      refused("Grep", { pattern: "FAKE", path: PROMPT_FOLDER }, env);
+      refused("Glob", { pattern: "*", path: PROMPT_FOLDER }, env);
+    }
+    refused("Grep", { pattern: "FAKE", path: tmp.path }, wide.env);
   });
 
   it("classifies secret data but not source that only talks about secrets", () => {

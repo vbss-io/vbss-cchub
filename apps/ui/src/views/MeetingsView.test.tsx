@@ -162,7 +162,7 @@ test("without a hub the view explains why and calls nothing", async () => {
 test("a failed load shows the error and Retry loads again", async () => {
   hub.routes.set("GET /status", () => json({ error: "meetings store is locked" }, 500));
   await mount();
-  expect(screen.getByRole("alert").textContent).toContain("meetings store is locked");
+  expect(screen.getByRole("alert").textContent).toContain("Could not load Meetings. Meetings store is locked. Try again in a moment.");
   hub.routes.clear();
   await click("Retry");
   expect(screen.getByRole("heading", { name: "Start a meeting" })).toBeTruthy();
@@ -201,7 +201,7 @@ test("an invalid asset shows its error and offers a retry that can fail too", as
   await mount();
   expect(screen.getByRole("alert").textContent).toBe("SHA-256 does not match; the file was deleted.");
   await click("Retry download and verification");
-  expect(screen.getByText("a download is already running")).toBeTruthy();
+  expect(screen.getByText("Could not start the download. A download is already running. Check the meeting state at the top.")).toBeTruthy();
 });
 
 test("an unsupported platform or a missing engine is stated plainly", async () => {
@@ -218,7 +218,7 @@ test("an unsupported platform or a missing engine is stated plainly", async () =
 
 test("the start form requires a workspace and one audio source before calling the hub", async () => {
   await mount();
-  expect(screen.getByText("Audio stays on this PC and is never saved. The transcript and excerpts of documents from the workspace are sent to Claude to create cards.")).toBeTruthy();
+  expect(screen.getByText("Audio stays on this PC and is never saved. The transcript, excerpts of workspace documents and the history of the sessions you pick are sent to Claude to create cards.")).toBeTruthy();
   expect(screen.getByText("Use headphones to avoid echo.")).toBeTruthy();
   await userEvent.click(screen.getByRole("switch", { name: "My microphone" }));
   await userEvent.click(screen.getByRole("switch", { name: "Computer audio" }));
@@ -287,7 +287,7 @@ test("a refused start shows the reason and reloads the status", async () => {
   await userEvent.selectOptions(screen.getByRole("combobox", { name: /Workspace/ }), "web");
   const before = sent("GET", "/status").length;
   await click("Start listening");
-  expect(screen.getByText("A meeting is already in progress.")).toBeTruthy();
+  expect(screen.getByText("Could not start the meeting. A meeting is already in progress. Check the meeting state at the top.")).toBeTruthy();
   expect(sent("GET", "/status").length).toBe(before + 1);
   expect(shows).toEqual([]);
 });
@@ -299,7 +299,7 @@ test("a live meeting shows state, elapsed time, levels and notes, and level even
   expect(screen.getByLabelText("Elapsed time").textContent).toBe("1:05");
   expect(screen.getByText("Default microphone changed.")).toBeTruthy();
   expect(screen.getByText(/Workspace preparation failed/)).toBeTruthy();
-  expect(screen.getByText("No cards yet.")).toBeTruthy();
+  expect(screen.getByText(/No cards from the meeting yet/)).toBeTruthy();
   expect(screen.getByText("Nothing transcribed yet.")).toBeTruthy();
   expect(screen.getByText("No summary yet.")).toBeTruthy();
   const before = renders.cards;
@@ -336,7 +336,7 @@ test("a failed control keeps the meeting and shows the error", async () => {
   hub.routes.set("POST /m1/stop", () => json({ error: "engine did not answer" }, 500));
   await mount();
   await click("Stop");
-  expect(screen.getByText("engine did not answer")).toBeTruthy();
+  expect(screen.getByText("Could not stop the meeting. Engine did not answer. Try again in a moment.")).toBeTruthy();
   expect(screen.getByText("Engine restarted.")).toBeTruthy();
   expect(screen.getByText("Listening")).toBeTruthy();
 });
@@ -386,7 +386,7 @@ test("card actions pin, unpin, deepen and dismiss through the hub", async () => 
   hub.routes.set("PATCH /m1/cards/c1", (body) => json(cardOf({ updatedAt: 25, ...(body as object) })));
   await click("Unpin", card(name));
   await click("Go deeper", card(name));
-  expect(within(card(name)).getByText("Thinking...")).toBeTruthy();
+  expect(within(card(name)).getByText("Answering...")).toBeTruthy();
   expect((within(card(name)).getByRole("button", { name: "Go deeper" }) as HTMLButtonElement).disabled).toBe(true);
   await emit({ kind: "card", meetingId: "m1", card: cardOf({ updatedAt: 40, depth: "deep", answer: "On the 12th." }) });
   expect(within(card(name)).getByText("On the 12th.")).toBeTruthy();
@@ -403,9 +403,9 @@ test("a failed card says so and a failed action keeps the card with its error", 
   live(detailOf({ meeting: meetingOf({ startedAt: Date.now() }), cards: [cardOf({ status: "failed", answer: "" })] }));
   await mount();
   const name = "When do we ship?";
-  expect(within(card(name)).getByText("Could not answer this question.")).toBeTruthy();
+  expect(within(card(name)).getByText("Could not answer this question. Use Go deeper to try again.")).toBeTruthy();
   await click("Dismiss", card(name));
-  expect(within(card(name)).getByRole("alert").textContent).toBe("not found");
+  expect(within(card(name)).getByRole("alert").textContent).toBe("Could not dismiss the card. Not found. Reload the page and try again.");
 });
 
 test("asking adds a pending card and clears the box, and a failure keeps the question", async () => {
@@ -423,11 +423,11 @@ test("asking adds a pending card and clears the box, and a failure keeps the que
   await flush();
   expect(sent("POST", "/m1/ask")[0]?.body).toEqual({ question: "What is the budget?" });
   expect(box.value).toBe("");
-  expect(within(card("What is the budget?")).getByText("Thinking...")).toBeTruthy();
+  expect(within(card("What is the budget?")).getByText("Answering...")).toBeTruthy();
   hub.routes.set("POST /m1/ask", () => json({ error: "the meeting is over" }, 409));
   await userEvent.type(box, "Again?{Enter}");
   await flush();
-  expect(screen.getByText("the meeting is over")).toBeTruthy();
+  expect(screen.getByText("Could not ask the question. The meeting is over. Check the meeting state at the top.")).toBeTruthy();
   expect(box.value).toBe("Again?");
 });
 
@@ -480,7 +480,7 @@ test("a reload that fails after data is shown keeps the screen and says why", as
   hub.routes.set("GET /status", () => json({ error: "hub is restarting" }, 503));
   await emit({ kind: "reconnect" });
   await flush();
-  expect(screen.getByText("hub is restarting")).toBeTruthy();
+  expect(screen.getByText("Could not load Meetings. Hub is restarting. Try again in a moment.")).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Start a meeting" })).toBeTruthy();
 });
 
@@ -529,7 +529,7 @@ test("history opens a read-only detail that can be exported", async () => {
   expect(revoke).toHaveBeenCalledWith("blob:meeting");
   hub.routes.set("GET /m1/export", () => new Response("", { status: 500 }));
   await click("Export .md");
-  expect(screen.getByText("Export failed (500)")).toBeTruthy();
+  expect(screen.getByText("Could not export the meeting. Export failed (500). Try again in a moment.")).toBeTruthy();
 });
 
 test("delete asks first, can be cancelled, reports a refusal and returns to the list", async () => {
@@ -544,7 +544,7 @@ test("delete asks first, can be cancelled, reports a refusal and returns to the 
   expect(sent("DELETE", "/m1")).toHaveLength(0);
   await click("Delete");
   await click("Delete", screen.getByRole("dialog"));
-  expect(screen.getByText("the meeting is still active")).toBeTruthy();
+  expect(screen.getByText("Could not delete the meeting. The meeting is still active. Check the meeting state at the top.")).toBeTruthy();
   hub.routes.set("DELETE /m1", () => new Response(null, { status: 204 }));
   await click("Delete");
   await click("Delete", screen.getByRole("dialog"));
@@ -554,7 +554,7 @@ test("delete asks first, can be cancelled, reports a refusal and returns to the 
 
 test("an unknown or deleted meeting offers the way back", async () => {
   await mount("nope");
-  expect(screen.getByRole("alert").textContent).toBe("not found");
+  expect(screen.getByRole("alert").textContent).toBe("Could not load this meeting. Not found. Reload the page and try again.");
   await click("Back to meetings");
   expect(screen.getByRole("heading", { name: "Start a meeting" })).toBeTruthy();
 });
@@ -571,4 +571,201 @@ test("the stream subscription is released with the view", async () => {
   expect(listeners.size).toBe(1);
   view.unmount();
   expect(listeners.size).toBe(0);
+});
+
+const startedNow = () => meetingOf({ startedAt: Date.now() });
+const liveWith = (cards: MeetingDetail["cards"], extra: Partial<MeetingDetail> = {}) => live(detailOf({ meeting: startedNow(), cards, ...extra }));
+const sendCard = (value: ReturnType<typeof cardOf>) => emit({ kind: "card", meetingId: "m1", card: value });
+const preparedToggle = () => screen.getByRole("button", { name: /Prepared before the meeting/ });
+
+test("prepared cards wait in their own collapsed group and a pinned one joins the live cards", async () => {
+  liveWith([
+    cardOf({ id: "p1", origin: "prep", question: "Prepared one?" }),
+    cardOf({ id: "p2", origin: "prep", question: "Prepared two?" }),
+    cardOf({ id: "l1", question: "Asked live?", createdAt: 5 }),
+  ]);
+  hub.routes.set("PATCH /m1/cards/p1", (body) => json(cardOf({ id: "p1", origin: "prep", question: "Prepared one?", updatedAt: 20, ...(body as object) })));
+  await mount();
+  expect(questions()).toEqual(["Asked live?"]);
+  expect(preparedToggle().textContent).toContain("Prepared before the meeting (2)");
+  expect(preparedToggle().getAttribute("aria-expanded")).toBe("false");
+  await userEvent.click(preparedToggle());
+  expect(preparedToggle().getAttribute("aria-expanded")).toBe("true");
+  expect(questions()).toHaveLength(3);
+  await click("Pin", card("Prepared one?"));
+  expect(preparedToggle().textContent).toContain("(1)");
+  await userEvent.click(preparedToggle());
+  expect(questions()).toEqual(["Prepared one?", "Asked live?"]);
+});
+
+test("a new card shows its question at once, then the streamed answer with lists, keeping one card", async () => {
+  liveWith([]);
+  await mount();
+  const name = "Who approves the change?";
+  const streamed = (answer: string, status: "pending" | "ready" = "pending") => cardOf({ id: "n1", question: name, answer, status });
+  await sendCard(streamed(""));
+  expect(within(card(name)).getByText("Answering...")).toBeTruthy();
+  expect(card(name).closest("li")?.className).toContain("meet__card--fresh");
+  await sendCard(streamed("Ana approves it."));
+  expect(within(card(name)).getByText("Ana approves it.")).toBeTruthy();
+  expect(within(card(name)).getByText("Answering...")).toBeTruthy();
+  await sendCard(streamed("Ana approves it.\n- Bruno reviews the network\n- Carla signs off", "ready"));
+  expect(within(card(name)).queryByText("Answering...")).toBeNull();
+  expect(within(card(name)).getAllByRole("listitem").map((node) => node.textContent)).toEqual(["Bruno reviews the network", "Carla signs off"]);
+  expect(questions()).toEqual([name]);
+});
+
+test("the highlight of a new card goes away after a few seconds", async () => {
+  liveWith([cardOf({ id: "a", question: "Already there?" })]);
+  await mount();
+  const item = () => card("Just in?").closest("li") as HTMLElement;
+  vi.useFakeTimers();
+  try {
+    await sendCard(cardOf({ id: "b", question: "Just in?", createdAt: 30 }));
+    expect(item().className).toContain("meet__card--fresh");
+    expect(card("Already there?").closest("li")?.className).not.toContain("meet__card--fresh");
+    await act(async () => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(item().className).not.toContain("meet__card--fresh");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the file check is stated beside the answer and never replaces it", async () => {
+  liveWith([cardOf({ check: "running" })]);
+  await mount();
+  const name = "When do we ship?";
+  expect(within(card(name)).getByText("Checking files...")).toBeTruthy();
+  expect(within(card(name)).getByText("Next sprint.")).toBeTruthy();
+  await sendCard(cardOf({ check: "confirmed", updatedAt: 20 }));
+  expect(within(card(name)).getByText("Checked in files")).toBeTruthy();
+  await sendCard(cardOf({ check: "updated", answer: "On Friday.", updatedAt: 30 }));
+  expect(within(card(name)).getByText("Updated after checking")).toBeTruthy();
+  expect(within(card(name)).getByText("On Friday.")).toBeTruthy();
+  await sendCard(cardOf({ check: "none", updatedAt: 40 }));
+  expect(within(card(name)).queryByText(/Check(ed|ing) |Updated after/)).toBeNull();
+});
+
+test("a new card below a scrolled page is offered with a button instead of moving the reader", async () => {
+  liveWith([]);
+  await mount();
+  let top = -300;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const value = this.dataset.card ? top : 0;
+    return { top: value, bottom: value, left: 0, right: 0, width: 0, height: 0, x: 0, y: value, toJSON: () => ({}) } as DOMRect;
+  });
+  const scrolled = vi.fn();
+  HTMLElement.prototype.scrollIntoView = scrolled;
+  const offer = () => screen.queryByRole("button", { name: "New card" });
+  const arrive = async (id: string, createdAt: number) => {
+    await sendCard(cardOf({ id, question: `${id}?`, createdAt }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 90));
+    });
+  };
+  await arrive("first", 20);
+  expect(offer()).toBeTruthy();
+  expect(scrolled).not.toHaveBeenCalled();
+  fireEvent.scroll(window);
+  expect(offer()).toBeTruthy();
+  await click("New card");
+  expect(scrolled).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+  expect(document.activeElement?.getAttribute("data-card")).toBe("first");
+  expect(offer()).toBeNull();
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  await arrive("second", 30);
+  await click("New card");
+  expect(scrolled).toHaveBeenLastCalledWith({ block: "start", behavior: "auto" });
+  await arrive("third", 40);
+  top = 200;
+  await act(async () => {
+    fireEvent.scroll(window);
+  });
+  expect(offer()).toBeNull();
+  await arrive("fourth", 50);
+  expect(offer()).toBeNull();
+  delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+});
+
+test("prepared cards arriving during the meeting are not announced as new", async () => {
+  liveWith([]);
+  await mount();
+  await sendCard(cardOf({ id: "p9", origin: "prep", question: "Ready made?" }));
+  expect(document.querySelector("[aria-live='polite']")?.textContent).toBe("");
+  expect(preparedToggle().textContent).toContain("(1)");
+});
+
+test("Go deeper says so when nothing new comes back", async () => {
+  liveWith([cardOf()]);
+  hub.routes.set("POST /m1/cards/c1/deepen", () => json(cardOf({ status: "pending", updatedAt: 20 })));
+  await mount();
+  const name = "When do we ship?";
+  await click("Go deeper", card(name));
+  expect(within(card(name)).queryByRole("status")).toBeNull();
+  await sendCard(cardOf({ updatedAt: 30 }));
+  expect(within(card(name)).getByRole("status").textContent).toBe("Go deeper did not return anything new. Try again in a moment, or ask a more specific question.");
+  await click("Go deeper", card(name));
+  expect(within(card(name)).queryByRole("status")).toBeNull();
+  await sendCard(cardOf({ updatedAt: 40, depth: "deep", answer: "On the 12th." }));
+  expect(within(card(name)).queryByRole("status")).toBeNull();
+});
+
+test("a refused Go deeper shows what failed and what to do, and nothing else", async () => {
+  liveWith([cardOf()]);
+  hub.routes.set("POST /m1/cards/c1/deepen", () => Promise.reject(new TypeError("Failed to fetch")));
+  await mount();
+  const name = "When do we ship?";
+  await click("Go deeper", card(name));
+  expect(within(card(name)).getByRole("alert").textContent).toBe("Could not go deeper. The Hub did not answer. Check that it is running, then try again.");
+  expect(within(card(name)).queryByRole("status")).toBeNull();
+});
+
+test("participants are sent on start and shown with the meeting", async () => {
+  const detail = detailOf({ meeting: meetingOf({ id: "m9", startedAt: Date.now() }) });
+  hub.routes.set("POST ", () => json(detail, 201));
+  await mount();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: /Workspace/ }), "web");
+  const field = screen.getByRole("textbox", { name: /Participants \(optional\)/ });
+  expect(screen.getByText("Names and roles, for example: Ana (security), Bruno (network)")).toBeTruthy();
+  await userEvent.type(field, "Ana (security), Bruno (network)");
+  hub.details.set("m9", detail);
+  await click("Start listening");
+  expect(sent("POST", "")[0]?.body).toEqual({ workspace: "web", participants: "Ana (security), Bruno (network)", listenMe: true, listenOthers: true });
+});
+
+test("the summary lists the people heard and the detail shows the participants", async () => {
+  finished({
+    meeting: meetingOf({ state: "done", endedAt: 2_000, participants: "Ana (security)" }),
+    summary: {
+      overview: "Done.",
+      decisions: [],
+      actions: [],
+      openQuestions: [],
+      people: [
+        { name: "Ana", role: "security", evidence: "introduced herself" },
+        { name: "Bruno", role: "", evidence: "" },
+      ],
+      updatedAt: 1,
+    },
+  });
+  await mount("m1");
+  expect(screen.getByText("Participants: Ana (security)")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "People" })).toBeTruthy();
+  expect(screen.getByText("Ana").closest("li")?.textContent).toBe("Ana (security)introduced herself");
+  expect(screen.getByText("Bruno").closest("li")?.textContent).toBe("Bruno");
+});
+
+test("an old meeting without the new fields still opens", async () => {
+  finished({
+    cards: [cardOf({ question: "Old card?" }), cardOf({ id: "c2", question: "Old failure?", status: "failed", answer: "" })],
+    summary: { overview: "Old summary.", decisions: [], actions: [], openQuestions: [], updatedAt: 1 },
+  });
+  await mount("m1");
+  expect(screen.getByText("Old summary.")).toBeTruthy();
+  expect(screen.queryByText(/Participants:/)).toBeNull();
+  expect(screen.queryByRole("heading", { name: "People" })).toBeNull();
+  expect(within(card("Old card?")).queryByText(/files/)).toBeNull();
+  expect(within(card("Old failure?")).getByText("This question was not answered.")).toBeTruthy();
 });

@@ -117,6 +117,7 @@ interface CimRow {
 
 async function scanWindows(): Promise<ProcessRow[]> {
   const script =
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
     "Get-CimInstance Win32_Process -Filter \"Name LIKE 'claude%' OR Name LIKE 'codex%' OR Name = 'ChatGPT.exe'\" |" +
     "Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress";
   const { stdout } = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {

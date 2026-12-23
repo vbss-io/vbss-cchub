@@ -33,6 +33,7 @@ export interface StartMeetingInput {
   workspace: string;
   sessionIds?: string[];
   focus?: string;
+  participants?: string;
   listenMe: boolean;
   listenOthers: boolean;
 }
@@ -43,6 +44,7 @@ export interface Meeting {
   workspace: string;
   sessionIds: string[];
   focus: string;
+  participants: string;
   listenMe: boolean;
   listenOthers: boolean;
   state: MeetingState;
@@ -70,6 +72,7 @@ export type CardOrigin = "prep" | "live" | "manual";
 export type CardConfidence = "known" | "check";
 export type CardDepth = "quick" | "deep";
 export type CardStatus = "pending" | "ready" | "failed";
+export type CardCheck = "none" | "running" | "confirmed" | "updated";
 
 export interface MeetingCard {
   id: string;
@@ -79,6 +82,7 @@ export interface MeetingCard {
   confidence: CardConfidence;
   depth: CardDepth;
   status: CardStatus;
+  check: CardCheck;
   sources: string[];
   segmentId: number | null;
   pinned: boolean;
@@ -88,11 +92,18 @@ export interface MeetingCard {
   updatedAt: number;
 }
 
+export interface MeetingPerson {
+  name: string;
+  role: string;
+  evidence: string;
+}
+
 export interface MeetingSummary {
   overview: string;
   decisions: string[];
   actions: string[];
   openQuestions: string[];
+  people: MeetingPerson[];
   updatedAt: number;
 }
 

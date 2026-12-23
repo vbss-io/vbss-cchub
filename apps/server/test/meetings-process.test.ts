@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fakeClaude, fakeEngine, pause, readRecords, tempFolder, until, type ClaudeRecord } from "./fixtures/meetings-kit.js";
 import type { EngineEvent, EngineExit } from "../src/meetings/engine.js";
@@ -20,6 +20,7 @@ process.env.MEETINGS_TEST_SECRET_TOKEN = "not-for-children";
 
 const { engineStarter } = await import("../src/meetings/engine.js");
 const { laneFactory, quickArgs } = await import("../src/meetings/lane-config.js");
+const { PROMPT_FOLDER, removePrompt, sweepPrompts } = await import("../src/meetings/prompt-file.js");
 const { ClaudeLane } = await import("../src/meetings/lane.js");
 const { db } = await import("../src/db.js");
 
@@ -52,6 +53,71 @@ const startEngine = (script: unknown, bin = process.execPath, prefix = [fakeEngi
 };
 
 const engineRecords = () => readRecords<{ pid: number; kind: string; argv?: string[]; command?: string }>(engineLog);
+
+const promptFiles = (): string[] => (existsSync(PROMPT_FOLDER) ? readdirSync(PROMPT_FOLDER) : []);
+
+describe("system prompts", () => {
+  const long = `PROMPT-MARKER ${"word ".repeat(20_000)}`;
+  const openers = [async () => factory.quick(long), async () => factory.answer(long), () => factory.deep(long, { cwd: tmp.path, addDirs: [] })];
+  const open = () => Promise.all(openers.map((opener) => opener()));
+  const spawnOf = (pid: number | null) => claudeRecords().find((record) => record.kind === "spawn" && record.pid === pid);
+
+  it("launches a 100k prompt from a file in the hub data folder, never from the command line, and removes it once answered", async () => {
+    assert.ok(long.length > 100_000 && PROMPT_FOLDER.startsWith(join(tmp.path, "data")));
+    for (const [index, opener] of openers.entries()) {
+      const lane = await opener();
+      const reply = await lane.ask("ECHO-BACK hello", 5000);
+      assert.equal(reply.ok, true, reply.error ?? "");
+      assert.deepEqual([lane.alive, promptFiles()], [true, []]);
+      const record = spawnOf(lane.pid);
+      const argv = record?.argv ?? [];
+      assert.ok(argv.every((arg) => !arg.includes("PROMPT-MARKER")) && argv.join(" ").length < 20_000);
+      assert.ok(!argv.includes("--system-prompt") && !argv.includes("--append-system-prompt"));
+      const file = argv[argv.indexOf(index === 2 ? "--append-system-prompt-file" : "--system-prompt-file") + 1] ?? "";
+      assert.equal(dirname(file), PROMPT_FOLDER);
+      assert.match(file, /[0-9a-f]{32}\.txt$/);
+      assert.equal(record?.system, long);
+      lane.kill("done");
+    }
+  });
+
+  it("removes the file when the lane is killed, fails, exits or cannot start", async () => {
+    const killed = await open();
+    assert.equal(promptFiles().length, 3);
+    for (const lane of killed) lane.kill("stopped");
+    assert.deepEqual(promptFiles(), []);
+
+    const failing = await factory.deep(long, { cwd: tmp.path, addDirs: [] });
+    assert.equal((await failing.ask("DEEPFAIL", 5000)).ok, false);
+    assert.deepEqual(promptFiles(), []);
+    failing.kill("done");
+
+    process.env.MEETINGS_FAKE_CLAUDE_MODE = "exit";
+    const exiting = factory.quick(long);
+    await until(() => !exiting.alive, "exit");
+    delete process.env.MEETINGS_FAKE_CLAUDE_MODE;
+    assert.deepEqual(promptFiles(), []);
+
+    const absent = laneFactory({ bin: join(tmp.path, "absent-claude"), argsPrefix: [] }, join(tmp.path, "quick")).quick(long);
+    assert.match((await absent.ask("x", 2000)).error ?? "", /could not start claude/);
+    const invalid = laneFactory({ bin: "bad\0bin", argsPrefix: [] }, join(tmp.path, "quick")).answer(long);
+    assert.equal(invalid.alive, false);
+    await pause(20);
+    assert.deepEqual(promptFiles(), []);
+  });
+
+  it("sweeps leftover files, and keeps quiet about what it cannot remove", () => {
+    rmSync(PROMPT_FOLDER, { recursive: true, force: true });
+    sweepPrompts();
+    mkdirSync(join(PROMPT_FOLDER, "stuck"), { recursive: true });
+    assert.equal(removePrompt(join(PROMPT_FOLDER, "stuck")), false);
+    rmSync(join(PROMPT_FOLDER, "stuck"), { recursive: true });
+    mkdirSync(PROMPT_FOLDER, { recursive: true });
+    writeFileSync(join(PROMPT_FOLDER, "left.txt"), "old");
+    sweepPrompts();
+    assert.deepEqual(promptFiles(), []);
+  });
+});
 
 describe("engine process", () => {
   it("streams events, forwards commands and flushes on stop", async () => {
@@ -97,10 +163,10 @@ describe("engine process", () => {
 describe("claude lane process", () => {
   it("keeps one process across turns, reports the cost of each and filters the environment", async () => {
     const lane = factory.quick("system prompt");
-    const first = await lane.ask("[others] is it ready?", 5000);
+    const first = await lane.ask("[others] is the TOPIC ready?", 5000);
     const second = await lane.ask("[others] nothing here", 5000);
     assert.equal(first.ok, true);
-    assert.match(first.text, /is it ready/);
+    assert.match(first.text, /TOPIC ready/);
     assert.equal(second.text, "NONE");
     assert.ok(Math.abs(first.costUsd - 0.001) < 1e-9 && Math.abs(second.costUsd - 0.001) < 1e-9);
     assert.equal(lane.turns, 2);
@@ -154,9 +220,16 @@ describe("claude lane process", () => {
   });
 
   it("starts the lanes without tools in restricted mode with the secret deny rules", () => {
-    const args = quickArgs("s");
+    const args = quickArgs();
     for (const name of ["--restricted", "Read(**/.env*)", "Read(**/*.pem)", "Read(**/env/**)"]) assert.ok(args.includes(name), name);
     assert.ok(args.indexOf("--disallowedTools") < args.indexOf("--strict-mcp-config"));
+  });
+
+  it("treats a provider error printed as the answer as a failure", async () => {
+    const lane = factory.quick("s");
+    const reply = await lane.ask("API Error: 529 ECHO-BACK", 5000);
+    assert.deepEqual([reply.ok, reply.text, reply.error], [false, "", "API Error: 529 ECHO-BACK"]);
+    lane.kill("done");
   });
 
   it("surfaces model errors and login failures", async () => {
@@ -183,10 +256,10 @@ describe("claude lane process", () => {
   });
 
   it("reports a claude binary that cannot be spawned", async () => {
-    const lane = new ClaudeLane({ bin: join(tmp.path, "absent-claude"), args: [], cwd: tmp.path, env: {}, guard: null });
+    const lane = new ClaudeLane({ bin: join(tmp.path, "absent-claude"), args: [], cwd: tmp.path, env: {}, guard: null, prompt: null });
     const reply = await lane.ask("x", 2000);
     assert.match(reply.error ?? "", /could not start claude/);
-    const invalid = new ClaudeLane({ bin: "bad\0bin", args: [], cwd: tmp.path, env: {}, guard: null });
+    const invalid = new ClaudeLane({ bin: "bad\0bin", args: [], cwd: tmp.path, env: {}, guard: null, prompt: null });
     assert.equal(invalid.alive, false);
     assert.equal(invalid.pid, null);
     invalid.kill("done");

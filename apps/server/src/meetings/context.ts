@@ -3,15 +3,13 @@ import { config } from "../config.js";
 import { getSession } from "../db.js";
 import { getSettings } from "../delegation-store.js";
 import { guessTranscriptIn } from "../live.js";
+import { readSpoken } from "./history.js";
 import { maskSecrets } from "./secrets.js";
-import { readTranscriptTailAsync } from "../transcript.js";
 import { findWorkspace, isDirectory } from "../workspaces.js";
 import type { SessionHistory } from "./prompts.js";
 import { MeetingError } from "./types.js";
 
-const TAIL_ENTRIES = 30;
-const MAX_ENTRY_CHARS = 600;
-const MAX_HISTORY_CHARS = 12_000;
+const MAX_HISTORY_CHARS = 50_000;
 
 export interface MeetingWorkspace {
   cwd: string;
@@ -39,16 +37,7 @@ export async function sessionHistory(sessionIds: readonly string[]): Promise<Ses
     const session = getSession(id);
     if (!session) continue;
     const path = session.transcriptPath ?? guessTranscriptIn(config.claudeProjectsDir, session.cwd, id);
-    const entries = await readTranscriptTailAsync(path, TAIL_ENTRIES);
-    const lines: string[] = [];
-    let used = 0;
-    for (const entry of entries.reverse()) {
-      if (entry.role !== "user" && entry.role !== "assistant") continue;
-      const line = `${entry.role}: ${maskSecrets(entry.text).slice(0, MAX_ENTRY_CHARS)}`;
-      used += line.length;
-      if (used > budget) break;
-      lines.unshift(line);
-    }
+    const lines = path ? await readSpoken(path, budget, maskSecrets).catch(() => []) : [];
     histories.push({ title: session.title ?? (session.cwd ? basename(session.cwd) : id), lines });
   }
   return histories;

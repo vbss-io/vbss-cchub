@@ -1,43 +1,22 @@
 import { randomBytes } from "node:crypto";
-import { isAbsolute, relative } from "node:path";
-import { config } from "../config.js";
-import { CardBoard } from "./board.js";
-import { sessionHistory, type MeetingWorkspace } from "./context.js";
-import { DeepDesk, type DeskJob } from "./desk.js";
-import { findDocs, NO_DOCS } from "./doc-finder.js";
+import { MeetingAssistant } from "./assistant.js";
+import type { MeetingWorkspace } from "./context.js";
 import { deviceChannel, engineFailure, engineWarning } from "./engine-notices.js";
+import { plainDetail, reportFailure, UNREADABLE } from "./failures.js";
 import type { EngineEvent, EngineExit, EngineHandle, EngineStarter } from "./engine.js";
 import type { LaneFactory } from "./lane-config.js";
-import { scanTree, type TreeScan } from "./lane-guard.js";
-import type { ClaudeLane, LaneReply } from "./lane.js";
+import type { ClaudeLane } from "./lane.js";
 import type { MeetingLimits } from "./limits.js";
-import { knownSources, parseAnswer, parsePrep, parseQuickCards, parseReview, parseSummary, type ReviewVerdict } from "./parse.js";
-import {
-  answerMessage,
-  deepSystemPrompt,
-  prepMessage,
-  quickMessage,
-  quickSystemPrompt,
-  reviewMessage,
-  reviewSystemPrompt,
-  summaryMessage,
-  summarySystemPrompt,
-} from "./prompts.js";
-import { QuickFeed, type FeedItem } from "./quick.js";
+import { mergePeople, parseSummary } from "./parse.js";
+import { summaryMessage, summarySystemPrompt } from "./prompts.js";
+import type { FeedItem } from "./quick.js";
 import { isEcho } from "./similarity.js";
-import { addSegment, getSummary, listCards, listSegments, saveMeeting, saveSummary } from "./store.js";
+import { addSegment, getSummary, listSegments, saveMeeting, saveSummary } from "./store.js";
 import { MeetingError, type Meeting, type MeetingCard, type MeetingChannel, type MeetingEvent, type MeetingSegment } from "./types.js";
 
 const VAD_HANG_MS = 600;
 const FORCED_SPLIT_MS = 12_000;
 const RECENT_OTHERS = 20;
-const ANSWER_CONTEXT = 12;
-const RANKED_PATHS = 60;
-
-const within = (path: string, folder: string): boolean => {
-  const inside = relative(folder, path);
-  return !inside.startsWith("..") && !isAbsolute(inside);
-};
 
 export interface SessionDeps {
   now: () => number;
@@ -61,9 +40,7 @@ interface Held {
 
 export class MeetingSession {
   private readonly nonce = randomBytes(6).toString("hex");
-  private readonly board: CardBoard;
-  private readonly quick: QuickFeed;
-  private readonly desk: DeepDesk;
+  private readonly assistant: MeetingAssistant;
   private engine: EngineHandle | null = null;
   private engineReady = false;
   private engineError: string | null = null;
@@ -79,14 +56,8 @@ export class MeetingSession {
   private readyTimer: NodeJS.Timeout | null = null;
   private laneWarning: string | null = null;
   private readonly deviceWarnings = new Map<MeetingChannel, string>();
-  private reviewLane: ClaudeLane | null = null;
   private salvage: Promise<void> | null = null;
   private discarded = false;
-  private brief = "";
-  private ranked: string[] = [];
-  private prepSources = new Set<string>();
-  private spareScan: Promise<TreeScan> | null = null;
-  private glossary: string[] = [];
   private stopping = false;
   private closed = false;
   private markDone: () => void = () => undefined;
@@ -96,36 +67,22 @@ export class MeetingSession {
 
   constructor(
     private readonly meeting: Meeting,
-    private readonly workspace: MeetingWorkspace,
+    workspace: MeetingWorkspace,
     private readonly paths: EnginePaths,
     private readonly deps: SessionDeps,
   ) {
     this.lastSpeechAt = meeting.startedAt;
     this.lastSummaryAt = meeting.startedAt;
-    this.board = new CardBoard(meeting.id, deps.now, (card) => deps.publish({ kind: "card", meetingId: meeting.id, card }));
-    this.quick = new QuickFeed({
-      open: () => deps.lanes.quick(this.quickPrompt()),
-      message: (segments) => quickMessage(segments, this.nonce),
-      urgent: (segment) => segment.channel === "others" || !meeting.listenOthers,
-      reply: (text, batch) => this.quickReply(text, batch),
+    this.assistant = new MeetingAssistant(meeting, workspace, this.nonce, {
+      now: deps.now,
+      limits: deps.limits,
+      lanes: deps.lanes,
+      publish: deps.publish,
       cost: (usd) => this.addCost(usd),
       trouble: (error) => this.trouble(error),
-      limits: deps.limits,
+      warn: (message) => this.warn(message),
+      changed: () => deps.publish({ kind: "meeting", meeting: { ...meeting } }),
     });
-    this.desk = new DeepDesk(
-      async () => {
-        const scan = this.takeScan();
-        this.spareScan = null;
-        return deps.lanes.deep(deepSystemPrompt(this.nonce), { cwd: workspace.cwd, addDirs: workspace.repos, scan: await scan });
-      },
-      (usd) => this.addCost(usd),
-      deps.limits.autoDeepenQueue,
-    );
-  }
-
-  private takeScan(): Promise<TreeScan> {
-    this.spareScan ??= scanTree([this.workspace.cwd, ...this.workspace.repos]);
-    return this.spareScan;
   }
 
   get id(): string {
@@ -149,14 +106,14 @@ export class MeetingSession {
         { event: (event) => this.onEngine(event), exit: (exit) => this.onExit(exit) },
       );
     } catch (err) {
-      this.end("failed", `could not start the audio engine: ${err instanceof Error ? err.message : String(err)}`);
+      const detail = plainDetail(err instanceof Error ? err.message : String(err));
+      this.end("failed", `could not start the audio engine${detail ? `: ${detail}` : ""}`);
       return;
     }
     const { limits } = this.deps;
     this.readyTimer = setTimeout(() => this.end("failed", "the audio engine did not start in time"), limits.engineReadyTimeoutMs);
     this.ticker = setInterval(() => this.tick(), limits.tickMs);
-    this.quick.start();
-    this.desk.submit(this.prepJob());
+    this.assistant.start();
   }
 
   pause(): Meeting {
@@ -184,9 +141,7 @@ export class MeetingSession {
     if (this.stopping || this.closed) return { ...this.meeting };
     this.stopping = true;
     this.clearTimers();
-    this.quick.close();
-    this.desk.close();
-    this.reviewLane?.kill("the meeting is finishing");
+    this.assistant.close();
     this.meeting.state = "finishing";
     if (note) this.meeting.warning = note;
     this.persist();
@@ -201,21 +156,12 @@ export class MeetingSession {
 
   ask(question: string): MeetingCard {
     this.assertRunning();
-    const existing = this.board.find(question);
-    const card = existing
-      ? this.board.save({ ...existing, status: "pending", dismissed: false })
-      : this.board.add({ origin: "manual", question, answer: "", confidence: "check", depth: "deep", status: "pending", sources: [], segmentId: null, latencyMs: null });
-    this.desk.submit(this.answerJob(card.id, false));
-    return card;
+    return this.assistant.ask(question);
   }
 
   deepen(cardId: string): MeetingCard {
     this.assertRunning();
-    const card = this.board.get(cardId);
-    if (!card) throw new MeetingError(404, "card not found");
-    const pending = card.status === "pending" ? card : this.board.save({ ...card, status: "pending" });
-    this.desk.submit(this.answerJob(cardId, false));
-    return pending;
+    return this.assistant.deepen(cardId);
   }
 
   private assertRunning(): void {
@@ -257,7 +203,7 @@ export class MeetingSession {
       this.persist();
       return;
     }
-    const text = engineWarning(code, message, this.meeting.listenOthers);
+    const text = engineWarning(plainDetail(code), plainDetail(message), this.meeting.listenOthers) || "the audio engine reported a problem";
     if (channel) this.deviceWarnings.set(channel, text);
     this.warn(text);
   }
@@ -266,13 +212,6 @@ export class MeetingSession {
     if (this.discarded || usd <= 0) return;
     this.meeting.costUsd += usd;
     this.persist();
-  }
-
-  private quickPrompt(): string {
-    return quickSystemPrompt(
-      { focus: this.meeting.focus, brief: this.brief, glossary: this.glossary, summary: getSummary(this.meeting.id), knownQuestions: this.board.questions() },
-      this.nonce,
-    );
   }
 
   private onEngine(event: EngineEvent): void {
@@ -296,7 +235,7 @@ export class MeetingSession {
         this.heardWarning(event.code, event.message);
         return;
       case "error":
-        this.engineError = engineFailure(event.code, event.message);
+        this.engineError = engineFailure(plainDetail(event.code), plainDetail(event.message)) || "the audio engine failed";
         return;
       case "stopped":
         return;
@@ -305,7 +244,7 @@ export class MeetingSession {
 
   private onExit(exit: EngineExit): void {
     if (this.closed || this.stopping) return;
-    this.end("failed", this.engineError ?? exit.error ?? `the audio engine exited unexpectedly (code ${exit.code ?? "?"})`);
+    this.end("failed", this.engineError ?? (plainDetail(exit.error ?? "") || `the audio engine exited unexpectedly (code ${exit.code ?? "?"})`));
   }
 
   private heard(event: Extract<EngineEvent, { type: "segment" }>): void {
@@ -345,119 +284,7 @@ export class MeetingSession {
     if (segment.channel === "others") this.others = [...this.others, segment].slice(-RECENT_OTHERS);
     addSegment(this.meeting.id, segment);
     this.deps.publish({ kind: "segment", meetingId: this.meeting.id, segment });
-    if (!this.stopping) this.quick.push(item);
-  }
-
-  private quickReply(text: string, batch: FeedItem[]): void {
-    const trigger = batch.filter((item) => item.segment.channel === "others").at(-1) ?? batch.at(-1);
-    if (!trigger) return;
-    for (const draft of parseQuickCards(text)) {
-      const card = this.board.merge({
-        ...draft,
-        sources: knownSources(draft.sources, this.brief, this.prepSources),
-        origin: "live",
-        depth: "quick",
-        status: "ready",
-        segmentId: trigger.segment.id,
-        latencyMs: Math.max(0, this.deps.now() - trigger.endedAt),
-      });
-      if (card.confidence === "check" && card.depth === "quick") this.desk.submit(this.answerJob(card.id, true));
-    }
-  }
-
-  private prepJob(): DeskJob {
-    return {
-      key: "prep",
-      auto: false,
-      timeoutMs: this.deps.limits.prepTimeoutMs,
-      message: async () => {
-        const { title, focus } = this.meeting;
-        const history = await sessionHistory(this.meeting.sessionIds);
-        const docs = await findDocs(await this.takeScan(), { title, focus, history }, (path) => within(path, config.dataDir)).catch(() => NO_DOCS);
-        this.ranked = [...docs.excerpts.map((excerpt) => excerpt.path), ...docs.paths].slice(0, RANKED_PATHS);
-        return prepMessage({ title, focus, repos: [this.workspace.cwd, ...this.workspace.repos], history, docs }, this.nonce);
-      },
-      done: (reply) => this.prepared(reply),
-    };
-  }
-
-  private prepared(reply: LaneReply): void {
-    if (this.closed || this.stopping) return;
-    const prep = reply.ok ? parsePrep(reply.text) : null;
-    if (!prep) {
-      this.meeting.prep = "failed";
-      this.warn(`preparation failed: ${reply.error ?? "unreadable answer"}`);
-      return;
-    }
-    this.brief = prep.brief;
-    this.glossary = prep.glossary;
-    this.prepSources = new Set(prep.cards.flatMap((card) => card.sources));
-    const unsettled = listCards(this.meeting.id).filter((card) => card.origin !== "prep" && !card.dismissed && card.confidence === "check");
-    this.desk.discard((job) => job.auto);
-    const prepared = new Set(prep.cards.map((draft) => this.board.merge({ ...draft, origin: "prep", depth: "deep", status: "ready", segmentId: null, latencyMs: null }).id));
-    this.meeting.prep = "ready";
-    this.persist();
-    void this.quick.refresh();
-    const open = unsettled.filter((card) => !prepared.has(card.id)).reverse();
-    if (open.length > 0) void this.review(open, [...prepared]).catch((err: unknown) => this.warn(`could not update earlier cards: ${err instanceof Error ? err.message : String(err)}`));
-  }
-
-  private async review(open: MeetingCard[], preparedIds: string[]): Promise<void> {
-    const prepared = preparedIds.map((id) => this.board.get(id)).filter((card): card is MeetingCard => card !== null);
-    const lane = this.deps.lanes.quick(reviewSystemPrompt(this.nonce));
-    this.reviewLane = lane;
-    const reply = await lane.ask(reviewMessage({ brief: this.brief, prepared, open }, this.nonce), this.deps.limits.quickTimeoutMs);
-    lane.kill("done");
-    if (this.closed || this.stopping) return;
-    this.addCost(reply.costUsd);
-    const verdicts = reply.ok ? parseReview(reply.text) : [];
-    for (const [index, card] of [...open.entries()].reverse()) this.reconsider(card.id, prepared, verdicts.find((verdict) => verdict.question === index + 1));
-    for (const { id } of open) {
-      const card = this.board.get(id);
-      if (card && !card.dismissed && card.confidence === "check" && card.depth === "quick") this.desk.submit(this.answerJob(id, true));
-    }
-  }
-
-  private reconsider(cardId: string, prepared: readonly MeetingCard[], verdict: ReviewVerdict | undefined): void {
-    const card = this.board.get(cardId);
-    if (!card || card.dismissed || !verdict || (card.depth === "deep" && card.status === "ready")) return;
-    if (verdict.sameAs !== null) {
-      const target = prepared[verdict.sameAs - 1];
-      if (target && this.board.absorb(target.id, cardId)) this.desk.discard((job) => job.key === cardId);
-      return;
-    }
-    const latencyMs = card.latencyMs ?? (card.origin === "manual" ? this.deps.now() - card.createdAt : null);
-    const sources = knownSources(verdict.result.sources, this.brief, this.prepSources);
-    this.board.save({ ...card, ...verdict.result, sources, depth: "quick", status: "ready", latencyMs });
-  }
-
-  private answerJob(cardId: string, auto: boolean): DeskJob {
-    return {
-      key: cardId,
-      auto,
-      timeoutMs: this.deps.limits.deepTimeoutMs,
-      message: () => {
-        const card = this.board.get(cardId);
-        return answerMessage(
-          { question: card?.question ?? "", current: card?.answer ?? "", brief: this.brief, recent: listSegments(this.meeting.id).slice(-ANSWER_CONTEXT), paths: this.ranked },
-          this.nonce,
-        );
-      },
-      done: (reply) => this.answered(cardId, reply),
-    };
-  }
-
-  private answered(cardId: string, reply: LaneReply): void {
-    if (this.closed || this.stopping) return;
-    const card = this.board.get(cardId);
-    if (!card) return;
-    const result = reply.ok ? parseAnswer(reply.text) : null;
-    if (!result) {
-      this.board.save({ ...card, status: card.answer === "" ? "failed" : "ready" });
-      return;
-    }
-    const latencyMs = card.latencyMs ?? (card.origin === "manual" ? this.deps.now() - card.createdAt : null);
-    this.board.save({ ...card, ...result, depth: "deep", status: "ready", latencyMs });
+    if (!this.stopping) this.assistant.hear(item);
   }
 
   private tick(): void {
@@ -469,14 +296,14 @@ export class MeetingSession {
       this.stop("stopped automatically: no speech for too long");
     } else if (now - this.lastSummaryAt >= limits.summaryEveryMs && !this.summaryRun) {
       this.summaryRun = this.summarize(false, () => this.closed)
-        .catch((err: unknown) => this.warn(`the summary failed: ${err instanceof Error ? err.message : String(err)}`))
+        .catch((err: unknown) => this.warn(`the summary failed: ${reportFailure("summary", err instanceof Error ? err.message : String(err))}`))
         .finally(() => {
           this.summaryRun = null;
         });
     }
   }
 
-  private async summarize(final: boolean, abandoned: () => boolean): Promise<void> {
+  private async summarize(final: boolean, abandoned: () => boolean, reread = false): Promise<void> {
     if (abandoned()) return;
     const segments = listSegments(this.meeting.id).filter((segment) => segment.id > this.summarizedUpTo);
     const last = segments.at(-1);
@@ -484,16 +311,19 @@ export class MeetingSession {
     this.lastSummaryAt = this.deps.now();
     const lane = this.deps.lanes.quick(summarySystemPrompt(this.nonce));
     this.summaryLane = lane;
-    const reply = await lane.ask(summaryMessage(getSummary(this.meeting.id), segments, this.nonce), this.deps.limits.summaryTimeoutMs);
+    const previous = getSummary(this.meeting.id);
+    const reply = await lane.ask(summaryMessage(previous, segments, this.meeting.participants, this.nonce), this.deps.limits.summaryTimeoutMs);
     lane.kill("done");
     if (abandoned()) return;
     this.addCost(reply.costUsd);
     const draft = reply.ok ? parseSummary(reply.text) : null;
     if (!draft) {
-      if (final) this.warn(`the final summary failed: ${reply.error ?? "unreadable answer"}`);
+      if (reply.ok && !reread) return this.summarize(final, abandoned, true);
+      const plain = reportFailure(final ? "closing" : "summary", reply.ok ? UNREADABLE : reply.error);
+      if (final) this.warn(`the final summary failed: ${plain}`);
       return;
     }
-    const summary = { ...draft, updatedAt: this.deps.now() };
+    const summary = { ...draft, people: mergePeople(previous?.people ?? [], draft.people), updatedAt: this.deps.now() };
     saveSummary(this.meeting.id, summary);
     this.summarizedUpTo = last.id;
     this.deps.publish({ kind: "summary", meetingId: this.meeting.id, summary });
@@ -504,7 +334,7 @@ export class MeetingSession {
       await this.engine?.stop(this.deps.limits.engineStopTimeoutMs);
       if (this.closed) return;
       for (const held of [...this.held]) this.release(held);
-      this.board.settlePending();
+      this.assistant.settle();
       if (this.summaryRun) {
         this.summaryLane?.kill("the meeting is finishing");
         await this.summaryRun;
@@ -513,7 +343,8 @@ export class MeetingSession {
       await this.summarize(true, () => this.closed);
       this.end("done", null);
     } catch (err) {
-      this.end("failed", `could not finish the meeting: ${err instanceof Error ? err.message : String(err)}`);
+      reportFailure("closing", err instanceof Error ? err.message : String(err));
+      this.end("failed", "could not finish the meeting; the transcript is kept");
     }
   }
 
@@ -522,7 +353,7 @@ export class MeetingSession {
       await this.summaryRun;
       await this.summarize(true, () => this.discarded);
     } catch (err) {
-      if (!this.discarded) this.warn(`the final summary failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (!this.discarded) this.warn(`the final summary failed: ${reportFailure("closing", err instanceof Error ? err.message : String(err))}`);
     }
   }
 
@@ -537,14 +368,12 @@ export class MeetingSession {
     if (this.closed) return;
     this.stopping = true;
     this.clearTimers();
-    this.quick.close();
-    this.desk.close();
+    this.assistant.close();
     this.summaryLane?.kill("the meeting ended");
-    this.reviewLane?.kill("the meeting ended");
     this.engine?.kill();
     for (const held of [...this.held]) this.release(held);
     this.closed = true;
-    this.board.settlePending();
+    this.assistant.settle();
     this.meeting.state = state;
     this.meeting.error = error;
     this.meeting.endedAt = this.deps.now();

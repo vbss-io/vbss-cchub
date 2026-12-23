@@ -13,7 +13,7 @@ export interface FinderLimits {
   extraPaths: number;
 }
 
-export const FINDER_LIMITS: FinderLimits = { statFiles: 6000, readFiles: 300, readBytes: 32_768, excerptChars: 4000, totalChars: 24_000, extraPaths: 60 };
+export const FINDER_LIMITS: FinderLimits = { statFiles: 6000, readFiles: 400, readBytes: 32_768, excerptChars: 4000, totalChars: 45_000, extraPaths: 60 };
 
 const STRONG = 3;
 const WEAK = 1;
@@ -26,6 +26,20 @@ const REPEAT_WORTH = 0.25;
 const LEAD_CHARS = 500;
 const MIN_EXCERPT = 200;
 const PARALLEL_FILES = 64;
+const MARKUP_BYTES = 256_000;
+const MAX_HITS_PER_TERM = 200;
+const HIT_WORTH = 0.05;
+const NAMED_SCORE = 12;
+const STALE_FACTOR = 0.35;
+const MARKUP = /\.html?$/i;
+const YAML = /\.ya?ml$/i;
+const NAMES_ONLY = /\.drawio$/i;
+const STALE_FOLDER = /^(?:archive|archived|arquivo|arquivados?|old|antigos?|backup|deprecated|obsolete)$/i;
+const BUILD_FOLDER = /(?:^|\/)(?:coverage|dist|build|out|vendor|playwright-report|test-results)\//i;
+const LOCK_FILE = /(?:^|[-.])lock\.(?:ya?ml|json)$|\.min\./i;
+const KUBE_SECRET = /^[ \t]*kind:[ \t]*["']?(?:Secret|SealedSecret)\b/m;
+const MENTIONED = /[\w.-]+\.(?:md|mdx|markdown|txt|rst|adoc|html?|ya?ml|tf|drawio)\b/gi;
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 export interface DocQuery {
   title: string;
@@ -47,6 +61,8 @@ export const NO_DOCS: DocMaterial = { excerpts: [], paths: [] };
 
 interface Candidate {
   path: string;
+  file: string;
+  stale: boolean;
   name: Set<string>;
   folders: Set<string>;
   pathScore: number;
@@ -120,14 +136,70 @@ async function head(path: string, bytes: number): Promise<string> {
   }
 }
 
+export const markupText = (markup: string): string =>
+  markup
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ")
+    .replace(/<\/?(?:p|div|h[1-6]|li|tr|br|section|article|table|ul|ol|text|title)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*(?:>|$)/g, " ")
+    .replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (_, name: string) => ENTITIES[name] ?? " ")
+    .replace(/&#(\d{1,6});/g, (_, code: string) => String.fromCodePoint(Math.min(Number(code), 0x10ffff)))
+    .replace(/[ \t\r]+/g, " ")
+    .replace(/ ?\n[ \n]*/g, "\n")
+    .trim();
+
+const plain = (text: string): string => text.toLowerCase().replace(/[\u00c0-\u017f]/g, (char) => char.normalize("NFD")[0] ?? char);
+
+function bestStart(text: string, terms: Map<string, number>, span: number): number {
+  const lower = plain(text);
+  const hits: { at: number; term: string; weight: number }[] = [];
+  for (const [term, weight] of terms) {
+    let found = 0;
+    for (let at = lower.indexOf(term); at >= 0 && found < MAX_HITS_PER_TERM; at = lower.indexOf(term, at + term.length)) {
+      hits.push({ at, term, weight });
+      found += 1;
+    }
+  }
+  hits.sort((a, b) => a.at - b.at);
+  const inside = new Map<string, number>();
+  let score = 0;
+  let best = 0;
+  let start = 0;
+  let last = 0;
+  for (let first = 0; first < hits.length; first += 1) {
+    const from = hits[first];
+    if (!from) break;
+    for (let hit = hits[last]; hit && hit.at < from.at + span; hit = hits[last]) {
+      const seen = inside.get(hit.term) ?? 0;
+      score += seen === 0 ? hit.weight : hit.weight * HIT_WORTH;
+      inside.set(hit.term, seen + 1);
+      last += 1;
+    }
+    if (score > best) {
+      best = score;
+      start = from.at;
+    }
+    const left = (inside.get(from.term) ?? 1) - 1;
+    score -= left === 0 ? from.weight : from.weight * HIT_WORTH;
+    inside.set(from.term, left);
+  }
+  return start;
+}
+
 function excerptOf(text: string, terms: Map<string, number>, max: number): string {
   const clean = maskSecrets(text).trim();
   if (clean.length <= max) return clean;
-  const lower = clean.toLowerCase();
-  const found = [...terms].filter(([, weight]) => weight === STRONG).map(([term]) => lower.indexOf(term)).filter((index) => index >= 0);
-  const first = found.length > 0 ? Math.min(...found) : 0;
-  const from = first + LEAD_CHARS < max ? 0 : first - LEAD_CHARS;
+  const lead = Math.min(LEAD_CHARS, Math.floor(max / 4));
+  const found = bestStart(clean, terms, max - lead);
+  const from = Math.max(0, Math.min(found - lead, clean.length - max));
   return clean.slice(from, from + max);
+}
+
+async function contentOf(path: string, bytes: number): Promise<string> {
+  if (NAMES_ONLY.test(path)) return "";
+  if (MARKUP.test(path)) return markupText(await head(path, Math.max(bytes, MARKUP_BYTES)));
+  const text = await head(path, bytes);
+  return YAML.test(path) && KUBE_SECRET.test(text) ? "" : text;
 }
 
 function candidatesOf(scan: TreeScan, hidden: (path: string) => boolean): Candidate[] {
@@ -135,10 +207,12 @@ function candidatesOf(scan: TreeScan, hidden: (path: string) => boolean): Candid
   for (const root of scan.roots) {
     for (const relative of root.docs) {
       const path = join(root.path, relative);
-      if (found.has(path) || hidden(path)) continue;
+      if (found.has(path) || hidden(path) || BUILD_FOLDER.test(relative) || LOCK_FILE.test(relative)) continue;
       const parts = relative.split("/");
-      const name = new Set(tokensOf((parts.pop() ?? "").replace(/\.[^.]+$/, "")));
-      found.set(path, { path, name, folders: new Set(tokensOf(parts.join(" "))), pathScore: 0, score: 0, changedAt: 0, text: "" });
+      const file = parts.pop() ?? "";
+      const name = new Set(tokensOf(file.replace(/\.[^.]+$/, "")));
+      const stale = parts.some((part) => STALE_FOLDER.test(part));
+      found.set(path, { path, file: file.toLowerCase(), stale, name, folders: new Set(tokensOf(parts.join(" "))), pathScore: 0, score: 0, changedAt: 0, text: "" });
     }
   }
   return [...found.values()];
@@ -148,27 +222,29 @@ export async function findDocs(scan: TreeScan, query: DocQuery, hidden: (path: s
   const terms = searchTerms(query);
   const all = candidatesOf(scan, hidden);
   const weights = rarityOf(all, terms);
-  for (const candidate of all) candidate.pathScore = pathScore(candidate, weights);
+  const spoken = [query.title, query.focus, ...query.history.flatMap((session) => session.lines)].join("\n");
+  const named = new Set([...spoken.matchAll(MENTIONED)].map((match) => match[0].toLowerCase()));
+  const worth = (candidate: Candidate, score: number): number => (candidate.stale ? score * STALE_FACTOR : score);
+  for (const candidate of all) candidate.pathScore = worth(candidate, pathScore(candidate, weights) + (named.has(candidate.file) ? NAMED_SCORE : 0));
   const dated = all.sort((a, b) => b.pathScore - a.pathScore).slice(0, limits.statFiles);
   await inBatches(dated, async (candidate) => {
     candidate.changedAt = await stat(candidate.path).then((info) => info.mtimeMs, () => 0);
   });
   const read = dated.sort((a, b) => b.pathScore - a.pathScore || b.changedAt - a.changedAt).slice(0, limits.readFiles);
   await inBatches(read, async (candidate) => {
-    candidate.text = await head(candidate.path, limits.readBytes).catch(() => "");
-    candidate.score = candidate.pathScore + textScore(candidate.text, weights);
+    candidate.text = await contentOf(candidate.path, limits.readBytes).catch(() => "");
+    candidate.score = candidate.pathScore + worth(candidate, textScore(candidate.text, weights));
   });
   const ranked = read.sort((a, b) => b.score - a.score || b.changedAt - a.changedAt);
   const excerpts: DocExcerpt[] = [];
   let left = limits.totalChars;
-  let taken = 0;
   for (const candidate of ranked) {
     if (left < MIN_EXCERPT) break;
-    taken += 1;
     const text = excerptOf(candidate.text, terms, Math.min(left, limits.excerptChars));
     if (text === "") continue;
     excerpts.push({ path: candidate.path, text });
     left -= text.length;
   }
-  return { excerpts, paths: ranked.slice(taken, taken + limits.extraPaths).map((candidate) => candidate.path) };
+  const shown = new Set(excerpts.map((excerpt) => excerpt.path));
+  return { excerpts, paths: ranked.filter((candidate) => !shown.has(candidate.path)).slice(0, limits.extraPaths).map((candidate) => candidate.path) };
 }

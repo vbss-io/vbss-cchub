@@ -1,13 +1,16 @@
+import { reportFailure, UNREADABLE } from "./failures.js";
 import type { LaneReply, ClaudeLane } from "./lane.js";
 import type { MeetingLimits } from "./limits.js";
 import { WARM_UP } from "./prompts.js";
 import type { MeetingSegment } from "./types.js";
 
 const FAILURES_BEFORE_WARNING = 3;
+const MAX_WAITING = 80;
 
 export interface FeedItem {
   segment: MeetingSegment;
   endedAt: number;
+  handled?: boolean;
 }
 
 interface Waiting {
@@ -17,8 +20,9 @@ interface Waiting {
 
 export interface QuickFeedDeps {
   open: () => ClaudeLane;
-  message: (segments: MeetingSegment[]) => string;
+  message: (segments: MeetingSegment[], handled: ReadonlySet<number>) => string;
   urgent: (segment: MeetingSegment) => boolean;
+  readable: (text: string) => boolean;
   reply: (text: string, batch: FeedItem[]) => void;
   cost: (usd: number) => void;
   trouble: (error: string | null) => void;
@@ -36,6 +40,7 @@ export class QuickFeed {
   private failures = 0;
   private retryAt = 0;
   private generation = 0;
+  private reread = false;
 
   constructor(private readonly deps: QuickFeedDeps) {}
 
@@ -47,8 +52,21 @@ export class QuickFeed {
   push(item: FeedItem): void {
     if (this.closed) return;
     const delay = this.deps.urgent(item.segment) ? this.deps.limits.coalesceMs : this.deps.limits.meDelayMs;
-    this.pending.push({ item, due: performance.now() + delay });
+    this.pending.push({ item, due: item.handled ? Number.POSITIVE_INFINITY : performance.now() + delay });
+    if (this.pending.length > MAX_WAITING) this.pending.shift();
     this.schedule();
+  }
+
+  markHandled(segmentIds: readonly number[]): void {
+    for (const waiting of this.pending) {
+      if (!segmentIds.includes(waiting.item.segment.id)) continue;
+      waiting.item = { ...waiting.item, handled: true };
+      waiting.due = Number.POSITIVE_INFINITY;
+    }
+  }
+
+  private earliestDue(): number {
+    return Math.min(Number.POSITIVE_INFINITY, ...this.pending.map((waiting) => waiting.due));
   }
 
   async refresh(): Promise<void> {
@@ -58,6 +76,7 @@ export class QuickFeed {
     const next = this.open();
     const reply = await this.warm(next);
     if (this.closed) return;
+    if (!reply.ok) reportFailure("gate", reply.error);
     if (generation !== this.generation || !reply.ok) {
       this.drop(next);
       return;
@@ -108,15 +127,17 @@ export class QuickFeed {
   private failed(lane: ClaudeLane, error: string | null): void {
     this.drop(lane);
     this.failures += 1;
+    const plain = reportFailure("gate", error);
     if (this.failures < FAILURES_BEFORE_WARNING) return;
     this.retryAt = performance.now() + this.deps.limits.quickCooldownMs;
-    this.deps.trouble(error ?? "claude did not answer");
+    this.deps.trouble(plain);
   }
 
   private schedule(): void {
-    if (this.closed || this.busy || this.pending.length === 0) return;
+    const earliest = this.earliestDue();
+    if (this.closed || this.busy || earliest === Number.POSITIVE_INFINITY) return;
     const now = performance.now();
-    const due = Math.max(now, this.retryAt, Math.min(...this.pending.map((waiting) => waiting.due)));
+    const due = Math.max(now, this.retryAt, earliest);
     if (this.timer && this.due <= due) return;
     if (this.timer) clearTimeout(this.timer);
     this.due = due;
@@ -126,20 +147,32 @@ export class QuickFeed {
   private async flush(): Promise<void> {
     this.timer = null;
     this.due = Number.POSITIVE_INFINITY;
-    if (this.closed || this.busy || this.pending.length === 0) return;
+    if (this.closed || this.busy || this.earliestDue() === Number.POSITIVE_INFINITY) return;
     const waiting = this.pending.splice(0);
     const batch = waiting.map((entry) => entry.item);
     if (!this.lane?.alive) this.lane = this.open();
     const lane = this.lane;
     this.busy = true;
-    const reply = await lane.ask(this.deps.message(batch.map((item) => item.segment)), this.deps.limits.quickTimeoutMs);
+    const reply = await lane.ask(this.deps.message(
+      batch.map((item) => item.segment),
+      new Set(batch.filter((item) => item.handled).map((item) => item.segment.id)),
+    ), this.deps.limits.quickTimeoutMs);
     this.busy = false;
     if (this.closed) return;
     this.deps.cost(reply.costUsd);
     if (reply.ok) {
       this.failures = 0;
       this.deps.trouble(null);
-      this.deps.reply(reply.text, batch);
+      if (this.deps.readable(reply.text)) {
+        this.reread = false;
+        this.deps.reply(reply.text, batch);
+      } else if (this.reread) {
+        this.reread = false;
+        reportFailure("gate", UNREADABLE);
+      } else {
+        this.reread = true;
+        this.pending.unshift(...waiting);
+      }
       if (this.lane === lane && lane.turns >= this.deps.limits.quickTurnsPerLane) void this.refresh();
     } else {
       this.failed(lane, reply.error);

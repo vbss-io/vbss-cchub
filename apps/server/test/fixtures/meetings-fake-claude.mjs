@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const argv = process.argv.slice(2);
 const flag = (name) => {
@@ -9,14 +9,16 @@ const flag = (name) => {
 const log = process.env.MEETINGS_FAKE_CLAUDE_LOG;
 const mode = process.env.MEETINGS_FAKE_CLAUDE_MODE ?? "";
 const model = flag("--model");
-const system = flag("--system-prompt") ?? flag("--append-system-prompt") ?? "";
+const promptFile = flag("--system-prompt-file") ?? flag("--append-system-prompt-file");
+const system = promptFile !== null && existsSync(promptFile) ? readFileSync(promptFile, "utf8") : "";
+const answering = argv.includes("--include-partial-messages");
 const emit = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 const record = (entry) => {
-  if (log) appendFileSync(log, `${JSON.stringify({ pid: process.pid, model, ...entry })}\n`);
+  if (log) appendFileSync(log, `${JSON.stringify({ pid: process.pid, model, lane: answering ? "answer" : flag("--settings") !== null ? "deep" : "text", ...entry })}\n`);
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-record({ kind: "spawn", argv, cwd: process.cwd(), env: { HUB_SKIP: process.env.HUB_SKIP ?? null, HUB_PORT: process.env.HUB_PORT ?? null, HUB_GUARD_SHELL: process.env.HUB_GUARD_SHELL ?? null, SECRET: process.env.MEETINGS_TEST_SECRET_TOKEN ?? null, NO_MEMORY: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null, NO_CLAUDE_MD: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS ?? null } });
+record({ kind: "spawn", system, argv, cwd: process.cwd(), env: { HUB_SKIP: process.env.HUB_SKIP ?? null, HUB_PORT: process.env.HUB_PORT ?? null, HUB_GUARD_SHELL: process.env.HUB_GUARD_SHELL ?? null, SECRET: process.env.MEETINGS_TEST_SECRET_TOKEN ?? null, NO_MEMORY: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null, NO_CLAUDE_MD: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS ?? null } });
 
 if (mode === "exit") {
   process.stderr.write("Not logged in. Run claude login first.\n");
@@ -54,23 +56,67 @@ const reply = (text, failed = false) => {
   });
 };
 
-function quickCards(prompt) {
-  const cards = [...prompt.matchAll(/^\[(?:me|others)\] (.*\?)$/gm)].map((match) =>
-    JSON.stringify({ question: match[1], answer: `answer: ${match[1]}`, confidence: match[1].includes("UNSURE") ? "check" : "known", sources: match[1].includes("SOURCED") ? ["docs/plan.md", "Verificar: perguntar ao time", "made/up.md"] : [] }),
-  );
-  return cards.length > 0 ? cards.join("\n") : "NONE";
+function gateCards(prompt) {
+  const topics = [...prompt.matchAll(/^\[(?:me|others)\] (?!\(handled\))(.*TOPIC.*)$/gm)].map((match) => JSON.stringify({ question: `about ${match[1]}` }));
+  return topics.length > 0 ? topics.join("\n") : "NONE";
+}
+
+const API_TEXT = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_1"}';
+
+const apiError = () => {
+  emit({ type: "result", subtype: "success", is_error: true, result: API_TEXT, total_cost_usd: turns / 1000 });
+};
+
+async function answer(prompt) {
+  const question = /<question-[0-9a-f]+>\n(.*)\n/.exec(prompt)?.[1] ?? "";
+  if (question.includes("ANSWERCRASH") && once("answer-crashed")) process.exit(3);
+  if (question.includes("ANSWERHANG")) return;
+  if (question.includes("ANSWERFAIL")) return reply("", true);
+  if (question.includes("ANSWEROVERLOAD")) return apiError();
+  if (question.includes("ANSWERAPITEXT")) return reply(API_TEXT);
+  if (question.includes("ANSWERJSON") && (!question.includes("ONCE") || once("answer-json"))) return reply('{"answer":"raw json"}');
+  if (question.includes("ANSWEREMPTY")) return reply('~~meta {"confidence":"check"}');
+  const meta = JSON.stringify({
+    confidence: question.includes("UNSURE") ? "check" : "known",
+    project: !question.includes("CHATTER"),
+    sources: question.includes("SOURCED") ? ["docs/plan.md", "Verificar: perguntar ao time", "made/up.md"] : [],
+  });
+  const text = `answer: ${question}\nsecond line of detail\n~~meta ${meta}`;
+  const pieces = text.match(/.{1,6}|\n/g) ?? [];
+  for (const piece of pieces) {
+    emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } });
+    if (question.includes("ANSWERSLOW")) await sleep(40);
+  }
+  return reply(text);
+}
+
+async function check(prompt) {
+  const question = /<question-[0-9a-f]+>\n(.*)\n/.exec(prompt)?.[1] ?? "";
+  if (question.includes("CHECKSLOW")) await sleep(800);
+  if (question.includes("CHECKFAIL")) return reply("", true);
+  if (question.includes("CHECKGARBAGE") && (!question.includes("ONCE") || once("check-garbage"))) return reply("{broken");
+  if (question.includes("UNSETTLED")) return reply(JSON.stringify({ verdict: "unsettled", answer: "", sources: [] }));
+  if (question.includes("WRONG")) return reply(JSON.stringify({ verdict: "updated", answer: `corrected: ${question}`, sources: ["docs/plan.md", "o time"] }));
+  return reply(JSON.stringify({ verdict: "confirmed", answer: "", sources: ["docs/plan.md"] }));
 }
 
 async function respond(prompt) {
-  if (prompt.includes("CRASH-NOW")) process.exit(3);
-  if (prompt.includes("CRASH-ONCE") && once("crashed")) process.exit(3);
-  if (prompt.includes("HANG-NOW")) return;
+  if (!answering && prompt.includes("CRASH-NOW")) process.exit(3);
+  if (!answering && prompt.includes("CRASH-ONCE") && once("crashed")) process.exit(3);
+  if (!answering && prompt.includes("HANG-NOW")) return;
   if (prompt.startsWith("Warm-up")) return reply("NONE");
+  if (answering) {
+    if (!prompt.startsWith("Context of this meeting") && !prompt.startsWith("Notes of this meeting")) return answer(prompt);
+    if (prompt.includes("CONTEXTFAIL")) return reply("", true);
+    return reply("READY");
+  }
   if (prompt.includes("ECHO-BACK")) return reply(prompt);
   if (model === "sonnet") {
+    if (prompt.startsWith("Check this meeting answer")) return check(prompt);
     if (prompt.startsWith("Prepare for the meeting")) {
       if (prompt.includes("PREPSLOW")) await sleep(2000);
       if (prompt.includes("PREPFAIL")) return reply("", true);
+      if (prompt.includes("PREPGARBAGE") && (!prompt.includes("ONCE") || once("prep-garbage"))) return reply("{broken");
       return reply(
         JSON.stringify({
           brief: "BRIEF-MARKER the service deploys on Friday",
@@ -81,32 +127,22 @@ async function respond(prompt) {
     }
     if (prompt.includes("DEEPSLOW")) await sleep(400);
     if (prompt.includes("DEEPFAIL")) return reply("", true);
-    if (prompt.includes("DEEPGARBAGE")) return reply("I could not find anything {broken");
+    if (prompt.includes("DEEPGARBAGE") && (!prompt.includes("ONCE") || once("deep-garbage"))) return reply("I could not find anything {broken");
     const question = /<question-[0-9a-f]+>\n(.*)\n/.exec(prompt)?.[1] ?? "";
     return reply(JSON.stringify({ answer: `deep: ${question}`, confidence: "known", sources: ["src/a.ts"] }));
-  }
-  if (system.includes("preparation notes are ready")) {
-    if (prompt.includes("REVIEWSLOW")) await sleep(1500);
-    if (prompt.includes("REVIEWFAIL")) return reply("", true);
-    const open = /<questions-[0-9a-f]+>\n([\s\S]*?)\n<\/questions-/.exec(prompt)?.[1] ?? "";
-    const verdicts = open.split("\n").flatMap((line) => {
-      const [, index, question] = /^(\d+)\. (.*)$/.exec(line) ?? [];
-      if (question?.includes("REPHRASED")) return [JSON.stringify({ q: Number(index), sameAs: 1 })];
-      if (question?.includes("COVERED")) return [JSON.stringify({ q: Number(index), answer: `reviewed: ${question}`, confidence: "known", sources: [] })];
-      return [];
-    });
-    return reply(verdicts.join("\n") || "NONE");
   }
   if (system.includes("running summary")) {
     if (prompt.includes("SUMMARYSLOW")) await sleep(600);
     if (prompt.includes("SUMMARYHANG")) return;
     if (prompt.includes("SUMMARYFAIL")) return reply("", true);
+    if (prompt.includes("SUMMARYGARBAGE") && (!prompt.includes("ONCE") || once("summary-garbage"))) return reply("{broken");
     const lines = [...prompt.matchAll(/^\[(?:me|others)\] /gm)].length;
-    return reply(JSON.stringify({ overview: `lines=${lines}`, decisions: ["ship it"], actions: ["write the plan"], openQuestions: [] }));
+    const people = [...prompt.matchAll(/PERSON (\w+)/g)].map((match) => ({ name: match[1], role: "", evidence: match[0] }));
+    return reply(JSON.stringify({ overview: `lines=${lines}`, decisions: ["ship it"], actions: ["write the plan"], openQuestions: [], people }));
   }
   if (prompt.includes("GARBAGE")) return reply('{"question": "half a card');
   if (prompt.includes("QUICKSLOW")) await sleep(300);
-  return reply(quickCards(prompt));
+  return reply(gateCards(prompt));
 }
 
 let buffer = "";

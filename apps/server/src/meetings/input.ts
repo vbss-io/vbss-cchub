@@ -2,6 +2,7 @@ import { MeetingError, type StartMeetingInput } from "./types.js";
 
 const MAX_TITLE = 200;
 const MAX_FOCUS = 4000;
+const MAX_PARTICIPANTS = 1000;
 const MAX_SESSIONS = 10;
 const MAX_SESSION_ID = 100;
 const MAX_QUESTION = 1000;
@@ -46,7 +47,8 @@ export function parseStart(value: unknown): ParsedStart {
   if (!listenMe && !listenOthers) throw new MeetingError(400, "turn on the microphone, the computer audio or both");
   const focus = textField(body, "focus", MAX_FOCUS);
   const title = textField(body, "title", MAX_TITLE) || focus.split(/\r?\n/)[0]?.slice(0, 80).trim() || `${workspace} meeting`;
-  return { workspace, listenMe, listenOthers, focus, title, sessionIds: sessionsField(body.sessionIds) };
+  const participants = textField(body, "participants", MAX_PARTICIPANTS);
+  return { workspace, listenMe, listenOthers, focus, participants, title, sessionIds: sessionsField(body.sessionIds) };
 }
 
 export function parseQuestion(value: unknown): string {

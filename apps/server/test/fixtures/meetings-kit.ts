@@ -116,6 +116,7 @@ export function makeWorkspace(root: string): { repo: string; context: string } {
 export interface ClaudeRecord {
   pid: number;
   model: string;
+  lane?: "answer" | "deep" | "text";
   kind: "spawn" | "turn";
   argv?: string[];
   cwd?: string;

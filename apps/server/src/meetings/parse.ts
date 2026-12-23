@@ -1,5 +1,6 @@
+import { META_MARK } from "./prompts.js";
 import { maskSecrets } from "./secrets.js";
-import type { CardConfidence, MeetingSummary } from "./types.js";
+import type { CardConfidence, MeetingPerson, MeetingSummary } from "./types.js";
 
 const MAX_BRIEF = 6000;
 const MAX_QUESTION = 300;
@@ -9,11 +10,15 @@ const MAX_SOURCE = 200;
 const MAX_TERMS = 60;
 const MAX_TERM = 60;
 const MAX_PREP_CARDS = 8;
-const MAX_QUICK_CARDS = 3;
+const MAX_PEOPLE = 20;
+const MAX_NAME = 80;
+const MAX_EVIDENCE = 200;
 const MAX_ITEMS = 20;
 const MAX_ITEM = 400;
 const MAX_OVERVIEW = 3000;
 const MAX_OPEN = 64;
+
+export const STRUCTURED = /^\s*(?:\{|```|\[\s*\{|API Error\b)/i;
 
 type Json = Record<string, unknown>;
 
@@ -36,11 +41,24 @@ export interface AnswerResult {
   sources: string[];
 }
 
-export type ReviewVerdict = { question: number; sameAs: number } | { question: number; sameAs: null; result: AnswerResult };
+export interface LiveResult extends AnswerResult {
+  project: boolean;
+}
+
+export interface CheckResult {
+  verdict: "confirmed" | "updated" | "unsettled";
+  answer: string;
+  sources: string[];
+}
 
 export type SummaryDraft = Omit<MeetingSummary, "updatedAt">;
 
 const clean = (value: unknown, max: number): string => (typeof value === "string" ? maskSecrets(value.trim()).slice(0, max) : "");
+
+const cleanAnswer = (value: unknown): string => {
+  const answer = clean(value, MAX_ANSWER);
+  return STRUCTURED.test(answer) ? "" : answer;
+};
 
 const cleanList = (value: unknown, items: number, max: number): string[] =>
   Array.isArray(value)
@@ -94,7 +112,7 @@ function cardOf(value: unknown): CardDraft | null {
   if (!value || typeof value !== "object") return null;
   const item = value as Json;
   const question = clean(item.question, MAX_QUESTION);
-  const answer = clean(item.answer, MAX_ANSWER);
+  const answer = cleanAnswer(item.answer);
   if (question === "" || answer === "") return null;
   return { question, answer, confidence: item.confidence === "known" ? "known" : "check", sources: cleanList(item.sources, MAX_SOURCES, MAX_SOURCE) };
 }
@@ -105,7 +123,49 @@ const cardsOf = (values: readonly unknown[], max: number): CardDraft[] =>
     .filter((card): card is CardDraft => card !== null)
     .slice(0, max);
 
-export const parseQuickCards = (text: string): CardDraft[] => cardsOf(jsonObjects(text), MAX_QUICK_CARDS);
+export function parseGate(text: string): string | null {
+  for (const value of jsonObjects(text)) {
+    const question = clean(value.question, MAX_QUESTION);
+    if (question !== "") return question;
+  }
+  return null;
+}
+
+const META_LINE = new RegExp(String.raw`^\s*(?:\x60*\s*${META_MARK}|\{\s*"confidence")`);
+
+function bodyAndMeta(text: string): { body: string; meta: string } {
+  const lines = text.split("\n");
+  const at = lines.findIndex((line) => META_LINE.test(line));
+  return at < 0 ? { body: text, meta: "" } : { body: lines.slice(0, at).join("\n"), meta: lines.slice(at).join("\n") };
+}
+
+export function splitAnswer(text: string): LiveResult {
+  const { body, meta } = bodyAndMeta(text);
+  const value = jsonObjects(meta)[0] ?? {};
+  return {
+    answer: clean(body, MAX_ANSWER),
+    confidence: value.confidence === "known" ? "known" : "check",
+    project: value.project !== false,
+    sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE),
+  };
+}
+
+export function streamedAnswer(partial: string): string {
+  const complete = partial.slice(0, Math.max(partial.lastIndexOf(" "), partial.lastIndexOf("\n")) + 1);
+  const lines = bodyAndMeta(complete).body.split("\n");
+  if (/^\s*[~{`]/.test(lines.at(-1) ?? "")) lines.pop();
+  const shown = clean(lines.join("\n"), MAX_ANSWER);
+  return STRUCTURED.test(shown) ? "" : shown;
+}
+
+export function parseCheck(text: string): CheckResult | null {
+  for (const value of jsonObjects(text)) {
+    const { verdict } = value;
+    if (verdict !== "confirmed" && verdict !== "updated" && verdict !== "unsettled") continue;
+    return { verdict, answer: cleanAnswer(value.answer), sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE) };
+  }
+  return null;
+}
 
 export function parsePrep(text: string): PrepResult | null {
   const value = jsonObjects(text).find((item) => typeof item.brief === "string");
@@ -119,7 +179,7 @@ export function parsePrep(text: string): PrepResult | null {
 
 export function parseAnswer(text: string): AnswerResult | null {
   for (const value of jsonObjects(text)) {
-    const answer = clean(value.answer, MAX_ANSWER);
+    const answer = cleanAnswer(value.answer);
     if (answer !== "") return { answer, confidence: value.confidence === "known" ? "known" : "check", sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE) };
   }
   return null;
@@ -127,18 +187,37 @@ export function parseAnswer(text: string): AnswerResult | null {
 
 const PATH_LIKE = /^(?:[a-z]:)?[^:*?"<>|\n]*(?:[\\/]|\.[a-z0-9]{1,8}$)/i;
 
-export const knownSources = (sources: readonly string[], brief: string, listed: ReadonlySet<string>): string[] =>
-  sources.filter((source) => PATH_LIKE.test(source) && (listed.has(source) || brief.includes(source)));
+const slashed = (path: string): string => path.replace(/\\/g, "/").toLowerCase();
 
-export function parseReview(text: string): ReviewVerdict[] {
-  return jsonObjects(text).flatMap((value): ReviewVerdict[] => {
-    const question = Number(value.q);
-    if (!Number.isInteger(question)) return [];
-    const sameAs = Number(value.sameAs);
-    if (Number.isInteger(sameAs)) return [{ question, sameAs }];
-    const result = parseAnswer(JSON.stringify(value));
-    return result ? [{ question, sameAs: null, result }] : [];
+export const pathsOnly = (sources: readonly string[]): string[] => sources.filter((source) => PATH_LIKE.test(source));
+
+export function knownSources(sources: readonly string[], brief: string, listed: ReadonlySet<string>): string[] {
+  const known = [...listed].map(slashed);
+  return sources.filter((source) => {
+    if (!PATH_LIKE.test(source)) return false;
+    const wanted = slashed(source);
+    return brief.includes(source) || known.some((path) => path === wanted || (/\.[a-z0-9]{1,8}$/.test(wanted) && path.endsWith(`/${wanted}`)));
   });
+}
+
+function peopleOf(value: unknown): MeetingPerson[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      const person = (item && typeof item === "object" ? item : {}) as Json;
+      return { name: clean(person.name, MAX_NAME), role: clean(person.role, MAX_NAME), evidence: clean(person.evidence, MAX_EVIDENCE) };
+    })
+    .filter((person) => person.name !== "")
+    .slice(0, MAX_PEOPLE);
+}
+
+export function mergePeople(previous: readonly MeetingPerson[], next: readonly MeetingPerson[]): MeetingPerson[] {
+  const byName = new Map(previous.map((person) => [person.name.toLowerCase(), person]));
+  for (const person of next) {
+    const known = byName.get(person.name.toLowerCase());
+    byName.set(person.name.toLowerCase(), { name: person.name, role: person.role || (known?.role ?? ""), evidence: person.evidence || (known?.evidence ?? "") });
+  }
+  return [...byName.values()].slice(0, MAX_PEOPLE);
 }
 
 export function parseSummary(text: string): SummaryDraft | null {
@@ -149,5 +228,6 @@ export function parseSummary(text: string): SummaryDraft | null {
     decisions: cleanList(value.decisions, MAX_ITEMS, MAX_ITEM),
     actions: cleanList(value.actions, MAX_ITEMS, MAX_ITEM),
     openQuestions: cleanList(value.openQuestions, MAX_ITEMS, MAX_ITEM),
+    people: peopleOf(value.people),
   };
 }

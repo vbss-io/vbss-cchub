@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { visibleCards, type CardFilter } from "../../meetings-model";
+import { useId, useRef, useState } from "react";
+import { groupCards, type CardFilter } from "../../meetings-model";
 import type { MeetingCard } from "../../meetings-types";
 import { MeetingCardItem, type CardActions } from "./MeetingCardItem";
 
@@ -8,33 +8,23 @@ const FILTERS: readonly { key: CardFilter; label: string }[] = [
   { key: "pinned", label: "Pinned" },
 ];
 
-function useNewCardAnnouncement(cards: readonly MeetingCard[]): string {
-  const seen = useRef<Set<string> | null>(null);
-  const [text, setText] = useState("");
-  useEffect(() => {
-    if (seen.current === null) {
-      seen.current = new Set(cards.map((card) => card.id));
-      return;
-    }
-    const added = cards.filter((card) => !seen.current?.has(card.id));
-    if (added.length === 0) return;
-    for (const card of added) seen.current.add(card.id);
-    setText(added.length === 1 ? `New card: ${added[0]?.question ?? ""}` : `${added.length} new cards`);
-  }, [cards]);
-  return text;
-}
+const NOTHING_FRESH: ReadonlySet<string> = new Set();
 
 interface Props {
   cards: MeetingCard[];
   actions: Omit<CardActions, "onDismissed"> | null;
+  fresh?: ReadonlySet<string>;
+  announcement?: string;
 }
 
-export function CardsPanel({ cards, actions }: Props) {
+export function CardsPanel({ cards, actions, fresh = NOTHING_FRESH, announcement = "" }: Props) {
   const [filter, setFilter] = useState<CardFilter>("all");
+  const [open, setOpen] = useState(false);
+  const preparedId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const shown = visibleCards(cards, filter);
-  const announcement = useNewCardAnnouncement(cards);
+  const { live, prepared } = groupCards(cards, filter);
   const itemActions: CardActions | null = actions && { ...actions, onDismissed: () => heading.current?.focus() };
+  const empty = filter === "pinned" ? "No pinned cards." : actions ? "No cards from the meeting yet. They appear here as questions come up." : "No cards from the meeting.";
 
   return (
     <section className="meet__section meet__cards" aria-labelledby="meet-cards-title">
@@ -53,14 +43,29 @@ export function CardsPanel({ cards, actions }: Props) {
       <p className="meet__sr" aria-live="polite">
         {announcement}
       </p>
-      {shown.length === 0 ? (
-        <p className="hint">{filter === "pinned" ? "No pinned cards." : "No cards yet."}</p>
+      {live.length === 0 ? (
+        <p className="hint">{empty}</p>
       ) : (
-        <ul className="meet__cardlist">
-          {shown.map((card) => (
-            <MeetingCardItem key={card.id} card={card} actions={itemActions} />
+        <ul className="meet__cardlist meet__cardlist--live" aria-label="Cards from the meeting">
+          {live.map((card) => (
+            <MeetingCardItem key={card.id} card={card} actions={itemActions} fresh={fresh.has(card.id)} />
           ))}
         </ul>
+      )}
+      {prepared.length > 0 && (
+        <div className="meet__section">
+          <button type="button" className="meet__prepared" aria-expanded={open} aria-controls={open ? preparedId : undefined} onClick={() => setOpen((value) => !value)}>
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+            Prepared before the meeting ({prepared.length})
+          </button>
+          {open && (
+            <ul id={preparedId} className="meet__cardlist" aria-label="Prepared cards">
+              {prepared.map((card) => (
+                <MeetingCardItem key={card.id} card={card} actions={itemActions} />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );

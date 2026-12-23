@@ -1,4 +1,4 @@
-import type { Meeting, MeetingAsset, MeetingCard, MeetingChannel, MeetingDetail, MeetingEvent, MeetingSegment, MeetingState, MeetingsStatus, StartMeetingInput } from "./meetings-types";
+import type { CardCheck, Meeting, MeetingAsset, MeetingCard, MeetingChannel, MeetingDetail, MeetingEvent, MeetingSegment, MeetingState, MeetingsStatus, StartMeetingInput } from "./meetings-types";
 
 export const DELAY_WARNING_MS = 5000;
 const BOTTOM_SLACK_PX = 16;
@@ -46,11 +46,14 @@ export function upsertSegment(list: readonly MeetingSegment[], segment: MeetingS
   return [...list.filter((item) => item.id !== segment.id), segment].sort((a, b) => a.id - b.id);
 }
 
+const blanksStream = (current: MeetingCard, next: MeetingCard): boolean =>
+  next.status === "pending" && next.answer === "" && current.status === "pending" && current.answer !== "" && next.updatedAt <= current.updatedAt;
+
 export function upsertCard(list: readonly MeetingCard[], card: MeetingCard): MeetingCard[] {
   const index = list.findIndex((item) => item.id === card.id);
   if (index < 0) return [...list, card];
   const current = list[index];
-  if (current && current.updatedAt > card.updatedAt) return [...list];
+  if (current && (current.updatedAt > card.updatedAt || blanksStream(current, card))) return [...list];
   return list.map((item, at) => (at === index ? card : item));
 }
 
@@ -114,10 +117,73 @@ export function meetingsReducer(data: MeetingsData, action: MeetingsAction): Mee
 
 export type CardFilter = "all" | "pinned";
 
-export function visibleCards(cards: readonly MeetingCard[], filter: CardFilter): MeetingCard[] {
-  return cards
-    .filter((card) => !card.dismissed && (filter === "all" || card.pinned))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+export interface CardGroups {
+  live: MeetingCard[];
+  prepared: MeetingCard[];
+}
+
+const byPinThenNewest = (a: MeetingCard, b: MeetingCard): number => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt || b.id.localeCompare(a.id);
+
+export const isPreparedOnly = (card: MeetingCard): boolean => card.origin === "prep" && !card.pinned;
+
+export function groupCards(cards: readonly MeetingCard[], filter: CardFilter): CardGroups {
+  const shown = cards.filter((card) => !card.dismissed && (filter === "all" || card.pinned)).sort(byPinThenNewest);
+  return { live: shown.filter((card) => !isPreparedOnly(card)), prepared: shown.filter(isPreparedOnly) };
+}
+
+export interface AnswerBlock {
+  kind: "text" | "list";
+  lines: string[];
+}
+
+export function answerBlocks(answer: string): AnswerBlock[] {
+  const blocks: AnswerBlock[] = [];
+  let open: AnswerBlock | null = null;
+  for (const raw of answer.split("\n")) {
+    const line = raw.trim();
+    const item = /^-(\s+|$)/.exec(line);
+    const kind = item ? "list" : "text";
+    const text = item ? line.slice(item[0].length) : line;
+    if (!line) {
+      open = null;
+      continue;
+    }
+    if (!open || open.kind !== kind) {
+      open = { kind, lines: [] };
+      blocks.push(open);
+    }
+    if (text) open.lines.push(text);
+  }
+  return blocks.filter((block) => block.lines.length > 0);
+}
+
+export const CHECK_LABELS: Record<CardCheck, string | null> = {
+  none: null,
+  running: "Checking files...",
+  confirmed: "Checked in files",
+  updated: "Updated after checking",
+};
+
+const ADVICE: Record<number, string> = {
+  400: "Check what you typed and try again.",
+  404: "Reload the page and try again.",
+  409: "Check the meeting state at the top.",
+  412: "Download and verify the files again.",
+};
+
+const statusOfError = (err: unknown): number | null =>
+  typeof err === "object" && err !== null && "status" in err && typeof err.status === "number" ? err.status : null;
+
+export function failureText(what: string, err: unknown): string {
+  const status = statusOfError(err);
+  if (status === null) return `${what} The Hub did not answer. Check that it is running, then try again.`;
+  const reason = err instanceof Error ? err.message.trim() : "";
+  const sentence = reason ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}${/[.!?]$/.test(reason) ? "" : "."} ` : "";
+  return `${what} ${sentence}${ADVICE[status] ?? "Try again in a moment."}`;
+}
+
+export function isOutOfView(rect: { top: number }, coveredTop: number, viewportHeight: number): boolean {
+  return rect.top < coveredTop - 1 || rect.top > viewportHeight - 40;
 }
 
 export function elapsedMs(meeting: Pick<Meeting, "startedAt" | "endedAt">, now: number): number {
@@ -182,11 +248,12 @@ export interface StartForm {
   workspace: string;
   sessionIds: string[];
   focus: string;
+  participants: string;
   listenMe: boolean;
   listenOthers: boolean;
 }
 
-export const EMPTY_FORM: StartForm = { title: "", workspace: "", sessionIds: [], focus: "", listenMe: true, listenOthers: true };
+export const EMPTY_FORM: StartForm = { title: "", workspace: "", sessionIds: [], focus: "", participants: "", listenMe: true, listenOthers: true };
 
 export interface StartErrors {
   workspace?: string;
@@ -203,12 +270,14 @@ export function validateStart(form: StartForm): StartErrors {
 export function toStartInput(form: StartForm): StartMeetingInput {
   const title = form.title.trim();
   const focus = form.focus.trim();
+  const participants = form.participants.trim();
   return {
     workspace: form.workspace,
     listenMe: form.listenMe,
     listenOthers: form.listenOthers,
     ...(title ? { title } : {}),
     ...(focus ? { focus } : {}),
+    ...(participants ? { participants } : {}),
     ...(form.sessionIds.length > 0 ? { sessionIds: form.sessionIds } : {}),
   };
 }

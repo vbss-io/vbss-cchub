@@ -3,6 +3,13 @@ export interface MeetingLimits {
   meDelayMs: number;
   echoHoldMs: number;
   echoSlackMs: number;
+  joinGapMs: number;
+  streamEveryMs: number;
+  answerTimeoutMs: number;
+  answerWarmTimeoutMs: number;
+  answerTurnsPerLane: number;
+  checkTimeoutMs: number;
+  checkQueue: number;
   maxMeetingMs: number;
   maxSilenceMs: number;
   tickMs: number;
@@ -13,7 +20,6 @@ export interface MeetingLimits {
   prepTimeoutMs: number;
   deepTimeoutMs: number;
   summaryTimeoutMs: number;
-  autoDeepenQueue: number;
   engineReadyTimeoutMs: number;
   engineStopTimeoutMs: number;
 }
@@ -21,8 +27,15 @@ export interface MeetingLimits {
 export const MEETING_LIMITS: MeetingLimits = {
   coalesceMs: 300,
   meDelayMs: 4000,
-  echoHoldMs: 2000,
+  echoHoldMs: 700,
   echoSlackMs: 1000,
+  joinGapMs: 1500,
+  streamEveryMs: 200,
+  answerTimeoutMs: 25_000,
+  answerWarmTimeoutMs: 90_000,
+  answerTurnsPerLane: 24,
+  checkTimeoutMs: 90_000,
+  checkQueue: 6,
   maxMeetingMs: 4 * 60 * 60_000,
   maxSilenceMs: 15 * 60_000,
   tickMs: 5000,
@@ -33,7 +46,6 @@ export const MEETING_LIMITS: MeetingLimits = {
   prepTimeoutMs: 4 * 60_000,
   deepTimeoutMs: 2 * 60_000,
   summaryTimeoutMs: 45_000,
-  autoDeepenQueue: 2,
   engineReadyTimeoutMs: 60_000,
   engineStopTimeoutMs: 8000,
 };

@@ -12,6 +12,7 @@ import { engineStarter, type EngineStarter } from "./engine.js";
 import type { ParsedStart } from "./input.js";
 import { AssetManager } from "./installer.js";
 import { laneFactory, type LaneFactory } from "./lane-config.js";
+import { sweepPrompts } from "./prompt-file.js";
 import { MEETING_LIMITS, type MeetingLimits } from "./limits.js";
 import { MeetingSession } from "./session.js";
 import { deleteMeeting, getCard, getMeeting, getSummary, listCards, listMeetings, listSegments, recoverInterrupted } from "./store.js";
@@ -113,6 +114,7 @@ export class MeetingsService {
         workspace: input.workspace,
         sessionIds: input.sessionIds,
         focus: input.focus,
+        participants: input.participants,
         listenMe: input.listenMe,
         listenOthers: input.listenOthers,
         state: "starting",
@@ -176,7 +178,9 @@ export class MeetingsService {
   }
 
   recover(): number {
-    return this.session ? 0 : recoverInterrupted(this.deps.now());
+    if (this.session) return 0;
+    sweepPrompts();
+    return recoverInterrupted(this.deps.now());
   }
 
   featureChanged(enabled: boolean): void {

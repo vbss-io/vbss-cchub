@@ -1,5 +1,5 @@
 import { hubBase } from "./api";
-import { hubRequest } from "./hub-request";
+import { HubRequestError, hubRequest } from "./hub-request";
 import type { Meeting, MeetingCard, MeetingDetail, MeetingsStatus, StartMeetingInput } from "./meetings-types";
 
 const ROOT = "/delegation/meetings";
@@ -34,7 +34,7 @@ export const deleteMeeting = (id: string): Promise<void> => hubRequest("DELETE",
 
 export async function fetchMeetingExport(id: string): Promise<string> {
   const res = await fetch(`${hubBase}${meetingPath(id)}/export`);
-  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  if (!res.ok) throw new HubRequestError(`export failed (${res.status})`, res.status, null);
   return res.text();
 }
 

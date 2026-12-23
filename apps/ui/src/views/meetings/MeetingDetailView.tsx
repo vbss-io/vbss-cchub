@@ -55,6 +55,7 @@ export function MeetingDetailView({ detail, onBack, onDeleted }: Props) {
           <span className={`tag ${meeting.state === "failed" ? "tag--hold" : "tag--muted"}`}>{STATE_LABELS[meeting.state]}</span>
         </div>
         {meeting.focus && <p className="meet__focus">Focus: {meeting.focus}</p>}
+        {meeting.participants && <p className="meet__focus">Participants: {meeting.participants}</p>}
         {meeting.warning && <p className="meet__warn">{meeting.warning}</p>}
         {meeting.error && <p className="error">{meeting.error}</p>}
         {action.error && (
