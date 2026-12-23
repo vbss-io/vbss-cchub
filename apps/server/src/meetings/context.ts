@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { getSession } from "../db.js";
 import { getSettings } from "../delegation-store.js";
 import { guessTranscriptIn } from "../live.js";
-import { redact } from "../trail.js";
+import { maskSecrets } from "./secrets.js";
 import { readTranscriptTailAsync } from "../transcript.js";
 import { findWorkspace, isDirectory } from "../workspaces.js";
 import type { SessionHistory } from "./prompts.js";
@@ -44,7 +44,7 @@ export async function sessionHistory(sessionIds: readonly string[]): Promise<Ses
     let used = 0;
     for (const entry of entries.reverse()) {
       if (entry.role !== "user" && entry.role !== "assistant") continue;
-      const line = `${entry.role}: ${redact(entry.text).text.slice(0, MAX_ENTRY_CHARS)}`;
+      const line = `${entry.role}: ${maskSecrets(entry.text).slice(0, MAX_ENTRY_CHARS)}`;
       used += line.length;
       if (used > budget) break;
       lines.unshift(line);

@@ -1,4 +1,4 @@
-import { redact } from "../trail.js";
+import { maskSecrets } from "./secrets.js";
 import type { CardConfidence, MeetingSummary } from "./types.js";
 
 const MAX_BRIEF = 6000;
@@ -40,7 +40,7 @@ export type ReviewVerdict = { question: number; sameAs: number } | { question: n
 
 export type SummaryDraft = Omit<MeetingSummary, "updatedAt">;
 
-const clean = (value: unknown, max: number): string => (typeof value === "string" ? redact(value.trim()).text.slice(0, max) : "");
+const clean = (value: unknown, max: number): string => (typeof value === "string" ? maskSecrets(value.trim()).slice(0, max) : "");
 
 const cleanList = (value: unknown, items: number, max: number): string[] =>
   Array.isArray(value)

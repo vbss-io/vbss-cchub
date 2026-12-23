@@ -1,6 +1,6 @@
 import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { redact } from "../trail.js";
+import { maskSecrets } from "./secrets.js";
 import type { TreeScan } from "./lane-guard.js";
 import { contentTokens, normalizeText } from "./similarity.js";
 
@@ -121,7 +121,7 @@ async function head(path: string, bytes: number): Promise<string> {
 }
 
 function excerptOf(text: string, terms: Map<string, number>, max: number): string {
-  const clean = redact(text).text.trim();
+  const clean = maskSecrets(text).trim();
   if (clean.length <= max) return clean;
   const lower = clean.toLowerCase();
   const found = [...terms].filter(([, weight]) => weight === STRONG).map(([term]) => lower.indexOf(term)).filter((index) => index >= 0);
