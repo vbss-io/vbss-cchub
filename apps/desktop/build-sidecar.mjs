@@ -63,7 +63,7 @@ if (!existsSync(join(sidecar, "node_modules", "better-sqlite3", "build", "Releas
 copyFileSync(execPath, join(sidecar, "node.exe"));
 
 const meetingsEngine = join(root, "apps", "meetings-engine");
-execFileSync("cargo", ["build", "--release", "--locked"], { cwd: meetingsEngine, stdio: "inherit" });
+execFileSync("cargo", ["build", "--release", "--locked", "--target-dir", join(meetingsEngine, "target")], { cwd: meetingsEngine, stdio: "inherit" });
 mkdirSync(join(sidecar, "meetings"), { recursive: true });
 copyFileSync(join(meetingsEngine, "target", "release", "meetings-engine.exe"), join(sidecar, "meetings", "meetings-engine.exe"));
 
