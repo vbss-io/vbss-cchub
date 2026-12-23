@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fakeClaude, fakeEngine, pause, readRecords, tempFolder, until, type ClaudeRecord } from "./fixtures/meetings-kit.js";
+import type { EngineEvent, EngineExit } from "../src/meetings/engine.js";
+
+const tmp = tempFolder("cch-meet-process-");
+const claudeLog = join(tmp.path, "claude.jsonl");
+const engineLog = join(tmp.path, "engine.jsonl");
+const scriptFile = join(tmp.path, "script.json");
+process.env.HUB_DATA_DIR = join(tmp.path, "data");
+process.env.HUB_HOME = join(tmp.path, "home");
+process.env.HUB_PORT = "4395";
+process.env.HUB_SHARE_ENV_PASSTHROUGH = "MEETINGS_FAKE_CLAUDE_LOG,MEETINGS_FAKE_CLAUDE_MODE";
+process.env.MEETINGS_FAKE_CLAUDE_LOG = claudeLog;
+process.env.MEETINGS_FAKE_ENGINE_LOG = engineLog;
+process.env.MEETINGS_FAKE_ENGINE_SCRIPT = scriptFile;
+process.env.MEETINGS_TEST_SECRET_TOKEN = "not-for-children";
+
+const { engineStarter } = await import("../src/meetings/engine.js");
+const { laneFactory } = await import("../src/meetings/lane-config.js");
+const { ClaudeLane } = await import("../src/meetings/lane.js");
+const { db } = await import("../src/db.js");
+
+after(() => {
+  db.close();
+  tmp.remove();
+});
+
+const factory = laneFactory({ bin: process.execPath, argsPrefix: [fakeClaude] }, join(tmp.path, "quick"));
+const claudeRecords = (): ClaudeRecord[] => readRecords<ClaudeRecord>(claudeLog);
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const startEngine = (script: unknown, bin = process.execPath, prefix = [fakeEngine]) => {
+  writeFileSync(scriptFile, JSON.stringify(script));
+  const events: EngineEvent[] = [];
+  const exits: EngineExit[] = [];
+  const handle = engineStarter({ bin, argsPrefix: prefix }, tmp.path)(
+    { engineDir: "engine-dir", model: "model.bin", vad: "vad.bin", mic: true, system: true },
+    { event: (event) => events.push(event), exit: (exit) => exits.push(exit) },
+  );
+  return { handle, events, exits };
+};
+
+const engineRecords = () => readRecords<{ pid: number; kind: string; argv?: string[]; command?: string }>(engineLog);
+
+describe("engine process", () => {
+  it("streams events, forwards commands and flushes on stop", async () => {
+    const { handle, events, exits } = startEngine({
+      steps: [{ line: "library noise" }, { line: { type: "ready", loadMs: 3 } }],
+      onStop: [{ type: "segment", id: 1, channel: "me", startMs: 0, endMs: 10, text: "last words" }],
+    });
+    await until(() => events.length === 1, "ready");
+    handle.pause();
+    handle.resume();
+    await handle.stop(5000);
+    assert.deepEqual(events.map((event) => event.type), ["ready", "segment", "stopped"]);
+    assert.deepEqual(exits, [{ code: 0, error: null }]);
+    const records = engineRecords();
+    assert.deepEqual(records.filter((record) => record.kind === "command").map((record) => record.command), ["pause", "resume", "stop"]);
+    assert.deepEqual(records[0]?.argv, ["run", "--engine-dir", "engine-dir", "--model", "model.bin", "--vad", "vad.bin", "--mic", "--system"]);
+    handle.pause();
+    handle.kill();
+  });
+
+  it("reports the last stderr line when it dies and kills an engine that ignores stop", async () => {
+    const crashed = startEngine({ steps: [{ stderr: "loading\nmissing model\n" }, { afterMs: 30, exit: 4 }] });
+    await until(() => crashed.exits.length === 1, "crash");
+    assert.deepEqual(crashed.exits[0], { code: 4, error: "missing model" });
+    const silent = startEngine({ steps: [{ exit: 5 }] });
+    await until(() => silent.exits.length === 1, "silent crash");
+    assert.deepEqual(silent.exits[0], { code: 5, error: null });
+    const stubborn = startEngine({ ignoreStop: true });
+    await until(() => stubborn.events.length === 1, "ready");
+    const pid = engineRecords().at(-1)?.pid ?? 0;
+    await stubborn.handle.stop(200);
+    assert.equal(stubborn.exits.length, 1);
+    await until(() => !alive(pid), "the engine to die");
+  });
+
+  it("reports a binary that cannot start", async () => {
+    const { exits } = startEngine({}, join(tmp.path, "absent.exe"), []);
+    await until(() => exits.length === 1, "spawn error");
+    assert.match(exits[0]?.error ?? "", /could not start the audio engine/);
+  });
+});
+
+describe("claude lane process", () => {
+  it("keeps one process across turns, reports the cost of each and filters the environment", async () => {
+    const lane = factory.quick("system prompt");
+    const first = await lane.ask("[others] is it ready?", 5000);
+    const second = await lane.ask("[others] nothing here", 5000);
+    assert.equal(first.ok, true);
+    assert.match(first.text, /is it ready/);
+    assert.equal(second.text, "NONE");
+    assert.ok(Math.abs(first.costUsd - 0.001) < 1e-9 && Math.abs(second.costUsd - 0.001) < 1e-9);
+    assert.equal(lane.turns, 2);
+    const spawned = claudeRecords().find((record) => record.kind === "spawn" && record.pid === lane.pid);
+    assert.deepEqual(spawned?.env, { HUB_SKIP: "1", HUB_PORT: "4395", HUB_GUARD_SHELL: "0", SECRET: null, NO_MEMORY: "1", NO_CLAUDE_MD: "1" });
+    lane.retire();
+    assert.equal(lane.alive, false);
+    assert.equal((await lane.ask("again", 100)).error, "replaced");
+    await until(() => !alive(lane.pid ?? 0), "the lane to die");
+  });
+
+  it("fails the pending turn on a crash, a timeout, a kill and a second ask", async () => {
+    const crashed = factory.quick("s");
+    const reply = await crashed.ask("CRASH-NOW", 5000);
+    assert.equal(reply.ok, false);
+    assert.match(reply.error ?? "", /claude exited with code 3/);
+    assert.equal(crashed.alive, false);
+
+    const slow = factory.quick("s");
+    assert.match((await slow.ask("HANG-NOW", 150)).error ?? "", /did not answer/);
+    await until(() => !alive(slow.pid ?? 0), "the hung lane to die");
+
+    const killed = factory.quick("s");
+    const pending = killed.ask("HANG-NOW", 5000);
+    assert.equal(killed.busy, true);
+    assert.match((await killed.ask("other", 100)).error ?? "", /busy/);
+    killed.kill("stopped");
+    assert.equal((await pending).error, "stopped");
+
+    const retiring = factory.quick("s");
+    const last = retiring.ask("QUICKSLOW [others] still here?", 5000);
+    retiring.retire();
+    assert.equal(retiring.alive, true);
+    assert.equal((await last).ok, true);
+    assert.equal(retiring.alive, false);
+  });
+
+  it("surfaces model errors and login failures", async () => {
+    const deep = await factory.deep("s", { cwd: tmp.path, addDirs: [] });
+    const failed = await deep.ask("DEEPFAIL", 5000);
+    assert.deepEqual([failed.ok, failed.error], [false, "the model failed"]);
+    deep.kill("done");
+
+    process.env.MEETINGS_FAKE_CLAUDE_MODE = "exit";
+    const lane = factory.quick("s");
+    await until(() => !lane.alive, "exit");
+    assert.match((await lane.ask("x", 100)).error ?? "", /Not logged in/);
+    delete process.env.MEETINGS_FAKE_CLAUDE_MODE;
+  });
+
+  it("refuses the deep lane when the guard hooks did not load", async () => {
+    process.env.MEETINGS_FAKE_CLAUDE_MODE = "nohooks";
+    const lane = await factory.deep("s", { cwd: tmp.path, addDirs: [] });
+    const reply = await lane.ask("anything", 5000);
+    delete process.env.MEETINGS_FAKE_CLAUDE_MODE;
+    assert.equal(reply.ok, false);
+    assert.match(reply.error ?? "", /bare mode/);
+    assert.equal(lane.alive, false);
+  });
+
+  it("reports a claude binary that cannot be spawned", async () => {
+    const lane = new ClaudeLane({ bin: join(tmp.path, "absent-claude"), args: [], cwd: tmp.path, env: {}, guard: null });
+    const reply = await lane.ask("x", 2000);
+    assert.match(reply.error ?? "", /could not start claude/);
+    const invalid = new ClaudeLane({ bin: "bad\0bin", args: [], cwd: tmp.path, env: {}, guard: null });
+    assert.equal(invalid.alive, false);
+    assert.equal(invalid.pid, null);
+    invalid.kill("done");
+    await pause(10);
+  });
+});

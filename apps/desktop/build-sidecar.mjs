@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -60,6 +61,11 @@ if (!existsSync(join(sidecar, "node_modules", "better-sqlite3", "build", "Releas
 }
 
 copyFileSync(execPath, join(sidecar, "node.exe"));
+
+const meetingsEngine = join(root, "apps", "meetings-engine");
+execFileSync("cargo", ["build", "--release", "--locked"], { cwd: meetingsEngine, stdio: "inherit" });
+mkdirSync(join(sidecar, "meetings"), { recursive: true });
+copyFileSync(join(meetingsEngine, "target", "release", "meetings-engine.exe"), join(sidecar, "meetings", "meetings-engine.exe"));
 
 for (const f of ["focus.ps1", "toast.ps1", "toast-status.ps1"]) {
   copyFileSync(join(root, "apps/server/scripts", f), join(sidecar, "scripts", f));

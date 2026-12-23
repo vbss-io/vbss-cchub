@@ -144,6 +144,7 @@ export interface HubFeatures {
   share?: boolean;
   widget?: boolean;
   operations?: boolean;
+  meetings?: boolean;
 }
 
 export interface DelegationSettings {

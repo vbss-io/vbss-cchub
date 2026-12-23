@@ -422,6 +422,7 @@ export function getSettings(): DelegationSettings {
       share: stored.get("features.share") === "1",
       widget: stored.get("features.widget") === "1",
       operations: stored.get("features.operations") === "1",
+      meetings: stored.get("features.meetings") === "1",
     },
     daily: {
       dir: stored.get("daily.dir") ?? null,

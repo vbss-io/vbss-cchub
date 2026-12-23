@@ -1,0 +1,254 @@
+use serde_json::{json, Value};
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Channel {
+    Me,
+    Others,
+}
+
+impl Channel {
+    pub fn name(self) -> &'static str {
+        match self {
+            Channel::Me => "me",
+            Channel::Others => "others",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Command {
+    Pause,
+    Resume,
+    Stop,
+}
+
+impl Command {
+    pub fn parse(line: &str) -> Option<Self> {
+        match line.trim() {
+            "pause" => Some(Command::Pause),
+            "resume" => Some(Command::Resume),
+            "stop" => Some(Command::Stop),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Ready {
+        load_ms: u64,
+    },
+    Level {
+        channel: Channel,
+        rms: f32,
+    },
+    Segment {
+        id: u64,
+        channel: Channel,
+        start_ms: u64,
+        end_ms: u64,
+        text: String,
+        stt_ms: u64,
+        queue_ms: u64,
+    },
+    Warning {
+        code: &'static str,
+        message: String,
+    },
+    Error {
+        code: &'static str,
+        message: String,
+    },
+    Stopped,
+}
+
+impl Event {
+    pub fn warning(code: &'static str, message: impl Into<String>) -> Self {
+        Event::Warning {
+            code,
+            message: message.into(),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        match self {
+            Event::Ready { load_ms } => json!({"type": "ready", "loadMs": load_ms}),
+            Event::Level { channel, rms } => json!({
+                "type": "level",
+                "channel": channel.name(),
+                "rms": (f64::from(*rms).clamp(0.0, 1.0) * 10_000.0).round() / 10_000.0,
+            }),
+            Event::Segment {
+                id,
+                channel,
+                start_ms,
+                end_ms,
+                text,
+                stt_ms,
+                queue_ms,
+            } => json!({
+                "type": "segment",
+                "id": id,
+                "channel": channel.name(),
+                "startMs": start_ms,
+                "endMs": end_ms,
+                "text": text,
+                "sttMs": stt_ms,
+                "queueMs": queue_ms,
+            }),
+            Event::Warning { code, message } => {
+                json!({"type": "warning", "code": code, "message": message})
+            }
+            Event::Error { code, message } => {
+                json!({"type": "error", "code": code, "message": message})
+            }
+            Event::Stopped => json!({"type": "stopped"}),
+        }
+    }
+}
+
+pub struct Emitter {
+    out: Mutex<Box<dyn Write + Send>>,
+    broken: AtomicBool,
+}
+
+impl Emitter {
+    pub fn new(out: Box<dyn Write + Send>) -> Self {
+        Emitter {
+            out: Mutex::new(out),
+            broken: AtomicBool::new(false),
+        }
+    }
+
+    pub fn emit(&self, event: &Event) {
+        let line = format!("{}\n", event.to_json());
+        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        if out
+            .write_all(line.as_bytes())
+            .and_then(|()| out.flush())
+            .is_err()
+        {
+            self.broken.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    use std::sync::Arc;
+
+    #[derive(Clone, Default)]
+    pub struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Captured {
+        pub fn events(&self) -> Vec<Value> {
+            String::from_utf8(self.0.lock().unwrap().clone())
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        }
+
+        pub fn of_type(&self, kind: &str) -> Vec<Value> {
+            self.events()
+                .into_iter()
+                .filter(|event| event["type"] == kind)
+                .collect()
+        }
+    }
+
+    pub fn emitter() -> (Arc<Emitter>, Captured) {
+        let captured = Captured::default();
+        (Arc::new(Emitter::new(Box::new(captured.clone()))), captured)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ClosedPipe;
+
+    impl Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn parses_known_commands_only() {
+        assert_eq!(Command::parse("pause\r\n"), Some(Command::Pause));
+        assert_eq!(Command::parse(" resume "), Some(Command::Resume));
+        assert_eq!(Command::parse("stop"), Some(Command::Stop));
+        assert_eq!(Command::parse("STOP"), None);
+        assert_eq!(Command::parse(""), None);
+    }
+
+    #[test]
+    fn writes_one_json_object_per_line() {
+        let (emitter, captured) = testing::emitter();
+        emitter.emit(&Event::Ready { load_ms: 12 });
+        emitter.emit(&Event::Level {
+            channel: Channel::Me,
+            rms: 0.123_456,
+        });
+        emitter.emit(&Event::Segment {
+            id: 3,
+            channel: Channel::Others,
+            start_ms: 100,
+            end_ms: 900,
+            text: "line \"one\"\nline two".into(),
+            stt_ms: 40,
+            queue_ms: 5,
+        });
+        emitter.emit(&Event::warning("device_lost", "gone"));
+        emitter.emit(&Event::Error {
+            code: "usage",
+            message: "bad".into(),
+        });
+        emitter.emit(&Event::Stopped);
+
+        assert_eq!(
+            captured.events(),
+            vec![
+                json!({"type": "ready", "loadMs": 12}),
+                json!({"type": "level", "channel": "me", "rms": 0.1235}),
+                json!({"type": "segment", "id": 3, "channel": "others", "startMs": 100,
+                    "endMs": 900, "text": "line \"one\"\nline two", "sttMs": 40, "queueMs": 5}),
+                json!({"type": "warning", "code": "device_lost", "message": "gone"}),
+                json!({"type": "error", "code": "usage", "message": "bad"}),
+                json!({"type": "stopped"}),
+            ]
+        );
+        assert!(!emitter.is_broken());
+    }
+
+    #[test]
+    fn remembers_that_the_reader_is_gone() {
+        let emitter = Emitter::new(Box::new(ClosedPipe));
+        emitter.emit(&Event::Stopped);
+        assert!(emitter.is_broken());
+    }
+}

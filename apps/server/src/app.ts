@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Server } from "node:http";
 import cors from "cors";
-import express, { type ErrorRequestHandler, type Express } from "express";
+import express, { type ErrorRequestHandler, type Express, type Response } from "express";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import type { config as hubConfig } from "./config.js";
@@ -67,6 +67,8 @@ import { mergeHooks, windowsHooks, wslHooks } from "./hooks-control.js";
 import { readSessionName, readTranscript } from "./transcript.js";
 import { isHubRun, scheduleTrail, trailTriggerOf } from "./trail.js";
 import { addClient, broadcast, clientCount, onBroadcast } from "./sse.js";
+import { isLoopbackAddress, isTrustedOrigin } from "./delegation-security.js";
+import { meetingsService } from "./meetings/service.js";
 import { HOOK_KINDS, type HookKind, type HookPayload, type SessionRecord } from "./types.js";
 import { whenBrainWritesIdle } from "./second-brain.js";
 import { claudeSessionMove, clearAllPermissions, clearForSessionMove, hasPendingPermission } from "./permissions.js";
@@ -244,6 +246,11 @@ export const jsonErrors: ErrorRequestHandler = (err: unknown, _req, res, _next) 
       : 500;
   res.status(status).json({ error: err instanceof Error ? err.message : "request failed" });
 };
+
+function withholdMeetingFrames(res: Response): void {
+  const write = res.write.bind(res) as (frame: string) => boolean;
+  res.write = ((frame: string) => (frame.startsWith("event: meetings\n") ? true : write(frame))) as Response["write"];
+}
 
 export function createApp(options: AppOptions, deps: AppDeps = defaultAppDeps): Express {
   const app = express();
@@ -763,13 +770,14 @@ export function createApp(options: AppOptions, deps: AppDeps = defaultAppDeps): 
 
   mountPlugins(app);
 
-  app.get("/api/events", (_req, res) => {
+  app.get("/api/events", (req, res) => {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
     });
     res.write(`event: ready\ndata: {}\n\n`);
+    if (!isLoopbackAddress(req.socket.remoteAddress) || !isTrustedOrigin(req.header("origin"))) withholdMeetingFrames(res);
     addClient(res);
   });
 
@@ -804,6 +812,7 @@ function onDelegationStart(options: HubOptions, track: (server: Server) => void)
         console.error(`share endpoint could not listen on ${options.sharePort}: ${err.message}`);
       }),
   );
+  meetingsService().recover();
   const interruptedThreads = listCodexRunLinks().filter((link) => link.latestRunStatus === "running").map((link) => link.threadId);
   const interrupted = markRunningAsInterrupted();
   for (const threadId of interruptedThreads) markCodexRolloutAfterRun(threadId);
@@ -819,6 +828,7 @@ function onDelegationStart(options: HubOptions, track: (server: Server) => void)
   startRoutineScheduler();
   onBroadcast((event) => {
     if (event === "settings") startLimitsPolling(getSettings());
+    if (event === "settings") meetingsService().featureChanged(getSettings().features.meetings);
     if (event === "limits") {
       try {
         recordLimitsPayload(limitsSnapshot(getSettings()));
@@ -859,6 +869,7 @@ export function startHub(options: HubOptions, deps: AppDeps = defaultAppDeps, ru
     stopLimitsPolling();
     abortAllAsks(reason);
     abortActiveRuns(reason);
+    meetingsService().shutdown(reason);
     clearAllPermissions();
     const drained = whenBrainWritesIdle();
     const deadline = new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_DRAIN_MS).unref());
@@ -930,6 +941,7 @@ export function startHub(options: HubOptions, deps: AppDeps = defaultAppDeps, ru
 
   async function stop(): Promise<void> {
     for (const timer of timers) clearInterval(timer);
+    meetingsService().shutdown("hub stopped");
     if (shareServer?.listening) await closeServer(shareServer);
     if (server.listening) await closeServer(server);
   }

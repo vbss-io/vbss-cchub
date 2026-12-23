@@ -109,6 +109,10 @@ export const config = {
   previewMode: process.env.HUB_PREVIEW === "1",
   claudeBin: process.env.HUB_CLAUDE_BIN ?? "claude",
   claudeArgsPrefix: parseJsonStringArray(process.env.HUB_CLAUDE_ARGS_PREFIX),
+  meetingsEngineBin:
+    process.env.HUB_MEETINGS_ENGINE ??
+    (resourceDir ? join(resourceDir, "meetings", "meetings-engine.exe") : join(serverDir, "..", "meetings-engine", "target", "release", "meetings-engine.exe")),
+  meetingsEngineArgsPrefix: process.env.HUB_MEETINGS_ENGINE ? parseJsonStringArray(process.env.HUB_MEETINGS_ENGINE_ARGS_PREFIX) : [],
   codexBin: process.env.HUB_CODEX_BIN ?? newestCodexBinary() ?? "codex",
   codexArgsPrefix: parseJsonStringArray(process.env.HUB_CODEX_ARGS_PREFIX),
   urlOpener: parseJsonStringArray(process.env.HUB_URL_OPENER),

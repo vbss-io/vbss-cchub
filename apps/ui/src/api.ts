@@ -38,6 +38,7 @@ export const hubBase = base;
 
 export type { HooksStatus, WslHookStatus } from "./types";
 import type { DelegationSettings, ShareRequestRecord, TunnelStatus, UiPrefs } from "./delegation";
+import type { MeetingEvent } from "./meetings-types";
 import { normalizeUiPrefs } from "./plugins/ui-prefs";
 import type { NativeSubject, NotifEventKind } from "./notifications";
 
@@ -250,6 +251,7 @@ export interface HubEvents {
   onHistory?: (status: HistoryIndexStatus) => void;
   onRoutines?: () => void;
   onOperations?: () => void;
+  onMeetings?: (event: MeetingEvent) => void;
   onRoutineRun?: (event: RoutineRunEvent) => void;
   onRoutinesInbox?: (unread: number) => void;
   onUiPrefs?: (prefs: UiPrefs) => void;
@@ -326,6 +328,7 @@ export function subscribe(handlers: HubEvents): () => void {
   source.addEventListener("history", (event) => handlers.onHistory?.(data<HistoryIndexStatus>(event)));
   source.addEventListener("routines", () => handlers.onRoutines?.());
   source.addEventListener("operations", () => handlers.onOperations?.());
+  source.addEventListener("meetings", (event) => handlers.onMeetings?.(data<MeetingEvent>(event)));
   source.addEventListener("routine-run", (event) => handlers.onRoutineRun?.(data<RoutineRunEvent>(event)));
   source.addEventListener("routines-inbox", (event) => handlers.onRoutinesInbox?.(data<{ unread: number }>(event).unread));
   source.addEventListener("ui-prefs", (event) => handlers.onUiPrefs?.(normalizeUiPrefs(data<unknown>(event))));

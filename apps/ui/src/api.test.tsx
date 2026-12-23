@@ -245,6 +245,7 @@ test("subscribe wires every event to its handler and closes the source on cleanu
     onHistory: vi.fn(),
     onRoutines: vi.fn(),
     onOperations: vi.fn(),
+    onMeetings: vi.fn(),
     onRoutineRun: vi.fn(),
     onRoutinesInbox: vi.fn(),
     onUiPrefs: vi.fn(),
@@ -277,6 +278,7 @@ test("subscribe wires every event to its handler and closes the source on cleanu
     ["settings", handlers.onSettings],
     ["history", handlers.onHistory],
     ["routine-run", handlers.onRoutineRun],
+    ["meetings", handlers.onMeetings],
   ];
   for (const [name, handler] of direct) {
     source.emit(name, payload);

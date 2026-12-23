@@ -45,6 +45,8 @@ import { BoardView } from "./views/BoardView";
 import { TodayView } from "./views/TodayView";
 import { FlowView } from "./views/FlowView";
 import { HistorySearchView } from "./views/HistorySearchView";
+import { MeetingsView } from "./views/MeetingsView";
+import type { MeetingMessage } from "./meetings-types";
 import { OperationsView } from "./views/OperationsView";
 import { ReportsView } from "./views/ReportsView";
 import { SessionsView } from "./views/SessionsView";
@@ -361,6 +363,7 @@ export function App() {
   const historyListeners = useRef(new Set<(status: HistoryIndexStatus) => void>());
   const routineListeners = useRef(new Set<(event: RoutineStreamEvent) => void>());
   const operationsListeners = useRef(new Set<() => void>());
+  const meetingsListeners = useRef(new Set<(message: MeetingMessage) => void>());
   const taskStatusRef = useRef(new Map<string, TaskStatus>());
 
   const goToHash = useCallback((hash: string) => {
@@ -597,6 +600,7 @@ export function App() {
       onOpen: () => {
         if (!mounted) return;
         connection.streamOpen();
+        for (const listener of meetingsListeners.current) listener({ kind: "reconnect" });
         approvalHandlers.reload();
         loadCore();
         void loadHub();
@@ -715,6 +719,9 @@ export function App() {
       onOperations: () => {
         for (const listener of operationsListeners.current) listener();
       },
+      onMeetings: (event) => {
+        for (const listener of meetingsListeners.current) listener(event);
+      },
       onRoutinesInbox: (unread) => {
         for (const listener of routineListeners.current) listener({ kind: "routines-inbox", unread });
       },
@@ -799,6 +806,13 @@ export function App() {
     },
     [subscribeRoutines],
   );
+
+  const subscribeMeetings = useCallback((listener: (message: MeetingMessage) => void) => {
+    meetingsListeners.current.add(listener);
+    return () => {
+      meetingsListeners.current.delete(listener);
+    };
+  }, []);
 
   const liveSessions = useMemo(
     () => Object.values(sessions).filter((s) => s.archivedAt == null && s.status !== "ended" && !isStale(s) && !isEmpty(s) && !isHubRun(s.client)),
@@ -972,6 +986,7 @@ export function App() {
   const delegatedEnabled = isPluginEnabled("delegated", features);
   const flowEnabled = isPluginEnabled("flow", features);
   const operationsEnabled = isPluginEnabled("operations", features);
+  const meetingsEnabled = isPluginEnabled("meetings", features);
   const runsMode = resolveSessionsMode(sessionsMode, flowEnabled, delegatedEnabled);
   const routineUnread = useRoutineUnread(subscribeRoutines, delegatedEnabled && hubEnabled && !isMock);
   const criticalAlerts = useCriticalAlerts(subscribeOperations, operationsEnabled && hubEnabled && !isMock);
@@ -1467,6 +1482,7 @@ export function App() {
             )}
             {effectiveView === "reports" && <ReportsView reports={reports} enabled={hubEnabled} onOpenTask={(id) => navigate("tasks", id)} />}
             {effectiveView === "operations" && operationsEnabled && <OperationsView workspaces={workspaces} subscribe={subscribeOperations} enabled={hubEnabled && !isMock} onOpenTask={delegatedEnabled ? (id) => navigate("tasks", id) : undefined} onToast={(text, action, title) => pushToast("ok", text, action, title)} />}
+            {effectiveView === "meetings" && meetingsEnabled && <MeetingsView workspaces={workspaces} sessions={sessions} subscribe={subscribeMeetings} enabled={hubEnabled && !isMock} param={route.param} onShow={(id) => navigate("meetings", id)} />}
             {effectiveView === "share" && (
               <ShareView
                 enabled={hubEnabled}

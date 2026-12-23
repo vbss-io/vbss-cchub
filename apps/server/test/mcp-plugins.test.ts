@@ -42,6 +42,7 @@ const allOn: DelegationFeatures = {
   share: true,
   widget: true,
   operations: true,
+  meetings: true,
 };
 
 let views: (features: DelegationFeatures) => PluginView[];

@@ -4,6 +4,7 @@ import { START_DAY_EVENT } from "../today-model";
 import { delegatedPlugin } from "./delegated";
 import { flowPlugin } from "./flow";
 import { limitsPlugin } from "./limits";
+import { meetingsPlugin } from "./meetings";
 import { operationsPlugin } from "./operations";
 import { reportsPlugin } from "./reports";
 import { sessionsPlugin } from "./sessions";
@@ -15,7 +16,7 @@ import { usagePlugin } from "./usage";
 import { widgetPlugin } from "./widget";
 import { workspacesPlugin } from "./workspaces";
 
-const plugins = [sessionsPlugin, todayPlugin, tasksPlugin, flowPlugin, delegatedPlugin, usagePlugin, limitsPlugin, workspacesPlugin, reportsPlugin, sharePlugin, trailPlugin, widgetPlugin, operationsPlugin];
+const plugins = [sessionsPlugin, todayPlugin, tasksPlugin, flowPlugin, delegatedPlugin, usagePlugin, limitsPlugin, workspacesPlugin, reportsPlugin, sharePlugin, trailPlugin, widgetPlugin, operationsPlugin, meetingsPlugin];
 
 test("every plugin view renders an svg icon and has a label and subtitle", () => {
   const views = plugins.flatMap((plugin) => plugin.views);
