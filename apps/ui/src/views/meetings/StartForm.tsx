@@ -115,7 +115,7 @@ export function StartForm({ workspaces, sessions, onStarted, onRejected }: Props
         </p>
       )}
       <ul className="meet__notes">
-        <li className="hint">Audio stays on this PC and is never saved. The transcript text is sent to Claude to create cards.</li>
+        <li className="hint">Audio stays on this PC and is never saved. The transcript and excerpts of documents from the workspace are sent to Claude to create cards.</li>
         <li className="hint">Use headphones to avoid echo.</li>
       </ul>
       {action.error && (
@@ -125,7 +125,7 @@ export function StartForm({ workspaces, sessions, onStarted, onRejected }: Props
       )}
       <div className="meet__row">
         <button type="submit" className="act act--focus meet__start" disabled={action.busy}>
-          {action.busy ? "Starting..." : "Start listening"}
+          {action.busy ? "Checking the speech files..." : "Start listening"}
         </button>
       </div>
     </form>

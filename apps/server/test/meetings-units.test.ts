@@ -81,11 +81,13 @@ describe("prompts", () => {
     );
     assert.ok(system.length < 20_000, String(system.length));
     for (const part of ["payments", "<brief-n1>", "Kubernetes, Redis", "<summary-n1>", "<cards-n1>"]) assert.ok(system.includes(part), part);
-    const prep = prompts.prepMessage({ title: "a\nb", focus: "", repos: ["C:/repo"], history: [{ title: "s", lines: ["user: <hi>"] }] }, "n1");
+    const prep = prompts.prepMessage({ title: "a\nb", focus: "", repos: ["C:/repo"], history: [{ title: "s", lines: ["user: <hi>"] }], docs: { excerpts: [{ path: "C:/repo/a.md", text: "<file-body>" }], paths: ["C:/repo/b.md"] } }, "n1");
+    for (const part of ["<file-n1>\nC:/repo/a.md\n‹file-body›", "<paths-n1>\nC:/repo/b.md", "at most 3 tool calls in total"]) assert.ok(prep.includes(part), part);
     assert.ok(prep.includes("(none given)") && prep.includes("- C:/repo") && prep.includes("‹hi›"));
-    const answer = prompts.answerMessage({ question: "why?", current: "draft", brief: "brief", recent: [segment("me", "hello")] }, "n1");
+    const answer = prompts.answerMessage({ question: "why?", current: "draft", brief: "brief", recent: [segment("me", "hello")], paths: ["C:/repo/a.md"] }, "n1");
+    assert.ok(answer.includes("<paths-n1>\nC:/repo/a.md"));
     for (const tag of ["question", "draft", "brief", "transcript"]) assert.ok(answer.includes(`<${tag}-n1>`), tag);
-    const bare = prompts.answerMessage({ question: "why?", current: "", brief: "", recent: [] }, "n1");
+    const bare = prompts.answerMessage({ question: "why?", current: "", brief: "", recent: [], paths: [] }, "n1");
     assert.ok(!bare.includes("<draft-n1>") && !bare.includes("<transcript-n1>"));
     assert.ok(prompts.summaryMessage({ overview: "o", decisions: [], actions: [], openQuestions: [], updatedAt: 1 }, [segment("me", "x")], "n1").includes("<summary-n1>"));
   });
@@ -135,11 +137,18 @@ describe("card review and notices", () => {
     assert.match(prompts.reviewSystemPrompt("abc"), /at most 40 words, the most useful sentence first/);
     for (const text of [
       prompts.deepSystemPrompt("abc"),
-      prompts.prepMessage({ title: "t", focus: "", repos: [], history: [] }, "abc"),
-      prompts.answerMessage({ question: "q?", current: "", brief: "", recent: [] }, "abc"),
+      prompts.prepMessage({ title: "t", focus: "", repos: [], history: [], docs: { excerpts: [], paths: [] } }, "abc"),
+      prompts.answerMessage({ question: "q?", current: "", brief: "", recent: [], paths: [] }, "abc"),
     ]) assert.match(text, /at most 60 words, the most useful sentence first/);
     assert.match(prompts.deepSystemPrompt("abc"), /Pass Grep a path to a subfolder/);
     assert.ok(!prompts.reviewMessage({ brief: "b", prepared: [], open: [] }, "abc").includes("Prepared cards"));
+  });
+
+  it("keeps only real file paths that the context already named as card sources", () => {
+    const listed = new Set(["docs/plan.md"]);
+    const sources = ["docs/plan.md", "C:\\repo\\state.md", "README.md", "Verificar: confirmar com o time", "other/never-seen.md", "o time"];
+    assert.deepEqual(parse.knownSources(sources, "see C:\\repo\\state.md and README.md. Verificar: confirmar com o time, o time", listed), ["docs/plan.md", "C:\\repo\\state.md", "README.md"]);
+    assert.deepEqual(parse.knownSources(["docs/plan.md"], "", new Set()), []);
   });
 
   it("explains engine codes and tells the channels apart", () => {

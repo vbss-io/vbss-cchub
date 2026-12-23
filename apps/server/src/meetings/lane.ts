@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { observeStartup, type StartupGuard } from "../executor.js";
+import { openOutput, sealInput } from "./lane-text.js";
 
 const MAX_LINE_CHARS = 4_000_000;
 const MAX_TEXT_CHARS = 100_000;
@@ -84,7 +85,7 @@ export class ClaudeLane {
       const timer = setTimeout(() => this.kill(`claude did not answer within ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
       this.pending = { resolve, timer, text: "" };
       this.turns += 1;
-      this.child?.stdin?.write(userLine(text));
+      this.child?.stdin?.write(userLine(sealInput(text)));
     });
   }
 
@@ -149,7 +150,7 @@ export class ClaudeLane {
     }
     if (event.type !== "result") return;
     const failed = event.subtype !== "success" || event.is_error === true;
-    const text = typeof event.result === "string" && event.result.length > 0 ? event.result.slice(0, MAX_TEXT_CHARS) : pending.text;
+    const text = openOutput(typeof event.result === "string" && event.result.length > 0 ? event.result.slice(0, MAX_TEXT_CHARS) : pending.text);
     const errors = Array.isArray(event.errors) ? event.errors.filter((item): item is string => typeof item === "string") : [];
     this.settle({
       ok: !failed,

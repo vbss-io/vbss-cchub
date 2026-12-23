@@ -556,6 +556,33 @@ describe("when preparation becomes ready", () => {
   });
 });
 
+describe("what the deep lane is given", () => {
+  it("reads the best documents for the meeting up front and names them again with each question", async () => {
+    mkdirSync(join(folders.context, "docs"), { recursive: true });
+    const doc = join(folders.context, "docs", "release-review.md");
+    writeFileSync(doc, "DOC-MARKER the release review happens on Monday");
+    mount();
+    const id = await startMeeting();
+    const prep = turns("sonnet").filter((record) => record.prompt?.startsWith("Prepare for the meeting")).at(-1);
+    assert.ok(prep?.prompt?.includes(`${doc}\nDOC-MARKER the release review happens on Monday`), prep?.prompt);
+    await call("POST", `/${id}/ask`, { question: "When is the release review?" });
+    await until(() => cardFor(id, "When is the release review?")?.status === "ready", "the answer");
+    assert.ok(turns("sonnet").at(-1)?.prompt?.includes(doc));
+    await stopMeeting(id);
+    unlinkSync(doc);
+  });
+
+  it("keeps as card sources only the files the context already named", async () => {
+    mount();
+    const id = await startMeeting();
+    await pause(400);
+    engineOf().say("others", "Where is the SOURCED plan?");
+    const card = await until(() => cardFor(id, "Where is the SOURCED plan?"), "the card");
+    assert.deepEqual(card.sources, ["docs/plan.md"]);
+    await stopMeeting(id);
+  });
+});
+
 describe("after the engine dies", () => {
   const die = async (id: string, line: string): Promise<Meeting> => {
     engineOf().say("others", line);

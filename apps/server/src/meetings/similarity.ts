@@ -44,7 +44,7 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return shared / (a.size + b.size - shared);
 }
 
-const contentTokens = (normalized: string): Set<string> => new Set(normalized.split(" ").filter((token) => token !== "" && !STOPWORDS.has(token)));
+export const contentTokens = (normalized: string): Set<string> => new Set(normalized.split(" ").filter((token) => token !== "" && !STOPWORDS.has(token)));
 
 export function sameQuestion(a: string, b: string): boolean {
   const left = normalizeText(a);

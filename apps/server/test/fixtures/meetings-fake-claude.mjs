@@ -56,7 +56,7 @@ const reply = (text, failed = false) => {
 
 function quickCards(prompt) {
   const cards = [...prompt.matchAll(/^\[(?:me|others)\] (.*\?)$/gm)].map((match) =>
-    JSON.stringify({ question: match[1], answer: `answer: ${match[1]}`, confidence: match[1].includes("UNSURE") ? "check" : "known", sources: [] }),
+    JSON.stringify({ question: match[1], answer: `answer: ${match[1]}`, confidence: match[1].includes("UNSURE") ? "check" : "known", sources: match[1].includes("SOURCED") ? ["docs/plan.md", "Verificar: perguntar ao time", "made/up.md"] : [] }),
   );
   return cards.length > 0 ? cards.join("\n") : "NONE";
 }
@@ -66,6 +66,7 @@ async function respond(prompt) {
   if (prompt.includes("CRASH-ONCE") && once("crashed")) process.exit(3);
   if (prompt.includes("HANG-NOW")) return;
   if (prompt.startsWith("Warm-up")) return reply("NONE");
+  if (prompt.includes("ECHO-BACK")) return reply(prompt);
   if (model === "sonnet") {
     if (prompt.startsWith("Prepare for the meeting")) {
       if (prompt.includes("PREPSLOW")) await sleep(2000);

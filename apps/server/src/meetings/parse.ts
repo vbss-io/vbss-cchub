@@ -125,6 +125,11 @@ export function parseAnswer(text: string): AnswerResult | null {
   return null;
 }
 
+const PATH_LIKE = /^(?:[a-z]:)?[^:*?"<>|\n]*(?:[\\/]|\.[a-z0-9]{1,8}$)/i;
+
+export const knownSources = (sources: readonly string[], brief: string, listed: ReadonlySet<string>): string[] =>
+  sources.filter((source) => PATH_LIKE.test(source) && (listed.has(source) || brief.includes(source)));
+
 export function parseReview(text: string): ReviewVerdict[] {
   return jsonObjects(text).flatMap((value): ReviewVerdict[] => {
     const question = Number(value.q);

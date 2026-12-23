@@ -1,13 +1,17 @@
 import { randomBytes } from "node:crypto";
+import { isAbsolute, relative } from "node:path";
+import { config } from "../config.js";
 import { CardBoard } from "./board.js";
 import { sessionHistory, type MeetingWorkspace } from "./context.js";
 import { DeepDesk, type DeskJob } from "./desk.js";
+import { findDocs, NO_DOCS } from "./doc-finder.js";
 import { deviceChannel, engineFailure, engineWarning } from "./engine-notices.js";
 import type { EngineEvent, EngineExit, EngineHandle, EngineStarter } from "./engine.js";
 import type { LaneFactory } from "./lane-config.js";
+import { scanTree, type TreeScan } from "./lane-guard.js";
 import type { ClaudeLane, LaneReply } from "./lane.js";
 import type { MeetingLimits } from "./limits.js";
-import { parseAnswer, parsePrep, parseQuickCards, parseReview, parseSummary, type ReviewVerdict } from "./parse.js";
+import { knownSources, parseAnswer, parsePrep, parseQuickCards, parseReview, parseSummary, type ReviewVerdict } from "./parse.js";
 import {
   answerMessage,
   deepSystemPrompt,
@@ -28,6 +32,12 @@ const VAD_HANG_MS = 600;
 const FORCED_SPLIT_MS = 12_000;
 const RECENT_OTHERS = 20;
 const ANSWER_CONTEXT = 12;
+const RANKED_PATHS = 60;
+
+const within = (path: string, folder: string): boolean => {
+  const inside = relative(folder, path);
+  return !inside.startsWith("..") && !isAbsolute(inside);
+};
 
 export interface SessionDeps {
   now: () => number;
@@ -73,6 +83,9 @@ export class MeetingSession {
   private salvage: Promise<void> | null = null;
   private discarded = false;
   private brief = "";
+  private ranked: string[] = [];
+  private prepSources = new Set<string>();
+  private spareScan: Promise<TreeScan> | null = null;
   private glossary: string[] = [];
   private stopping = false;
   private closed = false;
@@ -100,10 +113,19 @@ export class MeetingSession {
       limits: deps.limits,
     });
     this.desk = new DeepDesk(
-      () => deps.lanes.deep(deepSystemPrompt(this.nonce), { cwd: workspace.cwd, addDirs: workspace.repos }),
+      async () => {
+        const scan = this.takeScan();
+        this.spareScan = null;
+        return deps.lanes.deep(deepSystemPrompt(this.nonce), { cwd: workspace.cwd, addDirs: workspace.repos, scan: await scan });
+      },
       (usd) => this.addCost(usd),
       deps.limits.autoDeepenQueue,
     );
+  }
+
+  private takeScan(): Promise<TreeScan> {
+    this.spareScan ??= scanTree([this.workspace.cwd, ...this.workspace.repos]);
+    return this.spareScan;
   }
 
   get id(): string {
@@ -332,6 +354,7 @@ export class MeetingSession {
     for (const draft of parseQuickCards(text)) {
       const card = this.board.merge({
         ...draft,
+        sources: knownSources(draft.sources, this.brief, this.prepSources),
         origin: "live",
         depth: "quick",
         status: "ready",
@@ -347,16 +370,13 @@ export class MeetingSession {
       key: "prep",
       auto: false,
       timeoutMs: this.deps.limits.prepTimeoutMs,
-      message: async () =>
-        prepMessage(
-          {
-            title: this.meeting.title,
-            focus: this.meeting.focus,
-            repos: [this.workspace.cwd, ...this.workspace.repos],
-            history: await sessionHistory(this.meeting.sessionIds),
-          },
-          this.nonce,
-        ),
+      message: async () => {
+        const { title, focus } = this.meeting;
+        const history = await sessionHistory(this.meeting.sessionIds);
+        const docs = await findDocs(await this.takeScan(), { title, focus, history }, (path) => within(path, config.dataDir)).catch(() => NO_DOCS);
+        this.ranked = [...docs.excerpts.map((excerpt) => excerpt.path), ...docs.paths].slice(0, RANKED_PATHS);
+        return prepMessage({ title, focus, repos: [this.workspace.cwd, ...this.workspace.repos], history, docs }, this.nonce);
+      },
       done: (reply) => this.prepared(reply),
     };
   }
@@ -371,6 +391,7 @@ export class MeetingSession {
     }
     this.brief = prep.brief;
     this.glossary = prep.glossary;
+    this.prepSources = new Set(prep.cards.flatMap((card) => card.sources));
     const unsettled = listCards(this.meeting.id).filter((card) => card.origin !== "prep" && !card.dismissed && card.confidence === "check");
     this.desk.discard((job) => job.auto);
     const prepared = new Set(prep.cards.map((draft) => this.board.merge({ ...draft, origin: "prep", depth: "deep", status: "ready", segmentId: null, latencyMs: null }).id));
@@ -406,7 +427,8 @@ export class MeetingSession {
       return;
     }
     const latencyMs = card.latencyMs ?? (card.origin === "manual" ? this.deps.now() - card.createdAt : null);
-    this.board.save({ ...card, ...verdict.result, depth: "quick", status: "ready", latencyMs });
+    const sources = knownSources(verdict.result.sources, this.brief, this.prepSources);
+    this.board.save({ ...card, ...verdict.result, sources, depth: "quick", status: "ready", latencyMs });
   }
 
   private answerJob(cardId: string, auto: boolean): DeskJob {
@@ -417,7 +439,7 @@ export class MeetingSession {
       message: () => {
         const card = this.board.get(cardId);
         return answerMessage(
-          { question: card?.question ?? "", current: card?.answer ?? "", brief: this.brief, recent: listSegments(this.meeting.id).slice(-ANSWER_CONTEXT) },
+          { question: card?.question ?? "", current: card?.answer ?? "", brief: this.brief, recent: listSegments(this.meeting.id).slice(-ANSWER_CONTEXT), paths: this.ranked },
           this.nonce,
         );
       },

@@ -37,6 +37,7 @@ const DATA_TYPES = ["json", "yaml", "yml", "toml", "ini", "cfg", "conf", "txt", 
 const SECRET_DATA_FILES = DATA_TYPES.flatMap((type) => [`**/*secret*.${type}`, `**/*secret*/**/*.${type}`]);
 const SOURCE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs|py|rs|go|java|cs|rb|php|kt|swift|c|h|cpp|hpp|vue|svelte|css|scss|html|sql|sh|ps1)$/i;
 const SECRET_WORD = /secret/i;
+const DOC_FILE = /\.(md|mdx|markdown|txt|rst|adoc)$/i;
 
 const nameMatcher = (glob: string): RegExp => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`, "i");
 
@@ -55,8 +56,20 @@ interface Folder {
   secret: boolean;
 }
 
-async function closedEntries(root: string, budget: { entries: number }): Promise<string[] | null> {
+export interface ScannedRoot {
+  path: string;
+  closed: string[] | null;
+  docs: string[];
+}
+
+export interface TreeScan {
+  roots: ScannedRoot[];
+}
+
+async function scanRoot(root: string, budget: { entries: number }): Promise<ScannedRoot> {
   const closed: string[] = [];
+  const docs: string[] = [];
+  const unlisted: ScannedRoot = { path: root, closed: null, docs: [] };
   let level: Folder[] = [{ path: "", secret: false }];
   while (level.length > 0) {
     const next: Folder[] = [];
@@ -66,32 +79,41 @@ async function closedEntries(root: string, budget: { entries: number }): Promise
       for (const [index, folder] of batch.entries()) {
         const entries = listed[index];
         if (!entries) {
-          if (folder.path === "") return null;
+          if (folder.path === "") return unlisted;
           closed.push(`/${folder.path}`);
           continue;
         }
         budget.entries -= entries.length;
-        if (budget.entries < 0) return null;
+        if (budget.entries < 0) return unlisted;
         for (const entry of entries) {
           const path = folder.path === "" ? entry.name : `${folder.path}/${entry.name}`;
           if (entry.isSymbolicLink() || (entry.isDirectory() ? isClosedFolder(entry.name) : isSecretFile(entry.name, folder.secret))) closed.push(`/${path}`);
           else if (entry.isDirectory()) next.push({ path, secret: folder.secret || SECRET_WORD.test(entry.name) });
+          else if (DOC_FILE.test(entry.name)) docs.push(path);
         }
       }
     }
     level = next;
   }
-  return closed.sort();
+  return { path: root, closed: closed.sort(), docs };
 }
 
-export async function meetingGuardPolicy(roots: readonly string[], deny: string[], maxEntries = MAX_ENTRIES): Promise<GuardPolicy> {
+export async function scanTree(roots: readonly string[], maxEntries = MAX_ENTRIES): Promise<TreeScan> {
   const budget = { entries: maxEntries };
-  const scanned: { path: string; closed: string[] | null }[] = [];
-  for (const path of roots) scanned.push({ path, closed: await closedEntries(path, budget) });
-  if (scanned.every((root) => root.closed !== null)) {
-    const policy: GuardPolicy = { mcp: [], roots: scanned.map(({ path, closed }) => ({ path, file: false, exclude: closed ?? [] })), deny };
+  const scanned: ScannedRoot[] = [];
+  for (const path of roots) scanned.push(await scanRoot(path, budget));
+  return { roots: scanned };
+}
+
+export function guardPolicyOf(scan: TreeScan, deny: string[]): GuardPolicy {
+  if (scan.roots.every((root) => root.closed !== null)) {
+    const policy: GuardPolicy = { mcp: [], roots: scan.roots.map(({ path, closed }) => ({ path, file: false, exclude: closed ?? [] })), deny };
     if (JSON.stringify(policy).length <= MAX_POLICY_CHARS) return policy;
   }
   const everywhere = [...SECRET_FOLDERS, ...SECRET_FILES, ...SECRET_DATA_FILES];
-  return { mcp: [], roots: roots.map((path) => ({ path, file: false, exclude: everywhere })), deny };
+  return { mcp: [], roots: scan.roots.map(({ path }) => ({ path, file: false, exclude: everywhere })), deny };
+}
+
+export async function meetingGuardPolicy(roots: readonly string[], deny: string[], maxEntries = MAX_ENTRIES): Promise<GuardPolicy> {
+  return guardPolicyOf(await scanTree(roots, maxEntries), deny);
 }

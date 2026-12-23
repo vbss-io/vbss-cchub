@@ -12,6 +12,7 @@ const PROGRESS_INTERVAL_MS = 500;
 const RENAME_ATTEMPTS = 10;
 const RENAME_RETRY_MS = 100;
 const RETRYABLE_RENAME = new Set(["EPERM", "EACCES", "EBUSY"]);
+const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
 
 export interface AssetManagerOptions {
   root: string;
@@ -20,6 +21,7 @@ export interface AssetManagerOptions {
   now: () => number;
   onChange: () => void;
   idleTimeoutMs?: number;
+  hash?: (path: string) => Promise<string>;
 }
 
 interface Slot {
@@ -38,7 +40,7 @@ const messageOf = (err: unknown): string => (err instanceof Error ? err.message 
 
 async function sha256File(path: string): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  for await (const chunk of createReadStream(path, { highWaterMark: HASH_CHUNK_BYTES })) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
 
@@ -60,7 +62,8 @@ const discard = (path: string): Promise<void> => rm(path, { recursive: true, for
 export class AssetManager {
   private readonly slots: Slot[];
   private job: { controller: AbortController; done: Promise<void> } | null = null;
-  private checking: Promise<void> | null = null;
+  private checking: Promise<ReadonlyMap<AssetId, Verdict>> | null = null;
+  private verifying = false;
   private lastProgress = 0;
 
   constructor(private readonly options: AssetManagerOptions) {
@@ -105,10 +108,19 @@ export class AssetManager {
 
   async verifyAll(): Promise<boolean> {
     if (this.job) return false;
-    await this.checking;
-    const verdicts = await Promise.all(this.slots.map((slot) => this.inspect(slot.asset)));
-    if (this.job) return false;
-    this.slots.forEach((slot, index) => this.apply(slot, verdicts[index] as Verdict));
+    this.verifying = true;
+    try {
+      const underway = await this.checking;
+      const verdicts: [Slot, Verdict][] = [];
+      for (const slot of this.librariesLast()) {
+        const reused = slot.asset.extract ? undefined : underway?.get(slot.asset.id);
+        verdicts.push([slot, reused ?? (await this.inspect(slot.asset))]);
+      }
+      if (this.job) return false;
+      for (const [slot, verdict] of verdicts) this.apply(slot, verdict);
+    } finally {
+      this.verifying = false;
+    }
     this.options.onChange();
     return this.ready();
   }
@@ -144,15 +156,22 @@ export class AssetManager {
     slot.receivedBytes = 0;
   }
 
+  private librariesLast(): Slot[] {
+    return [...this.slots].sort((a, b) => Number(a.asset.extract !== null) - Number(b.asset.extract !== null));
+  }
+
   private checkUnknown(): void {
-    if (this.job || this.checking) return;
-    const unknown = this.slots.filter((slot) => slot.state === "unchecked");
+    if (this.job || this.checking || this.verifying) return;
+    const unknown = this.librariesLast().filter((slot) => slot.state === "unchecked");
     if (unknown.length === 0) return;
     this.checking = (async () => {
+      const verdicts = new Map<AssetId, Verdict>();
       for (const slot of unknown) {
         const verdict = await this.inspect(slot.asset);
+        verdicts.set(slot.asset.id, verdict);
         if (slot.state === "unchecked") this.apply(slot, verdict);
       }
+      return verdicts;
     })().finally(() => {
       this.checking = null;
       this.options.onChange();
@@ -170,9 +189,13 @@ export class AssetManager {
     }
   }
 
+  private digest(path: string): Promise<string> {
+    return (this.options.hash ?? sha256File)(path);
+  }
+
   private async inspectFile(path: string, asset: CatalogAsset): Promise<string | null> {
     if ((await stat(path)).size !== asset.sizeBytes) return `${asset.fileName} does not have the expected size`;
-    return (await sha256File(path)) === asset.sha256 ? null : `${asset.fileName} does not match its checksum`;
+    return (await this.digest(path)) === asset.sha256 ? null : `${asset.fileName} does not match its checksum`;
   }
 
   private async inspectFolder(folder: string, files: readonly CatalogFile[]): Promise<string | null> {
@@ -182,7 +205,7 @@ export class AssetManager {
     if (stranger) return `unexpected file in the engine folder: ${stranger}`;
     for (const file of files) {
       if (!present.includes(file.name)) return `${file.name} is missing`;
-      if ((await sha256File(join(folder, file.name))) !== file.sha256) return `${file.name} does not match its checksum`;
+      if ((await this.digest(join(folder, file.name))) !== file.sha256) return `${file.name} does not match its checksum`;
     }
     return null;
   }

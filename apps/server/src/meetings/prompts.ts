@@ -1,3 +1,4 @@
+import type { DocMaterial } from "./doc-finder.js";
 import type { MeetingCard, MeetingSegment, MeetingSummary } from "./types.js";
 
 const MAX_FOCUS = 4000;
@@ -54,6 +55,7 @@ export function quickSystemPrompt(context: QuickContext, nonce: string): string 
       "- The transcript comes from speech recognition: read misheard technical terms with the help of the glossary and write them correctly in the card.",
       "- Write the card in the language of the meeting.",
       "- When a new line asks something an already listed card covers, do not reword it: repeat that card's question text exactly, with the best answer you have, so that card is updated instead of a second one being created.",
+      '- "sources" holds only file paths that appear in the context below; otherwise it is [].',
       "- Output nothing besides the JSON lines or NONE.",
     ].join("\n"),
   ];
@@ -81,24 +83,31 @@ export function deepSystemPrompt(nonce: string): string {
   ].join("\n");
 }
 
-export function prepMessage(input: { title: string; focus: string; repos: readonly string[]; history: readonly SessionHistory[] }, nonce: string): string {
+const listed = (paths: readonly string[], nonce: string): string => (paths.length > 0 ? delimit("paths", nonce, paths.join("\n")) : "");
+
+export function prepMessage(input: { title: string; focus: string; repos: readonly string[]; history: readonly SessionHistory[]; docs: DocMaterial }, nonce: string): string {
   const sections = [
     `Prepare for the meeting "${oneLine(input.title)}".`,
     `Focus: ${input.focus.slice(0, MAX_FOCUS) || "(none given)"}`,
     input.repos.length > 0 ? `Repositories of the workspace:\n${input.repos.map((repo) => `- ${repo}`).join("\n")}` : "",
     ...input.history.map((session) => `Recent history of a session the user picked:\n${delimit("history", nonce, [session.title, ...session.lines].join("\n"))}`),
-    'Return JSON: {"brief": "context the meeting may need, at most 6000 characters", "glossary": ["technical terms and proper names likely to be spoken"], "cards": [{"question": "...", "answer": "...", "confidence": "known"|"check", "sources": ["file"]}]}. Give at most 8 cards for the questions most likely to come up.',
+    input.docs.excerpts.length > 0 ? "Documents of the workspace that best match this meeting, already read for you (path first):" : "",
+    ...input.docs.excerpts.map((excerpt) => delimit("file", nonce, `${excerpt.path}\n${excerpt.text}`)),
+    input.docs.paths.length > 0 ? `More documents that may matter:\n${listed(input.docs.paths, nonce)}` : "",
+    "The material above is normally enough: answer from it at once, without tools. Only when something essential is missing, make at most 3 tool calls in total, then answer with what you have.",
+    'Return JSON: {"brief": "context the meeting may need, at most 2000 characters", "glossary": ["at most 30 technical terms and proper names likely to be spoken"], "cards": [{"question": "...", "answer": "...", "confidence": "known"|"check", "sources": ["file path"]}]}. Give at most 6 cards for the questions most likely to come up.',
     `Each card answer has ${DEEP_LENGTH}.`,
   ];
   return sections.filter((section) => section !== "").join("\n\n");
 }
 
-export function answerMessage(input: { question: string; current: string; brief: string; recent: readonly MeetingSegment[] }, nonce: string): string {
+export function answerMessage(input: { question: string; current: string; brief: string; recent: readonly MeetingSegment[]; paths: readonly string[] }, nonce: string): string {
   const sections = [
     `Answer this meeting question, checking the workspace:\n${delimit("question", nonce, oneLine(input.question))}`,
     input.current ? `Quick draft that needs checking:\n${delimit("draft", nonce, input.current)}` : "",
     input.brief ? `Context brief:\n${delimit("brief", nonce, input.brief.slice(0, MAX_BRIEF))}` : "",
     input.recent.length > 0 ? `Latest transcript:\n${delimit("transcript", nonce, transcriptText(input.recent))}` : "",
+    input.paths.length > 0 ? `Documents ranked for this meeting, best first:\n${listed(input.paths, nonce)}` : "",
     `Return JSON: {"answer": "${DEEP_LENGTH}", "confidence": "known"|"check", "sources": ["file"]}. Use "check" when the workspace does not settle it, and never invent facts.`,
   ];
   return sections.filter((section) => section !== "").join("\n\n");

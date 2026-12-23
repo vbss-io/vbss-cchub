@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { ALLOWED_HOST_SUFFIXES, MEETINGS_CATALOG } from "../src/meetings/catalog.js";
 import { downloadVerified, isAllowedUrl, type FetchLike } from "../src/meetings/download.js";
@@ -185,6 +185,49 @@ describe("asset manager", () => {
     assert.deepEqual(stateOf(reopened), ["verifying", "verifying", "verifying"]);
     await reopened.idle();
     assert.deepEqual(stateOf(reopened), ["ready", "ready", "ready"]);
+  });
+
+  it("hashes the model first and the libraries last, each file once per start", async () => {
+    const root = nextRoot();
+    const first = manager(root);
+    first.install();
+    await first.idle();
+    const hashed: string[] = [];
+    let release: () => void = () => undefined;
+    let gate: Promise<void> = Promise.resolve();
+    const counted = new AssetManager({
+      root,
+      catalog: fakeCatalog(),
+      fetch: servingFetch(),
+      now: Date.now,
+      onChange: () => undefined,
+      hash: async (path) => {
+        hashed.push(basename(path));
+        await gate;
+        return digest(readFileSync(path));
+      },
+    });
+    assert.equal(await counted.verifyAll(), true);
+    assert.deepEqual(hashed, ["speech.bin", "vad.bin", "parakeet.dll", "ggml.dll"]);
+
+    hashed.length = 0;
+    gate = new Promise<void>((resolve) => (release = resolve));
+    const during = counted.verifyAll();
+    await until(() => hashed.length === 1, "the first hash");
+    counted.snapshot();
+    release();
+    assert.equal(await during, true);
+    assert.deepEqual(hashed, ["speech.bin", "vad.bin", "parakeet.dll", "ggml.dll"]);
+
+    hashed.length = 0;
+    gate = new Promise<void>((resolve) => (release = resolve));
+    const reopened = new AssetManager({ root, catalog: fakeCatalog(), fetch: servingFetch(), now: Date.now, onChange: () => undefined, hash: async (path) => (hashed.push(basename(path)), await gate, digest(readFileSync(path))) });
+    reopened.snapshot();
+    const start = reopened.verifyAll();
+    await until(() => hashed.length === 1, "the background hash");
+    release();
+    assert.equal(await start, true);
+    assert.deepEqual(hashed, ["speech.bin", "vad.bin", "parakeet.dll", "ggml.dll", "parakeet.dll", "ggml.dll"]);
   });
 
   it("blocks a tampered, extra or missing file and repairs it on the next install", async () => {

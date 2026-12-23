@@ -2,7 +2,8 @@ import { mkdirSync } from "node:fs";
 import { config } from "../config.js";
 import { createStartupGuard, shareEnv, shareSettingsJson, startupExpectations } from "../executor.js";
 import { ASK_DISALLOWED_TOOLS } from "../share-types.js";
-import { meetingGuardPolicy, SECRET_DENY_RULES } from "./lane-guard.js";
+import { guardPolicyOf, scanTree, SECRET_DENY_RULES, type TreeScan } from "./lane-guard.js";
+import { sealInput } from "./lane-text.js";
 import { ClaudeLane } from "./lane.js";
 
 const QUICK_MODEL = "haiku";
@@ -16,6 +17,7 @@ const NO_PERSONAL_CONTEXT = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_
 export interface DeepScope {
   cwd: string;
   addDirs: readonly string[];
+  scan?: TreeScan;
 }
 
 export interface LaneFactory {
@@ -38,6 +40,9 @@ export const quickArgs = (systemPrompt: string): string[] => [
   "",
   "--setting-sources",
   "",
+  "--restricted",
+  "--disallowedTools",
+  ...SECRET_DENY_RULES,
   ...PRIVACY_ARGS,
   "--system-prompt",
   systemPrompt,
@@ -47,6 +52,8 @@ export const deepArgs = (systemPrompt: string, addDirs: readonly string[]): stri
   ...STREAM_ARGS,
   "--model",
   DEEP_MODEL,
+  "--effort",
+  "low",
   "--permission-mode",
   "dontAsk",
   "--permission-prompts",
@@ -74,15 +81,15 @@ function laneEnv(): NodeJS.ProcessEnv {
 }
 
 export async function deepLaunch(systemPrompt: string, scope: DeepScope): Promise<{ args: string[]; env: NodeJS.ProcessEnv; cwd: string }> {
-  const policy = await meetingGuardPolicy([scope.cwd, ...scope.addDirs], [config.dataDir]);
-  return { args: deepArgs(systemPrompt, scope.addDirs), env: { ...laneEnv(), HUB_GUARD_POLICY: JSON.stringify(policy) }, cwd: scope.cwd };
+  const policy = guardPolicyOf(scope.scan ?? (await scanTree([scope.cwd, ...scope.addDirs])), [config.dataDir]);
+  return { args: deepArgs(sealInput(systemPrompt), scope.addDirs), env: { ...laneEnv(), HUB_GUARD_POLICY: JSON.stringify(policy) }, cwd: scope.cwd };
 }
 
 export function laneFactory(command: ClaudeCommand, quickCwd: string): LaneFactory {
   return {
     quick: (systemPrompt) => {
       mkdirSync(quickCwd, { recursive: true });
-      return new ClaudeLane({ bin: command.bin, args: [...command.argsPrefix, ...quickArgs(systemPrompt)], cwd: quickCwd, env: { ...laneEnv(), ...NO_PERSONAL_CONTEXT }, guard: null });
+      return new ClaudeLane({ bin: command.bin, args: [...command.argsPrefix, ...quickArgs(sealInput(systemPrompt))], cwd: quickCwd, env: { ...laneEnv(), ...NO_PERSONAL_CONTEXT }, guard: null });
     },
     deep: async (systemPrompt, scope) => {
       const { args, env, cwd } = await deepLaunch(systemPrompt, scope);

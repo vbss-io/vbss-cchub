@@ -75,7 +75,7 @@ export function MeetingDetailView({ detail, onBack, onDeleted }: Props) {
       {confirming && (
         <ConfirmDialog
           title="Delete meeting"
-          body={`Delete "${meeting.title}" with its transcript and cards? This cannot be undone.`}
+          body={`Delete "${meeting.title}" with its transcript and cards? This removes it from the Hub. Daily database backups may keep a copy for up to 7 days.`}
           confirmLabel="Delete"
           danger
           onCancel={() => setConfirming(false)}

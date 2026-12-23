@@ -218,7 +218,7 @@ test("an unsupported platform or a missing engine is stated plainly", async () =
 
 test("the start form requires a workspace and one audio source before calling the hub", async () => {
   await mount();
-  expect(screen.getByText("Audio stays on this PC and is never saved. The transcript text is sent to Claude to create cards.")).toBeTruthy();
+  expect(screen.getByText("Audio stays on this PC and is never saved. The transcript and excerpts of documents from the workspace are sent to Claude to create cards.")).toBeTruthy();
   expect(screen.getByText("Use headphones to avoid echo.")).toBeTruthy();
   await userEvent.click(screen.getByRole("switch", { name: "My microphone" }));
   await userEvent.click(screen.getByRole("switch", { name: "Computer audio" }));
@@ -256,6 +256,17 @@ test("starting sends the chosen workspace, sessions and options and opens the li
   expect(screen.getByText("Starting")).toBeTruthy();
   expect(screen.getByText(/Reading the workspace/)).toBeTruthy();
   expect((screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("while the start checks the installed files the button says so", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  hub.routes.set("POST ", () => new Promise<Response>((resolve) => (answer = resolve)));
+  await mount();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: /Workspace/ }), "api");
+  await click("Start listening");
+  expect((screen.getByRole("button", { name: "Checking the speech files..." }) as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => answer(json({ error: "the meeting assets are not ready" }, 412)));
+  expect(screen.getByRole("button", { name: "Start listening" })).toBeTruthy();
 });
 
 test("changing the workspace drops the chosen sessions and a workspace without sessions says so", async () => {
@@ -527,6 +538,7 @@ test("delete asks first, can be cancelled, reports a refusal and returns to the 
   await mount("m1");
   await click("Delete");
   expect(screen.getByRole("dialog", { name: "Delete meeting" }).textContent).toContain('Delete "Release planning"');
+  expect(screen.getByRole("dialog").textContent).toContain("This removes it from the Hub. Daily database backups may keep a copy for up to 7 days.");
   await click("Cancel");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(sent("DELETE", "/m1")).toHaveLength(0);

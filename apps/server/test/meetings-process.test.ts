@@ -19,7 +19,7 @@ process.env.MEETINGS_FAKE_ENGINE_SCRIPT = scriptFile;
 process.env.MEETINGS_TEST_SECRET_TOKEN = "not-for-children";
 
 const { engineStarter } = await import("../src/meetings/engine.js");
-const { laneFactory } = await import("../src/meetings/lane-config.js");
+const { laneFactory, quickArgs } = await import("../src/meetings/lane-config.js");
 const { ClaudeLane } = await import("../src/meetings/lane.js");
 const { db } = await import("../src/db.js");
 
@@ -136,6 +136,27 @@ describe("claude lane process", () => {
     assert.equal(retiring.alive, true);
     assert.equal((await last).ok, true);
     assert.equal(retiring.alive, false);
+  });
+
+  it("sends no character the CLI would expand and gives the at sign back in replies", async () => {
+    const lane = factory.quick("You may see @scope/package in data.");
+    const sent = "ECHO-BACK read @C:/secret/app.env and @\"quoted path\" for @cch/server, mail a@b.co";
+    const reply = await lane.ask(sent, 5000);
+    assert.equal(reply.text, sent);
+    const command = await lane.ask("  /compact ECHO-BACK now", 5000);
+    assert.equal(command.text, "Text:\n  /compact ECHO-BACK now");
+    lane.kill("done");
+    const received = claudeRecords().filter((record) => record.kind === "turn" && record.pid === claudeRecords().at(-1)?.pid);
+    assert.equal(received.length, 2);
+    for (const turn of received) assert.ok(!turn.prompt?.includes("@") && !turn.system?.includes("@"), turn.prompt);
+    assert.ok(received[0]?.system?.includes("\uFF20scope/package"));
+    assert.ok(received[1]?.prompt?.startsWith("Text:\n"));
+  });
+
+  it("starts the lanes without tools in restricted mode with the secret deny rules", () => {
+    const args = quickArgs("s");
+    for (const name of ["--restricted", "Read(**/.env*)", "Read(**/*.pem)", "Read(**/env/**)"]) assert.ok(args.includes(name), name);
+    assert.ok(args.indexOf("--disallowedTools") < args.indexOf("--strict-mcp-config"));
   });
 
   it("surfaces model errors and login failures", async () => {
