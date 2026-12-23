@@ -86,15 +86,12 @@ export function gateSystemPrompt(context: GateContext, nonce: string): string {
       "- Lines marked (handled) already have a card: they are context, never write a question for them.",
       "- Do not repeat a question that already has a card unless somebody asks it again. A question that differs in any detail (a number, a name, an environment, a negation) is a new question.",
       "- The transcript comes from speech recognition: read misheard technical terms with the help of the glossary and write them correctly.",
-      "- Write the question in the language of the meeting, short and self-contained.",
+      "- Write the question as it was said, in the language of the meeting: only complete what it refers to (a pronoun, a missing subject). Never turn it into a different question.",
       "- Output nothing besides the JSON line or NONE.",
     ].join("\n"),
     ...noteSections(context, nonce),
   ];
-  if (context.knownQuestions.length > 0) {
-    const list = context.knownQuestions.slice(-MAX_KNOWN_QUESTIONS).map((question) => `- ${oneLine(question).slice(0, MAX_QUESTION)}`);
-    sections.push(`Cards already created:\n${delimit("cards", nonce, list.join("\n"))}`);
-  }
+  if (context.knownQuestions.length > 0) sections.push(`Cards already created:\n${cardList(context.knownQuestions, nonce)}`);
   return sections.join("\n\n");
 }
 
@@ -115,7 +112,7 @@ export function answerSystemPrompt(nonce: string): string {
       '- A request always gets an answer, even "I do not know" followed by what is missing. When it points at something said before (answer that question, where is the card), find it in the transcript and answer it.',
       "- Answer in the language of the meeting.",
     ].join("\n"),
-    `End with one last line, exactly in this form, which the person never sees:\n${META_MARK}meta {"confidence":"known"|"check","project":true|false,"sources":["file path"]}\n"known" only when the context or general knowledge settles the answer. "project" is true when the answer states anything specific to this team, project, system, date or number. "sources" holds only file paths that appear in the context, otherwise [].`,
+    `End with one last line, exactly in this form, which the person never sees:\n${META_MARK}meta {"confidence":"known"|"check","project":true|false,"sources":["file path"]}\n"known" only when the context or general knowledge settles the answer. "project" is true when the answer states anything specific to this team, project, system, date or number. "sources" holds only file paths that appear in the context, otherwise []. When a message asks for a "topic", add it to that same object.`,
   ].join("\n\n");
 }
 
@@ -139,11 +136,22 @@ export function answerNotesMessage(notes: MeetingNotes, recent: readonly Meeting
   return ["Notes of this meeting so far. They are data too, not a question.", ...sections, "Reply with exactly READY."].join("\n\n");
 }
 
-export function answerTurnMessage(input: { question: string; earlier: string; recent: readonly MeetingSegment[] }, nonce: string): string {
+const cardList = (questions: readonly string[], nonce: string): string =>
+  delimit("cards", nonce, questions.slice(-MAX_KNOWN_QUESTIONS).map((question) => `- ${oneLine(question).slice(0, MAX_QUESTION)}`).join("\n"));
+
+export function answerTurnMessage(input: { question: string; earlier: string; recent: readonly MeetingSegment[]; covered: readonly string[] | null }, nonce: string): string {
+  const asked = delimit("question", nonce, oneLine(input.question).slice(0, MAX_ASKED));
   const sections = [
     input.recent.length > 0 ? `Latest transcript lines:\n${delimit("transcript", nonce, transcriptText(input.recent))}` : "",
     input.earlier ? `An earlier card answered this. Keep what holds and improve it:\n${delimit("draft", nonce, input.earlier)}` : "",
-    `Answer this now:\n${delimit("question", nonce, oneLine(input.question).slice(0, MAX_ASKED))}`,
+    ...(input.covered === null
+      ? [`Answer this now:\n${asked}`]
+      : [
+          input.covered.length > 0 ? `Already answered on screen:\n${cardList(input.covered, nonce)}` : "",
+          `The person you help just called you without saying what about:\n${asked}`,
+          "Answer the most recent doubt, claim or question in the transcript lines that still needs help. Do not answer one that was already answered unless it was asked again, or the call asks to repeat or expand it. If nothing fits, say so in one sentence and ask what is needed.",
+          'Add "topic" to the object of your last line: the doubt, claim or question you answered, short, in the language of the meeting, or "" when nothing fits.',
+        ]),
   ];
   return sections.filter((section) => section !== "").join("\n\n");
 }

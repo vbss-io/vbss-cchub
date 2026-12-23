@@ -23,6 +23,12 @@ export class CardBoard {
     return listCards(this.meetingId).map((card) => card.question);
   }
 
+  covered(except: string): string[] {
+    return listCards(this.meetingId)
+      .filter((card) => card.id !== except && card.origin !== "prep" && card.status !== "failed")
+      .map((card) => card.question);
+  }
+
   matches(question: string): MeetingCard[] {
     return listCards(this.meetingId).filter((card) => sameQuestion(card.question, question));
   }

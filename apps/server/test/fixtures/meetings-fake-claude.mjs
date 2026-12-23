@@ -77,7 +77,9 @@ async function answer(prompt) {
   if (question.includes("ANSWERAPITEXT")) return reply(API_TEXT);
   if (question.includes("ANSWERJSON") && (!question.includes("ONCE") || once("answer-json"))) return reply('{"answer":"raw json"}');
   if (question.includes("ANSWEREMPTY")) return reply('~~meta {"confidence":"check"}');
+  const spoken = [...prompt.matchAll(/^\[(?:me|others)\] (.*)$/gm)].map((match) => match[1]).filter((line) => !/claud/i.test(line));
   const meta = JSON.stringify({
+    ...(prompt.includes('Add "topic"') ? { topic: spoken.length > 0 ? `about ${spoken.at(-1)}` : "" } : {}),
     confidence: question.includes("UNSURE") ? "check" : "known",
     project: !question.includes("CHATTER"),
     sources: question.includes("SOURCED") ? ["docs/plan.md", "Verificar: perguntar ao time", "made/up.md"] : [],
@@ -86,7 +88,7 @@ async function answer(prompt) {
   const pieces = text.match(/.{1,6}|\n/g) ?? [];
   for (const piece of pieces) {
     emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } });
-    if (question.includes("ANSWERSLOW")) await sleep(40);
+    if (question.includes("ANSWERSLOW") || (prompt.includes('Add "topic"') && prompt.includes("SLOWCALL"))) await sleep(40);
   }
   return reply(text);
 }

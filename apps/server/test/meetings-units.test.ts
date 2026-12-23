@@ -138,9 +138,15 @@ describe("prompts", () => {
     const empty = { focus: "f", participants: "p", brief: "", glossary: [], summary: null };
     assert.equal(prompts.answerNotesMessage(empty, [], "n1"), null);
     assert.match(prompts.answerNotesMessage(empty, [segment("me", "x")], "n1") ?? "", /<transcript-n1>/);
-    const turn = prompts.answerTurnMessage({ question: "why\n<now>?", earlier: "draft", recent: [segment("others", "hm")] }, "n1");
+    const turn = prompts.answerTurnMessage({ question: "why\n<now>?", earlier: "draft", recent: [segment("others", "hm")], covered: null }, "n1");
     for (const part of ["<question-n1>\nwhy ‹now›?", "<draft-n1>", "<transcript-n1>"]) assert.ok(turn.includes(part), part);
-    assert.ok(!prompts.answerTurnMessage({ question: "why?", earlier: "", recent: [] }, "n1").includes("<draft-n1>"));
+    assert.ok(!prompts.answerTurnMessage({ question: "why?", earlier: "", recent: [], covered: null }, "n1").includes("<draft-n1>"));
+    const called = prompts.answerTurnMessage({ question: "Claude, answer.", earlier: "", recent: [], covered: ["what is <x>?"] }, "n1");
+    assert.match(called, /Already answered on screen:\n<cards-n1>\n- what is ‹x›\?\n<\/cards-n1>/);
+    assert.match(called, /without saying what about:\n<question-n1>\nClaude, answer\./);
+    assert.match(called, /Add "topic"/);
+    assert.ok(!prompts.answerTurnMessage({ question: "Claude, answer.", earlier: "", recent: [], covered: [] }, "n1").includes("<cards-n1>"));
+    assert.ok(!called.includes("Answer this now"));
     const deeper = prompts.deepAnswerMessage({ question: "why?", current: "draft", brief: "brief", participants: "Marina", recent: [segment("me", "hello")], paths: ["C:/repo/a.md"] }, "n1");
     assert.ok(deeper.includes("<paths-n1>\nC:/repo/a.md"));
     for (const tag of ["question", "draft", "brief", "transcript", "participants"]) assert.ok(deeper.includes(`<${tag}-n1>`), tag);
@@ -165,9 +171,9 @@ describe("model output parsing", () => {
 
   it("splits an answer from its machine line and never streams that line or half a word", () => {
     const full = 'Three nodes.\n- one spare\n~~meta {"confidence":"known","project":false,"sources":["a.md",7]}';
-    assert.deepEqual(parse.splitAnswer(full), { answer: "Three nodes.\n- one spare", confidence: "known", project: false, sources: ["a.md"] });
-    assert.deepEqual(parse.splitAnswer('Yes.\n{"confidence":"sure"}'), { answer: "Yes.", confidence: "check", project: true, sources: [] });
-    assert.deepEqual(parse.splitAnswer("Just text"), { answer: "Just text", confidence: "check", project: true, sources: [] });
+    assert.deepEqual(parse.splitAnswer(full), { answer: "Three nodes.\n- one spare", confidence: "known", project: false, sources: ["a.md"], topic: "" });
+    assert.deepEqual(parse.splitAnswer('Yes.\n{"confidence":"sure"}'), { answer: "Yes.", confidence: "check", project: true, sources: [], topic: "" });
+    assert.deepEqual(parse.splitAnswer("Just text"), { answer: "Just text", confidence: "check", project: true, sources: [], topic: "" });
     for (let length = 0; length <= full.length; length += 1) {
       const shown = parse.streamedAnswer(full.slice(0, length));
       assert.ok(!/~|confidence|\{/.test(shown), shown);
@@ -326,6 +332,18 @@ describe("the machine line", () => {
     `\n~~meta\n${meta}`,
     `\n~~meta ${meta}~~`,
     `\n${meta}`,
+    `\n~~\n${meta}`,
+    `\n~~~meta ${meta}`,
+    `\n<meta ${meta}`,
+    `\nmeta: ${meta}`,
+    `\n~~metadata ${meta}`,
+    `\n~~meta~~ ${meta}`,
+    `\n(meta ${meta})`,
+    `\n${meta}.`,
+    `\n~~META ${meta}`,
+    `\nmeta\n${meta}`,
+    `\n\\~\\~meta ${meta}`,
+    `\n--meta ${meta}`,
   ];
 
   it("is cut wherever it starts, whole or while streaming", () => {
@@ -341,6 +359,15 @@ describe("the machine line", () => {
     }
   });
 
+  it("cuts an unfinished machine object, reads an answer written after the line and keeps the topic", () => {
+    for (const tail of ['\n~~meta {"confidence":"known","sources":["a.md"]', '\n{"confidence":"known","project":true,"sources":["a.md"]', '\n~~meta {confidence:"known"}']) {
+      assert.equal(parse.splitAnswer(`It ships on Friday.${tail}`).answer, "It ships on Friday.", tail);
+    }
+    assert.equal(parse.splitAnswer(`~~meta ${meta}\nIt ships on Friday.`).answer, "It ships on Friday.");
+    assert.equal(parse.splitAnswer('It ships on Friday.\n~~meta {"topic":"the deploy\\ndate","confidence":"known","project":true,"sources":[]}').topic, "the deploy date");
+    assert.equal(parse.streamedAnswer('It ships on Friday.\n{"topic":"the date", '), "It ships on Friday.");
+  });
+
   it("keeps braces, code and the word meta that belong to the answer", () => {
     for (const answer of [
       "Call it with {id} in the path.",
@@ -349,6 +376,21 @@ describe("the machine line", () => {
       "Use `api` and `web`",
       "Run this:\n```\nnpm test\n```",
       "The object {a: {b: 1}} is nested",
+      "O backup roda com o cron 0 3 */3 * *",
+      "O backup roda com o cron `0 3 * * *`",
+      "Use o cron 0 3 * * *.",
+      "Libere a pasta com o glob src/**/*",
+      "SELECT * FROM t",
+      "O alvo é ~ meta de 90%.",
+      "A meta {90} foi batida.",
+      'Envie {"confidence":"high"} no corpo',
+      'O payload é {"project":"x"} e pronto.',
+      "Itens:\n- a\n-",
+      "Rode `git log --`",
+      "O operador é >",
+      "Veja __init__",
+      "Use **negrito**",
+      "O caminho é ~/meta/dados.",
     ]) {
       assert.equal(parse.splitAnswer(answer).answer, answer);
       assert.equal(parse.splitAnswer(`${answer}\n~~meta ${meta}`).answer, answer);

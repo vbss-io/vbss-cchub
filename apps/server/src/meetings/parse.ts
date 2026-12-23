@@ -43,6 +43,7 @@ export interface AnswerResult {
 
 export interface LiveResult extends AnswerResult {
   project: boolean;
+  topic: string;
 }
 
 export interface CheckResult {
@@ -131,43 +132,58 @@ export function parseGate(text: string): string | null {
   return null;
 }
 
-const MARKER = new RegExp(String.raw`${META_MARK.slice(0, 1)}{1,2}\s*meta\b|\bmeta\s*\{\s*"(?:confidence|project|sources)"`, "i");
-const DECORATION = /(?:^|\s+)(?:\x60{3}\w*|[-*>_\x60]+)\s*$/;
+const MARKER = new RegExp(
+  String.raw`${META_MARK}[ \t]*meta(?:data)?\b|~[ \t]*meta(?=[\s~*:]*(?:\{|$))|\bmeta\s*\{\s*"(?:confidence|project|sources|topic)"`,
+  "i",
+);
+const TAIL_OBJECT = /\{\s*"(?:confidence|project|sources|topic)"\s*:/g;
+const OBJECT_END = /^[\s\x60~*_.)\]>-]*$/;
+const MAX_TAIL_OBJECTS = 8;
+const GLUED = /(?<=^|\s)[\\~<([*_\x60-]+$/;
+const TAG_WORD = /(?:(?<=^|\s)[\\~<([*_\x60-]+|(?<=^|\n|[.!?][ \t]))meta\w*[\\~*:_\])>\x60]*$/i;
+const BULLET_LINE = /(?<=^|\n)[ \t]*[-*>]+[ \t]*$/;
+const LOOSE_TILDES = /(?<=^|\s)[\\~]{2,}$/;
+const OPEN_FENCE = /\x60{3}\w*$/;
+const HELD = /(?<=^|\s)(?:[\\<([*_\x60-]*~[\\~]*[ \t]*(?:m|me|met|meta\w*)?|[\\<([*_\x60-]*meta\w*|\\+)[\\~*:_\])>\x60]*\s*$/i;
+const HELD_BULLET = /(?<=^|\n)[ \t]*[-*>]+\s*$/;
 
-function undecorated(text: string): string {
-  let body = text.trimEnd();
-  while (DECORATION.test(body)) {
-    const closesFence = /\x60{3}\s*$/.test(body) && (body.match(/\x60{3}/g)?.length ?? 0) % 2 === 0;
-    if (closesFence) break;
-    body = body.replace(DECORATION, "").trimEnd();
-  }
-  return body;
+function closedFences(body: string): string {
+  const fences = body.match(/\x60{3}/g)?.length ?? 0;
+  return fences % 2 === 1 ? body.replace(OPEN_FENCE, "").trimEnd() : body;
 }
 
 function trailingMeta(text: string): number {
-  const end = text.replace(/[\s\x60~*]+$/, "");
-  if (!end.endsWith("}")) return -1;
-  for (let open = end.lastIndexOf("{"); open >= 0; open = open === 0 ? -1 : end.lastIndexOf("{", open - 1)) {
-    try {
-      const value: unknown = JSON.parse(end.slice(open));
-      if (value && typeof value === "object" && "confidence" in value) return open;
-    } catch {
-      continue;
-    }
+  for (const match of [...text.matchAll(TAIL_OBJECT)].slice(-MAX_TAIL_OBJECTS)) {
+    const close = closingBrace(text, match.index);
+    if (close < 0) return match.index;
+    if (OBJECT_END.test(text.slice(close + 1)) && jsonObjects(text.slice(match.index, close + 1)).some((value) => "confidence" in value)) return match.index;
   }
   return -1;
+}
+
+function unwrapped(prefix: string, bare: boolean): string {
+  const unmarked = bare ? prefix.trimEnd().replace(TAG_WORD, "") : prefix.replace(GLUED, "");
+  return closedFences(unmarked.replace(BULLET_LINE, "").trimEnd().replace(LOOSE_TILDES, "").trimEnd());
+}
+
+function afterObject(meta: string): string {
+  const open = meta.indexOf("{");
+  const close = open < 0 ? -1 : closingBrace(meta, open);
+  return close < 0 ? "" : meta.slice(close + 1).replace(/^[\s\x60~*]+/, "");
 }
 
 function bodyAndMeta(text: string): { body: string; meta: string } {
   const marked = text.search(MARKER);
   const at = marked >= 0 ? marked : trailingMeta(text);
-  return at < 0 ? { body: text, meta: "" } : { body: undecorated(text.slice(0, at)), meta: text.slice(at) };
+  if (at < 0) return { body: text, meta: "" };
+  const meta = text.slice(at);
+  return { body: unwrapped(text.slice(0, at), marked < 0) || afterObject(meta), meta };
 }
 
 function unfinishedTail(text: string): string {
   const open = text.lastIndexOf("{");
-  const json = open >= 0 && /^\{\s*(?:"(?:c|p|s|$)|$)/.test(text.slice(open)) && !text.slice(open).includes("}");
-  return undecorated((json ? text.slice(0, open) : text).replace(/(?:^|\s)[*_\x60]*(?:~+\s*(?:m|me|met|meta)?|meta)\s*$/i, ""));
+  const json = open >= 0 && /^\{\s*(?:"(?:c|p|s|t|$)|$)/.test(text.slice(open)) && !text.slice(open).includes("}");
+  return closedFences((json ? text.slice(0, open) : text).replace(HELD, "").replace(HELD_BULLET, "").trimEnd());
 }
 
 export function splitAnswer(text: string): LiveResult {
@@ -178,6 +194,7 @@ export function splitAnswer(text: string): LiveResult {
     confidence: value.confidence === "known" ? "known" : "check",
     project: value.project !== false,
     sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE),
+    topic: clean(value.topic, MAX_QUESTION).replace(/\s+/g, " "),
   };
 }
 

@@ -25,17 +25,29 @@ const PREAMBLE = /^(?:(?:entao|ta|beleza|blz|and|but|e|mas|ai|agora|olha|o|oh|ok
 
 const PT_VERBS = "diz|diga|dizer|fala|fale|falar|explica|explique|explicar|mostra|mostre|mostrar|lista|liste|listar|resume|resuma|resumir|responde|responda|responder|verifica|verifique|verificar|confere|confira|conferir|checa|cheque|checar|procura|procure|procurar|pesquisa|pesquise|pesquisar|busca|busque|buscar|lembra|lembre|lembrar|passa|passe|passar|manda|mande|mandar|conta|conte|contar|ajuda|ajude|ajudar|traz|traga|trazer|compara|compare|comparar|calcula|calcule|calcular";
 
-const OBJECT = String.raw`(?=\s*(?:[,.!?;:]|$)|\s+(?:me|nos|pra|para|o|os|as|a(?! gente)|um|uma|isso|isto|essa|esse|esses|essas|aqui|ai|qual|quais|quanto|quanta|quantos|quantas|como|onde|quem|quando|por que|porque|o que|se|sobre|tudo|the|this|that|these|those|it|us|our|your|their|all|which|what|how|who|whether|if|why|when|where|an)\b)`;
+const IMPERATIVES =
+  "explica|explique|mostra|mostre|lista|liste|resume|resuma|responde|responda|verifica|verifique|confere|confira|checa|cheque|procura|procure|pesquisa|pesquise|busca|busque|compara|compare|calcula|calcule|explain|list|summarize|summarise|answer|check|find|describe|tell|show|give|remind|help|verify|calculate";
 
 const REQUESTS: readonly RegExp[] = [
   new RegExp(String.raw`^me (?:${PT_VERBS}|da|de)\b`),
-  new RegExp(String.raw`^(?:explica|explique|mostra|mostre|lista|liste|resume|resuma|responde|responda|verifica|verifique|confere|confira|checa|cheque|procura|procure|pesquisa|pesquise|busca|busque|compara|compare|calcula|calcule)${OBJECT}`),
-  /^(?:diz|diga|fala|fale|passa|passe|manda|mande|conta|conte|lembra|lembre|traz|traga) (?:me|pra|para|ai|a|o|as|os|qual|quais|quanto|quantos|como|onde|sobre)\b/,
+  new RegExp(String.raw`^(?:${IMPERATIVES})(?=\s+\S|,\s*(?:por favor|please|pra mim|para mim)\b)`),
+  /^(?:diz|diga|fala|fale|manda|mande|conta|conte|lembra|lembre|traz|traga) (?:me|pra|para|ai|a|o|as|os|qual|quais|quanto|quantos|como|onde|sobre)\b/,
+  /^(?:passa|passe) (?:me|pra|para|ai)\b/,
   new RegExp(String.raw`^(?:eu )?(?:(?:preciso|quero|queria|gostaria) (?:que (?:voce|vc|tu) \w+|saber)|(?:voce|vc)? ?(?:pode|poderia|consegue|conseguiria) (?:me )?(?:${PT_VERBS}|ver|dar))\b`),
-  /^(?:tell|show|give|remind|help) (?:me|us)\b/,
-  new RegExp(String.raw`^(?:explain|list|summarize|summarise|answer|compare|check|find|describe)${OBJECT}`),
   /^(?:can|could|would|will) you\b/,
   /^i (?:need|want) (?:you to|to know)\b/,
+];
+
+const OPENER =
+  "o|a|os|as|um|uma|isso|isto|essa|esse|essas|esses|esta|este|aquele|aquela|se|que|porque|por|pra|para|me|nos|ai|aqui|como|onde|quem|qual|quais|quando|quanto|quantos|tudo|the|an|this|that|these|those|it|us|our|your|their|my|if|whether|what|how|why|who|where|when|which|all";
+
+const NARRATION: readonly RegExp[] = [
+  /^\w+ (?:do|da|dos|das|of)\b/,
+  /^\w+ de (?!novo\b|volta\b|uma\b|forma\b)/,
+  new RegExp(String.raw`^\w+ (?!(?:${OPENER})\b)[\w-]+ (?:esta|ta|foi|ficou|saiu|is|are|was|were|went|has|will)\b`),
+  /^\w+ bem\b(?! (?:rapido|rapidinho|curto|resumido|devagar|simples|direitinho))/,
+  /,\s*\w+(?:ou|iu|eu)[.!\s]*$/,
+  /\b(?:later|mais tarde)[.!\s]*$/,
 ];
 
 const fold = (text: string): string =>
@@ -58,7 +70,7 @@ export const namesAssistant = (text: string): boolean => {
 const startsRequest = (folded: string): boolean =>
   folded.split(/(?<=[.!?;])\s+/).some((sentence) => {
     const body = sentence.replace(PREAMBLE, "");
-    return REQUESTS.some((pattern) => pattern.test(body));
+    return REQUESTS.some((pattern) => pattern.test(body)) && !NARRATION.some((pattern) => pattern.test(body));
   });
 
 const ASSISTANT = new RegExp(String.raw`^(?:${NAME}|cloud)$`);
@@ -68,47 +80,52 @@ const CALL_VERBS = new Set(
 );
 
 const POINTERS = new Set(
-  "isso isto aquilo essa esse esta este aquela aquele ela ele pergunta duvida questao ai agora aqui ali favor por pra para mim me nos eu voce vc tu pode poderia consegue conseguiria da de do o a os as um uma que e ou la ainda ja logo rapido gente pessoal cara card this that it one the question now please pls can could would will you us for again hey oi ei ola".split(
+  "isso isto aquilo essa esse esta este aquela aquele ela ele dele dela deles delas ultima ultimo melhor novo mais out pergunta duvida questao ai agora aqui ali favor por pra para mim me nos eu voce vc tu pode poderia consegue conseguiria da de do o a os as um uma que e ou la ainda ja logo rapido gente pessoal cara card this that it one the question now please pls can could would will you us for again hey oi ei ola".split(
     " ",
   ),
 );
+
+const ASKS = new Set([...CALL_VERBS, "acha", "achas", "think"]);
 
 const plainWords = (text: string): string[] => wordsOf(fold(text).replace(/ô/g, "o"));
 
 export const isTopiclessCall = (text: string): boolean => {
   if (!namesAssistant(text)) return false;
   const words = plainWords(text).filter((word) => !ASSISTANT.test(word));
-  return words.some((word) => CALL_VERBS.has(word)) && words.every((word) => CALL_VERBS.has(word) || POINTERS.has(word) || FILLERS.has(word));
+  return words.some((word) => ASKS.has(word)) && words.every((word) => ASKS.has(word) || POINTERS.has(word) || FILLERS.has(word));
 };
 
+const GREETING = /^(?:oi|ola|ei|e ai|hey|hi|hello|fala|bom dia|boa tarde|boa noite|good morning|good afternoon)(?: a tod[oa]s| \p{L}+)?\s*[,!.]+\s*/u;
+const OPENING = /^(?:(?:bom dia|boa tarde|boa noite|good morning|good afternoon|entao|ta|ok|okay|e|ai|mas|so|well|and|bom|oi|ola|ei|hey|hi|hello|cara|pessoal|gente|galera|everyone|guys)(?: |$))+/;
+const CLOSING = /(?: (?:pessoal|gente|galera|everyone|guys|ai|agora|now))+$/;
+
 const PHATIC: readonly RegExp[] = [
-  /^(?:(?:oi|ola|bom dia|boa tarde|boa noite|e ai|hello|hi|hey|good morning)[\s,!.]*)*(?:(?:e )?(?:como (?:e que )?)?(?:voce|voces|vc)? ?(?:ta|esta|estao|vai|vao)? ?(?:tudo (?:bem|bom|certo|ok|joia|tranquilo)|how are you(?: doing)?|how(?: is|'s) it going))(?: com (?:voce|voces))?(?: (?:pessoal|gente|galera|everyone|guys))?[\s?!.]*$/,
-  /^como (?:e que )?(?:voce|voces|vc) (?:ta|esta|estao|vai|vao)(?: hoje)?[\s?!.]*$/,
-  /\b(?:(?:me )?(?:ouvindo|ouvem|escutando|escutam)|(?:me|nos) (?:ouvir|escutar|ouve|escuta)|da(?:ndo)? (?:pra|para) (?:ver|ouvir|enxergar)|(?:ta|esta) aparecendo|(?:can|do) (?:you|y'all) (?:hear|see) (?:me|us|my)|am i audible|is my screen)\b/,
-  /^(?:(?:beleza|ok|okay|certo|tudo certo|fechou|fechado|combinado|pode ser|vamos la|all good|makes sense)[\s,]*)(?:pessoal|gente|galera|everyone|guys)?[\s?!.]*$/,
-  /^(?:e )?(?:alguma|alguem tem (?:alguma )?|algum|qualquer|mais alguma|mais alguem (?:com |tem )?)\s*(?:pergunta|duvida)s?(?: ai)?[\s?!.]*$/,
-  /^(?:any (?:questions|doubts)|questions)[\s?!.]*$/,
-  /^(?:(?:e|mas|entao)\s+)?(?:(?:voces|voce|vcs) )?(?:entendeu|entenderam|entende|sacou|sacaram|viu|viram|faz sentido|deu (?:pra|para) entender|got it|does that make sense|you know)(?: (?:pessoal|gente|galera|everyone|guys))?[\s?!.]*$/,
+  /^(?:tudo (?:bem|bom|certo|ok|joia|tranquilo)(?: com (?:voces?|vcs?))?(?: por ai)?|como (?:vai|vao)(?: voces?| vcs?)?|como (?:e que )?(?:voces?|vcs?) (?:ta|esta|estao|vai|vao)(?: hoje)?|how are you(?: doing)?(?: today)?|how(?:['\u2019]?s| is) it going)$/,
+  /^(?:(?:voces?|vcs?) )?(?:(?:ta|esta|estao|conseguem?) )?(?:me |nos )?(?:ouvindo|ouvem|ouve|ouvir|escutando|escutam|escuta|escutar)(?: bem| direito)?$/,
+  /^(?:(?:voces?|vcs?) )?(?:(?:ta|esta|estao|conseguem?) )?(?:vendo|ver|veem|ve|enxergando|enxergam) (?:a )?minha tela$/,
+  /^(?:(?:ta|esta) )?da(?:ndo)? (?:pra|para) (?:me )?(?:ver|ouvir|enxergar)(?: (?:a )?(?:minha )?tela)?(?: bem)?$/,
+  /^(?:(?:a )?(?:minha )?tela )?(?:(?:ta|esta) )?aparecendo(?: (?:a )?(?:minha )?tela)?$/,
+  /^meu audio (?:ta|esta) (?:bom|ok|saindo)$/,
+  /^(?:(?:can|do) (?:you|y'all) (?:hear|see) (?:me|us|my screen)(?: ok| okay| well| clearly)?|am i audible|is my screen (?:visible|showing|up))$/,
+  /^(?:beleza|certo|tudo certo|fechou|fechado|combinado|pode ser|vamos la|all good|makes sense|isn['\u2019]?t it|is it not|nao e|sabe|sabem|(?:podemos|vamos) comecar|shall we (?:start|begin))$/,
+  /^(?:(?:(?:alguma|algum|mais alguma|qualquer|alguem tem(?: alguma| mais alguma)?|mais alguem(?: com| tem)?) )?(?:pergunta|duvida)s?|any (?:other |more )?(?:questions|doubts)|questions)$/,
+  /^(?:(?:voces?|vcs?) )?(?:entendeu|entenderam|entende|sacou|sacaram|viu|viram|faz sentido|deu (?:pra|para) entender|got it|does that make sense|you know)$/,
 ];
 
-const TAG = /(?:\bne|[,;.\u2014-]\s*(?:certo|entendeu|entenderam|entende|sabe|ta|ta bom|ok|okay|beleza|nao e|nao|verdade|concorda|concordam|isso|viu|viram|fechou|right|correct|yeah|you know))\s*\?+["'\u201d\u2019)\]]*$/;
-
-const QUESTION_WORD = String.raw`(?:(?:quando|como)(?! (?:eu|a gente|ele|ela|voce|voces|eles|falei|disse|ja|te)\b)|onde|cade|quem|qual|quais|quanto|quantos|quanta|quantas|o que|por que|que (?:dia|horas?)|when|how|where|who|what|which|why|whose)`;
-const ASKS_FIRST = new RegExp(String.raw`^(?:(?:sabe|sabem|voce sabe|do you know)\s+)?${QUESTION_WORD}\b`);
-const ASKS_LAST = /\b(?:quando|como|onde|quem|qual|quanto|quantos|o que|por que)$/;
-
-function realQuestion(folded: string): boolean {
-  const sentences = folded.split(/(?<=[.!?])\s+/);
-  return sentences.some((sentence) => {
-    if (!/\?["'\u201d\u2019)\]]*$/.test(sentence)) return false;
-    const whole = sentence.replace(/ô/g, "o");
-    if (PHATIC.some((pattern) => pattern.test(whole) || pattern.test(whole.replace(PREAMBLE, "")))) return false;
-    if (wordsOf(whole).every((word) => FILLERS.has(word))) return false;
-    if (!TAG.test(whole)) return true;
-    const body = whole.replace(TAG, "").replace(/[\s,;:.-]+$/, "");
-    return ASKS_LAST.test(body) || body.split(/[,;:]\s*/).some((clause) => ASKS_FIRST.test(clause.replace(PREAMBLE, "")));
+const phatic = (folded: string): boolean =>
+  folded.split(/(?<=[.!?])\s+/).every((sentence) => {
+    const words = sentence
+      .replace(GREETING, "")
+      .replace(/[^\p{L}\p{N}'\u2019]+/gu, " ")
+      .trim()
+      .replace(OPENING, "")
+      .replace(CLOSING, "");
+    return words === "" || PHATIC.some((pattern) => pattern.test(words));
   });
-}
+
+const TAG = /(?:\bne|[,;.\u2014-]\s*(?:certo|entendeu|entenderam|entende|sabe|ta|ta bom|ok|okay|beleza|pode ser|nao e|nao|verdade|concorda|concordam|isso|viu|viram|fechou|right|correct|yeah|you know))\s*\?+["'\u201d\u2019)\]]*$/;
+
+const QUESTION_WORD = /\b(?:quando|como|onde|cade|quem|qual|quais|quanto|quantos|quanta|quantas|o que|por que|pra que|para que|que (?:dia|horas?)|when|how|where|who|what|which|why|whose)\b/;
 
 export function classifyLine(text: string): LineKind {
   const folded = fold(text);
@@ -120,9 +137,11 @@ export function classifyLine(text: string): LineKind {
   }
   if (substance.length === 0) return "noise";
   const asked = /\?["'\u201d\u2019)\]]*$/.test(folded);
-  if (asked && realQuestion(folded)) return "question";
   const bare = folded.replace(/ô/g, "o");
-  if (words.length >= 2 && startsRequest(bare) && !PHATIC.some((pattern) => pattern.test(bare))) return "request";
+  if (!phatic(bare)) {
+    if (asked && !(TAG.test(bare) && !QUESTION_WORD.test(bare))) return "question";
+    if (words.length >= 2 && startsRequest(bare)) return "request";
+  }
   return words.length < 2 && !asked ? "noise" : "statement";
 }
 

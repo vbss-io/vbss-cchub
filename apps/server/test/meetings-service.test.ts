@@ -505,28 +505,65 @@ describe("what gets heard", () => {
     await stopMeeting(id);
   });
 
-  it("answers a call without a topic with the latest question as the card title", async () => {
+  it("lets the answer lane choose the topic of a call that names none, and titles the card with it", async () => {
     mount();
     const id = await startMeeting();
     const engine = engineOf();
     const live = (): MeetingCard[] => detail(id).cards.filter((card) => card.origin !== "prep");
+    const asked = (): string[] => asks().map((record) => record.prompt ?? "").filter((prompt) => prompt.includes("without saying what about"));
     engine.say("me", "Claudio, help.");
-    await until(() => live().length === 1, "a card with nothing to point at");
-    assert.equal((await settled(id, "Claudio, help.")).status, "ready");
+    await until(() => live().length === 1, "a card for the call");
+    await until(() => live()[0]?.status === "ready", "the first answer");
+    assert.equal(live()[0]?.question, "Claudio, help.");
     engine.say("others", "How many nodes does the cluster have?");
     await settled(id, "How many nodes does the cluster have?");
-    engine.say("others", "Tudo bem?");
-    engine.say("me", "Claudio, responde isso.");
-    await until(() => live().length === 3, "a card for the call");
-    assert.equal(live()[2]?.question, "How many nodes does the cluster have?");
-    await settled(id, "How many nodes does the cluster have?");
-    engine.say("others", "Marina asked about the ANSWERSLOW budget yesterday");
-    engine.say("me", "Cláudio, explica.");
-    await until(() => live().length === 4, "a card for the reported question");
-    assert.equal(live()[3]?.question, "Marina asked about the ANSWERSLOW budget yesterday");
-    engine.say("me", "Claude, answer that.");
+    engine.say("others", "Nobody knows the password of the new vault.");
+    engine.say("me", "Claudio, responde.");
+    await until(() => live()[2]?.question === "about Nobody knows the password of the new vault.", "the chosen topic as the title");
+    assert.equal(live()[2]?.status, "ready");
+    const turn = asked().at(-1) ?? "";
+    assert.match(turn, /Already answered on screen:\n<cards-[0-9a-f]+>\n- How many nodes does the cluster have\?\n</);
+    assert.doesNotMatch(turn, /- Claudio/);
+    assert.match(turn, /Nobody knows the password of the new vault/);
+    assert.match(turn, /Add "topic"/);
+    assert.equal(live()[1]?.question, "How many nodes does the cluster have?");
+    assert.equal(asks().filter((record) => questionOf(record) === "How many nodes does the cluster have?").length, 1);
+    await stopMeeting(id);
+  });
+
+  it("never renames or replaces the card of somebody else when a call and the next sentence follow it", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const live = (): MeetingCard[] => detail(id).cards.filter((card) => card.origin !== "prep");
+    engine.say("others", "Is the ANSWERSLOW migration on schedule for the whole platform team?");
+    await until(() => live().length === 1, "the card of the other speaker");
+    engine.say("me", "Claudio, responde.", 500_000, 800);
+    engine.say("me", "How much is the support plan?", 501_500, 800);
+    await until(() => live().length === 2 && live()[1]?.question === "Claudio, responde. How much is the support plan?", "the call card extended by its own speaker");
+    engine.say("me", "Is the ANSWERSLOW migration on schedule for the whole platform team?", 600_000, 800);
+    engine.say("me", "Who signs it off?", 601_500, 800);
+    await until(() => live().length === 3, "a card of its own for the next sentence");
+    await until(() => live().every((card) => card.status === "ready"), "all answered");
+    assert.deepEqual(
+      live().map((card) => card.question),
+      ["Is the ANSWERSLOW migration on schedule for the whole platform team?", "Claudio, responde. How much is the support plan?", "Who signs it off?"],
+    );
+    await stopMeeting(id);
+  });
+
+  it("keeps one card for a call repeated while its answer is on the way", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const live = (): MeetingCard[] => detail(id).cards.filter((card) => card.origin !== "prep");
+    engine.say("others", "The SLOWCALL rollout is the one nobody understands, not even the people who wrote it down last quarter.");
+    engine.say("me", "Claudio, responde.", 500_000, 800);
+    await until(() => live().length === 1, "a card for the call");
+    engine.say("others", "Claudio, responde.", 510_000, 800);
+    engine.say("me", "Claudio, responde.", 511_000, 800);
     await pause(150);
-    assert.equal(live().length, 4);
+    assert.equal(live().length, 1);
     await stopMeeting(id);
   });
 
