@@ -30,6 +30,54 @@ after(() => {
 
 const segment = (channel: "me" | "others", text: string, startMs = 0, endMs = 1000): MeetingSegment => ({ id: 1, channel, startMs, endMs, text, sttMs: 1, queueMs: 0 });
 
+describe("same question", () => {
+  const different: readonly [string, string][] = [
+    ["Quando é o deploy?", "Como é o deploy?"],
+    ["Quando é o deploy?", "Onde é o deploy?"],
+    ["Qual é o prazo da fase 1?", "Qual é o prazo da fase 2?"],
+    ["Qual é o prazo da fase 1?", "Qual é o prazo da fase?"],
+    ["O deploy foi aprovado pelo cliente?", "O deploy não foi aprovado pelo cliente?"],
+    ["Quem é o dono do contrato A?", "Quem é o dono do contrato B?"],
+    ["Quem é o dono do contrato A?", "Quem é o dono do contrato?"],
+    ["Qual o IP do servidor de dev?", "Qual o IP do servidor de produção?"],
+    ["Qual a versão do Postgres em produção?", "Qual a versão do MongoDB em produção?"],
+    ["Quando começa o projeto?", "Quem começa o projeto?"],
+    ["Qual o prazo do projeto?", "Quem é do projeto?"],
+    ["O serviço A chama o B?", "O serviço B chama o A?"],
+    ["Subimos com backup?", "Subimos sem backup?"],
+    ["Quando foi o deploy?", "Quando vai ser o deploy?"],
+    ["Alguém sabe C#?", "Alguém sabe C++?"],
+    ["When is the deploy?", "How is the deploy?"],
+    ["What is the deadline for phase one?", "What is the deadline for phase two?"],
+    ["Is the release approved?", "Is the release not approved?"],
+    ["Is there a backup?", "Is there no backup?"],
+    ["Why did we pick the cluster?", "Who did pick the cluster?"],
+    ["Who owns contract A?", "Who owns contract B?"],
+    ["Can we ship on Monday?", "Can't we ship on Monday?"],
+    ["What did we decide?", "What will we decide?"],
+    ["", "anything"],
+    ["?", "?"],
+  ];
+  const same: readonly [string, string][] = [
+    ["Qual é o prazo do deploy?", "Qual o prazo de deploy?"],
+    ["Quando é a migração?", "quando e a migracao"],
+    ["Então, quanto custa o banco?", "Quanto custa o banco?"],
+    ["E qual é o prazo?", "Qual o prazo?"],
+    ["What is the deploy deadline?", "what is THE deploy deadline"],
+    ["What's the budget?", "What is the budget?"],
+    ["So who owns the runbook?", "Who owns the runbook"],
+    ["Who owns contract A?", "who owns contract A"],
+  ];
+
+  it("tells apart questions that differ in any word that changes the answer", () => {
+    for (const [a, b] of different) assert.equal(sameQuestion(a, b), false, `${a} | ${b}`);
+  });
+
+  it("joins only wordings that differ in case, accents, punctuation or filler", () => {
+    for (const [a, b] of same) assert.equal(sameQuestion(a, b), true, `${a} | ${b}`);
+  });
+});
+
 describe("text similarity", () => {
   it("treats reworded duplicates as one question and different subjects as two", () => {
     assert.equal(sameQuestion("What is the deploy deadline?", "what is THE deploy deadline"), true);
@@ -261,6 +309,51 @@ describe("failures in plain words", () => {
     }
     assert.equal(parse.parseAnswer('{"answer":"`api` is the name"}')?.answer, "`api` is the name");
     assert.equal(parse.streamedAnswer("`api` is it. Yes \nnext "), "`api` is it. Yes \nnext");
+  });
+});
+
+describe("the machine line", () => {
+  const meta = '{"confidence":"known","project":true,"sources":["docs/plan.md"]}';
+  const tails = [
+    `\n~~meta ${meta}`,
+    ` ~~meta ${meta}`,
+    `\n- ~~meta ${meta}`,
+    `\n**~~meta** ${meta}`,
+    `\nmeta ${meta}`,
+    `\n~meta ${meta}`,
+    `\n\`\`\`json\n${meta}\n\`\`\``,
+    `\n{"project":true,"confidence":"known","sources":[]}`,
+    `\n~~meta\n${meta}`,
+    `\n~~meta ${meta}~~`,
+    `\n${meta}`,
+  ];
+
+  it("is cut wherever it starts, whole or while streaming", () => {
+    for (const tail of tails) {
+      const text = `It ships on Friday.${tail}`;
+      assert.deepEqual([parse.splitAnswer(text).answer, parse.splitAnswer(text).confidence], ["It ships on Friday.", "known"], tail);
+      for (const step of [1, 3]) {
+        for (let length = 1; length <= text.length; length += step) {
+          const shown = parse.streamedAnswer(text.slice(0, length));
+          assert.ok(!/[{}~\`*]|meta|confidence|(^|\n)-/.test(shown), `${JSON.stringify(tail)} showed ${JSON.stringify(shown)}`);
+        }
+      }
+    }
+  });
+
+  it("keeps braces, code and the word meta that belong to the answer", () => {
+    for (const answer of [
+      "Call it with {id} in the path.",
+      'The body is {"name":"x"}',
+      "A meta é 90 por cento.",
+      "Use `api` and `web`",
+      "Run this:\n```\nnpm test\n```",
+      "The object {a: {b: 1}} is nested",
+    ]) {
+      assert.equal(parse.splitAnswer(answer).answer, answer);
+      assert.equal(parse.splitAnswer(`${answer}\n~~meta ${meta}`).answer, answer);
+      assert.equal(parse.streamedAnswer(`${answer} and `), `${answer} and`);
+    }
   });
 });
 

@@ -136,7 +136,7 @@ describe("answer desk", () => {
     const desk = new AnswerDesk({
       open: () => {
         const index = opened.length;
-        const fake = fakeLane((message) => (message === "context" ? (options.warm?.(index) ?? ok("READY")) : (options.turn?.(message, index) ?? ok(`re: ${message}`))));
+        const fake = fakeLane((message) => (message.startsWith("context") ? (options.warm?.(index) ?? ok("READY")) : (options.turn?.(message, index) ?? ok(`re: ${message}`))));
         opened.push(fake);
         return fake.lane;
       },
@@ -194,6 +194,27 @@ describe("answer desk", () => {
     assert.ok(version >= 5);
     assert.ok(opened.slice(0, 3).every((fake) => fake.killed()));
     desk.close();
+  });
+
+  it("warms once more a slot whose lane wore out while its replacement was still warming", async () => {
+    let version = 0;
+    let release: () => void = () => undefined;
+    let held: Promise<void> | null = null;
+    const { desk, opened, done, job } = harness({ turnsPerLane: 1, context: async () => [`context ${++version}`], warm: async () => (await held, ok("READY")) });
+    desk.start();
+    await until(() => opened.length === 2 && opened[1]?.asked.length === 1, "two warm lanes");
+    held = new Promise<void>((resolve) => (release = resolve));
+    const refreshed = desk.refresh();
+    await until(() => opened.length === 3, "a replacement warming");
+    desk.submit(job("late line"));
+    await until(() => done.length === 1, "the answer on the old lane");
+    assert.ok(opened[0]?.asked.includes("late line"));
+    release();
+    await refreshed;
+    await until(() => opened.length === 5 && opened.slice(3).every((fake) => fake.asked.length === 1), "one more warm for that slot");
+    assert.ok(opened[2]?.killed() && !opened[3]?.killed());
+    desk.close();
+    assert.ok(opened.every((fake) => fake.killed()));
   });
 
   it("fails what is waiting when no lane can be opened, and tries again later", async () => {

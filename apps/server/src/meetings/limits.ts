@@ -4,6 +4,7 @@ export interface MeetingLimits {
   echoHoldMs: number;
   echoSlackMs: number;
   joinGapMs: number;
+  gateRepeatMs: number;
   streamEveryMs: number;
   answerTimeoutMs: number;
   answerWarmTimeoutMs: number;
@@ -30,6 +31,7 @@ export const MEETING_LIMITS: MeetingLimits = {
   echoHoldMs: 700,
   echoSlackMs: 1000,
   joinGapMs: 1500,
+  gateRepeatMs: 60_000,
   streamEveryMs: 200,
   answerTimeoutMs: 25_000,
   answerWarmTimeoutMs: 90_000,

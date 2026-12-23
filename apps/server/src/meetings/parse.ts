@@ -131,12 +131,43 @@ export function parseGate(text: string): string | null {
   return null;
 }
 
-const META_LINE = new RegExp(String.raw`^\s*(?:\x60*\s*${META_MARK}|\{\s*"confidence")`);
+const MARKER = new RegExp(String.raw`${META_MARK.slice(0, 1)}{1,2}\s*meta\b|\bmeta\s*\{\s*"(?:confidence|project|sources)"`, "i");
+const DECORATION = /(?:^|\s+)(?:\x60{3}\w*|[-*>_\x60]+)\s*$/;
+
+function undecorated(text: string): string {
+  let body = text.trimEnd();
+  while (DECORATION.test(body)) {
+    const closesFence = /\x60{3}\s*$/.test(body) && (body.match(/\x60{3}/g)?.length ?? 0) % 2 === 0;
+    if (closesFence) break;
+    body = body.replace(DECORATION, "").trimEnd();
+  }
+  return body;
+}
+
+function trailingMeta(text: string): number {
+  const end = text.replace(/[\s\x60~*]+$/, "");
+  if (!end.endsWith("}")) return -1;
+  for (let open = end.lastIndexOf("{"); open >= 0; open = open === 0 ? -1 : end.lastIndexOf("{", open - 1)) {
+    try {
+      const value: unknown = JSON.parse(end.slice(open));
+      if (value && typeof value === "object" && "confidence" in value) return open;
+    } catch {
+      continue;
+    }
+  }
+  return -1;
+}
 
 function bodyAndMeta(text: string): { body: string; meta: string } {
-  const lines = text.split("\n");
-  const at = lines.findIndex((line) => META_LINE.test(line));
-  return at < 0 ? { body: text, meta: "" } : { body: lines.slice(0, at).join("\n"), meta: lines.slice(at).join("\n") };
+  const marked = text.search(MARKER);
+  const at = marked >= 0 ? marked : trailingMeta(text);
+  return at < 0 ? { body: text, meta: "" } : { body: undecorated(text.slice(0, at)), meta: text.slice(at) };
+}
+
+function unfinishedTail(text: string): string {
+  const open = text.lastIndexOf("{");
+  const json = open >= 0 && /^\{\s*(?:"(?:c|p|s|$)|$)/.test(text.slice(open)) && !text.slice(open).includes("}");
+  return undecorated((json ? text.slice(0, open) : text).replace(/(?:^|\s)[*_\x60]*(?:~+\s*(?:m|me|met|meta)?|meta)\s*$/i, ""));
 }
 
 export function splitAnswer(text: string): LiveResult {
@@ -152,9 +183,7 @@ export function splitAnswer(text: string): LiveResult {
 
 export function streamedAnswer(partial: string): string {
   const complete = partial.slice(0, Math.max(partial.lastIndexOf(" "), partial.lastIndexOf("\n")) + 1);
-  const lines = bodyAndMeta(complete).body.split("\n");
-  if (/^\s*[~{`]/.test(lines.at(-1) ?? "")) lines.pop();
-  const shown = clean(lines.join("\n"), MAX_ANSWER);
+  const shown = clean(unfinishedTail(bodyAndMeta(complete).body), MAX_ANSWER);
   return STRUCTURED.test(shown) ? "" : shown;
 }
 

@@ -26,6 +26,17 @@ describe("maskSecrets", () => {
     "`password`: `Aurora903x`",
     '"clientSecret": "Aurora903x"',
     "-----BEGIN RSA PRIVATE KEY-----\nAurora903x\ncut here",
+    'variable "db_password" {\n  type = string\n  default = "Aurora903x"\n}',
+    "Endpoint=sb://x.net/;SharedAccessKeyName=root;SharedAccessKey=Aurora903x/abc=",
+    "DefaultEndpointsProtocol=https;AccountName=a;AccountKey=Aurora903x+abc==",
+    "Authorization: Bearer Aurora903xAurora903x",
+    '"Authorization": "Basic Aurora903x=="',
+    "curl -H 'bearer Aurora903x.Aurora903x.sig'",
+    "<tr><td>Senha</td><td>Aurora903x</td></tr>",
+    "<th>API key</th>\n<td><code>Aurora903x</code></td>",
+    "<dt>Client secret</dt><dd>Aurora903x</dd>",
+    "<b>password</b>: Aurora903x",
+    "- name: DB_PASSWORD\n  # rotated\n  value: Aurora903x",
   ]) {
     it(`hides the value in ${line.split("\n")[0]}`, () => {
       const masked = maskSecrets(`before ${line}`);
@@ -34,7 +45,16 @@ describe("maskSecrets", () => {
     });
   }
 
-  for (const line of ["Token: expira em 15 minutos", "A senha do cliente muda todo mês.", "O secret fica no cofre.", "Use tokens: apenas no servidor"]) {
+  for (const line of [
+    "Token: expira em 15 minutos",
+    "A senha do cliente muda todo mês.",
+    "O secret fica no cofre.",
+    "Use tokens: apenas no servidor",
+    "<tr><th>Senha</th><th>Responsável</th></tr>",
+    "<tr><td>Token</td><td>expira em 15 minutos</td></tr>",
+    "The bearer of bad news arrived.",
+    'variable "region" {\n  default = "brazilsouth"\n}',
+  ]) {
     it(`keeps plain speech: ${line}`, () => assert.equal(maskSecrets(line), line));
   }
 

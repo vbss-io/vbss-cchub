@@ -137,7 +137,7 @@ async function head(path: string, bytes: number): Promise<string> {
 }
 
 export const markupText = (markup: string): string =>
-  markup
+  maskSecrets(markup)
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
     .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ")
     .replace(/<\/?(?:p|div|h[1-6]|li|tr|br|section|article|table|ul|ol|text|title)\b[^>]*>/gi, "\n")

@@ -5,6 +5,9 @@ import type { MeetingCard } from "./types.js";
 
 export type NewCard = Pick<MeetingCard, "origin" | "question" | "answer" | "confidence" | "depth" | "status" | "sources" | "segmentId" | "latencyMs"> & Partial<Pick<MeetingCard, "check">>;
 
+export const borrowing = (card: MeetingCard, borrowed: MeetingCard | null): MeetingCard =>
+  borrowed ? { ...card, answer: borrowed.answer, confidence: borrowed.confidence, depth: borrowed.depth, sources: borrowed.sources } : card;
+
 export class CardBoard {
   constructor(
     private readonly meetingId: string,
@@ -34,16 +37,16 @@ export class CardBoard {
     this.publish({ ...card, updatedAt: this.now() });
   }
 
-  save(card: MeetingCard): MeetingCard {
+  save(card: MeetingCard, borrowed: MeetingCard | null = null): MeetingCard {
     const stored = { ...card, updatedAt: this.now() };
     saveCard(this.meetingId, stored);
-    this.publish(stored);
+    this.publish(borrowing(stored, borrowed));
     return stored;
   }
 
-  add(draft: NewCard): MeetingCard {
+  add(draft: NewCard, borrowed: MeetingCard | null = null): MeetingCard {
     const at = this.now();
-    return this.save({ check: "none", ...draft, id: randomUUID(), pinned: false, dismissed: false, createdAt: at, updatedAt: at });
+    return this.save({ check: "none", ...draft, id: randomUUID(), pinned: false, dismissed: false, createdAt: at, updatedAt: at }, borrowed);
   }
 
   settlePending(): void {

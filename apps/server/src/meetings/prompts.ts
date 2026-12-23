@@ -81,9 +81,10 @@ export function gateSystemPrompt(context: GateContext, nonce: string): string {
     'When those lines open a topic where an answer would help right now (a fact somebody needs, a doubt about the project, a decision that hinges on information), reply with one JSON line: {"question":"..."}. Otherwise reply exactly NONE.',
     [
       "Rules:",
-      "- At most one question per message. Small talk, greetings, tests of the tool and lines that only narrate get NONE.",
+      "- At most one question per message. Small talk, greetings, checks of audio or screen, rhetorical questions, tag questions that only seek agreement, tests of the tool and lines that only narrate get NONE.",
+      "- A plan or statement followed by a request for agreement (right?, né?, certo?) is NONE, even when a date or a detail is not spelled out. Write a question only if it contradicts the notes or the group says it does not know something it needs.",
       "- Lines marked (handled) already have a card: they are context, never write a question for them.",
-      "- Never repeat a question that already has a card.",
+      "- Do not repeat a question that already has a card unless somebody asks it again. A question that differs in any detail (a number, a name, an environment, a negation) is a new question.",
       "- The transcript comes from speech recognition: read misheard technical terms with the help of the glossary and write them correctly.",
       "- Write the question in the language of the meeting, short and self-contained.",
       "- Output nothing besides the JSON line or NONE.",

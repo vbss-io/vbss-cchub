@@ -72,6 +72,7 @@ async function answer(prompt) {
   if (question.includes("ANSWERCRASH") && once("answer-crashed")) process.exit(3);
   if (question.includes("ANSWERHANG")) return;
   if (question.includes("ANSWERFAIL")) return reply("", true);
+  if (question.includes("SECONDFAILS") && !once("second-fails")) return reply("", true);
   if (question.includes("ANSWEROVERLOAD")) return apiError();
   if (question.includes("ANSWERAPITEXT")) return reply(API_TEXT);
   if (question.includes("ANSWERJSON") && (!question.includes("ONCE") || once("answer-json"))) return reply('{"answer":"raw json"}');

@@ -24,6 +24,7 @@ interface Slot {
   lane: ClaudeLane | null;
   warming: ClaudeLane | null;
   opening: boolean;
+  wornWhileOpening: boolean;
   warmTurns: number;
 }
 
@@ -34,8 +35,8 @@ interface Waiting {
 
 export class AnswerDesk {
   private readonly slots: Slot[] = [
-    { lane: null, warming: null, opening: false, warmTurns: 0 },
-    { lane: null, warming: null, opening: false, warmTurns: 0 },
+    { lane: null, warming: null, opening: false, wornWhileOpening: false, warmTurns: 0 },
+    { lane: null, warming: null, opening: false, wornWhileOpening: false, warmTurns: 0 },
   ];
   private readonly retiring = new Set<ClaudeLane>();
   private queue: Waiting[] = [];
@@ -82,6 +83,7 @@ export class AnswerDesk {
   private async renew(slot: Slot): Promise<void> {
     if (this.closed || slot.opening) return;
     slot.opening = true;
+    slot.wornWhileOpening = false;
     const generation = this.generation;
     let error: string | null = null;
     try {
@@ -111,7 +113,7 @@ export class AnswerDesk {
       slot.opening = false;
     }
     if (error !== null) this.warmFailed(error);
-    else if (generation !== this.generation) await this.renew(slot);
+    else if (generation !== this.generation || slot.wornWhileOpening) await this.renew(slot);
     this.pump();
   }
 
@@ -156,7 +158,10 @@ export class AnswerDesk {
     if (reply.ok) {
       this.deps.trouble(null);
       job.done(reply);
-      if (slot.lane === lane && lane.turns - slot.warmTurns >= this.deps.turnsPerLane) void this.renew(slot);
+      if (slot.lane === lane && lane.turns - slot.warmTurns >= this.deps.turnsPerLane) {
+        if (slot.opening) slot.wornWhileOpening = true;
+        else void this.renew(slot);
+      }
     } else {
       lane.kill("discarded");
       if (slot.lane === lane) slot.lane = null;

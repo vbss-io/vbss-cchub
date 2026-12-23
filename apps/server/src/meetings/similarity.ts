@@ -6,8 +6,6 @@ const STOPWORDS = new Set(
   ),
 );
 
-const QUESTION_JACCARD = 0.75;
-const QUESTION_DICE = 0.9;
 const ECHO_DICE = 0.75;
 const ECHO_CONTAINMENT = 0.75;
 const ECHO_MIN_TOKENS = 3;
@@ -37,20 +35,22 @@ export function dice(a: string, b: string): number {
   return (2 * shared) / (a.length - 1 + (b.length - 1));
 }
 
-function jaccard(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 || b.size === 0) return 0;
-  let shared = 0;
-  for (const token of a) if (b.has(token)) shared += 1;
-  return shared / (a.size + b.size - shared);
-}
-
 export const contentTokens = (normalized: string): Set<string> => new Set(normalized.split(" ").filter((token) => token !== "" && !STOPWORDS.has(token)));
 
+const FILLER = new Set("a o as os um uma uns umas the an e é ai aí entao then so is are am do does de da das dos of em na nas nos sao esta estao".split(" ").map((word) => normalizeText(word)));
+
+function questionWords(text: string): string[] {
+  const words = text.replace(/n['\u2019]t\b/gi, " not").replace(/['\u2019]s\b/gi, "").match(/[\p{L}\p{N}\p{M}+#]+/gu) ?? [];
+  return words.flatMap((word, index) => {
+    const folded = word.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+    const label = word.length === 1 && index > 0 && (index === words.length - 1 || word !== word.toLowerCase());
+    return FILLER.has(folded) && !label ? [] : [folded];
+  });
+}
+
 export function sameQuestion(a: string, b: string): boolean {
-  const left = normalizeText(a);
-  const right = normalizeText(b);
-  if (left === "" || right === "") return false;
-  return left === right || jaccard(contentTokens(left), contentTokens(right)) >= QUESTION_JACCARD || dice(left, right) >= QUESTION_DICE;
+  const left = questionWords(a);
+  return left.length > 0 && left.join(" ") === questionWords(b).join(" ");
 }
 
 export function isEcho(mine: MeetingSegment, others: MeetingSegment, slackMs: number): boolean {

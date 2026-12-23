@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import express from "express";
 import type { MeetingsDeps, MeetingsService as Service } from "../src/meetings/service.js";
 import type { Meeting, MeetingCard, MeetingDetail, MeetingEvent, MeetingsStatus } from "../src/meetings/types.js";
@@ -154,8 +154,30 @@ before(async () => {
   base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 });
 
+const childPids = (): number[] => [...new Set(readRecords<ClaudeRecord>(claudeLog).map((record) => record.pid))];
+
+const running = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+let servicesBefore = 0;
+let childrenBefore = new Set<number>();
+const childrenOfThisTest = (): number[] => childPids().filter((pid) => !childrenBefore.has(pid));
+
 beforeEach(() => {
   updateSettings({ features: { meetings: true } });
+  servicesBefore = services.length;
+  childrenBefore = new Set(childPids());
+});
+
+afterEach(async () => {
+  for (const service of services.slice(servicesBefore)) service.shutdown("test over");
+  await until(() => childrenOfThisTest().every((pid) => !running(pid)), "every claude child of this test to die");
 });
 
 after(async () => {
@@ -327,11 +349,13 @@ describe("a meeting end to end", () => {
     assert.equal(deepSpawn?.cwd?.toLowerCase(), folders.context.toLowerCase());
     assert.equal(deepSpawn?.argv?.[deepSpawn.argv.indexOf("--add-dir") + 1], folders.repo);
     assert.ok(records().filter((record) => record.kind === "spawn").every((record) => !record.argv?.includes("--system-prompt") && !record.argv?.includes("--append-system-prompt") && !record.argv?.join(" ").includes("BRIEF-MARKER")));
+    await until(() => contexts().length > 0, "a warmed answer lane");
     const [context] = contexts();
     assert.ok(context?.prompt?.includes("HISTORY-MARKER") && context.prompt.includes("Marina (lead)") && !context.prompt.includes("ghp_b2"));
 
     await until(() => notes().some((record) => record.prompt?.includes("BRIEF-MARKER")), "the answer lane with the brief");
-    assert.equal(notes().find((record) => record.prompt?.includes("BRIEF-MARKER"))?.pid, contexts().at(-1)?.pid);
+    const briefed = notes().find((record) => record.prompt?.includes("BRIEF-MARKER"))?.pid;
+    assert.ok(contexts().some((record) => record.pid === briefed));
     const gateReady = (record: ClaudeRecord): boolean => record.kind === "turn" && record.model === "haiku" && Boolean(record.system?.includes("BRIEF-MARKER") && record.system.includes("Kubernetes") && record.system.includes("Marina (lead)"));
     await until(() => records().some(gateReady), "the warmed gate with the brief");
     await pause(100);
@@ -477,8 +501,94 @@ describe("what gets heard", () => {
     const shown = events.find((event) => event.kind === "card" && event.card.id === live?.id);
     assert.equal(shown?.kind === "card" ? shown.card.answer : "", "Friday");
     await settled(id, "What is the deploy deadline?");
-    assert.ok(questionOf(asks().at(-1)).includes("deploy deadline") && asks().at(-1)?.prompt?.includes("<draft-"));
+    assert.ok(asks().find((record) => questionOf(record).includes("deploy deadline"))?.prompt?.includes("<draft-"));
     await stopMeeting(id);
+  });
+
+  it("answers a call without a topic with the latest question as the card title", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const live = (): MeetingCard[] => detail(id).cards.filter((card) => card.origin !== "prep");
+    engine.say("me", "Claudio, help.");
+    await until(() => live().length === 1, "a card with nothing to point at");
+    assert.equal((await settled(id, "Claudio, help.")).status, "ready");
+    engine.say("others", "How many nodes does the cluster have?");
+    await settled(id, "How many nodes does the cluster have?");
+    engine.say("others", "Tudo bem?");
+    engine.say("me", "Claudio, responde isso.");
+    await until(() => live().length === 3, "a card for the call");
+    assert.equal(live()[2]?.question, "How many nodes does the cluster have?");
+    await settled(id, "How many nodes does the cluster have?");
+    engine.say("others", "Marina asked about the ANSWERSLOW budget yesterday");
+    engine.say("me", "Cláudio, explica.");
+    await until(() => live().length === 4, "a card for the reported question");
+    assert.equal(live()[3]?.question, "Marina asked about the ANSWERSLOW budget yesterday");
+    engine.say("me", "Claude, answer that.");
+    await pause(150);
+    assert.equal(live().length, 4);
+    await stopMeeting(id);
+  });
+
+  it("never leaves a borrowed answer on a differently worded question whose own answer fails", async () => {
+    const { events } = mount();
+    const id = await startMeeting();
+    const ask = async (question: string): Promise<MeetingCard> => {
+      const asked = await call<MeetingCard>("POST", `/${id}/ask`, { question });
+      await until(() => cardFor(id, question)?.status !== "pending" && cardFor(id, question)?.check !== "running", question);
+      const card = detail(id).cards.find((item) => item.id === asked.body.id);
+      assert.ok(card);
+      return { ...card, latencyMs: asked.body.answer.length };
+    };
+    const good = await ask("What is the SECONDFAILS quota?");
+    assert.equal(good.status, "ready");
+    const reworded = await ask("So what is the SECONDFAILS quota?");
+    assert.deepEqual([reworded.status, reworded.answer, reworded.confidence], ["failed", "Claude could not answer. The next question tries again.", "check"]);
+    assert.ok((reworded.latencyMs ?? 0) > 0);
+    assert.ok(events.some((event) => event.kind === "card" && event.card.id === reworded.id && event.card.status === "pending" && event.card.answer === good.answer));
+    const identical = await ask("what is the SECONDFAILS quota!");
+    assert.deepEqual([identical.status, identical.answer], ["ready", good.answer]);
+    const other = await ask("What is the SECONDFAILS quota for phase 2?");
+    assert.equal(other.latencyMs, 0);
+    await stopMeeting(id);
+  });
+
+  it("lets the gate raise a question again once some time passed", async () => {
+    const cards = async (gateRepeatMs: number): Promise<number> => {
+      mount({ limits: { ...FAST, gateRepeatMs } });
+      const id = await startMeeting();
+      const topics = (): MeetingCard[] => detail(id).cards.filter((card) => card.question.startsWith("about "));
+      engineOf().say("others", "we should look at the TOPIC budget");
+      await until(() => topics().length === 1, "the first card");
+      await settled(id, topics()[0]?.question ?? "");
+      await pause(250);
+      const before_ = turns("haiku").length;
+      engineOf().say("others", "we should look at the TOPIC budget");
+      await until(() => turns("haiku").length > before_, "the second gate turn");
+      await pause(250);
+      const count = topics().length;
+      await stopMeeting(id);
+      return count;
+    };
+    assert.equal(await cards(60_000), 1);
+    assert.equal(await cards(100), 2);
+  });
+
+  it("keeps a failed card failed when the meeting stops during the deeper answer", async () => {
+    mount();
+    const id = await startMeeting();
+    const ask = async (question: string): Promise<MeetingCard> => {
+      await call("POST", `/${id}/ask`, { question });
+      return settled(id, question);
+    };
+    const failed = await ask("ANSWERFAIL but DEEPSLOW later?");
+    const good = await ask("Is the DEEPSLOW path fine?");
+    assert.equal(failed.status, "failed");
+    for (const card of [failed, good]) assert.equal((await call("POST", `/${id}/cards/${card.id}/deepen`)).status, 200);
+    await stopMeeting(id);
+    const after_ = (card: MeetingCard): MeetingCard | undefined => detail(id).cards.find((item) => item.id === card.id);
+    assert.deepEqual([after_(failed)?.status, after_(failed)?.answer, after_(failed)?.check], ["failed", "", "none"]);
+    assert.deepEqual([after_(good)?.status, after_(good)?.answer, after_(good)?.check], ["ready", good.answer, "none"]);
   });
 
   it("never runs two answers for one question and streams the answer without the machine line", async () => {
@@ -573,7 +683,9 @@ describe("around preparation", () => {
 
   it("swaps a worn answer lane for one that carries the summary and the latest lines", async () => {
     const { clock } = mount({ limits: { ...FAST, answerTurnsPerLane: 1, summaryEveryMs: 60_000 } });
-    const id = await startMeeting();
+    const known = contexts().length;
+    const id = await startMeeting({ ...startBody, title: "PREPFAIL review" });
+    await until(() => contexts().length >= known + 2, "both answer lanes");
     engineOf().say("others", "PERSON Otto joined us today");
     clock.offset += 61_000;
     await until(() => detail(id).summary?.people[0]?.name === "Otto", "the person in the summary");
@@ -594,7 +706,7 @@ describe("what the deep lane is given", () => {
     const id = await startMeeting();
     const prep = turns("sonnet").filter((record) => record.prompt?.startsWith("Prepare for the meeting")).at(-1);
     assert.ok(prep?.prompt?.includes(`${doc}\nDOC-MARKER the release review happens on Monday`), prep?.prompt);
-    assert.ok(contexts().at(-1)?.prompt?.includes(`${doc}\nDOC-MARKER`));
+    await until(() => contexts().some((record) => record.prompt?.includes(`${doc}\nDOC-MARKER`)), "the documents in the answer lane");
     await call("POST", `/${id}/ask`, { question: "When is the release review?" });
     const card = await settled(id, "When is the release review?");
     const check = turns("sonnet").filter((record) => record.prompt?.startsWith("Check this meeting answer")).at(-1);
@@ -1030,22 +1142,12 @@ describe("timers, shutdown and recovery", () => {
     engineOf().say("others", "HANG-NOW on this line");
     await call("POST", `/${id}/ask`, { question: "ANSWERHANG please?" });
     await until(() => turns("haiku").some((record) => record.prompt?.includes("HANG-NOW on")) && asks().some((record) => record.prompt?.includes("ANSWERHANG please")), "turns in flight");
-    const pids = [...new Set(readRecords<ClaudeRecord>(claudeLog).map((record) => record.pid))];
+    const pids = childrenOfThisTest();
+    assert.ok(pids.length >= 3);
     service.shutdown("hub stopped");
     assert.deepEqual([detail(id).meeting.state, detail(id).meeting.error], ["failed", "interrupted: hub stopped"]);
     assert.deepEqual(engineOf().commands, ["kill"]);
-    await until(
-      () =>
-        pids.every((pid) => {
-          try {
-            process.kill(pid, 0);
-            return false;
-          } catch {
-            return true;
-          }
-        }),
-      "every claude child to die",
-    );
+    await until(() => pids.every((pid) => !running(pid)), "every claude child to die");
     assert.equal((await call("POST", "/", startBody)).status, 409);
 
     const next = mount();
