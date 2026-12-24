@@ -4,10 +4,14 @@ import { promisify } from "node:util";
 const defaultRun = promisify(execFile);
 let run: typeof defaultRun = defaultRun;
 const CACHE_MS = 8_000;
+const SCAN_TIMEOUT_MS = 20_000;
+const KEEP_LAST_GOOD_MS = 120_000;
+const MAX_REASON = 160;
 
 export function overrideRuntimeRunner(next: typeof defaultRun | null): void {
   run = next ?? defaultRun;
   cached = null;
+  lastGood = null;
   inFlight = null;
 }
 
@@ -121,7 +125,7 @@ async function scanWindows(): Promise<ProcessRow[]> {
     "Get-CimInstance Win32_Process -Filter \"Name LIKE 'claude%' OR Name LIKE 'codex%' OR Name = 'ChatGPT.exe'\" |" +
     "Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress";
   const { stdout } = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    timeout: 10_000,
+    timeout: SCAN_TIMEOUT_MS,
     windowsHide: true,
   });
   const text = stdout.trim();
@@ -138,7 +142,7 @@ async function scanWindows(): Promise<ProcessRow[]> {
 }
 
 async function scanPosix(): Promise<ProcessRow[]> {
-  const { stdout } = await run("ps", ["-eo", "pid=,ppid=,comm=,args="], { timeout: 10_000 });
+  const { stdout } = await run("ps", ["-eo", "pid=,ppid=,comm=,args="], { timeout: SCAN_TIMEOUT_MS });
   const rows: ProcessRow[] = [];
   for (const line of stdout.split("\n")) {
     const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
@@ -158,20 +162,37 @@ async function scanPosix(): Promise<ProcessRow[]> {
 }
 
 let cached: RuntimeSnapshot | null = null;
+let checkedAt = 0;
+let lastGood: RuntimeSnapshot | null = null;
 let inFlight: Promise<RuntimeSnapshot> | null = null;
 
-export async function runtimeSnapshot(): Promise<RuntimeSnapshot> {
+function scanError(err: unknown): string {
+  if (!(err instanceof Error)) return "process scan failed";
+  if ((err as { killed?: boolean }).killed) return "process list unavailable: the computer took too long to answer";
+  const [first = "", ...details] = err.message.split("\n").map((line) => line.trim());
+  if (!first.startsWith("Command failed:")) return first.slice(0, MAX_REASON);
+  const reason = details.find((line) => line !== "") ?? "the command failed";
+  return `process list unavailable: ${reason.slice(0, MAX_REASON)}`;
+}
+
+function afterFailure(err: unknown): RuntimeSnapshot {
   const now = Date.now();
-  if (cached && now - cached.scannedAt < CACHE_MS) return cached;
+  if (lastGood && now - lastGood.scannedAt < KEEP_LAST_GOOD_MS) return lastGood;
+  return { ...classify([], now), error: scanError(err) };
+}
+
+export async function runtimeSnapshot(): Promise<RuntimeSnapshot> {
+  if (cached && Date.now() - checkedAt < CACHE_MS) return cached;
   if (inFlight) return inFlight;
   inFlight = (process.platform === "win32" ? scanWindows() : scanPosix())
-    .then((rows) => classify(rows, Date.now(), process.pid))
-    .catch((err: unknown) => ({
-      ...classify([], Date.now()),
-      error: err instanceof Error ? err.message : "process scan failed",
-    }))
+    .then((rows) => {
+      lastGood = classify(rows, Date.now(), process.pid);
+      return lastGood;
+    })
+    .catch(afterFailure)
     .then((snapshot) => {
       cached = snapshot;
+      checkedAt = Date.now();
       inFlight = null;
       return snapshot;
     });

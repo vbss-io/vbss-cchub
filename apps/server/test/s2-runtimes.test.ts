@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, mock } from "node:test";
 import { overrideRuntimeRunner, runtimeSnapshot } from "../src/runtimes.js";
 
 const realPlatform = process.platform;
@@ -10,6 +10,7 @@ const setPlatform = (value: string): void => {
 afterEach(() => {
   setPlatform(realPlatform);
   overrideRuntimeRunner(null);
+  mock.timers.reset();
 });
 
 type Call = { file: string; args: string[] };
@@ -20,6 +21,41 @@ function fakeRunner(stdout: string | (() => string), calls: Call[] = []) {
     return { stdout: typeof stdout === "function" ? stdout() : stdout, stderr: "" };
   }) as never;
 }
+
+describe("a scan that fails", () => {
+  const timedOut = Object.assign(new Error("Command failed: powershell -NoProfile -Command Get-CimInstance\n"), { killed: true });
+  const refused = new Error("Command failed: powershell -NoProfile\n\nAccess denied\nline 2");
+  const scan = async (): Promise<Awaited<ReturnType<typeof runtimeSnapshot>>> => {
+    mock.timers.tick(8_001);
+    return runtimeSnapshot();
+  };
+
+  it("keeps the last good list through a slow moment, then says so in one short line and recovers", async () => {
+    setPlatform("win32");
+    mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+    let failure: Error | null = null;
+    let runs = 0;
+    overrideRuntimeRunner((async () => {
+      runs += 1;
+      if (failure) throw failure;
+      return { stdout: JSON.stringify({ ProcessId: 10, ParentProcessId: 1, Name: "claude.exe", CommandLine: "claude" }), stderr: "" };
+    }) as never);
+    const good = await runtimeSnapshot();
+    failure = timedOut;
+    assert.deepEqual(await scan(), good);
+    assert.deepEqual(await runtimeSnapshot(), good);
+    assert.equal(runs, 2);
+    mock.timers.tick(120_000);
+    const late = await scan();
+    assert.deepEqual([late.claudeCode.pids, late.error], [[], "process list unavailable: the computer took too long to answer"]);
+    failure = refused;
+    assert.equal((await scan()).error, "process list unavailable: Access denied");
+    failure = new Error("Command failed: powershell");
+    assert.equal((await scan()).error, "process list unavailable: the command failed");
+    failure = null;
+    assert.deepEqual([(await scan()).claudeCode.pids, (await scan()).error], [[10], null]);
+  });
+});
 
 describe("runtime scan on Windows", () => {
   it("classifies the processes PowerShell reports, whether it prints a list or a single object", async () => {
