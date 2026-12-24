@@ -4,7 +4,7 @@ import type { MeetingChannel } from "./types.js";
 const MAX_LINE_CHARS = 200_000;
 const MAX_TEXT_CHARS = 4000;
 const MAX_STDERR_CHARS = 2000;
-const MAX_VOICE = 9999;
+export const MAX_VOICE = 9999;
 
 export type VoiceLabel = readonly [segmentId: number, voice: number | null];
 
@@ -16,6 +16,25 @@ export type EngineEvent =
   | { type: "warning"; code: string; message: string }
   | { type: "error"; code: string; message: string }
   | { type: "stopped" };
+
+export type VoiceCommand =
+  | { type: "keep"; voice: number }
+  | { type: "join"; from: number; into: number }
+  | { type: "line"; segmentId: number; voice: number }
+  | { type: "split"; segmentId: number };
+
+export function commandLine(command: VoiceCommand): string {
+  switch (command.type) {
+    case "keep":
+      return `keep ${command.voice}`;
+    case "join":
+      return `join ${command.from} ${command.into}`;
+    case "line":
+      return `line ${command.segmentId} ${command.voice}`;
+    case "split":
+      return `split ${command.segmentId}`;
+  }
+}
 
 export interface EngineExit {
   code: number | null;
@@ -30,6 +49,7 @@ export interface EngineListeners {
 export interface EngineHandle {
   pause: () => void;
   resume: () => void;
+  tell: (command: VoiceCommand) => void;
   stop: (timeoutMs: number) => Promise<void>;
   kill: () => void;
 }
@@ -170,6 +190,7 @@ export function engineStarter(command: EngineCommand, cwd: string): EngineStarte
     return {
       pause: () => send("pause"),
       resume: () => send("resume"),
+      tell: (command) => send(commandLine(command)),
       stop: async (timeoutMs) => {
         send("stop");
         const timer = setTimeout(kill, timeoutMs);

@@ -12,7 +12,7 @@ import { engineStarter, type EngineStarter } from "./engine.js";
 import type { ParsedStart } from "./input.js";
 import { AssetManager } from "./installer.js";
 import { laneFactory, type LaneFactory } from "./lane-config.js";
-import { announcePeople, assignLine, findLine, findPerson, joinPeople, renamePerson, type PeopleChange } from "./people.js";
+import { announcePeople, assignLine, findLine, findPerson, joinPeople, newPerson, renamePerson, type PeopleChange } from "./people.js";
 import { sweepPrompts } from "./prompt-file.js";
 import { MEETING_LIMITS, type MeetingLimits } from "./limits.js";
 import { MeetingSession } from "./session.js";
@@ -102,8 +102,9 @@ export class MeetingsService {
   renamePerson(id: string, personId: number, name: string): PeopleChange {
     this.meeting(id);
     this.assertPerson(id, personId);
-    renamePerson(id, personId, name);
-    return announcePeople(id, { segments: [], renamed: true }, this.deps.publish);
+    const teach = renamePerson(id, personId, name);
+    this.live(id)?.teach(teach);
+    return announcePeople(id, [], true, this.deps.publish);
   }
 
   mergePerson(id: string, personId: number, into: number): PeopleChange {
@@ -111,17 +112,23 @@ export class MeetingsService {
     this.assertPerson(id, personId);
     if (into === personId) throw new MeetingError(400, "pick another person");
     this.assertPerson(id, into);
-    return announcePeople(id, { segments: joinPeople(id, personId, into), renamed: true }, this.deps.publish);
+    const { segments, teach } = joinPeople(id, personId, into);
+    this.live(id)?.teach(teach);
+    return announcePeople(id, segments, true, this.deps.publish);
   }
 
-  assignSegment(id: string, segmentId: number, personId: number | null): PeopleChange {
+  assignSegment(id: string, segmentId: number, personId: number | "new" | null): PeopleChange {
     this.meeting(id);
     const line = findLine(id, segmentId);
     if (!line) throw new MeetingError(404, "line not found");
     if (line.channel !== "others") throw new MeetingError(400, "only lines from the computer audio can have a person");
+    if (personId === "new") return this.somebodyElse(id, segmentId);
     if (personId !== null) this.assertPerson(id, personId);
-    assignLine(id, segmentId, personId);
-    return announcePeople(id, { segments: [{ id: segmentId, personId }], renamed: false }, this.deps.publish);
+    const session = this.live(id);
+    session?.forgetSplit(segmentId);
+    const teach = assignLine(id, segmentId, personId);
+    session?.teach(teach);
+    return announcePeople(id, [{ id: segmentId, personId }], false, this.deps.publish);
   }
 
   async start(input: ParsedStart): Promise<MeetingDetail> {
@@ -249,6 +256,17 @@ export class MeetingsService {
 
   private assertPlatform(): void {
     if (!this.deps.platformSupported) throw new MeetingError(412, "Meetings needs Windows on x64");
+  }
+
+  private somebodyElse(id: string, segmentId: number): PeopleChange {
+    const asked = this.live(id)?.somebodyElse(segmentId) ?? false;
+    const personId = asked ? null : newPerson(id);
+    if (!asked) assignLine(id, segmentId, personId);
+    return announcePeople(id, [{ id: segmentId, personId }], false, this.deps.publish);
+  }
+
+  private live(id: string): MeetingSession | null {
+    return this.session?.id === id ? this.session : null;
   }
 
   private assertPerson(id: string, personId: number): void {

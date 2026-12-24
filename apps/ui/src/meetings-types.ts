@@ -71,6 +71,7 @@ export interface MeetingSegment {
 export interface MeetingPersonLabel {
   id: number;
   name: string | null;
+  number?: number;
 }
 
 export interface SegmentPerson {

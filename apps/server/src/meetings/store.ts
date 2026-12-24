@@ -61,7 +61,8 @@ db.exec(`
     id          INTEGER NOT NULL,
     name        TEXT NOT NULL,
     merged_into INTEGER,
-    mentions_to INTEGER,
+    number      INTEGER,
+    voice       INTEGER,
     PRIMARY KEY (meeting_id, id)
   );
 `);
@@ -77,6 +78,8 @@ addColumn("meetings_summaries", "people", "TEXT NOT NULL DEFAULT '[]'");
 addColumn("meetings_meetings", "voices", "INTEGER NOT NULL DEFAULT 0");
 addColumn("meetings_segments", "person_id", "INTEGER");
 addColumn("meetings_segments", "person_manual", "INTEGER NOT NULL DEFAULT 0");
+addColumn("meetings_people", "number", "INTEGER");
+addColumn("meetings_people", "voice", "INTEGER");
 
 interface MeetingRow {
   id: string;
@@ -227,13 +230,13 @@ export function listSegments(meetingId: string): MeetingSegment[] {
 export function listPeople(meetingId: string): MeetingPersonLabel[] {
   const rows = db
     .prepare(
-      `SELECT p.id AS id, p.name AS name FROM meetings_people p
+      `SELECT p.id AS id, p.name AS name, p.number AS number FROM meetings_people p
        LEFT JOIN (SELECT person_id, MIN(id) AS first FROM meetings_segments WHERE meeting_id = @meetingId GROUP BY person_id) s ON s.person_id = p.id
        WHERE p.meeting_id = @meetingId AND p.merged_into IS NULL AND (s.first IS NOT NULL OR p.name <> '')
        ORDER BY s.first IS NULL, s.first, p.id`,
     )
-    .all({ meetingId }) as { id: number; name: string }[];
-  return rows.map((row) => ({ id: row.id, name: row.name || null }));
+    .all({ meetingId }) as { id: number; name: string; number: number | null }[];
+  return rows.map((row) => ({ id: row.id, name: row.name || null, ...(row.number === null || row.number === row.id ? {} : { number: row.number }) }));
 }
 
 export function saveCard(meetingId: string, card: MeetingCard): void {
@@ -287,12 +290,12 @@ export function getSummary(meetingId: string): MeetingSummary | null {
 function mentionNames(meetingId: string): MeetingPersonLabel[] {
   const rows = db
     .prepare(
-      `SELECT p.id AS id, t.id AS target, t.name AS name FROM meetings_people p
-       JOIN meetings_people t ON t.meeting_id = p.meeting_id AND t.id = COALESCE(p.mentions_to, p.id)
+      `SELECT p.id AS id, t.name AS name, COALESCE(t.number, t.id) AS number FROM meetings_people p
+       JOIN meetings_people t ON t.meeting_id = p.meeting_id AND t.id = COALESCE(p.merged_into, p.id)
        WHERE p.meeting_id = ?`,
     )
-    .all(meetingId) as { id: number; target: number; name: string }[];
-  return rows.map((row) => ({ id: row.id, name: row.name || (row.target === row.id ? null : `Person ${row.target}`) }));
+    .all(meetingId) as { id: number; name: string; number: number }[];
+  return rows.map((row) => ({ id: row.id, name: row.name || `Person ${row.number}` }));
 }
 
 export const deleteMeeting = db.transaction((id: string): void => {

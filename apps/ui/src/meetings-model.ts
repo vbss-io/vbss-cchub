@@ -57,7 +57,7 @@ export function upsertCard(list: readonly MeetingCard[], card: MeetingCard): Mee
   return list.map((item, at) => (at === index ? card : item));
 }
 
-export const personName = (person: MeetingPersonLabel): string => person.name ?? `Person ${person.id}`;
+export const personName = (person: MeetingPersonLabel): string => person.name ?? `Person ${person.number ?? person.id}`;
 
 export function speakerName(people: readonly MeetingPersonLabel[], personId: number | null): string | null {
   const person = people.find((item) => item.id === personId);

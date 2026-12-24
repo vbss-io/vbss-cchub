@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
 import type { CatalogAsset } from "../../src/meetings/catalog.js";
-import type { EngineEvent, EngineExit, EngineLaunch, EngineListeners, EngineStarter } from "../../src/meetings/engine.js";
+import { commandLine, type EngineEvent, type EngineExit, type EngineLaunch, type EngineListeners, type EngineStarter } from "../../src/meetings/engine.js";
 
 export const fakeClaude = fileURLToPath(new URL("./meetings-fake-claude.mjs", import.meta.url));
 export const fakeEngine = fileURLToPath(new URL("./meetings-fake-engine.mjs", import.meta.url));
@@ -228,6 +228,7 @@ export function fakeStarter(): { start: EngineStarter; engines: FakeEngine[] } {
       return {
         pause: () => void engine.commands.push("pause"),
         resume: () => void engine.commands.push("resume"),
+        tell: (command) => void engine.commands.push(commandLine(command)),
         stop: () => engine.stop(),
         kill: () => engine.kill(),
       };

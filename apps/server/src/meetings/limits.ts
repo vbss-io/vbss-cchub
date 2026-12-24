@@ -22,6 +22,7 @@ export interface MeetingLimits {
   summaryTimeoutMs: number;
   engineReadyTimeoutMs: number;
   engineStopTimeoutMs: number;
+  splitTimeoutMs: number;
 }
 
 export const MEETING_LIMITS: MeetingLimits = {
@@ -48,4 +49,5 @@ export const MEETING_LIMITS: MeetingLimits = {
   summaryTimeoutMs: 45_000,
   engineReadyTimeoutMs: 60_000,
   engineStopTimeoutMs: 8000,
+  splitTimeoutMs: 2000,
 };

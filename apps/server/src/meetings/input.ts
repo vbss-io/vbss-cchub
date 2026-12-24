@@ -83,8 +83,8 @@ export function parseMerge(value: unknown): number {
   return into;
 }
 
-export function parseAssignment(value: unknown): number | null {
+export function parseAssignment(value: unknown): number | "new" | null {
   const { personId } = bodyOf(value);
-  if (personId !== null && !isPersonId(personId)) throw new MeetingError(400, "personId must be a person id or null");
+  if (personId !== null && personId !== "new" && !isPersonId(personId)) throw new MeetingError(400, 'personId must be a person id, "new" or null');
   return personId;
 }

@@ -1,14 +1,20 @@
 use crate::audio::SAMPLE_RATE;
 use crate::grouping::{Change, Tracker};
-use crate::protocol::{Emitter, Event};
+use crate::protocol::{Emitter, Event, VoiceCommand};
 use crate::session::Deadline;
+use std::cell::Cell;
+use std::collections::VecDeque;
 use std::io::Write;
-use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
+use std::os::windows::io::AsRawHandle;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::{
-    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+    SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL,
 };
 
 const MAX_EMBEDDED: usize = SAMPLE_RATE * 6;
@@ -27,14 +33,41 @@ pub type LoadEmbedder = Box<dyn FnOnce() -> Result<Box<dyn Embed>, String> + Sen
 struct Line {
     segment: u64,
     seconds: f32,
-    audio: Vec<f32>,
+    // None when there was no room for it: its label has already gone out.
+    audio: Option<Vec<f32>>,
+}
+
+enum Job {
+    Line(Line),
+    Command(VoiceCommand),
+    End,
 }
 
 pub struct VoiceQueue {
-    lines: SyncSender<Line>,
+    thread: JoinHandle<()>,
+    jobs: Sender<Job>,
+    waiting: Arc<AtomicUsize>,
     finished: Receiver<()>,
     cutoff: Arc<OnceLock<Instant>>,
     emitter: Arc<Emitter>,
+}
+
+#[derive(Clone)]
+pub struct VoiceCommands(Sender<Job>);
+
+impl VoiceCommands {
+    pub fn send(&self, command: VoiceCommand) {
+        let _ = self.0.send(Job::Command(command));
+    }
+}
+
+thread_local! {
+    static CONTAINED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A panic on this thread ends the voices only, never the engine.
+pub fn contained() -> bool {
+    CONTAINED.get()
 }
 
 pub fn unavailable(emitter: &Emitter, reason: &str) {
@@ -54,72 +87,202 @@ fn regrouped(emitter: &Emitter, labels: Vec<Change>) {
     }
 }
 
+fn prioritise(thread: &JoinHandle<()>, priority: THREAD_PRIORITY) {
+    let _ = unsafe { SetThreadPriority(HANDLE(thread.as_raw_handle()), priority) };
+}
+
 // Lines and their voice prints live only here and are dropped with the thread.
+struct Worker<'a> {
+    embedder: Option<Box<dyn Embed>>,
+    tracker: Tracker,
+    failures: u32,
+    broken: bool,
+    cutoff: &'a OnceLock<Instant>,
+    emitter: &'a Emitter,
+}
+
+impl Worker<'_> {
+    // Nothing a panic left half done is used again.
+    fn contain<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        if self.broken {
+            return None;
+        }
+        let done = catch_unwind(AssertUnwindSafe(|| work(self))).ok();
+        if done.is_none() {
+            self.broken = true;
+            self.embedder = None;
+            unavailable(self.emitter, "the voice analysis stopped unexpectedly");
+        }
+        done
+    }
+
+    fn embed(&mut self, audio: &[f32]) -> Vec<f32> {
+        let late = self.cutoff.get().is_some_and(|at| Instant::now() >= *at);
+        let Some(embedder) = self.embedder.as_mut().filter(|_| !late) else {
+            return Vec::new();
+        };
+        match embedder.embed(audio) {
+            Ok(embedding) => {
+                self.failures = 0;
+                embedding
+            }
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "voice: {error}");
+                self.failures += 1;
+                if self.failures == FAILURES_BEFORE_GIVING_UP {
+                    unavailable(self.emitter, "the voice model keeps failing");
+                    self.embedder = None;
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    fn line(&mut self, line: Line) {
+        let added = self.contain(|worker| {
+            let embedding = line
+                .audio
+                .as_deref()
+                .map_or_else(Vec::new, |audio| worker.embed(audio));
+            worker.tracker.add(line.segment, line.seconds, embedding)
+        });
+        let (voice, changes) = added.map_or((None, Vec::new()), |a| (a.voice, a.changes));
+        if line.audio.is_some() {
+            label(self.emitter, line.segment, voice);
+        }
+        regrouped(self.emitter, changes);
+    }
+
+    fn command(&mut self, command: VoiceCommand) {
+        match (self.contain(|w| w.tracker.apply(command)), command) {
+            (Some(changes), _) => regrouped(self.emitter, changes),
+            (None, VoiceCommand::Split { segment }) => {
+                regrouped(self.emitter, vec![(segment, None)]);
+            }
+            (None, _) => {}
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pending {
+    lines: VecDeque<Line>,
+    commands: VecDeque<VoiceCommand>,
+    ended: bool,
+}
+
+impl Pending {
+    fn take(&mut self, job: Job) {
+        match job {
+            Job::End => self.ended = true,
+            _ if self.ended => {}
+            Job::Line(line) => self.lines.push_back(line),
+            Job::Command(command) => self.commands.push_back(command),
+        }
+    }
+
+    // Commands go first, unless the next one is about a line still waiting.
+    fn ready_command(&mut self) -> Option<VoiceCommand> {
+        let waits = self
+            .commands
+            .front()?
+            .segment()
+            .is_some_and(|segment| self.lines.iter().any(|line| line.segment == segment));
+        if waits {
+            return None;
+        }
+        self.commands.pop_front()
+    }
+}
+
 fn work(
-    lines: Receiver<Line>,
+    jobs: Receiver<Job>,
     load: LoadEmbedder,
+    waiting: &AtomicUsize,
     cutoff: &OnceLock<Instant>,
     emitter: &Emitter,
     _finished: Sender<()>,
 ) {
-    let mut embedder = load().map_err(|error| unavailable(emitter, &error)).ok();
-    let mut tracker = Tracker::default();
-    let mut failures = 0;
-    for line in lines {
-        let late = cutoff.get().is_some_and(|at| Instant::now() >= *at);
-        let result = embedder
-            .as_mut()
-            .filter(|_| !late)
-            .map(|embedder| embedder.embed(&line.audio));
-        match result {
-            Some(Ok(embedding)) => {
-                failures = 0;
-                let added = tracker.add(line.segment, line.seconds, embedding);
-                label(emitter, line.segment, added.voice);
-                regrouped(emitter, added.changes);
+    let mut worker = Worker {
+        embedder: None,
+        tracker: Tracker::default(),
+        failures: 0,
+        broken: false,
+        cutoff,
+        emitter,
+    };
+    let loaded = worker.contain(|_| load());
+    match loaded {
+        Some(Ok(embedder)) => worker.embedder = Some(embedder),
+        Some(Err(error)) => unavailable(emitter, &error),
+        None => {}
+    }
+    let mut pending = Pending::default();
+    loop {
+        if pending.lines.is_empty() && pending.commands.is_empty() && !pending.ended {
+            match jobs.recv() {
+                Ok(job) => pending.take(job),
+                Err(_) => break,
             }
-            Some(Err(error)) => {
-                let _ = writeln!(std::io::stderr(), "voice: {error}");
-                label(emitter, line.segment, None);
-                failures += 1;
-                if failures == FAILURES_BEFORE_GIVING_UP {
-                    unavailable(emitter, "the voice model keeps failing");
-                    embedder = None;
-                }
+        }
+        while let Ok(job) = jobs.try_recv() {
+            pending.take(job);
+        }
+        if let Some(command) = pending.ready_command() {
+            worker.command(command);
+        } else if let Some(line) = pending.lines.pop_front() {
+            if line.audio.is_some() {
+                waiting.fetch_sub(1, Ordering::SeqCst);
             }
-            None => label(emitter, line.segment, None),
+            worker.line(line);
+        } else if pending.ended {
+            break;
         }
     }
-    regrouped(emitter, tracker.finish());
+    let last = worker.contain(|w| w.tracker.finish());
+    regrouped(emitter, last.unwrap_or_default());
 }
 
 impl VoiceQueue {
     pub fn start(load: LoadEmbedder, emitter: Arc<Emitter>) -> Self {
-        let (lines, queued) = sync_channel(QUEUE);
+        let (jobs, queued) = channel();
         let (done, finished) = channel();
+        let waiting = Arc::new(AtomicUsize::new(0));
         let cutoff = Arc::new(OnceLock::new());
-        let (late, output) = (cutoff.clone(), emitter.clone());
-        thread::spawn(move || {
-            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
-            work(queued, load, &late, &output, done);
+        let (count, late, output) = (waiting.clone(), cutoff.clone(), emitter.clone());
+        let thread = thread::spawn(move || {
+            CONTAINED.set(true);
+            work(queued, load, &count, &late, &output, done);
         });
+        prioritise(&thread, THREAD_PRIORITY_LOWEST);
         VoiceQueue {
-            lines,
+            thread,
+            jobs,
+            waiting,
             finished,
             cutoff,
             emitter,
         }
     }
 
+    pub fn commands(&self) -> VoiceCommands {
+        VoiceCommands(self.jobs.clone())
+    }
+
     pub fn submit(&self, segment: u64, seconds: f32, mut audio: Vec<f32>) {
-        audio.truncate(MAX_EMBEDDED);
-        audio.shrink_to_fit();
+        let room = self.waiting.load(Ordering::SeqCst) < QUEUE;
+        let audio = room.then(|| {
+            self.waiting.fetch_add(1, Ordering::SeqCst);
+            audio.truncate(MAX_EMBEDDED);
+            audio.shrink_to_fit();
+            audio
+        });
         let line = Line {
             segment,
             seconds,
             audio,
         };
-        if self.lines.try_send(line).is_err() {
+        if self.jobs.send(Job::Line(line)).is_err() || !room {
             label(&self.emitter, segment, None);
         }
     }
@@ -137,7 +300,9 @@ impl VoiceQueue {
             }
             None => NO_STOP_WAIT,
         };
-        drop(self.lines);
+        // With nothing left to transcribe, a busy machine must not starve the last labels.
+        prioritise(&self.thread, THREAD_PRIORITY_NORMAL);
+        let _ = self.jobs.send(Job::End);
         let _ = self.finished.recv_timeout(wait);
     }
 }
@@ -286,6 +451,91 @@ mod tests {
         let stopping = Instant::now();
         queue.finish(&deadline);
         assert!(stopping.elapsed() < STOP_BUDGET * 2);
+    }
+
+    fn regroupings(captured: &Captured) -> Vec<Value> {
+        captured
+            .of_type("voices")
+            .iter()
+            .map(|event| event["labels"].clone())
+            .collect()
+    }
+
+    fn split(queue: &VoiceQueue, segment: u64) {
+        queue.commands().send(VoiceCommand::Split { segment });
+    }
+
+    #[test]
+    fn a_command_waits_for_the_line_it_names() {
+        let (emitter, captured) = testing::emitter();
+        let queue = voices(50, emitter);
+        for segment in 1..=3 {
+            queue.submit(segment, 4.0, said(0.1));
+        }
+        split(&queue, 3);
+        queue
+            .commands()
+            .send(VoiceCommand::Join { from: 2, into: 1 });
+        queue.finish(&Deadline::default());
+        assert_eq!(
+            labels(&captured),
+            [(1, json!(1)), (2, json!(1)), (3, json!(1))]
+        );
+        assert_eq!(regroupings(&captured), [json!([[3, 2]]), json!([[3, 1]])]);
+    }
+
+    #[test]
+    fn a_split_is_answered_even_without_a_voice_to_give() {
+        let (emitter, captured) = testing::emitter();
+        let queue = VoiceQueue::start(Box::new(|| Err("no model".into())), emitter);
+        queue.submit(1, 4.0, said(0.1));
+        split(&queue, 1);
+        split(&queue, 8);
+        queue.finish(&Deadline::default());
+        assert_eq!(regroupings(&captured), [json!([[1, null]])]);
+    }
+
+    #[test]
+    fn a_dropped_line_is_still_known_to_commands() {
+        let (emitter, captured) = testing::emitter();
+        let queue = voices(100, emitter);
+        let last = QUEUE as u64 + 8;
+        for segment in 0..=last {
+            queue.submit(segment, 4.0, said(0.1));
+        }
+        split(&queue, last);
+        let deadline = Deadline::default();
+        deadline.start(Duration::from_secs(5));
+        queue.finish(&deadline);
+        assert!(regroupings(&captured).contains(&json!([[last, null]])));
+        assert_eq!(labels(&captured).len() as u64, last + 1);
+    }
+
+    #[test]
+    fn a_panic_ends_the_voices_and_nothing_else() {
+        struct Panics;
+        impl Embed for Panics {
+            fn embed(&mut self, audio: &[f32]) -> Result<Vec<f32>, String> {
+                assert!(audio[0] < 0.5, "voice analysis broke");
+                Ok(vec![1.0; 16])
+            }
+        }
+        let (emitter, captured) = testing::emitter();
+        let queue = VoiceQueue::start(Box::new(|| Ok(Box::new(Panics))), emitter);
+        for (segment, speaker) in [(1, 0.1), (2, 0.9), (3, 0.1)] {
+            queue.submit(segment, 4.0, said(speaker));
+        }
+        split(&queue, 3);
+        queue.finish(&Deadline::default());
+        assert_eq!(
+            labels(&captured),
+            [(1, json!(1)), (2, Value::Null), (3, Value::Null)]
+        );
+        assert_eq!(regroupings(&captured), [json!([[3, null]])]);
+        let warnings = captured.of_type("warning");
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0]["code"], "voices_unavailable");
+        assert!(captured.of_type("error").is_empty());
     }
 
     #[test]

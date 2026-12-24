@@ -23,6 +23,47 @@ pub enum Command {
     Pause,
     Resume,
     Stop,
+    Voice(VoiceCommand),
+    Ignored,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VoiceCommand {
+    Keep { voice: u32 },
+    Join { from: u32, into: u32 },
+    Line { segment: u64, voice: u32 },
+    Split { segment: u64 },
+}
+
+impl VoiceCommand {
+    pub fn segment(self) -> Option<u64> {
+        match self {
+            VoiceCommand::Line { segment, .. } | VoiceCommand::Split { segment } => Some(segment),
+            VoiceCommand::Keep { .. } | VoiceCommand::Join { .. } => None,
+        }
+    }
+
+    fn parse(verb: &str, arguments: &[&str]) -> Option<Self> {
+        let voice = |text: &str| text.parse::<u32>().ok().filter(|voice| *voice > 0);
+        let segment = |text: &str| text.parse::<u64>().ok();
+        match (verb, arguments) {
+            ("keep", [kept]) => Some(VoiceCommand::Keep {
+                voice: voice(kept)?,
+            }),
+            ("join", [from, into]) => Some(VoiceCommand::Join {
+                from: voice(from)?,
+                into: voice(into)?,
+            }),
+            ("line", [line, spoken]) => Some(VoiceCommand::Line {
+                segment: segment(line)?,
+                voice: voice(spoken)?,
+            }),
+            ("split", [line]) => Some(VoiceCommand::Split {
+                segment: segment(line)?,
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl Command {
@@ -31,7 +72,15 @@ impl Command {
             "pause" => Some(Command::Pause),
             "resume" => Some(Command::Resume),
             "stop" => Some(Command::Stop),
-            _ => None,
+            other => {
+                let mut words = other.split_whitespace();
+                let verb = words.next()?;
+                if !["keep", "join", "line", "split"].contains(&verb) {
+                    return None;
+                }
+                let arguments: Vec<&str> = words.collect();
+                Some(VoiceCommand::parse(verb, &arguments).map_or(Command::Ignored, Command::Voice))
+            }
         }
     }
 }
@@ -224,6 +273,45 @@ mod tests {
         assert_eq!(Command::parse("stop"), Some(Command::Stop));
         assert_eq!(Command::parse("STOP"), None);
         assert_eq!(Command::parse(""), None);
+    }
+
+    #[test]
+    fn parses_the_voice_commands_and_ignores_bad_ones() {
+        let voice = |command| Some(Command::Voice(command));
+        assert_eq!(
+            Command::parse("keep 3\r\n"),
+            voice(VoiceCommand::Keep { voice: 3 })
+        );
+        assert_eq!(
+            Command::parse("join 2 1"),
+            voice(VoiceCommand::Join { from: 2, into: 1 })
+        );
+        assert_eq!(
+            Command::parse("line 40 2"),
+            voice(VoiceCommand::Line {
+                segment: 40,
+                voice: 2
+            })
+        );
+        assert_eq!(
+            Command::parse(" split 7 "),
+            voice(VoiceCommand::Split { segment: 7 })
+        );
+        for bad in [
+            "keep",
+            "keep 0",
+            "keep -1",
+            "keep 1 2",
+            "join 1",
+            "line 4",
+            "line x 1",
+            "split 99999999999999999999",
+        ] {
+            assert_eq!(Command::parse(bad), Some(Command::Ignored), "{bad}");
+        }
+        assert_eq!(Command::parse("merge 1 2"), None);
+        assert_eq!(VoiceCommand::Split { segment: 7 }.segment(), Some(7));
+        assert_eq!(VoiceCommand::Keep { voice: 7 }.segment(), None);
     }
 
     #[test]

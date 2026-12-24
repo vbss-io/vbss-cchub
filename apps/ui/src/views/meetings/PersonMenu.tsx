@@ -15,6 +15,7 @@ interface Props {
   linePersonId: number | null;
   people: MeetingPersonLabel[];
   anchor: HTMLElement;
+  learns: boolean;
   onClose: (restoreFocus: boolean) => void;
 }
 
@@ -30,14 +31,16 @@ function place(menu: HTMLElement, anchor: HTMLElement): void {
 
 const focusable = (menu: HTMLElement): HTMLElement[] => [...menu.querySelectorAll<HTMLElement>("input, button:not(:disabled)")];
 
-export function PersonMenu({ meetingId, segmentId, personId, linePersonId, people, anchor, onClose }: Props) {
+export function PersonMenu({ meetingId, segmentId, personId, linePersonId, people, anchor, learns, onClose }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const action = useAction();
   const titleId = useId();
+  const hintId = useId();
   const person = people.find((item) => item.id === personId) ?? null;
   const [name, setName] = useState(person?.name ?? "");
   const same = person ? people.filter((item) => item.id !== person.id) : [];
   const from = people.filter((item) => item.id !== linePersonId);
+  const correct = (target: number | "new" | null) => act(() => assignMeetingLine(meetingId, segmentId, target), "Could not correct the line.");
   const act = (request: () => Promise<void>, what: string) =>
     void action.run(async () => {
       await request();
@@ -97,7 +100,7 @@ export function PersonMenu({ meetingId, segmentId, personId, linePersonId, peopl
       </p>
       {person && (
         <form onSubmit={rename}>
-          <input className="in" value={name} maxLength={60} aria-label="Name" placeholder={`Name for Person ${person.id}`} onChange={(event) => setName(event.target.value)} />
+          <input className="in" value={name} maxLength={60} aria-label="Name" placeholder={`Name for ${personName({ ...person, name: null })}`} onChange={(event) => setName(event.target.value)} />
           <button type="submit" className="act act--focus" disabled={action.busy}>
             Save name
           </button>
@@ -116,12 +119,20 @@ export function PersonMenu({ meetingId, segmentId, personId, linePersonId, peopl
       <fieldset className="meet__whogroup">
         <legend>This line is from...</legend>
         {from.map((other) => (
-          <button key={other.id} type="button" className="act" disabled={action.busy} onClick={() => act(() => assignMeetingLine(meetingId, segmentId, other.id), "Could not correct the line.")}>
+          <button key={other.id} type="button" className="act" disabled={action.busy} onClick={() => correct(other.id)}>
             {personName(other)}
           </button>
         ))}
+        <button type="button" className="act" aria-describedby={learns ? hintId : undefined} disabled={action.busy} onClick={() => correct("new")}>
+          Somebody else
+        </button>
+        {learns && (
+          <p id={hintId} className="hint">
+            Similar lines move too.
+          </p>
+        )}
         {linePersonId !== null && (
-          <button type="button" className="act" disabled={action.busy} onClick={() => act(() => assignMeetingLine(meetingId, segmentId, null), "Could not correct the line.")}>
+          <button type="button" className="act" disabled={action.busy} onClick={() => correct(null)}>
             Nobody (Others)
           </button>
         )}

@@ -7,7 +7,7 @@ const MENTION = /\uE000(\d+)\uE001/g;
 
 export const cleanName = (raw: string): string => maskSecrets(raw.replace(UNSAFE, " ").replace(/\s+/g, " ").trim());
 
-export const personLabel = (person: MeetingPersonLabel): string => person.name ?? `Person ${person.id}`;
+export const personLabel = (person: MeetingPersonLabel): string => person.name ?? `Person ${person.number ?? person.id}`;
 
 export const spokenLabel = (person: MeetingPersonLabel): string => personLabel(person).replace(/\[/g, "(").replace(/\]/g, ")");
 

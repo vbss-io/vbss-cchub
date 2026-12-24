@@ -38,7 +38,7 @@ export const renameMeetingPerson = (id: string, personId: number, name: string):
 
 export const mergeMeetingPerson = (id: string, personId: number, into: number): Promise<void> => hubRequest("POST", `${personPath(id, personId)}/merge`, { into });
 
-export const assignMeetingLine = (id: string, segmentId: number, personId: number | null): Promise<void> =>
+export const assignMeetingLine = (id: string, segmentId: number, personId: number | "new" | null): Promise<void> =>
   hubRequest("PATCH", `${meetingPath(id)}/segments/${segmentId}`, { personId });
 
 export const deleteMeeting = (id: string): Promise<void> => hubRequest("DELETE", meetingPath(id));

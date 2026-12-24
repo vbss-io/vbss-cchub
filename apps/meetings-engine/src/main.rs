@@ -18,6 +18,7 @@ use onnx::OnnxEmbedder;
 use protocol::{Channel, Emitter, Event};
 use session::{ChannelInput, Outcome, Session, Source};
 use source::{run_wav, DeviceSource};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
@@ -163,6 +164,10 @@ fn run(options: RunOptions, emitter: &Arc<Emitter>, started: Instant) -> Result<
 
 fn report_panics(emitter: Arc<Emitter>) {
     std::panic::set_hook(Box::new(move |info| {
+        if voices::contained() {
+            let _ = writeln!(std::io::stderr(), "voice: {info}");
+            return;
+        }
         let place = info
             .location()
             .map(|at| format!("{}:{}", at.file(), at.line()))
@@ -171,6 +176,8 @@ fn report_panics(emitter: Arc<Emitter>) {
             code: "internal",
             message: format!("unexpected failure at {place}"),
         });
+        // Unwinding is only there for the voice thread; elsewhere a panic still ends here.
+        std::process::abort();
     }));
 }
 

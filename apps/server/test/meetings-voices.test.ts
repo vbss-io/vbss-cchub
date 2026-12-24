@@ -6,7 +6,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import express from "express";
 import type { MeetingsDeps, MeetingsService as Service } from "../src/meetings/service.js";
 import type { MeetingDetail, MeetingEvent, MeetingsStatus } from "../src/meetings/types.js";
-import { dllA, fakeClaude, fakeStarter, makeWorkspace, pause, readRecords, runtimeDll, servingFetch, tempFolder, until, voiceBodies, voiceCatalog, type ClaudeRecord, type FakeEngine } from "./fixtures/meetings-kit.js";
+import { dllA, fakeClaude, fakeEngine, fakeStarter, makeWorkspace, pause, readRecords, runtimeDll, servingFetch, tempFolder, until, voiceBodies, voiceCatalog, type ClaudeRecord, type FakeEngine } from "./fixtures/meetings-kit.js";
 
 const tmp = tempFolder("cch-meet-voices-");
 const claudeLog = join(tmp.path, "claude.jsonl");
@@ -26,7 +26,7 @@ const { MeetingsService } = await import("../src/meetings/service.js");
 const { meetingsRouter } = await import("../src/meetings/routes.js");
 const { MEETING_LIMITS } = await import("../src/meetings/limits.js");
 const { laneFactory } = await import("../src/meetings/lane-config.js");
-const { parseEngineLine, engineArgs } = await import("../src/meetings/engine.js");
+const { parseEngineLine, engineArgs, engineStarter } = await import("../src/meetings/engine.js");
 const { AssetManager } = await import("../src/meetings/installer.js");
 const names = await import("../src/meetings/names.js");
 const { updateSettings } = await import("../src/delegation-store.js");
@@ -419,7 +419,7 @@ describe("who is speaking in a meeting", () => {
     assert.equal(persons(id)[3], 3);
   });
 
-  it("lets a given name follow when the engine folds two voices into one", async () => {
+  it("never lets the engine empty a named person or touch a corrected line", async () => {
     mount();
     await install(true);
     const id = await start();
@@ -428,14 +428,35 @@ describe("who is speaking in a meeting", () => {
     engine.voices([heard[0]!, 1], [heard[1]!, 2], [heard[2]!, 2], [heard[3]!, 3], [heard[4]!, 4]);
     await call("PATCH", `/${id}/people/2`, { name: "Marina" });
     engine.voices([heard[1]!, 1]);
-    assert.deepEqual(people(id).find(([person]) => person === 2), [2, "Marina"]);
-    engine.voices([heard[2]!, 1]);
-    assert.deepEqual(people(id), [[1, "Marina"], [3, null], [4, null]]);
+    assert.deepEqual(persons(id), [1, 1, 2, 3, 4]);
+    engine.voices([heard[2]!, 1], [heard[4]!, 3]);
+    assert.deepEqual(persons(id), [1, 1, 2, 3, 3]);
     await call("PATCH", `/${id}/people/3`, { name: "Otto" });
-    engine.voices([heard[3]!, 1]);
-    assert.deepEqual(people(id), [[1, "Marina"], [4, null], [3, "Otto"]]);
+    engine.voices([heard[2]!, 3], [heard[3]!, 2], [heard[4]!, 2]);
+    assert.deepEqual(persons(id), [1, 1, 3, 2, 2]);
+    engine.voices([heard[3]!, 3], [heard[4]!, 3], [heard[2]!, 1]);
+    assert.deepEqual(persons(id), [1, 1, 3, 2, 2]);
+    assert.deepEqual(people(id), [[1, null], [3, "Otto"], [2, "Marina"]]);
+
+    await call("PATCH", `/${id}/segments/${heard[3]}`, { personId: 1 });
+    engine.voices([heard[3]!, 3]);
     engine.voices([heard[4]!, null]);
-    assert.deepEqual(people(id), [[1, "Marina"], [3, "Otto"]]);
+    assert.deepEqual(persons(id), [1, 1, 3, 1, 2]);
+    assert.deepEqual(people(id).at(-1), [2, "Marina"]);
+  });
+
+  it("keeps the last line of a named person when two named voices are folded", async () => {
+    mount();
+    await install(true);
+    const id = await start();
+    const engine = engineOf();
+    const heard = [1, 2, 3].map((n) => engine.say("others", `sentence ${n}`));
+    engine.voices([heard[0]!, 1], [heard[1]!, 1], [heard[2]!, 2]);
+    await call("PATCH", `/${id}/people/1`, { name: "Ana" });
+    await call("PATCH", `/${id}/people/2`, { name: "Bruno" });
+    const count = peopleEvents().length;
+    engine.voices([heard[0]!, 2], [heard[1]!, 2]);
+    assert.deepEqual([persons(id), people(id), peopleEvents().length], [[1, 1, 2], [[1, "Ana"], [2, "Bruno"]], count]);
   });
 
   it("never starts a paid turn for a label, a name, a merge or a correction", async () => {
@@ -525,5 +546,171 @@ describe("who is speaking in a meeting", () => {
     await call("POST", `/${id}/people/1/merge`, { into: 2 });
     await until(() => detail(id).summary !== null, "the summary");
     assert.equal(detail(id).summary?.overview, "Spoke: Bia, Bia");
+  });
+});
+
+const told = (engine: FakeEngine): string[] => engine.commands.filter((command) => /^(keep|join|line|split) /.test(command));
+const numbers = (id: string): number[] => detail(id).people.map((person) => person.number ?? person.id);
+const somebodyElse = (id: string, segmentId: number) => call<{ segments: unknown }>("PATCH", `/${id}/segments/${segmentId}`, { personId: "new" });
+
+async function voiced(overrides: Partial<MeetingsDeps> = {}): Promise<{ id: string; engine: FakeEngine; heard: number[] }> {
+  mount(overrides);
+  await install(true);
+  const id = await start();
+  const engine = engineOf();
+  engine.say("me", "my opening line");
+  await until(() => detail(id).segments.length === 1, "my line");
+  const heard = [1, 2, 3, 4].map((n) => engine.say("others", `sentence ${n}`));
+  return { id, engine, heard };
+}
+
+describe("what the user tells the engine", () => {
+  it("sends each choice with the engine's ids, in order, and only while it runs", async () => {
+    const { id, engine, heard } = await voiced();
+    assert.deepEqual(heard, [2, 3, 4, 5]);
+    assert.equal((await call("PATCH", `/${id}/segments/5`, { personId: null })).status, 200);
+    engine.voices([heard[0]!, 1], [heard[1]!, 2], [heard[2]!, 3], [heard[3]!, 3]);
+    assert.deepEqual(persons(id), [null, 1, 2, 3, null]);
+    await call("PATCH", `/${id}/people/1`, { name: "Ana" });
+    await call("PATCH", `/${id}/people/1`, { name: "" });
+    await call("PATCH", `/${id}/segments/3`, { personId: 1 });
+    await call("PATCH", `/${id}/segments/4`, { personId: null });
+    await call("PATCH", `/${id}/segments/4`, { personId: 1 });
+    await call("PATCH", `/${id}/people/1`, { name: "Ana" });
+    await call("POST", `/${id}/people/1/merge`, { into: 2 });
+    assert.deepEqual(told(engine), ["keep 1", "line 3 1", "line 4 1", "keep 1", "join 1 2", "keep 2"]);
+
+    await finish(id);
+    const count = engine.commands.length;
+    await call("PATCH", `/${id}/people/2`, { name: "Rui" });
+    await call("PATCH", `/${id}/segments/2`, { personId: null });
+    assert.equal(engine.commands.length, count);
+  });
+
+  it("gives a line to somebody else as soon as the engine answers, and moves the similar lines", async () => {
+    const { id, engine, heard } = await voiced();
+    engine.voices(...heard.map((segment): [number, number] => [segment, 1]));
+    await call("PATCH", `/${id}/people/1`, { name: "Ana" });
+    const asked = await somebodyElse(id, 3);
+    assert.deepEqual([asked.status, asked.body.segments], [200, [{ id: 3, personId: null }]]);
+    await somebodyElse(id, 3);
+    assert.deepEqual(told(engine), ["keep 1", `split ${heard[1]}`]);
+    engine.voices([heard[1]!, 1]);
+    assert.deepEqual(persons(id), [null, 1, null, 1, 1]);
+    engine.voices([heard[1]!, 2], [heard[2]!, 2]);
+    assert.deepEqual(persons(id), [null, 1, 2, 2, 1]);
+    assert.deepEqual(people(id), [[1, "Ana"], [2, null]]);
+    engine.voices([heard[1]!, 1]);
+    assert.deepEqual(persons(id)[2], 2);
+
+    await somebodyElse(id, 4);
+    engine.voices([heard[2]!, 3], [heard[0]!, 3], [heard[3]!, 3]);
+    assert.deepEqual([persons(id), people(id).map(([, name]) => name)], [[null, 1, 2, 3, 1], ["Ana", null, null]]);
+  });
+
+  it("creates one person when the answer comes late or never, under a small number", async () => {
+    const { id, engine, heard } = await voiced({ limits: { ...FAST, splitTimeoutMs: 80 } });
+    engine.voices(...heard.map((segment): [number, number] => [segment, 1]));
+    await somebodyElse(id, 3);
+    assert.equal(persons(id)[2], null);
+    await until(() => persons(id)[2] !== null, "the fallback");
+    const made = persons(id)[2]!;
+    assert.ok(made > 9999);
+    assert.deepEqual([numbers(id), (await call<string>("GET", `/${id}/export`)).body.includes("Person 2: sentence 2")], [[1, 2], true]);
+    await call("PATCH", `/${id}/people/${made}`, { name: "Bia" });
+    engine.voices([heard[1]!, 1]);
+    engine.voices([heard[1]!, 2], [heard[2]!, 2]);
+    assert.deepEqual([persons(id), people(id)], [[null, 1, made, made, 1], [[1, null], [made, "Bia"]]]);
+    assert.deepEqual(told(engine), [`split ${heard[1]}`, "keep 2"]);
+    engine.voices([heard[3]!, 2]);
+    await call("PATCH", `/${id}/segments/2`, { personId: made });
+    assert.deepEqual(told(engine).at(-1), `line ${heard[0]} 2`);
+
+    const extra = engine.say("others", "a fifth voice");
+    engine.voices([extra, 3]);
+    assert.deepEqual([numbers(id), persons(id).at(-1)], [[2, 3], 3]);
+  });
+
+  it("falls back at once for a line without a usable voice and forgets a question the user answered", async () => {
+    const { id, engine, heard } = await voiced({ limits: { ...FAST, splitTimeoutMs: 80 } });
+    engine.voices([heard[0]!, 1], [heard[1]!, 1], [heard[2]!, 1]);
+    await somebodyElse(id, 5);
+    engine.voices([heard[3]!, null]);
+    const made = persons(id)[4]!;
+    assert.ok(made > 9999);
+    await somebodyElse(id, 3);
+    await call("PATCH", `/${id}/segments/3`, { personId: 1 });
+    await pause(160);
+    assert.deepEqual([persons(id), people(id).length], [[null, 1, 1, 1, made], 2]);
+    await somebodyElse(id, 4);
+    await finish(id);
+    assert.ok(persons(id)[3]! > made);
+    assert.deepEqual(numbers(id), [1, 3, 2]);
+  });
+
+  it("creates the person for that line only when the engine cannot answer", async () => {
+    const { id, engine, heard } = await voiced();
+    engine.voices(...heard.map((segment): [number, number] => [segment, 1]));
+    engine.emit({ type: "warning", code: "voices_unavailable", message: "model failed" });
+    await somebodyElse(id, 2);
+    assert.deepEqual([told(engine), numbers(id)], [[], [2, 1]]);
+    await finish(id);
+    const asked = await somebodyElse(id, 3);
+    const made = persons(id)[2]!;
+    assert.deepEqual([asked.body.segments, told(engine)], [[{ id: 3, personId: made }], []]);
+    assert.deepEqual(persons(id).filter((person) => person === made).length, 1);
+    assert.equal((await somebodyElse(id, 1)).status, 400);
+    assert.equal((await somebodyElse(id, 99)).status, 404);
+    assert.equal((await call("PATCH", `/${id}/segments/3`, { personId: "New" })).status, 400);
+    assert.equal((await call("POST", `/${id}/people/1/merge`, { into: "new" })).status, 400);
+    assert.equal((await call("PATCH", `/${id}/people/${made}`, { name: "Caio" })).status, 200);
+  });
+
+  it("teaches the engine a merge with a person it did not make", async () => {
+    const { id, engine, heard } = await voiced({ limits: { ...FAST, splitTimeoutMs: 40 } });
+    engine.voices(...heard.map((segment, index): [number, number] => [segment, index < 2 ? 1 : 2]));
+    for (const line of [3, 5]) {
+      await somebodyElse(id, line);
+      await until(() => (persons(id)[line - 1] ?? 0) > 9999, "a person made by the Hub");
+    }
+    const [first, second] = [persons(id)[2]!, persons(id)[4]!];
+    const before = told(engine).length;
+    await call("PATCH", `/${id}/people/${first}`, { name: "Dani" });
+    await call("POST", `/${id}/people/${second}/merge`, { into: 1 });
+    await call("POST", `/${id}/people/2/merge`, { into: first });
+    await call("POST", `/${id}/people/1/merge`, { into: first });
+    assert.deepEqual(told(engine).slice(before), [`line ${heard[3]} 1`, "keep 2", "join 1 2"]);
+    const late = engine.say("others", "the same voice again");
+    engine.voices([late, 1]);
+    assert.equal(persons(id).at(-1), first);
+  });
+
+  it("writes the commands to the engine's input and ignores a pipe that is gone", async () => {
+    const log = join(tmp.path, "engine-commands.jsonl");
+    const script = join(tmp.path, "engine-script.json");
+    writeFileSync(script, JSON.stringify({ steps: [{ line: { type: "ready", loadMs: 1 } }] }));
+    process.env.MEETINGS_FAKE_ENGINE_LOG = log;
+    process.env.MEETINGS_FAKE_ENGINE_SCRIPT = script;
+    const events: string[] = [];
+    const engine = engineStarter({ bin: process.execPath, argsPrefix: [fakeEngine] }, tmp.path)(
+      { engineDir: "e", model: "m", vad: "v", mic: false, system: true },
+      { event: (event) => events.push(event.type), exit: () => events.push("exit") },
+    );
+    await until(() => events.includes("ready"), "the fake engine");
+    engine.tell({ type: "keep", voice: 3 });
+    engine.tell({ type: "join", from: 4, into: 3 });
+    engine.tell({ type: "line", segmentId: 7, voice: 3 });
+    engine.tell({ type: "split", segmentId: 8 });
+    await engine.stop(5000);
+    assert.doesNotThrow(() => engine.tell({ type: "keep", voice: 1 }));
+    const commands = readRecords<{ kind: string; command?: string }>(log).filter((record) => record.kind === "command").map((record) => record.command);
+    assert.deepEqual(commands, ["keep 3", "join 4 3", "line 7 3", "split 8", "stop"]);
+
+    const dead = engineStarter({ bin: process.execPath, argsPrefix: [fakeEngine] }, tmp.path)({ engineDir: "e", model: "m", vad: "v", mic: false, system: true }, { event: () => undefined, exit: () => undefined });
+    dead.kill();
+    for (let index = 0; index < 50; index += 1) assert.doesNotThrow(() => dead.tell({ type: "split", segmentId: index }));
+    await pause(300);
+    delete process.env.MEETINGS_FAKE_ENGINE_LOG;
+    delete process.env.MEETINGS_FAKE_ENGINE_SCRIPT;
   });
 });

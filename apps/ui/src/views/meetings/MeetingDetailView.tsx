@@ -70,7 +70,7 @@ export function MeetingDetailView({ detail, onBack, onDeleted }: Props) {
           <div className="meet__col">
             <CardsPanel cards={detail.cards} actions={null} askedBy={askedBy(detail)} />
           </div>
-          <TranscriptPanel meetingId={meeting.id} segments={detail.segments} people={detail.people} live={false} />
+          <TranscriptPanel meetingId={meeting.id} segments={detail.segments} people={detail.people} live={false} learns={false} />
         </div>
       </div>
       {confirming && (

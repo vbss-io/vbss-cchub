@@ -2,7 +2,7 @@ use crate::audio::{samples_to_ms, LevelMeter, SAMPLE_RATE};
 use crate::protocol::{Channel, Command, Emitter, Event};
 use crate::segmenter::{Segmenter, SpeechDetector, Utterance, PRE_ROLL};
 use crate::source::{AudioMessage, Mode, Switch};
-use crate::voices::VoiceQueue;
+use crate::voices::{VoiceCommands, VoiceQueue};
 use std::io::BufRead;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, OnceLock};
@@ -75,6 +75,7 @@ pub struct Session {
     pub emitter: Arc<Emitter>,
     pub switch: Arc<Switch>,
     pub deadline: Arc<Deadline>,
+    voices: OnceLock<VoiceCommands>,
 }
 
 fn elapsed_ms(since: Instant) -> u64 {
@@ -215,6 +216,7 @@ impl Session {
             emitter,
             switch: Arc::new(Switch::default()),
             deadline: Arc::new(Deadline::default()),
+            voices: OnceLock::new(),
         }
     }
 
@@ -225,6 +227,9 @@ impl Session {
         voices: Option<VoiceQueue>,
         control: &Sender<Control>,
     ) {
+        if let Some(voices) = &voices {
+            let _ = self.voices.set(voices.commands());
+        }
         let (queue, queued) = channel();
         for input in inputs {
             let (audio, messages) = channel();
@@ -278,6 +283,12 @@ impl Session {
                     self.switch.set(Mode::Stopping);
                     self.deadline.start(FLUSH_LIMIT);
                 }
+                Ok(Control::Command(Command::Voice(command))) => {
+                    if let Some(voices) = self.voices.get() {
+                        voices.send(command);
+                    }
+                }
+                Ok(Control::Command(Command::Ignored)) => {}
                 Ok(Control::UnknownCommand) => self.emitter.emit(&Event::warning(
                     "unknown_command",
                     "expected pause, resume or stop",
@@ -307,6 +318,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::protocol::testing::{self, Captured};
+    use crate::protocol::VoiceCommand;
     use crate::voices::testing::voices;
     use std::io::Write;
 
@@ -425,6 +437,48 @@ mod tests {
             }
         }
         assert_eq!(captured.of_type("voice").len(), 2);
+    }
+
+    #[test]
+    fn voice_commands_work_while_paused() {
+        let (emitter, captured) = testing::emitter();
+        let session = Session::new(emitter);
+        let (control, controls) = channel();
+        let (release, held) = channel::<()>();
+        let loud = AudioMessage::Samples([vec![0.9; 64_000], vec![0.0; 12_800]].concat());
+        let others = ChannelInput {
+            channel: Channel::Others,
+            source: Box::new(move |output| {
+                output.send(loud).unwrap();
+                let _ = held.recv();
+            }),
+            detector: Box::new(Loudness),
+        };
+        let voices = voices(0, session.emitter.clone());
+        session.start(vec![others], transcriber(0, vec![]), Some(voices), &control);
+        let user = captured.clone();
+        let commands = thread::spawn(move || {
+            let until = |kind: &str| {
+                while user.of_type(kind).is_empty() {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            };
+            until("voice");
+            for command in [
+                Command::Pause,
+                Command::Ignored,
+                Command::Voice(VoiceCommand::Split { segment: 1 }),
+            ] {
+                control.send(Control::Command(command)).unwrap();
+            }
+            until("voices");
+            control.send(Control::Command(Command::Stop)).unwrap();
+            drop(release);
+        });
+        assert_eq!(session.supervise(&controls), Outcome::Completed);
+        commands.join().unwrap();
+        assert_eq!(captured.of_type("voices")[0]["labels"][0][0], 1);
+        assert!(captured.of_type("warning").is_empty());
     }
 
     #[test]

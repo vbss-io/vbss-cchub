@@ -3,13 +3,13 @@ import { MeetingAssistant } from "./assistant.js";
 import type { MeetingWorkspace } from "./context.js";
 import { deviceChannel, engineFailure, engineWarning } from "./engine-notices.js";
 import { plainDetail, reportFailure, UNREADABLE } from "./failures.js";
-import type { EngineEvent, EngineExit, EngineHandle, EngineStarter, VoiceFiles, VoiceLabel } from "./engine.js";
+import type { EngineEvent, EngineExit, EngineHandle, EngineStarter, VoiceCommand, VoiceFiles, VoiceLabel } from "./engine.js";
 import type { LaneFactory } from "./lane-config.js";
 import type { ClaudeLane } from "./lane.js";
 import type { MeetingLimits } from "./limits.js";
 import { mergePeople, parseSummary } from "./parse.js";
 import { sealSummary } from "./names.js";
-import { announcePeople, labelLines, spoken } from "./people.js";
+import { adoptVoice, announcePeople, assignLine, knownVoice, labelLines, newPerson, splitLine, spoken } from "./people.js";
 import { summaryMessage, summarySystemPrompt } from "./prompts.js";
 import type { FeedItem } from "./quick.js";
 import { isEcho } from "./similarity.js";
@@ -42,6 +42,11 @@ interface Held {
   timer: NodeJS.Timeout;
 }
 
+interface Split {
+  person: number | null;
+  timer: NodeJS.Timeout;
+}
+
 export class MeetingSession {
   private readonly nonce = randomBytes(6).toString("hex");
   private readonly assistant: MeetingAssistant;
@@ -51,6 +56,8 @@ export class MeetingSession {
   private held: Held[] = [];
   private others: MeetingSegment[] = [];
   private readonly voiceLines = new Map<number, number>();
+  private readonly engineIds = new Map<number, number>();
+  private readonly splits = new Map<number, Split>();
   private nextSegmentId = 1;
   private lastSpeechAt: number;
   private lastSummaryAt: number;
@@ -160,6 +167,33 @@ export class MeetingSession {
     this.end("failed", `interrupted: ${reason}`);
   }
 
+  teach(commands: readonly VoiceCommand[]): void {
+    if (!this.engine || this.stopping || this.closed) return;
+    for (const command of commands) {
+      if (!("segmentId" in command)) {
+        this.engine.tell(command);
+        continue;
+      }
+      const segmentId = this.engineIds.get(command.segmentId);
+      if (segmentId !== undefined) this.engine.tell({ ...command, segmentId });
+    }
+  }
+
+  somebodyElse(segmentId: number): boolean {
+    if (this.splits.get(segmentId)?.person === null) return true;
+    this.forgetSplit(segmentId);
+    if (this.stopping || this.closed || !this.meeting.voices || !this.engineIds.has(segmentId)) return false;
+    assignLine(this.meeting.id, segmentId, null);
+    this.splits.set(segmentId, { person: null, timer: setTimeout(() => this.giveUp(segmentId), this.deps.limits.splitTimeoutMs) });
+    this.teach([{ type: "split", segmentId }]);
+    return true;
+  }
+
+  forgetSplit(segmentId: number): void {
+    clearTimeout(this.splits.get(segmentId)?.timer);
+    this.splits.delete(segmentId);
+  }
+
   ask(question: string): MeetingCard {
     this.assertRunning();
     return this.assistant.ask(question);
@@ -205,8 +239,47 @@ export class MeetingSession {
       return segmentId === undefined ? [] : [[segmentId, voice] as const];
     });
     if (known.length === 0) return;
-    const outcome = labelLines(this.meeting.id, known);
-    if (outcome.segments.length > 0 || outcome.renamed) announcePeople(this.meeting.id, outcome, this.deps.publish);
+    this.answerSplit(known);
+    const moved = labelLines(this.meeting.id, known);
+    if (moved.length > 0) announcePeople(this.meeting.id, moved, false, this.deps.publish);
+  }
+
+  private answerSplit(labels: readonly VoiceLabel[]): void {
+    const heard = new Map(labels);
+    for (const [segmentId, split] of this.splits) {
+      const voice = heard.get(segmentId);
+      if (voice === undefined) continue;
+      if (voice === null) {
+        if (split.person !== null) continue;
+        this.giveUp(segmentId);
+        return;
+      }
+      if (knownVoice(this.meeting.id, voice)) continue;
+      this.forgetSplit(segmentId);
+      if (split.person !== null) this.teach(adoptVoice(this.meeting.id, voice, split.person));
+      else this.moveLine(segmentId, splitLine(this.meeting.id, segmentId, voice));
+      return;
+    }
+  }
+
+  private giveUp(segmentId: number): void {
+    const split = this.splits.get(segmentId);
+    if (!split || split.person !== null) return;
+    clearTimeout(split.timer);
+    split.person = newPerson(this.meeting.id);
+    assignLine(this.meeting.id, segmentId, split.person);
+    this.moveLine(segmentId, split.person);
+  }
+
+  private moveLine(segmentId: number, personId: number): void {
+    announcePeople(this.meeting.id, [{ id: segmentId, personId }], false, this.deps.publish);
+  }
+
+  private settleSplits(): void {
+    for (const segmentId of [...this.splits.keys()]) {
+      this.giveUp(segmentId);
+      this.forgetSplit(segmentId);
+    }
   }
 
   private heardWarning(code: string, message: string): void {
@@ -295,7 +368,10 @@ export class MeetingSession {
     this.lastSpeechAt = now;
     if (channel !== "me" || !this.meeting.listenOthers) {
       this.accept(item);
-      if (channel === "others" && event.segmentId !== null) this.voiceLines.set(event.segmentId, item.segment.id);
+      if (channel === "others" && event.segmentId !== null) {
+        this.voiceLines.set(event.segmentId, item.segment.id);
+        this.engineIds.set(item.segment.id, event.segmentId);
+      }
       return;
     }
     const held: Held = { item, timer: setTimeout(() => this.release(held), this.deps.limits.echoHoldMs) };
@@ -375,6 +451,7 @@ export class MeetingSession {
     try {
       await this.engine?.stop(this.deps.limits.engineStopTimeoutMs);
       if (this.closed) return;
+      this.settleSplits();
       for (const held of [...this.held]) this.release(held);
       this.assistant.settle();
       if (this.summaryRun) {
@@ -413,6 +490,7 @@ export class MeetingSession {
     this.assistant.close();
     this.summaryLane?.kill("the meeting ended");
     this.engine?.kill();
+    this.settleSplits();
     for (const held of [...this.held]) this.release(held);
     this.closed = true;
     this.assistant.settle();

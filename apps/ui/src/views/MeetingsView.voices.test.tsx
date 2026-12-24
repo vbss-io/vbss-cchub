@@ -184,14 +184,14 @@ test("one line can be corrected, also an unlabelled one, and a refusal stays in 
   meeting();
   await mount();
   await press(speaker("Marina", "0:01"));
-  expect(choices("This line is from...")).toEqual(["Person 2", "Otto", "Nobody (Others)"]);
+  expect(choices("This line is from...")).toEqual(["Person 2", "Otto", "Somebody else", "Nobody (Others)"]);
   await press(within(group("This line is from...")).getByRole("button", { name: "Otto" }));
   await press(speaker("Marina", "0:01"));
   await press(within(dialog()).getByRole("button", { name: "Nobody (Others)" }));
   await press(speaker("Others", "0:03"));
   expect(within(dialog()).queryByRole("textbox")).toBeNull();
   expect(within(dialog()).queryByRole("group", { name: "Same person as..." })).toBeNull();
-  expect(choices("This line is from...")).toEqual(["Marina", "Person 2", "Otto"]);
+  expect(choices("This line is from...")).toEqual(["Marina", "Person 2", "Otto", "Somebody else"]);
   await press(within(dialog()).getByRole("button", { name: "Person 2" }));
   expect(sent().map((call) => [call.path, call.body])).toEqual([
     ["/m1/segments/1", { personId: 3 }],
@@ -208,6 +208,21 @@ test("one line can be corrected, also an unlabelled one, and a refusal stays in 
   expect(within(dialog()).getByRole("alert").textContent).toContain("Could not save the name.");
 });
 
+test("Somebody else asks the Hub for a new person and says that similar lines move while it is live", async () => {
+  meeting();
+  await mount();
+  await press(speaker("Marina", "0:01"));
+  const option = within(group("This line is from...")).getByRole("button", { name: "Somebody else" });
+  expect(document.getElementById(option.getAttribute("aria-describedby")!)?.textContent).toBe("Similar lines move too.");
+  await press(option);
+  expect(sent()).toEqual([{ method: "PATCH", path: "/m1/segments/1", body: { personId: "new" } }]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await emit({ kind: "people", meetingId: "m1", people: [{ id: 1, name: "Marina" }, { id: 10_000, name: null, number: 4 }], segments: [{ id: 1, personId: 10_000 }] });
+  expect(speaker("Person 4", "0:01").textContent).toBe("Person 4");
+  await press(speaker("Person 4", "0:01"));
+  expect(within(dialog()).getByRole("textbox", { name: "Name" }).getAttribute("placeholder")).toBe("Name for Person 4");
+});
+
 test("a late label never changes who the open menu is about", async () => {
   meeting();
   await mount();
@@ -220,7 +235,7 @@ test("a late label never changes who the open menu is about", async () => {
   await press(speaker("Otto", "0:02"));
   await emit({ kind: "people", meetingId: "m1", people: [{ id: 1, name: "Marina" }], segments: [] });
   expect(within(dialog()).queryByRole("textbox")).toBeNull();
-  expect(choices("This line is from...")).toEqual(["Marina", "Nobody (Others)"]);
+  expect(choices("This line is from...")).toEqual(["Marina", "Somebody else", "Nobody (Others)"]);
 });
 
 test("the transcript stays put while the menu is open", async () => {
@@ -254,6 +269,17 @@ test("a card says who asked, live and afterwards, and follows a rename", async (
   for (const name of ["Unknown voice?", "Typed question?", "Prepared one?"]) expect(within(card(name)).queryByText(/Asked by/)).toBeNull();
   await emit({ kind: "people", meetingId: "m1", people: [{ id: 1, name: "Marta" }], segments: [] });
   expect(within(card("Ship on Friday?")).getByText("Asked by Marta")).toBeTruthy();
+});
+
+test("in a finished meeting Somebody else changes that line only and promises nothing more", async () => {
+  meeting({}, false);
+  await mount();
+  await press(speaker("Marina", "0:01"));
+  const option = within(dialog()).getByRole("button", { name: "Somebody else" });
+  expect(option.getAttribute("aria-describedby")).toBeNull();
+  expect(within(dialog()).queryByText("Similar lines move too.")).toBeNull();
+  await press(option);
+  expect(sent()).toEqual([{ method: "PATCH", path: "/m1/segments/1", body: { personId: "new" } }]);
 });
 
 test("a finished meeting keeps names, the menu and who asked", async () => {

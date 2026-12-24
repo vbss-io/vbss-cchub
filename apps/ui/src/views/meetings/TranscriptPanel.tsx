@@ -8,6 +8,7 @@ interface Props {
   segments: MeetingSegment[];
   people: MeetingPersonLabel[];
   live: boolean;
+  learns: boolean;
 }
 
 interface OpenMenu {
@@ -16,7 +17,7 @@ interface OpenMenu {
   anchor: HTMLButtonElement;
 }
 
-export function TranscriptPanel({ meetingId, segments, people, live }: Props) {
+export function TranscriptPanel({ meetingId, segments, people, live, learns }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(live);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
@@ -97,6 +98,7 @@ export function TranscriptPanel({ meetingId, segments, people, live }: Props) {
           linePersonId={line.personId}
           people={people}
           anchor={menu.anchor}
+          learns={learns}
           onClose={close}
         />
       )}

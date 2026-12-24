@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
+mod choices;
+
 // Thresholds tuned on the simulated calls of the voice feasibility study.
 const ASSIGN: f32 = 0.407;
 const OPEN_BELOW: f32 = 0.418;
@@ -24,13 +26,28 @@ pub type Change = (u64, Option<u32>);
 struct Line {
     segment: u64,
     seconds: f32,
+    // Empty when the line has no usable voice.
     embedding: Vec<f32>,
     voice: Option<u32>,
+    // The user said whose it is, so nothing but the user moves it.
+    pinned: bool,
+    left: Option<u32>,
 }
 
 impl Line {
     fn weight(&self) -> f32 {
         self.seconds.max(0.1)
+    }
+
+    fn usable(&self) -> bool {
+        !self.embedding.is_empty()
+    }
+
+    fn move_to(&mut self, voice: Option<u32>) {
+        if self.voice != voice {
+            self.left = self.voice;
+            self.voice = voice;
+        }
     }
 }
 
@@ -52,6 +69,11 @@ impl Group {
     }
 }
 
+struct Cluster {
+    number: Option<u32>,
+    centre: Vec<f32>,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Added {
     pub voice: Option<u32>,
@@ -63,6 +85,12 @@ pub struct Tracker {
     lines: Vec<Line>,
     groups: Vec<Group>,
     issued: u32,
+    heard: usize,
+    // Voices the user vouched for: never folded into each other, never renumbered.
+    kept: BTreeSet<u32>,
+    joined: BTreeMap<u32, u32>,
+    // Born from a split on little evidence, these swallow no other voice during the meeting.
+    split_off: BTreeSet<u32>,
 }
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
@@ -96,18 +124,19 @@ fn best(scores: impl Iterator<Item = (usize, f32)>) -> Option<(usize, f32)> {
     })
 }
 
-fn agglomerate(vectors: &[&[f32]], stop: f32) -> Vec<Vec<usize>> {
-    let count = vectors.len();
+fn agglomerate(sums: &[Vec<f32>], sizes: &[usize], apart: usize, stop: f32) -> Vec<Vec<usize>> {
+    let count = sums.len();
     let mut similarity = vec![0.0f32; count * count];
     for a in 0..count {
         for b in a + 1..count {
-            let score = dot(vectors[a], vectors[b]);
+            let score = dot(&sums[a], &sums[b]) / (sizes[a] * sizes[b]) as f32;
             similarity[a * count + b] = score;
             similarity[b * count + a] = score;
         }
     }
     let mut members: Vec<Vec<usize>> = (0..count).map(|i| vec![i]).collect();
     let mut open = vec![true; count];
+    let mut size: Vec<f32> = sizes.iter().map(|&size| size as f32).collect();
     let mut chain: Vec<usize> = Vec::new();
     let mut unstarted = 0;
     loop {
@@ -123,13 +152,14 @@ fn agglomerate(vectors: &[&[f32]], stop: f32) -> Vec<Vec<usize>> {
         };
         let previous = chain.len().checked_sub(2).map(|i| chain[i]);
         let row = &similarity[top * count..][..count];
-        let others = (0..count).filter(|&j| open[j] && j != top);
+        let others = (0..count).filter(|&j| open[j] && j != top && (top >= apart || j >= apart));
         let nearest = best(previous.into_iter().chain(others).map(|j| (j, row[j])));
         match nearest {
             Some((next, score)) if score >= stop && Some(next) != previous => chain.push(next),
             Some((other, score)) if score >= stop => {
                 let (keep, gone) = (top.min(other), top.max(other));
-                let (kept, taken) = (members[keep].len() as f32, members[gone].len() as f32);
+                let (kept, taken) = (size[keep], size[gone]);
+                size[keep] += taken;
                 for j in 0..count {
                     let merged = (similarity[keep * count + j] * kept
                         + similarity[gone * count + j] * taken)
@@ -153,17 +183,24 @@ fn agglomerate(vectors: &[&[f32]], stop: f32) -> Vec<Vec<usize>> {
 }
 
 impl Tracker {
+    /// An empty embedding is a line with no usable voice: the user can still say whose it is.
     pub fn add(&mut self, segment: u64, seconds: f32, embedding: Vec<f32>) -> Added {
         let before = self.voices();
-        let voice = self.assign(seconds, &embedding);
+        let usable = !embedding.is_empty();
+        let voice = usable.then(|| self.assign(seconds, &embedding)).flatten();
         self.lines.push(Line {
             segment,
             seconds,
             embedding,
             voice,
+            pinned: false,
+            left: None,
         });
-        if self.lines.len().is_multiple_of(REASSIGN_EVERY) {
-            self.reassign();
+        if usable {
+            self.heard += 1;
+            if self.heard.is_multiple_of(REASSIGN_EVERY) {
+                self.reassign();
+            }
         }
         Added {
             voice: self.lines.last().and_then(|line| line.voice),
@@ -171,7 +208,7 @@ impl Tracker {
         }
     }
 
-    pub fn finish(mut self) -> Vec<Change> {
+    pub fn finish(&mut self) -> Vec<Change> {
         let before = self.voices();
         self.regroup();
         self.changes_since(&before)
@@ -190,17 +227,52 @@ impl Tracker {
             .collect()
     }
 
+    fn line_counts(&self) -> BTreeMap<u32, usize> {
+        let mut counts = BTreeMap::new();
+        for voice in self.lines.iter().filter_map(|line| line.voice) {
+            *counts.entry(voice).or_default() += 1;
+        }
+        counts
+    }
+
+    fn score(&self, voice: u32, embedding: &[f32]) -> f32 {
+        self.groups
+            .iter()
+            .find(|group| group.voice == voice)
+            .map_or(-1.0, |group| dot(&group.unit, embedding))
+    }
+
     // Clustering again during the meeting spent a new number each time two alike voices
     // came apart, so meanwhile lines only move between the voices already there.
     fn reassign(&mut self) {
-        for line in &mut self.lines {
+        let mut counts = self.line_counts();
+        for i in 0..self.lines.len() {
+            let line = &self.lines[i];
+            if line.pinned || !line.usable() {
+                continue;
+            }
             let scores = self
                 .groups
                 .iter()
                 .map(|group| dot(&group.unit, &line.embedding));
-            if let Some((k, _)) = best(scores.enumerate()).filter(|(_, s)| *s >= ASSIGN_SHORT) {
-                line.voice = Some(self.groups[k].voice);
+            let Some((k, score)) = best(scores.enumerate()).filter(|(_, s)| *s >= ASSIGN_SHORT)
+            else {
+                continue;
+            };
+            let target = self.groups[k].voice;
+            if let Some(current) = line.voice.filter(|v| *v != target) {
+                if self.kept.contains(&current)
+                    && (counts[&current] == 1
+                        || score - self.score(current, &line.embedding) < MARGIN)
+                {
+                    continue;
+                }
+                *counts.entry(current).or_default() -= 1;
             }
+            if line.voice != Some(target) {
+                *counts.entry(target).or_default() += 1;
+            }
+            self.lines[i].move_to(Some(target));
         }
     }
 
@@ -245,70 +317,105 @@ impl Tracker {
     }
 
     fn merge(&mut self, changed: usize) -> u32 {
+        let voice = self.groups[changed].voice;
         let scores = self
             .groups
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i != changed)
+            .filter(|(i, group)| {
+                *i != changed
+                    && !(self.kept.contains(&group.voice) && self.kept.contains(&voice))
+                    && !self.split_off.contains(&group.voice)
+                    && !self.split_off.contains(&voice)
+            })
             .map(|(i, group)| (i, dot(&group.unit, &self.groups[changed].unit)));
         let Some((other, _)) = best(scores).filter(|(_, score)| *score >= MERGE) else {
-            return self.groups[changed].voice;
+            return voice;
         };
-        let (keep, gone) = (changed.min(other), changed.max(other));
-        let gone = self.groups.remove(gone);
-        let kept = &mut self.groups[keep];
-        kept.add(&gone.sum, 1.0);
-        let voice = kept.voice;
+        let (older, newer) = (changed.min(other), changed.max(other));
+        let (keep, gone) = if self.kept.contains(&self.groups[newer].voice) {
+            (newer, older)
+        } else {
+            (older, newer)
+        };
+        let gone_group = self.groups.remove(gone);
+        let kept = &mut self.groups[if gone < keep { keep - 1 } else { keep }];
+        kept.add(&gone_group.sum, 1.0);
+        let survivor = kept.voice;
         for line in &mut self.lines {
-            if line.voice == Some(gone.voice) {
-                line.voice = Some(voice);
+            if line.voice == Some(gone_group.voice) {
+                line.move_to(Some(survivor));
             }
         }
-        voice
+        survivor
     }
 
-    fn clustered_lines(&self) -> Vec<usize> {
-        let eligible: Vec<usize> = (0..self.lines.len())
-            .filter(|&i| self.lines[i].seconds >= CLUSTER_LINE_SECONDS)
-            .collect();
-        if eligible.len() <= MAX_CLUSTERED {
-            return eligible;
+    // Kept voices enter as one cluster each, ahead of the single lines of everyone else.
+    fn clusters(&self) -> (Vec<u32>, Vec<Cluster>) {
+        let mut seeds: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        let mut rest = Vec::new();
+        for (i, line) in self.lines.iter().enumerate().filter(|(_, l)| l.usable()) {
+            match line.voice.filter(|voice| self.kept.contains(voice)) {
+                Some(voice) => seeds.entry(voice).or_default().push(i),
+                None if line.seconds >= CLUSTER_LINE_SECONDS => rest.push(i),
+                None => {}
+            }
         }
-        (0..MAX_CLUSTERED)
-            .map(|i| eligible[i * eligible.len() / MAX_CLUSTERED])
-            .collect()
-    }
-
-    fn centres(&self) -> Vec<Vec<f32>> {
-        let chosen = self.clustered_lines();
-        let vectors: Vec<&[f32]> = chosen
-            .iter()
-            .map(|&i| self.lines[i].embedding.as_slice())
+        if rest.len() > MAX_CLUSTERED {
+            rest = (0..MAX_CLUSTERED)
+                .map(|i| rest[i * rest.len() / MAX_CLUSTERED])
+                .collect();
+        }
+        let numbers: Vec<u32> = seeds.keys().copied().collect();
+        let items: Vec<Vec<usize>> = seeds
+            .into_values()
+            .chain(rest.into_iter().map(|i| vec![i]))
             .collect();
-        agglomerate(&vectors, CLUSTER)
+        let sums: Vec<Vec<f32>> = items
+            .iter()
+            .map(|item| {
+                let mut sum = self.lines[item[0]].embedding.clone();
+                for &i in &item[1..] {
+                    add(&mut sum, &self.lines[i].embedding, 1.0);
+                }
+                sum
+            })
+            .collect();
+        let sizes: Vec<usize> = items.iter().map(Vec::len).collect();
+        let clusters = agglomerate(&sums, &sizes, numbers.len(), CLUSTER)
             .into_iter()
             .filter_map(|cluster| {
-                let lines = cluster.iter().map(|&i| &self.lines[chosen[i]]);
+                let number = numbers.get(cluster[0]).copied();
+                let lines = cluster
+                    .iter()
+                    .flat_map(|&i| &items[i])
+                    .map(|&i| &self.lines[i]);
                 let spoken: f32 = lines.clone().map(|line| line.seconds).sum();
-                if spoken < CLUSTER_VOICE_SECONDS {
+                if number.is_none() && spoken < CLUSTER_VOICE_SECONDS {
                     return None;
                 }
-                let mut sum = vec![0.0; vectors[0].len()];
+                let mut sum = vec![0.0; sums[0].len()];
                 lines.for_each(|line| {
-                    add(&mut sum, &line.embedding, line.seconds.min(WEIGHT_SECONDS));
+                    add(&mut sum, &line.embedding, line.weight().min(WEIGHT_SECONDS));
                 });
-                Some(sum)
+                Some(Cluster {
+                    number,
+                    centre: unit(&sum),
+                })
             })
-            .collect()
+            .collect();
+        (numbers, clusters)
     }
 
     // A cluster takes over a number only when it holds most of the speech that number had,
     // so a number never moves to another person.
-    fn inherited(&self, nearest: &[Option<usize>], clusters: usize) -> Vec<Option<u32>> {
+    fn inherit(&self, nearest: &[Option<usize>], clusters: &mut [Cluster]) {
         let mut total: BTreeMap<u32, f32> = BTreeMap::new();
         let mut shared: BTreeMap<(u32, usize), f32> = BTreeMap::new();
         for (line, cluster) in self.lines.iter().zip(nearest) {
-            let Some(voice) = line.voice else { continue };
+            let Some(voice) = line.voice.filter(|voice| !self.kept.contains(voice)) else {
+                continue;
+            };
             *total.entry(voice).or_default() += line.weight();
             if let Some(cluster) = cluster {
                 *shared.entry((voice, *cluster)).or_default() += line.weight();
@@ -316,21 +423,19 @@ impl Tracker {
         }
         let mut shared: Vec<_> = shared.into_iter().collect();
         shared.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let mut numbers = vec![None; clusters];
         for ((voice, cluster), weight) in shared {
-            if numbers[cluster].is_none() && 2.0 * weight > total[&voice] {
-                numbers[cluster] = Some(voice);
+            if clusters[cluster].number.is_none() && 2.0 * weight > total[&voice] {
+                clusters[cluster].number = Some(voice);
             }
         }
-        numbers
     }
 
     // A voice heard too little to form a cluster keeps its number and its lines.
-    fn unclaimed(&self, nearest: &[Option<usize>], taken: &[Option<u32>]) -> BTreeSet<u32> {
+    fn unclaimed(&self, nearest: &[Option<usize>], clusters: &[Cluster]) -> BTreeSet<u32> {
         self.groups
             .iter()
             .map(|group| group.voice)
-            .filter(|voice| !taken.contains(&Some(*voice)))
+            .filter(|voice| clusters.iter().all(|c| c.number != Some(*voice)))
             .filter(|voice| {
                 let balance: f32 = self
                     .lines
@@ -348,31 +453,68 @@ impl Tracker {
     }
 
     fn regroup(&mut self) {
-        let centres = self.centres();
-        if centres.is_empty() {
+        let (kept_voices, mut clusters) = self.clusters();
+        if clusters.is_empty() {
             return;
         }
-        let units: Vec<Vec<f32>> = centres.iter().map(|sum| unit(sum)).collect();
         let nearest: Vec<Option<usize>> = self
             .lines
             .iter()
             .map(|line| {
-                let scores = units.iter().map(|centre| dot(centre, &line.embedding));
-                best(scores.enumerate())
-                    .filter(|(_, score)| *score >= ASSIGN_SHORT)
-                    .map(|(cluster, _)| cluster)
+                if line.pinned || !line.usable() {
+                    return None;
+                }
+                let scores = clusters.iter().map(|c| dot(&c.centre, &line.embedding));
+                let (found, score) =
+                    best(scores.enumerate()).filter(|(_, s)| *s >= ASSIGN_SHORT)?;
+                let own = clusters.iter().position(|c| {
+                    c.number == line.voice && c.number.is_some_and(|v| self.kept.contains(&v))
+                });
+                match own {
+                    Some(own) if score - dot(&clusters[own].centre, &line.embedding) < MARGIN => {
+                        Some(own)
+                    }
+                    _ => Some(found),
+                }
             })
             .collect();
-        let mut numbers = self.inherited(&nearest, centres.len());
-        let kept = self.unclaimed(&nearest, &numbers);
+        self.inherit(&nearest, &mut clusters);
+        let unclaimed = self.unclaimed(&nearest, &clusters);
+        let before = self.voices();
         for (i, cluster) in nearest.iter().enumerate() {
-            self.lines[i].voice = match cluster {
-                Some(cluster) => Some(match numbers[*cluster] {
+            if self.lines[i].pinned || !self.lines[i].usable() {
+                continue;
+            }
+            let voice = match cluster {
+                Some(cluster) => Some(match clusters[*cluster].number {
                     Some(voice) => voice,
-                    None => *numbers[*cluster].insert(self.issue()),
+                    None => *clusters[*cluster].number.insert(self.issue()),
                 }),
-                None => self.lines[i].voice.filter(|voice| kept.contains(voice)),
+                None => self.lines[i]
+                    .voice
+                    .filter(|voice| self.kept.contains(voice) || unclaimed.contains(voice)),
             };
+            self.lines[i].move_to(voice);
+        }
+        self.restore_emptied(&kept_voices, &clusters, &before);
+    }
+
+    fn restore_emptied(&mut self, voices: &[u32], clusters: &[Cluster], before: &[Option<u32>]) {
+        for &voice in voices {
+            if self.lines.iter().any(|line| line.voice == Some(voice)) {
+                continue;
+            }
+            let Some(cluster) = clusters.iter().find(|c| c.number == Some(voice)) else {
+                continue;
+            };
+            let closest = best(
+                (0..self.lines.len())
+                    .filter(|&i| before[i] == Some(voice) && self.lines[i].usable())
+                    .map(|i| (i, dot(&cluster.centre, &self.lines[i].embedding))),
+            );
+            if let Some((i, _)) = closest {
+                self.lines[i].move_to(Some(voice));
+            }
         }
     }
 }
@@ -474,10 +616,16 @@ mod tests {
         for segment in 0..4 {
             tracker.add(segment, 4.0, voice(0));
         }
-        let split = [Some(0), Some(0), Some(1), Some(1)];
-        assert_eq!(tracker.inherited(&split, 2), [None, None]);
-        let mostly = [Some(1), Some(1), Some(1), Some(0)];
-        assert_eq!(tracker.inherited(&mostly, 2), [None, Some(1)]);
+        let inherited = |nearest: [usize; 4]| {
+            let mut clusters = [0, 1].map(|_| Cluster {
+                number: None,
+                centre: voice(0),
+            });
+            tracker.inherit(&nearest.map(Some), &mut clusters);
+            clusters.map(|cluster| cluster.number)
+        };
+        assert_eq!(inherited([0, 0, 1, 1]), [None, None]);
+        assert_eq!(inherited([1, 1, 1, 0]), [None, Some(1)]);
     }
 
     fn greedy(vectors: &[&[f32]], stop: f32) -> Vec<Vec<usize>> {
@@ -527,12 +675,12 @@ mod tests {
             let views: Vec<&[f32]> = vectors.iter().map(Vec::as_slice).collect();
             let stop = 0.1 + 0.02 * round as f32;
             assert_eq!(
-                sorted(agglomerate(&views, stop)),
+                sorted(agglomerate(&vectors, &[1; 40], 0, stop)),
                 sorted(greedy(&views, stop)),
                 "stop {stop}"
             );
         }
-        assert!(agglomerate(&[], 0.5).is_empty());
+        assert!(agglomerate(&[], &[], 0, 0.5).is_empty());
     }
 
     #[test]
@@ -544,9 +692,10 @@ mod tests {
                 seconds: 3.0,
                 embedding: voice(segment % 3),
                 voice: None,
+                pinned: false,
+                left: None,
             });
         }
-        assert_eq!(tracker.clustered_lines().len(), MAX_CLUSTERED);
         let changes = tracker.finish();
         assert_eq!(changes.len(), MAX_CLUSTERED + 500);
         let found: BTreeSet<_> = changes.iter().map(|(_, voice)| *voice).collect();

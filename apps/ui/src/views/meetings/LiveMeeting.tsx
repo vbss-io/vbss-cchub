@@ -38,7 +38,7 @@ export function LiveMeeting({ detail, levels, onMeeting, onCard }: Props) {
           <div className="meet__col">
             <CardsPanel cards={detail.cards} actions={{ meetingId: meeting.id, locked, onCard: apply }} fresh={arrivals.fresh} announcement={arrivals.announcement} askedBy={askedBy(detail)} />
           </div>
-          <TranscriptPanel meetingId={meeting.id} segments={detail.segments} people={detail.people} live />
+          <TranscriptPanel meetingId={meeting.id} segments={detail.segments} people={detail.people} live learns={meeting.voices && meeting.state !== "finishing"} />
         </div>
       </div>
     </>
