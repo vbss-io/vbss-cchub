@@ -11,7 +11,7 @@ const ASSET_LABELS: Record<AssetState, { label: string; tag: string }> = {
   invalid: { label: "Invalid", tag: "tag--hold" },
 };
 
-function AssetRow({ asset }: { asset: MeetingAsset }) {
+export function AssetRow({ asset }: { asset: MeetingAsset }) {
   const state = ASSET_LABELS[asset.state];
   const percent = downloadPercent(asset);
   return (
@@ -73,7 +73,9 @@ interface Props {
 
 export function SetupCard({ status, onStatus }: Props) {
   const action = useAction();
-  const progress = assetsProgress(status.assets);
+  const required = status.assets.filter((asset) => !asset.optional);
+  const progress = assetsProgress(required);
+  const otherDownload = status.assets.some((asset) => asset.optional && asset.state === "downloading");
   const call = (request: () => Promise<MeetingsStatus>, fallback: string) =>
     void action.run(async () => onStatus(await request()), fallback);
 
@@ -94,7 +96,7 @@ export function SetupCard({ status, onStatus }: Props) {
       )}
       <p className="hint">Speech is transcribed on this PC with these files. Nothing is downloaded until you ask, and each file is checked by size and SHA-256.</p>
       <ul className="meet__assets">
-        {status.assets.map((asset) => (
+        {required.map((asset) => (
           <AssetRow key={asset.id} asset={asset} />
         ))}
       </ul>
@@ -106,7 +108,7 @@ export function SetupCard({ status, onStatus }: Props) {
         ) : (
           progress.pending &&
           status.platformSupported && (
-            <button type="button" className="act act--focus" disabled={action.busy} onClick={() => call(installMeetingAssets, "Could not start the download.")}>
+            <button type="button" className="act act--focus" disabled={action.busy || otherDownload} onClick={() => call(installMeetingAssets, "Could not start the download.")}>
               {progress.failed ? "Retry download and verification" : "Download and verify"}
             </button>
           )

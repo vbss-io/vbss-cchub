@@ -3,15 +3,17 @@ import { MeetingAssistant } from "./assistant.js";
 import type { MeetingWorkspace } from "./context.js";
 import { deviceChannel, engineFailure, engineWarning } from "./engine-notices.js";
 import { plainDetail, reportFailure, UNREADABLE } from "./failures.js";
-import type { EngineEvent, EngineExit, EngineHandle, EngineStarter } from "./engine.js";
+import type { EngineEvent, EngineExit, EngineHandle, EngineStarter, VoiceFiles, VoiceLabel } from "./engine.js";
 import type { LaneFactory } from "./lane-config.js";
 import type { ClaudeLane } from "./lane.js";
 import type { MeetingLimits } from "./limits.js";
 import { mergePeople, parseSummary } from "./parse.js";
+import { sealSummary } from "./names.js";
+import { announcePeople, labelLines, spoken } from "./people.js";
 import { summaryMessage, summarySystemPrompt } from "./prompts.js";
 import type { FeedItem } from "./quick.js";
 import { isEcho } from "./similarity.js";
-import { addSegment, getSummary, listSegments, saveMeeting, saveSummary } from "./store.js";
+import { addSegment, getSummary, listPeople, listSegments, saveMeeting, saveSummary } from "./store.js";
 import { MeetingError, type Meeting, type MeetingCard, type MeetingChannel, type MeetingEvent, type MeetingSegment } from "./types.js";
 
 const VAD_HANG_MS = 600;
@@ -32,6 +34,7 @@ export interface EnginePaths {
   engineDir: string;
   model: string;
   vad: string;
+  voices?: VoiceFiles | null;
 }
 
 interface Held {
@@ -47,6 +50,7 @@ export class MeetingSession {
   private engineError: string | null = null;
   private held: Held[] = [];
   private others: MeetingSegment[] = [];
+  private readonly voiceLines = new Map<number, number>();
   private nextSegmentId = 1;
   private lastSpeechAt: number;
   private lastSummaryAt: number;
@@ -195,7 +199,22 @@ export class MeetingSession {
     return [...this.deviceWarnings.values()][0] ?? this.laneWarning;
   }
 
+  private label(labels: readonly VoiceLabel[]): void {
+    const known = labels.flatMap(([heardAs, voice]) => {
+      const segmentId = this.voiceLines.get(heardAs);
+      return segmentId === undefined ? [] : [[segmentId, voice] as const];
+    });
+    if (known.length === 0) return;
+    const outcome = labelLines(this.meeting.id, known);
+    if (outcome.segments.length > 0 || outcome.renamed) announcePeople(this.meeting.id, outcome, this.deps.publish);
+  }
+
   private heardWarning(code: string, message: string): void {
+    if (code === "voices_unavailable") {
+      this.meeting.voices = false;
+      this.persist();
+      return;
+    }
     const channel = deviceChannel(code, message);
     if (code === "device_restored") {
       if (channel) this.restored(channel);
@@ -249,6 +268,9 @@ export class MeetingSession {
         this.delivering(event.channel);
         this.heard(event);
         return;
+      case "voices":
+        this.label(event.labels);
+        return;
       case "warning":
         this.heardWarning(event.code, event.message);
         return;
@@ -269,10 +291,11 @@ export class MeetingSession {
     const now = this.deps.now();
     const hang = event.endMs - event.startMs >= FORCED_SPLIT_MS ? 0 : VAD_HANG_MS;
     const { channel, startMs, endMs, text, sttMs, queueMs } = event;
-    const item: FeedItem = { segment: { id: 0, channel, startMs, endMs, text, sttMs, queueMs }, endedAt: now - queueMs - sttMs - hang };
+    const item: FeedItem = { segment: { id: 0, channel, startMs, endMs, text, sttMs, queueMs, personId: null }, endedAt: now - queueMs - sttMs - hang };
     this.lastSpeechAt = now;
     if (channel !== "me" || !this.meeting.listenOthers) {
       this.accept(item);
+      if (channel === "others" && event.segmentId !== null) this.voiceLines.set(event.segmentId, item.segment.id);
       return;
     }
     const held: Held = { item, timer: setTimeout(() => this.release(held), this.deps.limits.echoHoldMs) };
@@ -330,7 +353,8 @@ export class MeetingSession {
     const lane = this.deps.lanes.quick(summarySystemPrompt(this.nonce));
     this.summaryLane = lane;
     const previous = getSummary(this.meeting.id);
-    const reply = await lane.ask(summaryMessage(previous, segments, this.meeting.participants, this.nonce), this.deps.limits.summaryTimeoutMs);
+    const known = listPeople(this.meeting.id);
+    const reply = await lane.ask(summaryMessage(previous, spoken(this.meeting.id, segments), this.meeting.participants, this.nonce), this.deps.limits.summaryTimeoutMs);
     lane.kill("done");
     if (abandoned()) return;
     this.addCost(reply.costUsd);
@@ -342,9 +366,9 @@ export class MeetingSession {
       return;
     }
     const summary = { ...draft, people: mergePeople(previous?.people ?? [], draft.people), updatedAt: this.deps.now() };
-    saveSummary(this.meeting.id, summary);
+    saveSummary(this.meeting.id, sealSummary(summary, known));
     this.summarizedUpTo = last.id;
-    this.deps.publish({ kind: "summary", meetingId: this.meeting.id, summary });
+    this.deps.publish({ kind: "summary", meetingId: this.meeting.id, summary: getSummary(this.meeting.id) ?? summary });
   }
 
   private async finish(): Promise<void> {

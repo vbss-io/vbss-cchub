@@ -1,4 +1,4 @@
-import type { CardCheck, Meeting, MeetingAsset, MeetingCard, MeetingChannel, MeetingDetail, MeetingEvent, MeetingSegment, MeetingState, MeetingsStatus, StartMeetingInput } from "./meetings-types";
+import type { CardCheck, Meeting, MeetingAsset, MeetingCard, MeetingChannel, MeetingDetail, MeetingEvent, MeetingPersonLabel, MeetingSegment, MeetingState, MeetingsStatus, StartMeetingInput } from "./meetings-types";
 
 export const DELAY_WARNING_MS = 5000;
 const BOTTOM_SLACK_PX = 16;
@@ -57,6 +57,35 @@ export function upsertCard(list: readonly MeetingCard[], card: MeetingCard): Mee
   return list.map((item, at) => (at === index ? card : item));
 }
 
+export const personName = (person: MeetingPersonLabel): string => person.name ?? `Person ${person.id}`;
+
+export function speakerName(people: readonly MeetingPersonLabel[], personId: number | null): string | null {
+  const person = people.find((item) => item.id === personId);
+  return person ? personName(person) : null;
+}
+
+const SPEAKER_TONES = 5;
+
+export const speakerTone = (personId: number): number => (personId - 1) % SPEAKER_TONES;
+
+export function askedBy(detail: Pick<MeetingDetail, "cards" | "segments" | "people">): Map<string, string> {
+  const lines = new Map(detail.segments.map((segment) => [segment.id, segment.personId]));
+  const asked = new Map<string, string>();
+  for (const card of detail.cards) {
+    const name = card.segmentId === null ? null : speakerName(detail.people, lines.get(card.segmentId) ?? null);
+    if (name !== null) asked.set(card.id, name);
+  }
+  return asked;
+}
+
+function relabel(list: MeetingSegment[], changes: readonly { id: number; personId: number | null }[]): MeetingSegment[] {
+  const next = new Map(changes.map((change) => [change.id, change.personId]));
+  return list.map((segment) => {
+    const personId = next.get(segment.id);
+    return personId === undefined ? segment : { ...segment, personId };
+  });
+}
+
 function activeAfter(activeId: string | null, meeting: Meeting): string | null {
   if (isActive(meeting.state)) return meeting.id;
   return activeId === meeting.id ? null : activeId;
@@ -84,6 +113,8 @@ export function applyEvent(data: MeetingsData, event: MeetingEvent): MeetingsDat
       return applyMeeting(data, event.meeting);
     case "segment":
       return onDetail(data, event.meetingId, (detail) => ({ ...detail, segments: upsertSegment(detail.segments, event.segment) }));
+    case "people":
+      return onDetail(data, event.meetingId, (detail) => ({ ...detail, people: event.people, segments: relabel(detail.segments, event.segments) }));
     case "card":
       return onDetail(data, event.meetingId, (detail) => ({ ...detail, cards: upsertCard(detail.cards, event.card) }));
     case "summary":

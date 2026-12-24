@@ -4,7 +4,7 @@ use std::mem;
 pub const WINDOW: usize = 512;
 const SPEECH_ON: f32 = 0.5;
 const SPEECH_OFF: f32 = 0.35;
-const PRE_ROLL: usize = SAMPLE_RATE * 200 / 1_000;
+pub const PRE_ROLL: usize = SAMPLE_RATE * 200 / 1_000;
 const TAIL: usize = SAMPLE_RATE * 200 / 1_000;
 const END_SILENCE: usize = SAMPLE_RATE * 600 / 1_000;
 const MIN_SPEECH: usize = SAMPLE_RATE * 250 / 1_000;

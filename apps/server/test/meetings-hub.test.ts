@@ -75,7 +75,7 @@ describe("meetings inside the Hub", () => {
     const status = await json<{ ready: boolean; assets: { id: string; state: string }[] }>("/delegation/meetings/status");
     assert.equal(status.status, 200);
     assert.equal(status.body.ready, false);
-    assert.deepEqual(status.body.assets.map((asset) => [asset.id, asset.state]), [["engine", "missing"], ["speech", "missing"], ["vad", "missing"]]);
+    assert.deepEqual(status.body.assets.map((asset) => [asset.id, asset.state]), [["engine", "missing"], ["speech", "missing"], ["vad", "missing"], ["voice-runtime", "missing"], ["voice-model", "missing"]]);
     const list = await json<{ meetings: { id: string; state: string; error: string }[] }>("/delegation/meetings");
     assert.deepEqual(list.body.meetings.map((meeting) => [meeting.id, meeting.state, meeting.error]), [["left-open", "failed", "interrupted"]]);
     const started = await json("/delegation/meetings", "POST", { workspace: "pilot", listenMe: true, listenOthers: true });

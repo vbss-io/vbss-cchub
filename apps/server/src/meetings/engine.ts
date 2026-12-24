@@ -4,11 +4,15 @@ import type { MeetingChannel } from "./types.js";
 const MAX_LINE_CHARS = 200_000;
 const MAX_TEXT_CHARS = 4000;
 const MAX_STDERR_CHARS = 2000;
+const MAX_VOICE = 9999;
+
+export type VoiceLabel = readonly [segmentId: number, voice: number | null];
 
 export type EngineEvent =
   | { type: "ready"; loadMs: number }
   | { type: "level"; channel: MeetingChannel; rms: number }
-  | { type: "segment"; channel: MeetingChannel; startMs: number; endMs: number; text: string; sttMs: number; queueMs: number }
+  | { type: "segment"; segmentId: number | null; channel: MeetingChannel; startMs: number; endMs: number; text: string; sttMs: number; queueMs: number }
+  | { type: "voices"; labels: VoiceLabel[] }
   | { type: "warning"; code: string; message: string }
   | { type: "error"; code: string; message: string }
   | { type: "stopped" };
@@ -36,6 +40,12 @@ export interface EngineLaunch {
   vad: string;
   mic: boolean;
   system: boolean;
+  voices?: VoiceFiles | null;
+}
+
+export interface VoiceFiles {
+  runtime: string;
+  model: string;
 }
 
 export interface EngineCommand {
@@ -50,6 +60,17 @@ type Json = Record<string, unknown>;
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const isChannel = (value: unknown): value is MeetingChannel => value === "me" || value === "others";
 const textOf = (value: unknown): string => (typeof value === "string" ? value.slice(0, MAX_TEXT_CHARS) : "");
+const isId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isVoice = (value: unknown): value is number | null => value === null || (isId(value) && value >= 1 && value <= MAX_VOICE);
+
+function voiceLabels(pairs: readonly unknown[]): EngineEvent | null {
+  const labels = pairs.flatMap((pair): VoiceLabel[] => {
+    if (!Array.isArray(pair)) return [];
+    const [segmentId, voice] = pair as unknown[];
+    return isId(segmentId) && isVoice(voice) ? [[segmentId, voice]] : [];
+  });
+  return labels.length > 0 ? { type: "voices", labels } : null;
+}
 
 export function parseEngineLine(line: string): EngineEvent | null {
   let raw: unknown;
@@ -70,6 +91,7 @@ export function parseEngineLine(line: string): EngineEvent | null {
       if (!isChannel(event.channel) || !isCount(event.startMs) || !isCount(event.endMs) || text === "") return null;
       return {
         type: "segment",
+        segmentId: isId(event.id) ? event.id : null,
         channel: event.channel,
         startMs: event.startMs,
         endMs: event.endMs,
@@ -78,6 +100,10 @@ export function parseEngineLine(line: string): EngineEvent | null {
         queueMs: isCount(event.queueMs) ? event.queueMs : 0,
       };
     }
+    case "voice":
+      return voiceLabels([[event.segmentId, event.voice]]);
+    case "voices":
+      return Array.isArray(event.labels) ? voiceLabels(event.labels) : null;
     case "warning":
     case "error":
       return { type: event.type, code: textOf(event.code), message: textOf(event.message) };
@@ -92,6 +118,7 @@ export function engineArgs(launch: EngineLaunch): string[] {
   const args = ["run", "--engine-dir", launch.engineDir, "--model", launch.model, "--vad", launch.vad];
   if (launch.mic) args.push("--mic");
   if (launch.system) args.push("--system");
+  if (launch.system && launch.voices) args.push("--voices-runtime", launch.voices.runtime, "--voices-model", launch.voices.model);
   return args;
 }
 

@@ -68,6 +68,7 @@ export function LiveHeader({ meeting, delayMs, levels, onMeeting }: Props) {
       )}
       {meeting.prep === "running" && <p className="hint">Reading the workspace. Listening has already started.</p>}
       {meeting.prep === "failed" && <p className="meet__warn">Workspace preparation failed. Cards are created without that context.</p>}
+      {meeting.listenOthers && meeting.voices === false && <p className="hint">Voices are not being told apart.</p>}
       {meeting.warning && (
         <p className="meet__warn" role="status">
           {meeting.warning}

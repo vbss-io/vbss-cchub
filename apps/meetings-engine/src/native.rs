@@ -118,11 +118,11 @@ fn load(directory: &Path, name: &str) -> Result<Library, String> {
 }
 
 // The engine libraries keep global state and worker threads, so they stay loaded until exit.
-fn load_forever(directory: &Path, name: &str) -> Result<&'static Library, String> {
+pub fn load_forever(directory: &Path, name: &str) -> Result<&'static Library, String> {
     load(directory, name).map(|library| &*Box::leak(Box::new(library)))
 }
 
-unsafe fn symbol<T>(library: &Library, name: &str) -> Result<Symbol<T>, String> {
+pub unsafe fn symbol<T>(library: &Library, name: &str) -> Result<Symbol<T>, String> {
     unsafe { library.get(name.as_bytes()) }
         .map_err(|_| format!("{name} is missing from the engine"))
 }

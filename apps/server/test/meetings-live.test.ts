@@ -88,7 +88,7 @@ describe("time to a card", () => {
     const events: MeetingEvent[] = [];
     const starter = fakeStarter();
     mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 });
-    const meeting: Meeting = { id: "latency", title: "t", workspace: "ws", sessionIds: [], focus: "", participants: "", listenMe: true, listenOthers: true, state: "starting", prep: "running", warning: null, error: null, startedAt: Date.now(), endedAt: null, costUsd: 0 };
+    const meeting: Meeting = { id: "latency", title: "t", workspace: "ws", sessionIds: [], focus: "", participants: "", listenMe: true, listenOthers: true, voices: false, state: "starting", prep: "running", warning: null, error: null, startedAt: Date.now(), endedAt: null, costUsd: 0 };
     const session = new MeetingSession(meeting, { cwd: workspace, repos: [] }, { engineDir: "e", model: "m", vad: "v" }, {
       now: Date.now,
       limits: MEETING_LIMITS,

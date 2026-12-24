@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { transcriptionDelayMs, type LevelStore } from "../../meetings-model";
+import { askedBy, transcriptionDelayMs, type LevelStore } from "../../meetings-model";
 import type { Meeting, MeetingCard, MeetingDetail } from "../../meetings-types";
 import { AskBox } from "./AskBox";
 import { CardsPanel } from "./CardsPanel";
@@ -36,9 +36,9 @@ export function LiveMeeting({ detail, levels, onMeeting, onCard }: Props) {
       <div className="meet__split">
         <div className="meet__cols meet__cols--live">
           <div className="meet__col">
-            <CardsPanel cards={detail.cards} actions={{ meetingId: meeting.id, locked, onCard: apply }} fresh={arrivals.fresh} announcement={arrivals.announcement} />
+            <CardsPanel cards={detail.cards} actions={{ meetingId: meeting.id, locked, onCard: apply }} fresh={arrivals.fresh} announcement={arrivals.announcement} askedBy={askedBy(detail)} />
           </div>
-          <TranscriptPanel segments={detail.segments} live />
+          <TranscriptPanel meetingId={meeting.id} segments={detail.segments} people={detail.people} live />
         </div>
       </div>
     </>

@@ -16,6 +16,9 @@ export interface CatalogAsset {
   sha256: string;
   fileName: string;
   extract: readonly CatalogFile[] | null;
+  folder?: string;
+  archiveFolder?: string;
+  optional?: boolean;
 }
 
 export const ALLOWED_HOST_SUFFIXES: readonly string[] = ["github.com", "githubusercontent.com", "huggingface.co", "hf.co"];
@@ -74,5 +77,33 @@ export const MEETINGS_CATALOG: readonly CatalogAsset[] = [
     sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
     fileName: "ggml-silero-v6.2.0.bin",
     extract: null,
+  },
+  {
+    id: "voice-runtime",
+    name: "ONNX Runtime speech runtime",
+    publisher: "Microsoft, microsoft/onnxruntime",
+    license: "MIT",
+    version: "1.32.0",
+    url: "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip",
+    sizeBytes: 96_945_131,
+    sha256: "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127",
+    fileName: "onnxruntime-win-x64-1.32.0.zip",
+    extract: [{ name: "onnxruntime.dll", sha256: "348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042" }],
+    folder: "voice-runtime",
+    archiveFolder: "onnxruntime-win-x64-1.32.0/lib/",
+    optional: true,
+  },
+  {
+    id: "voice-model",
+    name: "CAM++ zh_en voice model",
+    publisher: "3D-Speaker (Alibaba), converted by k2-fsa",
+    license: "Apache-2.0",
+    version: "zh_en 16k common advanced",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+    sizeBytes: 28_281_165,
+    sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+    fileName: "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+    extract: null,
+    optional: true,
   },
 ];

@@ -1,7 +1,8 @@
-use crate::audio::{samples_to_ms, LevelMeter};
+use crate::audio::{samples_to_ms, LevelMeter, SAMPLE_RATE};
 use crate::protocol::{Channel, Command, Emitter, Event};
-use crate::segmenter::{Segmenter, SpeechDetector, Utterance};
+use crate::segmenter::{Segmenter, SpeechDetector, Utterance, PRE_ROLL};
 use crate::source::{AudioMessage, Mode, Switch};
+use crate::voices::VoiceQueue;
 use std::io::BufRead;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, OnceLock};
@@ -24,6 +25,12 @@ pub struct Deadline(OnceLock<Instant>);
 impl Deadline {
     pub fn start(&self, limit: Duration) {
         self.0.get_or_init(|| Instant::now() + limit);
+    }
+
+    pub fn remaining(&self) -> Option<Duration> {
+        self.0
+            .get()
+            .map(|at| at.saturating_duration_since(Instant::now()))
     }
 
     pub fn passed(&self) -> bool {
@@ -137,6 +144,7 @@ fn transcribe_queue(
     transcriber: &mut dyn Transcriber,
     emitter: &Emitter,
     deadline: &Deadline,
+    voices: Option<&VoiceQueue>,
 ) {
     let mut next_id = 1;
     let mut unfinished = 0;
@@ -162,6 +170,11 @@ fn transcribe_queue(
                     stt_ms: elapsed_ms(started),
                     queue_ms,
                 });
+                if let Some(voices) = voices.filter(|_| item.channel == Channel::Others) {
+                    let Utterance { start, end, audio } = item.utterance;
+                    let speech = (end - start).saturating_sub(PRE_ROLL as u64);
+                    voices.submit(next_id, speech as f32 / SAMPLE_RATE as f32, audio);
+                }
                 next_id += 1;
             }
             Err(_) if deadline.passed() => unfinished += 1,
@@ -209,6 +222,7 @@ impl Session {
         &self,
         inputs: Vec<ChannelInput>,
         mut transcriber: Box<dyn Transcriber>,
+        voices: Option<VoiceQueue>,
         control: &Sender<Control>,
     ) {
         let (queue, queued) = channel();
@@ -240,8 +254,17 @@ impl Session {
         let deadline = self.deadline.clone();
         let control = control.clone();
         thread::spawn(move || {
-            transcribe_queue(queued, &mut *transcriber, &emitter, &deadline);
+            transcribe_queue(
+                queued,
+                &mut *transcriber,
+                &emitter,
+                &deadline,
+                voices.as_ref(),
+            );
             drop(transcriber);
+            if let Some(voices) = voices {
+                voices.finish(&deadline);
+            }
             let _ = control.send(Control::Finished);
         });
     }
@@ -284,6 +307,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::protocol::testing::{self, Captured};
+    use crate::voices::testing::voices;
     use std::io::Write;
 
     struct Loudness;
@@ -345,7 +369,7 @@ mod tests {
         let (emitter, captured) = testing::emitter();
         let session = Session::new(emitter);
         let (control, controls) = channel();
-        session.start(inputs, transcriber, &control);
+        session.start(inputs, transcriber, None, &control);
         for command in commands {
             if let Control::Command(command) = command {
                 control.send(Control::Command(*command)).unwrap();
@@ -371,6 +395,36 @@ mod tests {
         assert!(segments[2]["queueMs"].as_u64().unwrap() >= 30);
         assert!(segments[0]["sttMs"].as_u64().unwrap() >= 20);
         assert!(!segments[0]["text"].as_str().unwrap().starts_with(' '));
+    }
+
+    #[test]
+    fn only_others_lines_are_labelled_and_each_after_its_text() {
+        let (emitter, captured) = testing::emitter();
+        let session = Session::new(emitter);
+        let (control, controls) = channel();
+        let loud = || AudioMessage::Samples([vec![0.9; 64_000], vec![0.0; 12_800]].concat());
+        let inputs = vec![
+            input(Channel::Me, vec![loud()]),
+            input(Channel::Others, vec![loud(), loud()]),
+        ];
+        let voices = voices(20, session.emitter.clone());
+        session.start(inputs, transcriber(0, vec![]), Some(voices), &control);
+        assert_eq!(session.supervise(&controls), Outcome::Completed);
+        let events = captured.events();
+        let position = |kind: &str, key: &str, id: &serde_json::Value| {
+            events
+                .iter()
+                .position(|e| e["type"] == kind && e[key] == *id)
+        };
+        for segment in captured.of_type("segment") {
+            let label = position("voice", "segmentId", &segment["id"]);
+            if segment["channel"] == "others" {
+                assert!(label > position("segment", "id", &segment["id"]));
+            } else {
+                assert_eq!(label, None);
+            }
+        }
+        assert_eq!(captured.of_type("voice").len(), 2);
     }
 
     #[test]
@@ -427,7 +481,7 @@ mod tests {
             }),
             detector: Box::new(Loudness),
         });
-        session.start(inputs, transcriber(0, vec![]), &control);
+        session.start(inputs, transcriber(0, vec![]), None, &control);
         assert_eq!(
             session.supervise(&controls),
             Outcome::Failed("detector broke".into())
@@ -444,7 +498,7 @@ mod tests {
             source: Box::new(|_output| thread::sleep(Duration::from_secs(60))),
             detector: Box::new(Loudness),
         };
-        session.start(vec![blocked], transcriber(0, vec![]), &control);
+        session.start(vec![blocked], transcriber(0, vec![]), None, &control);
         let stop = thread::spawn(move || {
             thread::sleep(Duration::from_millis(3_000));
             control.send(Control::Command(Command::Stop)).unwrap();
@@ -478,7 +532,7 @@ mod tests {
         drop(queue);
         deadline.start(Duration::from_millis(10));
         let mut slow = transcriber(30, vec![Err("aborted".into())]);
-        transcribe_queue(queued, &mut *slow, &emitter, &deadline);
+        transcribe_queue(queued, &mut *slow, &emitter, &deadline, None);
         let warnings = captured.of_type("warning");
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0]["code"], "flush_timeout");

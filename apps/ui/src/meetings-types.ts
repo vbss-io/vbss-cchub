@@ -1,7 +1,7 @@
 export type AssetState = "missing" | "downloading" | "verifying" | "ready" | "invalid";
 
 export interface MeetingAsset {
-  id: "engine" | "speech" | "vad";
+  id: "engine" | "speech" | "vad" | "voice-runtime" | "voice-model";
   name: string;
   publisher: string;
   license: string;
@@ -9,6 +9,7 @@ export interface MeetingAsset {
   url: string;
   sizeBytes: number;
   sha256: string;
+  optional: boolean;
   state: AssetState;
   receivedBytes: number;
   error: string | null;
@@ -16,6 +17,7 @@ export interface MeetingAsset {
 
 export interface MeetingsStatus {
   ready: boolean;
+  voicesReady: boolean;
   engineBinary: boolean;
   platformSupported: boolean;
   assets: MeetingAsset[];
@@ -43,6 +45,7 @@ export interface Meeting {
   participants?: string;
   listenMe: boolean;
   listenOthers: boolean;
+  voices: boolean;
   state: MeetingState;
   prep: "running" | "ready" | "failed";
   warning: string | null;
@@ -62,6 +65,17 @@ export interface MeetingSegment {
   text: string;
   sttMs: number;
   queueMs: number;
+  personId: number | null;
+}
+
+export interface MeetingPersonLabel {
+  id: number;
+  name: string | null;
+}
+
+export interface SegmentPerson {
+  id: number;
+  personId: number | null;
 }
 
 export type CardCheck = "none" | "running" | "confirmed" | "updated";
@@ -104,6 +118,7 @@ export interface MeetingDetail {
   segments: MeetingSegment[];
   cards: MeetingCard[];
   summary: MeetingSummary | null;
+  people: MeetingPersonLabel[];
 }
 
 export type MeetingEvent =
@@ -111,6 +126,7 @@ export type MeetingEvent =
   | { kind: "meeting"; meeting: Meeting }
   | { kind: "segment"; meetingId: string; segment: MeetingSegment }
   | { kind: "card"; meetingId: string; card: MeetingCard }
+  | { kind: "people"; meetingId: string; people: MeetingPersonLabel[]; segments: SegmentPerson[] }
   | { kind: "summary"; meetingId: string; summary: MeetingSummary }
   | { kind: "level"; meetingId: string; channel: MeetingChannel; rms: number }
   | { kind: "deleted"; meetingId: string };

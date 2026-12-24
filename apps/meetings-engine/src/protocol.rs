@@ -54,6 +54,13 @@ pub enum Event {
         stt_ms: u64,
         queue_ms: u64,
     },
+    Voice {
+        segment: u64,
+        voice: Option<u32>,
+    },
+    Voices {
+        labels: Vec<(u64, Option<u32>)>,
+    },
     Warning {
         code: &'static str,
         message: String,
@@ -99,6 +106,10 @@ impl Event {
                 "sttMs": stt_ms,
                 "queueMs": queue_ms,
             }),
+            Event::Voice { segment, voice } => {
+                json!({"type": "voice", "segmentId": segment, "voice": voice})
+            }
+            Event::Voices { labels } => json!({"type": "voices", "labels": labels}),
             Event::Warning { code, message } => {
                 json!({"type": "warning", "code": code, "message": message})
             }
@@ -112,6 +123,7 @@ impl Event {
 
 pub struct Emitter {
     out: Mutex<Box<dyn Write + Send>>,
+    stopped: AtomicBool,
     broken: AtomicBool,
 }
 
@@ -119,6 +131,7 @@ impl Emitter {
     pub fn new(out: Box<dyn Write + Send>) -> Self {
         Emitter {
             out: Mutex::new(out),
+            stopped: AtomicBool::new(false),
             broken: AtomicBool::new(false),
         }
     }
@@ -126,6 +139,13 @@ impl Emitter {
     pub fn emit(&self, event: &Event) {
         let line = format!("{}\n", event.to_json());
         let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        // Nothing may follow "stopped", not even from a thread the stop gave up on.
+        if self.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+        if *event == Event::Stopped {
+            self.stopped.store(true, Ordering::Relaxed);
+        }
         if out
             .write_all(line.as_bytes())
             .and_then(|()| out.flush())
@@ -223,12 +243,27 @@ mod tests {
             stt_ms: 40,
             queue_ms: 5,
         });
+        emitter.emit(&Event::Voice {
+            segment: 3,
+            voice: Some(1),
+        });
+        emitter.emit(&Event::Voice {
+            segment: 4,
+            voice: None,
+        });
+        emitter.emit(&Event::Voices {
+            labels: vec![(1, Some(2)), (3, None)],
+        });
         emitter.emit(&Event::warning("device_lost", "gone"));
         emitter.emit(&Event::Error {
             code: "usage",
             message: "bad".into(),
         });
         emitter.emit(&Event::Stopped);
+        emitter.emit(&Event::Voice {
+            segment: 9,
+            voice: None,
+        });
 
         assert_eq!(
             captured.events(),
@@ -237,6 +272,9 @@ mod tests {
                 json!({"type": "level", "channel": "me", "rms": 0.1235}),
                 json!({"type": "segment", "id": 3, "channel": "others", "startMs": 100,
                     "endMs": 900, "text": "line \"one\"\nline two", "sttMs": 40, "queueMs": 5}),
+                json!({"type": "voice", "segmentId": 3, "voice": 1}),
+                json!({"type": "voice", "segmentId": 4, "voice": null}),
+                json!({"type": "voices", "labels": [[1, 2], [3, null]]}),
                 json!({"type": "warning", "code": "device_lost", "message": "gone"}),
                 json!({"type": "error", "code": "usage", "message": "bad"}),
                 json!({"type": "stopped"}),

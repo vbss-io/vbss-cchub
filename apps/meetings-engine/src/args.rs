@@ -14,6 +14,8 @@ pub struct RunOptions {
     pub engine_dir: PathBuf,
     pub model: PathBuf,
     pub vad: PathBuf,
+    pub voices_runtime: Option<PathBuf>,
+    pub voices_model: Option<PathBuf>,
     pub mic: Option<Input>,
     pub system: Option<Input>,
     pub threads: i32,
@@ -39,6 +41,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<RunOptions, Strin
     }
 
     let (mut engine_dir, mut model, mut vad) = (None, None, None);
+    let (mut voices_runtime, mut voices_model) = (None, None);
     let (mut mic, mut system) = (false, false);
     let (mut wav_mic, mut wav_system) = (None, None);
     let mut threads = DEFAULT_THREADS;
@@ -50,6 +53,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<RunOptions, Strin
             "--engine-dir" => engine_dir = Some(PathBuf::from(value()?)),
             "--model" => model = Some(PathBuf::from(value()?)),
             "--vad" => vad = Some(PathBuf::from(value()?)),
+            "--voices-runtime" => voices_runtime = Some(PathBuf::from(value()?)),
+            "--voices-model" => voices_model = Some(PathBuf::from(value()?)),
             "--wav-mic" => wav_mic = Some(PathBuf::from(value()?)),
             "--wav-system" => wav_system = Some(PathBuf::from(value()?)),
             "--threads" => threads = parse_threads(&value()?)?,
@@ -72,6 +77,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<RunOptions, Strin
         engine_dir: required(engine_dir, "--engine-dir")?,
         model: required(model, "--model")?,
         vad: required(vad, "--vad")?,
+        voices_runtime,
+        voices_model,
         mic,
         system,
         threads,
@@ -117,6 +124,23 @@ mod tests {
         assert_eq!(options.system, None);
         assert_eq!(options.threads, 2);
         assert!(options.fast);
+    }
+
+    #[test]
+    fn voice_files_are_optional() {
+        let options = parse_with(&["--system"]).unwrap();
+        assert_eq!((options.voices_runtime, options.voices_model), (None, None));
+        let options = parse_with(&[
+            "--system",
+            "--voices-runtime",
+            "r.dll",
+            "--voices-model",
+            "v.onnx",
+        ])
+        .unwrap();
+        assert_eq!(options.voices_runtime, Some("r.dll".into()));
+        assert_eq!(options.voices_model, Some("v.onnx".into()));
+        assert!(parse_with(&["--system", "--voices-model"]).is_err());
     }
 
     #[test]

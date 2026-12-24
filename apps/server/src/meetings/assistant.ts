@@ -26,6 +26,7 @@ import {
   type MeetingNotes,
   type SessionHistory,
 } from "./prompts.js";
+import { spoken } from "./people.js";
 import { QuickFeed, type FeedItem } from "./quick.js";
 import { classifyLine, isDirect, isTopiclessCall, namesAssistant, type LineKind } from "./routing.js";
 import { normalizeText, sameQuestion } from "./similarity.js";
@@ -158,7 +159,7 @@ export class MeetingAssistant {
     this.board = new CardBoard(meeting.id, deps.now, (card) => deps.publish({ kind: "card", meetingId: meeting.id, card }));
     this.quick = new QuickFeed({
       open: () => lanes.quick(gateSystemPrompt({ ...this.notes(), knownQuestions: this.board.questions(), oneMicrophone: !meeting.listenOthers }, this.nonce)),
-      message: (segments, handled) => gateMessage(segments, this.nonce, handled),
+      message: (segments, handled) => gateMessage(spoken(meeting.id, segments), this.nonce, handled),
       readable: (text) => /^\W*NONE\b/i.test(text) || parseGate(text) !== null,
       reply: (text, batch) => this.gated(text, batch),
       cost: deps.cost,
@@ -306,7 +307,7 @@ export class MeetingAssistant {
   }
 
   private recent(count: number) {
-    return listSegments(this.meeting.id).slice(-count);
+    return spoken(this.meeting.id, listSegments(this.meeting.id).slice(-count));
   }
 
   private async answerContext(): Promise<string[]> {

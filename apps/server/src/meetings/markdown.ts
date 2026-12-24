@@ -1,3 +1,4 @@
+import { personLabel } from "./names.js";
 import type { MeetingDetail } from "./types.js";
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -9,7 +10,8 @@ const clockOf = (ms: number): string => {
 
 const listOf = (heading: string, items: readonly string[]): string[] => (items.length > 0 ? [`### ${heading}`, "", ...items.map((item) => `- ${oneLine(item)}`), ""] : []);
 
-export function exportMarkdown({ meeting, segments, cards, summary }: MeetingDetail): string {
+export function exportMarkdown({ meeting, segments, cards, summary, people }: MeetingDetail): string {
+  const names = new Map(people.map((person) => [person.id, personLabel(person)]));
   const out = [
     `# ${oneLine(meeting.title)}`,
     "",
@@ -35,7 +37,10 @@ export function exportMarkdown({ meeting, segments, cards, summary }: MeetingDet
   }
   if (segments.length > 0) {
     out.push("## Transcript", "");
-    for (const segment of segments) out.push(`- [${clockOf(segment.startMs)}] ${segment.channel === "me" ? "Me" : "Others"}: ${oneLine(segment.text)}`);
+    for (const segment of segments) {
+      const speaker = segment.channel === "me" ? "Me" : (names.get(segment.personId ?? 0) ?? "Others");
+      out.push(`- [${clockOf(segment.startMs)}] ${speaker}: ${oneLine(segment.text)}`);
+    }
     out.push("");
   }
   return out.join("\n");

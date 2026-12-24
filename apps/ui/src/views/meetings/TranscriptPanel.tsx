@@ -1,15 +1,54 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { CHANNEL_LABELS, formatClock, isAtBottom } from "../../meetings-model";
-import type { MeetingSegment } from "../../meetings-types";
+import { CHANNEL_LABELS, formatClock, isAtBottom, speakerName, speakerTone } from "../../meetings-model";
+import type { MeetingPersonLabel, MeetingSegment } from "../../meetings-types";
+import { PersonMenu } from "./PersonMenu";
 
-export function TranscriptPanel({ segments, live }: { segments: MeetingSegment[]; live: boolean }) {
+interface Props {
+  meetingId: string;
+  segments: MeetingSegment[];
+  people: MeetingPersonLabel[];
+  live: boolean;
+}
+
+interface OpenMenu {
+  segmentId: number;
+  personId: number | null;
+  anchor: HTMLButtonElement;
+}
+
+export function TranscriptPanel({ meetingId, segments, people, live }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(live);
+  const [menu, setMenu] = useState<OpenMenu | null>(null);
+  const line = menu && segments.find((segment) => segment.id === menu.segmentId);
 
   useLayoutEffect(() => {
     const element = box.current;
-    if (following && element) element.scrollTop = element.scrollHeight;
-  }, [following, segments]);
+    if (following && !menu && element) element.scrollTop = element.scrollHeight;
+  }, [following, segments, menu]);
+
+  const close = (restoreFocus: boolean) => {
+    if (restoreFocus && menu?.anchor.isConnected) menu.anchor.focus({ preventScroll: true });
+    setMenu(null);
+  };
+
+  const who = (segment: MeetingSegment) => {
+    if (segment.channel !== "others" || people.length === 0) return <strong>{CHANNEL_LABELS[segment.channel]}</strong>;
+    const name = speakerName(people, segment.personId);
+    const open = menu?.segmentId === segment.id;
+    return (
+      <button
+        type="button"
+        className={`meet__who ${name !== null && segment.personId !== null ? `meet__who--${speakerTone(segment.personId)}` : ""}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`${name ?? CHANNEL_LABELS.others}, who said the line at ${formatClock(segment.startMs)}`}
+        onClick={(event) => setMenu(open ? null : { segmentId: segment.id, personId: name === null ? null : segment.personId, anchor: event.currentTarget })}
+      >
+        {name ?? CHANNEL_LABELS.others}
+      </button>
+    );
+  };
 
   return (
     <section className="meet__section meet__transcript" aria-labelledby="meet-transcript-title">
@@ -41,7 +80,7 @@ export function TranscriptPanel({ segments, live }: { segments: MeetingSegment[]
             {segments.map((segment) => (
               <li key={segment.id} className={`meet__line meet__line--${segment.channel}`}>
                 <span className="meet__linemeta">
-                  <strong>{CHANNEL_LABELS[segment.channel]}</strong> {formatClock(segment.startMs)}
+                  {who(segment)} {formatClock(segment.startMs)}
                 </span>
                 <span>{segment.text}</span>
               </li>
@@ -49,6 +88,18 @@ export function TranscriptPanel({ segments, live }: { segments: MeetingSegment[]
           </ol>
         )}
       </div>
+      {menu && line && (
+        <PersonMenu
+          key={menu.segmentId}
+          meetingId={meetingId}
+          segmentId={menu.segmentId}
+          personId={menu.personId}
+          linePersonId={line.personId}
+          people={people}
+          anchor={menu.anchor}
+          onClose={close}
+        />
+      )}
     </section>
   );
 }

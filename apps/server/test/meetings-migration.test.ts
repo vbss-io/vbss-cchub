@@ -47,7 +47,7 @@ describe("meetings saved by the previous version", () => {
     assert.equal(store.getMeeting("old")?.costUsd, 1);
     assert.equal(store.getCard("old", "card")?.check, "confirmed");
     assert.equal(store.getSummary("old")?.people[0]?.role, "ops");
-    assert.match(exportMarkdown({ meeting, segments: store.listSegments("old"), cards: store.listCards("old"), summary: store.getSummary("old") }), /Otto \(ops\)/);
+    assert.match(exportMarkdown({ meeting, segments: store.listSegments("old"), cards: store.listCards("old"), summary: store.getSummary("old"), people: store.listPeople("old") }), /Otto \(ops\)/);
     db.prepare(`UPDATE meetings_summaries SET people = 'broken'`).run();
     assert.deepEqual(store.getSummary("old")?.people, []);
     db.prepare(`UPDATE meetings_summaries SET people = '[null, {"name":"Ana"}, {"role":"x"}]'`).run();

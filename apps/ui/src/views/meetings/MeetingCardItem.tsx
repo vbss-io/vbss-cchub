@@ -53,9 +53,10 @@ interface Props {
   card: MeetingCard;
   actions: CardActions | null;
   fresh?: boolean;
+  askedBy?: string | undefined;
 }
 
-export function MeetingCardItem({ card, actions, fresh = false }: Props) {
+export function MeetingCardItem({ card, actions, fresh = false, askedBy }: Props) {
   const action = useAction();
   const deepen = useDeepenOutcome(card);
   const checked = CHECK_LABELS[card.check ?? "none"];
@@ -80,6 +81,7 @@ export function MeetingCardItem({ card, actions, fresh = false }: Props) {
     <li className={`meet__card ${card.pinned ? "meet__card--pinned" : ""} ${fresh ? "meet__card--fresh" : ""}`} data-card={card.id} tabIndex={-1}>
       <article aria-label={card.question} aria-busy={card.status === "pending"}>
         <h3 className="meet__question">{card.question}</h3>
+        {askedBy !== undefined && <p className="meet__asked">Asked by {askedBy}</p>}
         <CardBody card={card} live={actions !== null} />
         <div className="meet__row">
           <span className={`tag ${card.depth === "deep" ? "tag--unread" : "tag--muted"}`}>{card.depth}</span>

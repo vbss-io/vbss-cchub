@@ -99,6 +99,39 @@ export const servingFetch =
     return body ? new Response(new Uint8Array(body), { status: 200 }) : new Response("missing", { status: 404 });
   };
 
+export const runtimeDll = Buffer.from("fake runtime library ".repeat(40));
+export const voiceModelBytes = Buffer.from("fake voice model ".repeat(30));
+export const runtimeZip = buildZip([
+  { name: "onnxruntime-win-x64/lib/onnxruntime.dll", data: runtimeDll },
+  { name: "onnxruntime-win-x64/lib/onnxruntime_providers_shared.dll", data: Buffer.from("not wanted") },
+]);
+
+export function voiceCatalog(): CatalogAsset[] {
+  const base = { publisher: "test", license: "MIT", version: "v1", optional: true };
+  return [
+    ...fakeCatalog(),
+    {
+      ...base,
+      id: "voice-runtime",
+      name: "speech runtime",
+      url: "https://github.com/test/runtime.zip",
+      sizeBytes: runtimeZip.length,
+      sha256: digest(runtimeZip),
+      fileName: "runtime.zip",
+      extract: [{ name: "onnxruntime.dll", sha256: digest(runtimeDll) }],
+      folder: "voice-runtime",
+      archiveFolder: "onnxruntime-win-x64/lib/",
+    },
+    { ...base, id: "voice-model", name: "voice model", url: "https://github.com/test/voice.onnx", sizeBytes: voiceModelBytes.length, sha256: digest(voiceModelBytes), fileName: "voice.onnx", extract: null },
+  ];
+}
+
+export const voiceBodies: Record<string, Buffer> = {
+  ...catalogBodies,
+  "https://github.com/test/runtime.zip": runtimeZip,
+  "https://github.com/test/voice.onnx": voiceModelBytes,
+};
+
 export function tempFolder(prefix: string): { path: string; remove: () => void } {
   const path = mkdtempSync(join(tmpdir(), prefix));
   return { path, remove: () => rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
@@ -139,6 +172,7 @@ export class FakeEngine {
   holdStop: Promise<void> | null = null;
   exited = false;
   private clock = 0;
+  private heard = 0;
 
   constructor(
     readonly launch: EngineLaunch,
@@ -153,9 +187,15 @@ export class FakeEngine {
     this.emit({ type: "ready", loadMs: 1 });
   }
 
-  say(channel: "me" | "others", text: string, at?: number, lengthMs = 1000): void {
+  say(channel: "me" | "others", text: string, at?: number, lengthMs = 1000): number {
     this.clock = at ?? this.clock + 10_000;
-    this.emit({ type: "segment", channel, startMs: this.clock, endMs: this.clock + lengthMs, text, sttMs: 100, queueMs: 50 });
+    this.heard += 1;
+    this.emit({ type: "segment", segmentId: this.heard, channel, startMs: this.clock, endMs: this.clock + lengthMs, text, sttMs: 100, queueMs: 50 });
+    return this.heard;
+  }
+
+  voices(...labels: [segmentId: number, voice: number | null][]): void {
+    this.emit({ type: "voices", labels });
   }
 
   exit(exit: EngineExit): void {

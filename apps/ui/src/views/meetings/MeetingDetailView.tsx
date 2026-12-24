@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { deleteMeeting, downloadMarkdown, fetchMeetingExport } from "../../meetings-api";
 import { useAction } from "../../meetings-hooks";
-import { elapsedMs, exportFileName, formatClock, STATE_LABELS } from "../../meetings-model";
+import { askedBy, elapsedMs, exportFileName, formatClock, STATE_LABELS } from "../../meetings-model";
 import type { MeetingDetail } from "../../meetings-types";
 import { CardsPanel } from "./CardsPanel";
 import { SummaryPanel } from "./SummaryPanel";
@@ -68,9 +68,9 @@ export function MeetingDetailView({ detail, onBack, onDeleted }: Props) {
       <div className="meet__split">
         <div className="meet__cols">
           <div className="meet__col">
-            <CardsPanel cards={detail.cards} actions={null} />
+            <CardsPanel cards={detail.cards} actions={null} askedBy={askedBy(detail)} />
           </div>
-          <TranscriptPanel segments={detail.segments} live={false} />
+          <TranscriptPanel meetingId={meeting.id} segments={detail.segments} people={detail.people} live={false} />
         </div>
       </div>
       {confirming && (

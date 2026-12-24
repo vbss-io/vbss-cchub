@@ -57,7 +57,7 @@ const reply = (text, failed = false) => {
 };
 
 function gateCards(prompt) {
-  const topics = [...prompt.matchAll(/^\[(?:me|others)\] (?!\(handled\))(.*TOPIC.*)$/gm)].map((match) => JSON.stringify({ question: `about ${match[1]}` }));
+  const topics = [...prompt.matchAll(/^\[(?:me|others(?:: [^\]]*)?)\] (?!\(handled\))(.*TOPIC.*)$/gm)].map((match) => JSON.stringify({ question: `about ${match[1]}` }));
   return topics.length > 0 ? topics.join("\n") : "NONE";
 }
 
@@ -80,7 +80,7 @@ async function answer(prompt) {
   if (question.includes("SKIPCHAT")) return reply(`This is side talk.\n~~meta {"skip":true}`);
   if (question.includes("SKIPBODY")) return reply(`The port is 8443.\n~~meta {"skip":true,"project":true,"confidence":"known"}`);
   if (question.includes("SMALLTALK") && (prompt.includes('"skip": true') || question.includes("STUBBORN"))) return reply('~~meta {"skip":true}');
-  const spoken = [...prompt.matchAll(/^\[(?:me|others)\] (.*)$/gm)].map((match) => match[1]).filter((line) => !/claud/i.test(line));
+  const spoken = [...prompt.matchAll(/^\[(?:me|others(?:: [^\]]*)?)\] (.*)$/gm)].map((match) => match[1]).filter((line) => !/claud/i.test(line));
   const meta = JSON.stringify({
     ...(prompt.includes("without saying what about") ? { topic: spoken.length > 0 ? `about ${spoken.at(-1)}` : "" } : {}),
     ...(question.includes("MUDDY") && prompt.includes('Add "topic"') ? { topic: `Clean title of the ${question.split(" ").at(-1)}` } : {}),
@@ -147,8 +147,12 @@ async function respond(prompt) {
     if (prompt.includes("SUMMARYHANG")) return;
     if (prompt.includes("SUMMARYFAIL")) return reply("", true);
     if (prompt.includes("SUMMARYGARBAGE") && (!prompt.includes("ONCE") || once("summary-garbage"))) return reply("{broken");
-    const lines = [...prompt.matchAll(/^\[(?:me|others)\] /gm)].length;
+    const lines = [...prompt.matchAll(/^\[(?:me|others(?:: [^\]]*)?)\] /gm)].length;
     const people = [...prompt.matchAll(/PERSON (\w+)/g)].map((match) => ({ name: match[1], role: "", evidence: match[0] }));
+    if (prompt.includes("SUMMARYNAMES")) {
+      const speakers = [...new Set([...prompt.matchAll(/^\[others: ([^\]]+)\]/gm)].map((match) => match[1]))];
+      return reply(JSON.stringify({ overview: `Spoke: ${speakers.join(", ")}`, decisions: [], actions: speakers.map((name) => `${name} sends the plan`), openQuestions: [], people: [] }));
+    }
     return reply(JSON.stringify({ overview: `lines=${lines}`, decisions: ["ship it"], actions: ["write the plan"], openQuestions: [], people }));
   }
   if (prompt.includes("GARBAGE")) return reply('{"question": "half a card');

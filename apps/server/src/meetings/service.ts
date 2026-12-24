@@ -12,10 +12,11 @@ import { engineStarter, type EngineStarter } from "./engine.js";
 import type { ParsedStart } from "./input.js";
 import { AssetManager } from "./installer.js";
 import { laneFactory, type LaneFactory } from "./lane-config.js";
+import { announcePeople, assignLine, findLine, findPerson, joinPeople, renamePerson, type PeopleChange } from "./people.js";
 import { sweepPrompts } from "./prompt-file.js";
 import { MEETING_LIMITS, type MeetingLimits } from "./limits.js";
 import { MeetingSession } from "./session.js";
-import { deleteMeeting, getCard, getMeeting, getSummary, listCards, listMeetings, listSegments, recoverInterrupted } from "./store.js";
+import { deleteMeeting, getCard, getMeeting, getSummary, listCards, listMeetings, listPeople, listSegments, recoverInterrupted } from "./store.js";
 import { MeetingError, type Meeting, type MeetingCard, type MeetingDetail, type MeetingEvent, type MeetingsStatus } from "./types.js";
 
 export interface MeetingsDeps {
@@ -70,6 +71,7 @@ export class MeetingsService {
     const { platformSupported } = this.deps;
     return {
       ready: platformSupported && engineBinary && this.assets.ready(),
+      voicesReady: platformSupported && this.assets.optionalReady(),
       engineBinary,
       platformSupported,
       assets,
@@ -77,9 +79,9 @@ export class MeetingsService {
     };
   }
 
-  install(): MeetingsStatus {
+  install(voices = false): MeetingsStatus {
     this.assertPlatform();
-    this.assets.install();
+    this.assets.install(voices);
     return this.status();
   }
 
@@ -94,7 +96,32 @@ export class MeetingsService {
 
   detail(id: string): MeetingDetail {
     const meeting = this.meeting(id);
-    return { meeting, segments: listSegments(id), cards: listCards(id), summary: getSummary(id) };
+    return { meeting, segments: listSegments(id), cards: listCards(id), summary: getSummary(id), people: listPeople(id) };
+  }
+
+  renamePerson(id: string, personId: number, name: string): PeopleChange {
+    this.meeting(id);
+    this.assertPerson(id, personId);
+    renamePerson(id, personId, name);
+    return announcePeople(id, { segments: [], renamed: true }, this.deps.publish);
+  }
+
+  mergePerson(id: string, personId: number, into: number): PeopleChange {
+    this.meeting(id);
+    this.assertPerson(id, personId);
+    if (into === personId) throw new MeetingError(400, "pick another person");
+    this.assertPerson(id, into);
+    return announcePeople(id, { segments: joinPeople(id, personId, into), renamed: true }, this.deps.publish);
+  }
+
+  assignSegment(id: string, segmentId: number, personId: number | null): PeopleChange {
+    this.meeting(id);
+    const line = findLine(id, segmentId);
+    if (!line) throw new MeetingError(404, "line not found");
+    if (line.channel !== "others") throw new MeetingError(400, "only lines from the computer audio can have a person");
+    if (personId !== null) this.assertPerson(id, personId);
+    assignLine(id, segmentId, personId);
+    return announcePeople(id, { segments: [{ id: segmentId, personId }], renamed: false }, this.deps.publish);
   }
 
   async start(input: ParsedStart): Promise<MeetingDetail> {
@@ -108,6 +135,10 @@ export class MeetingsService {
       if (!(await this.assets.verifyAll())) throw new MeetingError(412, "the meeting assets are not ready: download and verify them first");
       if (this.down) throw new MeetingError(409, "the Hub is shutting down");
       if (!getSettings().features.meetings) throw new MeetingError(404, "the Meetings plugin is off");
+      const voices =
+        input.listenOthers && this.assets.optionalReady()
+          ? { runtime: join(this.assets.pathOf("voice-runtime"), "onnxruntime.dll"), model: this.assets.pathOf("voice-model") }
+          : null;
       const meeting: Meeting = {
         id: randomUUID(),
         title: input.title,
@@ -117,6 +148,7 @@ export class MeetingsService {
         participants: input.participants,
         listenMe: input.listenMe,
         listenOthers: input.listenOthers,
+        voices: voices !== null,
         state: "starting",
         prep: "running",
         warning: null,
@@ -125,7 +157,7 @@ export class MeetingsService {
         endedAt: null,
         costUsd: 0,
       };
-      const paths = { engineDir: this.assets.pathOf("engine"), model: this.assets.pathOf("speech"), vad: this.assets.pathOf("vad") };
+      const paths = { engineDir: this.assets.pathOf("engine"), model: this.assets.pathOf("speech"), vad: this.assets.pathOf("vad"), voices };
       this.session = new MeetingSession(meeting, workspace, paths, {
         now: this.deps.now,
         limits: this.deps.limits,
@@ -217,6 +249,10 @@ export class MeetingsService {
 
   private assertPlatform(): void {
     if (!this.deps.platformSupported) throw new MeetingError(412, "Meetings needs Windows on x64");
+  }
+
+  private assertPerson(id: string, personId: number): void {
+    if (!findPerson(id, personId)) throw new MeetingError(404, "person not found");
   }
 
   private meeting(id: string): Meeting {

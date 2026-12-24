@@ -1,23 +1,30 @@
 mod args;
 mod audio;
+mod fbank;
+mod grouping;
 mod native;
+mod onnx;
 mod protocol;
 mod segmenter;
 mod session;
 mod source;
 mod timeline;
+mod voices;
 mod wasapi;
 
 use args::{Input, RunOptions};
 use native::Engine;
+use onnx::OnnxEmbedder;
 use protocol::{Channel, Emitter, Event};
 use session::{ChannelInput, Outcome, Session, Source};
 use source::{run_wav, DeviceSource};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
+use voices::{Embed, VoiceQueue};
 use wasapi::{Endpoint, SystemClock};
 
 const EXIT_FAILURE: u8 = 1;
@@ -78,6 +85,27 @@ fn build_source(
     }
 }
 
+fn start_voices(
+    runtime: Option<PathBuf>,
+    model: Option<PathBuf>,
+    emitter: &Arc<Emitter>,
+) -> Option<VoiceQueue> {
+    match (runtime, model) {
+        (Some(runtime), Some(model)) => Some(VoiceQueue::start(
+            Box::new(move || {
+                OnnxEmbedder::load(&runtime, &model)
+                    .map(|embedder| Box::new(embedder) as Box<dyn Embed>)
+            }),
+            emitter.clone(),
+        )),
+        (None, None) => None,
+        _ => {
+            voices::unavailable(emitter, "--voices-runtime and --voices-model go together");
+            None
+        }
+    }
+}
+
 fn run(options: RunOptions, emitter: &Arc<Emitter>, started: Instant) -> Result<(), Failure> {
     let (control, controls) = channel();
     let commands = control.clone();
@@ -111,6 +139,11 @@ fn run(options: RunOptions, emitter: &Arc<Emitter>, started: Instant) -> Result<
     emitter.emit(&Event::Ready {
         load_ms: started.elapsed().as_millis() as u64,
     });
+    let voices = prepared
+        .iter()
+        .any(|(channel, ..)| *channel == Channel::Others)
+        .then(|| start_voices(options.voices_runtime, options.voices_model, emitter))
+        .flatten();
     let inputs = prepared
         .into_iter()
         .map(|(channel, input, detector)| ChannelInput {
@@ -119,7 +152,7 @@ fn run(options: RunOptions, emitter: &Arc<Emitter>, started: Instant) -> Result<
             detector: Box::new(detector),
         })
         .collect();
-    session.start(inputs, Box::new(recognizer), &control);
+    session.start(inputs, Box::new(recognizer), voices, &control);
 
     match session.supervise(&controls) {
         Outcome::Completed => Ok(()),

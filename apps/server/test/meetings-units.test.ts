@@ -28,7 +28,7 @@ after(() => {
   tmp.remove();
 });
 
-const segment = (channel: "me" | "others", text: string, startMs = 0, endMs = 1000): MeetingSegment => ({ id: 1, channel, startMs, endMs, text, sttMs: 1, queueMs: 0 });
+const segment = (channel: "me" | "others", text: string, startMs = 0, endMs = 1000): MeetingSegment => ({ id: 1, channel, startMs, endMs, text, sttMs: 1, queueMs: 0, personId: null });
 
 describe("same question", () => {
   const different: readonly [string, string][] = [
@@ -174,7 +174,7 @@ describe("prompts", () => {
     const next = prompts.summaryMessage(summary, [segment("me", "x")], "Marina", "n1");
     assert.ok(next.includes("<summary-n1>") && next.includes("<participants-n1>") && next.includes("Marina leads"));
     assert.match(prompts.answerSystemPrompt("n1"), /At most 90 words/);
-    assert.match(prompts.answerSystemPrompt("n1"), /never guess which person/);
+    assert.match(prompts.answerSystemPrompt("n1"), /Never guess which person said a line without a label/);
     assert.match(prompts.deepSystemPrompt("n1"), /Pass Grep a path to a subfolder/);
   });
 });
@@ -467,11 +467,12 @@ describe("request input", () => {
 
 describe("markdown export", () => {
   it("renders summary, kept cards and the transcript", () => {
-    const meeting = { id: "m", title: "Release\nreview", workspace: "pilot", sessionIds: [], focus: "", participants: "Marina", listenMe: true, listenOthers: true, state: "done" as const, prep: "ready" as const, warning: null, error: null, startedAt: 0, endedAt: 60_000, costUsd: 0.5 };
+    const meeting = { id: "m", title: "Release\nreview", workspace: "pilot", sessionIds: [], focus: "", participants: "Marina", listenMe: true, listenOthers: true, voices: false, state: "done" as const, prep: "ready" as const, warning: null, error: null, startedAt: 0, endedAt: 60_000, costUsd: 0.5 };
     const card = { id: "c", origin: "live" as const, question: "When?", answer: "Friday", confidence: "check" as const, depth: "quick" as const, status: "ready" as const, check: "none" as const, sources: ["a.md"], segmentId: 1, pinned: false, dismissed: false, latencyMs: 1, createdAt: 1, updatedAt: 1 };
     const text = exportMarkdown({
       meeting,
       segments: [segment("others", "when is it", 65_000), segment("me", "friday", 70_000)],
+      people: [],
       cards: [card, { ...card, id: "d", question: "Hidden?", dismissed: true }, { ...card, id: "e", question: "Empty?", answer: "", confidence: "known", sources: [] }],
       summary: { overview: "All good", decisions: ["ship"], actions: [], openQuestions: ["who?"], people: [{ name: "Otto", role: "ops", evidence: "" }, { name: "Ana", role: "", evidence: "" }], updatedAt: 1 },
     });
@@ -479,7 +480,7 @@ describe("markdown export", () => {
       assert.ok(text.includes(part), part);
     }
     assert.ok(!text.includes("Hidden?") && !text.includes("Action items") && !text.includes("—"));
-    const empty = exportMarkdown({ meeting: { ...meeting, endedAt: null, participants: "" }, segments: [], cards: [], summary: null });
+    const empty = exportMarkdown({ meeting: { ...meeting, endedAt: null, participants: "" }, segments: [], cards: [], summary: null, people: [] });
     assert.ok(!empty.includes("## ") && !empty.includes("Ended"));
   });
 });
@@ -488,7 +489,7 @@ describe("engine protocol", () => {
   it("accepts only well-formed JSONL events", () => {
     assert.deepEqual(parseEngineLine('{"type":"ready","loadMs":12}'), { type: "ready", loadMs: 12 });
     assert.deepEqual(parseEngineLine('{"type":"level","channel":"me","rms":4}'), { type: "level", channel: "me", rms: 1 });
-    assert.deepEqual(parseEngineLine('{"type":"segment","id":1,"channel":"others","startMs":1,"endMs":2,"text":" hi ","sttMs":3}'), { type: "segment", channel: "others", startMs: 1, endMs: 2, text: "hi", sttMs: 3, queueMs: 0 });
+    assert.deepEqual(parseEngineLine('{"type":"segment","id":1,"channel":"others","startMs":1,"endMs":2,"text":" hi ","sttMs":3}'), { type: "segment", segmentId: 1, channel: "others", startMs: 1, endMs: 2, text: "hi", sttMs: 3, queueMs: 0 });
     assert.deepEqual(parseEngineLine('{"type":"warning","code":"device","message":"changed"}'), { type: "warning", code: "device", message: "changed" });
     assert.deepEqual(parseEngineLine('{"type":"stopped"}'), { type: "stopped" });
     for (const bad of ["", "log line", "null", "5", '{"type":"other"}', '{"type":"level","channel":"x","rms":1}', '{"type":"segment","channel":"me","startMs":1,"endMs":2,"text":"  "}', '{"type":"segment","channel":"me","startMs":-1,"endMs":2,"text":"a"}']) {

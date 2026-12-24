@@ -34,7 +34,11 @@ const redirect = (location: string): Response => new Response(null, { status: 30
 
 describe("the meetings catalog", () => {
   it("only points at https URLs on allowed hosts, with full checksums", () => {
-    assert.deepEqual(MEETINGS_CATALOG.map((asset) => asset.id), ["engine", "speech", "vad"]);
+    assert.deepEqual(MEETINGS_CATALOG.map((asset) => asset.id), ["engine", "speech", "vad", "voice-runtime", "voice-model"]);
+    assert.deepEqual(MEETINGS_CATALOG.filter((asset) => asset.optional).map((asset) => asset.id), ["voice-runtime", "voice-model"]);
+    const runtime = MEETINGS_CATALOG[3];
+    assert.deepEqual(runtime?.extract?.map((file) => file.name), ["onnxruntime.dll"]);
+    for (const file of runtime?.extract ?? []) assert.match(file.sha256, /^[0-9a-f]{64}$/);
     for (const asset of MEETINGS_CATALOG) {
       assert.equal(isAllowedUrl(new URL(asset.url)), true, asset.url);
       assert.match(asset.sha256, /^[0-9a-f]{64}$/);

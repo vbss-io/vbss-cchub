@@ -9,15 +9,17 @@ const FILTERS: readonly { key: CardFilter; label: string }[] = [
 ];
 
 const NOTHING_FRESH: ReadonlySet<string> = new Set();
+const NOBODY_ASKED: ReadonlyMap<string, string> = new Map();
 
 interface Props {
   cards: MeetingCard[];
   actions: Omit<CardActions, "onDismissed"> | null;
   fresh?: ReadonlySet<string>;
   announcement?: string;
+  askedBy?: ReadonlyMap<string, string>;
 }
 
-export function CardsPanel({ cards, actions, fresh = NOTHING_FRESH, announcement = "" }: Props) {
+export function CardsPanel({ cards, actions, fresh = NOTHING_FRESH, announcement = "", askedBy = NOBODY_ASKED }: Props) {
   const [filter, setFilter] = useState<CardFilter>("all");
   const [open, setOpen] = useState(false);
   const preparedId = useId();
@@ -48,7 +50,7 @@ export function CardsPanel({ cards, actions, fresh = NOTHING_FRESH, announcement
       ) : (
         <ul className="meet__cardlist meet__cardlist--live" aria-label="Cards from the meeting">
           {live.map((card) => (
-            <MeetingCardItem key={card.id} card={card} actions={itemActions} fresh={fresh.has(card.id)} />
+            <MeetingCardItem key={card.id} card={card} actions={itemActions} fresh={fresh.has(card.id)} askedBy={askedBy.get(card.id)} />
           ))}
         </ul>
       )}
@@ -61,7 +63,7 @@ export function CardsPanel({ cards, actions, fresh = NOTHING_FRESH, announcement
           {open && (
             <ul id={preparedId} className="meet__cardlist" aria-label="Prepared cards">
               {prepared.map((card) => (
-                <MeetingCardItem key={card.id} card={card} actions={itemActions} />
+                <MeetingCardItem key={card.id} card={card} actions={itemActions} askedBy={askedBy.get(card.id)} />
               ))}
             </ul>
           )}

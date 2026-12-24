@@ -1,7 +1,7 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { getSettings } from "../delegation-store.js";
 import { sendError } from "../route-helpers.js";
-import { bodyOf, parseCardPatch, parseQuestion, parseStart } from "./input.js";
+import { bodyOf, parseAssignment, parseCardPatch, parseMerge, parsePersonName, parseQuestion, parseStart } from "./input.js";
 import { exportMarkdown } from "./markdown.js";
 import type { MeetingsService } from "./service.js";
 import { MeetingError } from "./types.js";
@@ -19,6 +19,7 @@ const handle =
 
 const idOf = (req: Request): string => String(req.params.id);
 const cardIdOf = (req: Request): string => String(req.params.cardId);
+const numberOf = (value: unknown): number => (/^[1-9]\d{0,8}$/.test(String(value)) ? Number(value) : 0);
 
 export function meetingsRouter(service: MeetingsService): Router {
   const router = Router();
@@ -31,7 +32,7 @@ export function meetingsRouter(service: MeetingsService): Router {
     "/assets/install",
     handle((req, res) => {
       if (bodyOf(req.body).confirm !== true) throw new MeetingError(400, "confirm the download with {confirm:true}");
-      res.json(service.install());
+      res.json(service.install(bodyOf(req.body).voices === true));
     }),
   );
   router.post("/assets/cancel", handle(async (_req, res) => res.json(await service.cancelInstall())));
@@ -44,6 +45,9 @@ export function meetingsRouter(service: MeetingsService): Router {
   router.post("/:id/ask", handle((req, res) => res.json(service.ask(idOf(req), parseQuestion(req.body)))));
   router.post("/:id/cards/:cardId/deepen", handle((req, res) => res.json(service.deepen(idOf(req), cardIdOf(req)))));
   router.patch("/:id/cards/:cardId", handle((req, res) => res.json(service.patchCard(idOf(req), cardIdOf(req), parseCardPatch(req.body)))));
+  router.patch("/:id/people/:personId", handle((req, res) => res.json(service.renamePerson(idOf(req), numberOf(req.params.personId), parsePersonName(req.body)))));
+  router.post("/:id/people/:personId/merge", handle((req, res) => res.json(service.mergePerson(idOf(req), numberOf(req.params.personId), parseMerge(req.body)))));
+  router.patch("/:id/segments/:segmentId", handle((req, res) => res.json(service.assignSegment(idOf(req), numberOf(req.params.segmentId), parseAssignment(req.body)))));
   router.get(
     "/:id/export",
     handle((req, res) => {

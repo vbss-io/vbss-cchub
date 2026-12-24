@@ -8,6 +8,7 @@ export const meetingOf = (overrides: Partial<Meeting> = {}): Meeting => ({
   focus: "",
   listenMe: true,
   listenOthers: true,
+  voices: true,
   state: "listening",
   prep: "ready",
   warning: null,
@@ -44,6 +45,7 @@ export const segmentOf = (overrides: Partial<MeetingSegment> = {}): MeetingSegme
   text: "Can we ship on Friday?",
   sttMs: 400,
   queueMs: 100,
+  personId: null,
   ...overrides,
 });
 
@@ -56,6 +58,7 @@ export const assetOf = (overrides: Partial<MeetingAsset> = {}): MeetingAsset => 
   url: "https://huggingface.co/org/model.bin",
   sizeBytes: 2 * 1024 * 1024,
   sha256: "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+  optional: false,
   state: "missing",
   receivedBytes: 0,
   error: null,
@@ -64,6 +67,7 @@ export const assetOf = (overrides: Partial<MeetingAsset> = {}): MeetingAsset => 
 
 export const statusOf = (overrides: Partial<MeetingsStatus> = {}): MeetingsStatus => ({
   ready: true,
+  voicesReady: false,
   engineBinary: true,
   platformSupported: true,
   assets: [assetOf({ state: "ready" })],
@@ -76,5 +80,6 @@ export const detailOf = (overrides: Partial<MeetingDetail> = {}): MeetingDetail 
   segments: [],
   cards: [],
   summary: null,
+  people: [],
   ...overrides,
 });

@@ -394,7 +394,7 @@ describe("a meeting end to end", () => {
     assert.equal((await call<Meeting>("POST", `/${id}/resume`)).body.state, "listening");
     assert.deepEqual(engine.commands, ["pause", "resume"]);
 
-    engine.flush = [{ type: "segment", channel: "me", startMs: 500_000, endMs: 501_000, text: "final words", sttMs: 1, queueMs: 1 }];
+    engine.flush = [{ type: "segment", segmentId: 9, channel: "me", startMs: 500_000, endMs: 501_000, text: "final words", sttMs: 1, queueMs: 1 }];
     const stopping = await call<Meeting>("POST", `/${id}/stop`);
     assert.equal(stopping.body.state, "finishing");
     assert.equal((await call<Meeting>("POST", `/${id}/stop`)).status, 200);
@@ -1389,7 +1389,7 @@ describe("timers, shutdown and recovery", () => {
 
   it("marks meetings left active by a crash as interrupted, keeping the transcript", async () => {
     const { service } = mount();
-    const meeting: Meeting = { id: "crashed", title: "old", workspace: "pilot", sessionIds: [], focus: "", listenMe: true, listenOthers: true, participants: "", state: "listening", prep: "running", warning: null, error: null, startedAt: 1, endedAt: null, costUsd: 0 };
+    const meeting: Meeting = { id: "crashed", title: "old", workspace: "pilot", sessionIds: [], focus: "", listenMe: true, listenOthers: true, voices: false, participants: "", state: "listening", prep: "running", warning: null, error: null, startedAt: 1, endedAt: null, costUsd: 0 };
     store.saveMeeting(meeting);
     store.addSegment("crashed", { id: 1, channel: "me", startMs: 0, endMs: 1, text: "kept", sttMs: 1, queueMs: 0 });
     const card = { check: "running" as const, origin: "manual" as const, question: "q", confidence: "check" as const, depth: "deep" as const, status: "pending" as const, sources: [], segmentId: null, pinned: false, dismissed: false, latencyMs: null, createdAt: 1, updatedAt: 1 };

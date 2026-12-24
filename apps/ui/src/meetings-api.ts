@@ -30,6 +30,17 @@ export const deepenMeetingCard = (id: string, cardId: string): Promise<MeetingCa
 export const patchMeetingCard = (id: string, cardId: string, patch: { pinned?: boolean; dismissed?: boolean }): Promise<MeetingCard> =>
   hubRequest("PATCH", cardPath(id, cardId), patch);
 
+const personPath = (id: string, personId: number): string => `${meetingPath(id)}/people/${personId}`;
+
+export const installVoiceAssets = (): Promise<MeetingsStatus> => hubRequest("POST", `${ROOT}/assets/install`, { confirm: true, voices: true });
+
+export const renameMeetingPerson = (id: string, personId: number, name: string): Promise<void> => hubRequest("PATCH", personPath(id, personId), { name });
+
+export const mergeMeetingPerson = (id: string, personId: number, into: number): Promise<void> => hubRequest("POST", `${personPath(id, personId)}/merge`, { into });
+
+export const assignMeetingLine = (id: string, segmentId: number, personId: number | null): Promise<void> =>
+  hubRequest("PATCH", `${meetingPath(id)}/segments/${segmentId}`, { personId });
+
 export const deleteMeeting = (id: string): Promise<void> => hubRequest("DELETE", meetingPath(id));
 
 export async function fetchMeetingExport(id: string): Promise<string> {

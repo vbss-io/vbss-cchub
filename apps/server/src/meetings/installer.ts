@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ARCHIVE_FOLDER, type CatalogAsset, type CatalogFile } from "./catalog.js";
 import { downloadVerified, type FetchLike } from "./download.js";
 import type { AssetId, AssetState, MeetingAsset } from "./types.js";
@@ -57,11 +57,13 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
   }
 }
 
+const isOptional = (asset: CatalogAsset): boolean => asset.optional === true;
+
 const discard = (path: string): Promise<void> => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 
 export class AssetManager {
   private readonly slots: Slot[];
-  private job: { controller: AbortController; done: Promise<void> } | null = null;
+  private job: { controller: AbortController; done: Promise<void>; optional: boolean } | null = null;
   private checking: Promise<ReadonlyMap<AssetId, Verdict>> | null = null;
   private verifying = false;
   private lastProgress = 0;
@@ -76,7 +78,7 @@ export class AssetManager {
   }
 
   installPath(asset: CatalogAsset): string {
-    return asset.extract ? join(this.options.root, "engine", asset.version) : join(this.options.root, "models", asset.fileName);
+    return asset.extract ? join(this.options.root, asset.folder ?? "engine", asset.version) : join(this.options.root, "models", asset.fileName);
   }
 
   pathOf(id: AssetId): string {
@@ -96,6 +98,7 @@ export class AssetManager {
       url: asset.url,
       sizeBytes: asset.sizeBytes,
       sha256: asset.sha256,
+      optional: isOptional(asset),
       state: state === "unchecked" ? "verifying" : state,
       receivedBytes: state === "ready" ? asset.sizeBytes : receivedBytes,
       error,
@@ -103,21 +106,27 @@ export class AssetManager {
   }
 
   ready(): boolean {
-    return this.slots.every((slot) => slot.state === "ready");
+    return this.slots.every((slot) => isOptional(slot.asset) || slot.state === "ready");
+  }
+
+  optionalReady(): boolean {
+    const optional = this.slots.filter((slot) => isOptional(slot.asset));
+    return optional.length > 0 && optional.every((slot) => slot.state === "ready");
   }
 
   async verifyAll(): Promise<boolean> {
-    if (this.job) return false;
+    if (this.downloadingRequired()) return false;
     this.verifying = true;
     try {
       const underway = await this.checking;
       const verdicts: [Slot, Verdict][] = [];
       for (const slot of this.librariesLast()) {
+        if (this.inJob(slot)) continue;
         const reused = slot.asset.extract ? undefined : underway?.get(slot.asset.id);
         verdicts.push([slot, reused ?? (await this.inspect(slot.asset))]);
       }
-      if (this.job) return false;
-      for (const [slot, verdict] of verdicts) this.apply(slot, verdict);
+      if (this.downloadingRequired()) return false;
+      for (const [slot, verdict] of verdicts) if (!this.inJob(slot)) this.apply(slot, verdict);
     } finally {
       this.verifying = false;
     }
@@ -125,16 +134,16 @@ export class AssetManager {
     return this.ready();
   }
 
-  install(): void {
+  install(optional = false): void {
     if (this.job) return;
-    const pending = this.slots.filter((slot) => slot.state !== "ready");
+    const pending = this.slots.filter((slot) => isOptional(slot.asset) === optional && slot.state !== "ready");
     if (pending.length === 0) return;
     for (const slot of pending) Object.assign(slot, { state: "downloading", receivedBytes: 0, error: null });
     const controller = new AbortController();
     const done = this.run(pending, controller.signal).finally(() => {
       this.job = null;
     });
-    this.job = { controller, done };
+    this.job = { controller, done, optional };
     this.options.onChange();
   }
 
@@ -148,6 +157,14 @@ export class AssetManager {
   async idle(): Promise<void> {
     await this.job?.done;
     await this.checking;
+  }
+
+  private downloadingRequired(): boolean {
+    return this.job !== null && !this.job.optional;
+  }
+
+  private inJob(slot: Slot): boolean {
+    return this.job !== null && isOptional(slot.asset) === this.job.optional;
   }
 
   private apply(slot: Slot, verdict: Verdict): void {
@@ -182,7 +199,7 @@ export class AssetManager {
     const path = this.installPath(asset);
     if (!existsSync(path)) return { state: "missing", error: null };
     try {
-      const problem = asset.extract ? await this.inspectFolder(path, asset.extract) : await this.inspectFile(path, asset);
+      const problem = asset.extract ? await this.inspectFolder(path, asset.extract, asset.folder ?? "engine") : await this.inspectFile(path, asset);
       return problem ? { state: "invalid", error: problem } : { state: "ready", error: null };
     } catch (err) {
       return { state: "invalid", error: `could not verify: ${messageOf(err)}` };
@@ -198,11 +215,11 @@ export class AssetManager {
     return (await this.digest(path)) === asset.sha256 ? null : `${asset.fileName} does not match its checksum`;
   }
 
-  private async inspectFolder(folder: string, files: readonly CatalogFile[]): Promise<string | null> {
+  private async inspectFolder(folder: string, files: readonly CatalogFile[], kind: string): Promise<string | null> {
     const present = await readdir(folder);
     const listed = new Set(files.map((file) => file.name));
     const stranger = present.find((name) => !listed.has(name));
-    if (stranger) return `unexpected file in the engine folder: ${stranger}`;
+    if (stranger) return `unexpected file in the ${kind} folder: ${stranger}`;
     for (const file of files) {
       if (!present.includes(file.name)) return `${file.name} is missing`;
       if ((await this.digest(join(folder, file.name))) !== file.sha256) return `${file.name} does not match its checksum`;
@@ -274,15 +291,16 @@ export class AssetManager {
   }
 
   private async unpack(asset: CatalogAsset, files: readonly CatalogFile[], archive: string, signal: AbortSignal): Promise<void> {
-    const entries = await readZipEntries(await readFile(archive), files.map((file) => `${ARCHIVE_FOLDER}${file.name}`));
-    const engines = join(this.options.root, "engine");
+    const inside = asset.archiveFolder ?? ARCHIVE_FOLDER;
+    const entries = await readZipEntries(await readFile(archive), files.map((file) => `${inside}${file.name}`));
+    const folder = this.installPath(asset);
+    const engines = dirname(folder);
     const staging = join(engines, `.staging-${randomUUID()}`);
     const retired = join(engines, `.old-${randomUUID()}`);
-    const folder = this.installPath(asset);
     try {
       await mkdir(staging, { recursive: true });
       for (const file of files) {
-        const data = entries.get(`${ARCHIVE_FOLDER}${file.name}`) as Buffer;
+        const data = entries.get(`${inside}${file.name}`) as Buffer;
         if (createHash("sha256").update(data).digest("hex") !== file.sha256) throw new Error(`${file.name} in the archive does not match its checksum`);
         await writeFile(join(staging, file.name), data);
       }
@@ -309,6 +327,7 @@ export class AssetManager {
       for (const name of await readdir(folder)) if (leftover(name)) await discard(join(folder, name));
     };
     await sweep(join(this.options.root, "quarantine"), (name) => name.endsWith(".part"));
-    await sweep(join(this.options.root, "engine"), (name) => name.startsWith(".staging-") || name.startsWith(".old-"));
+    const folders = new Set(this.slots.filter((slot) => slot.asset.extract).map((slot) => dirname(this.installPath(slot.asset))));
+    for (const folder of folders) await sweep(folder, (name) => name.startsWith(".staging-") || name.startsWith(".old-"));
   }
 }

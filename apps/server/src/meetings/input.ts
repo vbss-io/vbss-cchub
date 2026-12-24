@@ -1,3 +1,4 @@
+import { cleanName } from "./names.js";
 import { MeetingError, type StartMeetingInput } from "./types.js";
 
 const MAX_TITLE = 200;
@@ -6,6 +7,7 @@ const MAX_PARTICIPANTS = 1000;
 const MAX_SESSIONS = 10;
 const MAX_SESSION_ID = 100;
 const MAX_QUESTION = 1000;
+const MAX_NAME = 60;
 
 export type ParsedStart = Required<StartMeetingInput>;
 
@@ -64,4 +66,25 @@ export function parseCardPatch(value: unknown): { pinned?: boolean; dismissed?: 
   if (body.dismissed !== undefined) patch.dismissed = flagField(body, "dismissed");
   if (Object.keys(patch).length === 0) throw new MeetingError(400, "pinned or dismissed is required");
   return patch;
+}
+
+const isPersonId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
+
+export function parsePersonName(value: unknown): string {
+  const { name } = bodyOf(value);
+  if (typeof name !== "string") throw new MeetingError(400, "name must be a string");
+  if (name.replace(/\s+/g, " ").trim().length > MAX_NAME) throw new MeetingError(400, `name must have at most ${MAX_NAME} characters`);
+  return cleanName(name);
+}
+
+export function parseMerge(value: unknown): number {
+  const { into } = bodyOf(value);
+  if (!isPersonId(into)) throw new MeetingError(400, "into must be a person id");
+  return into;
+}
+
+export function parseAssignment(value: unknown): number | null {
+  const { personId } = bodyOf(value);
+  if (personId !== null && !isPersonId(personId)) throw new MeetingError(400, "personId must be a person id or null");
+  return personId;
 }

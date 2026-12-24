@@ -8,6 +8,7 @@ import { LiveMeeting } from "./meetings/LiveMeeting";
 import { MeetingDetailView } from "./meetings/MeetingDetailView";
 import { SetupCard } from "./meetings/SetupCard";
 import { StartForm } from "./meetings/StartForm";
+import { VoicesPanel } from "./meetings/VoicesPanel";
 import "../settings.css";
 import "../meetings.css";
 
@@ -74,6 +75,7 @@ export function MeetingsView({ workspaces, sessions, subscribe, enabled, param, 
         ) : (
           <SetupCard status={status} onStatus={store.applyStatus} />
         )}
+        <VoicesPanel status={status} onStatus={store.applyStatus} />
         <HistoryList meetings={past} onOpen={onShow} />
       </div>
     );

@@ -4,6 +4,7 @@ import { assetOf, cardOf, detailOf, meetingOf, segmentOf, statusOf } from "./mee
 import {
   answerBlocks,
   applyEvent,
+  askedBy,
   assetsProgress,
   CHECK_LABELS,
   createLevelStore,
@@ -23,6 +24,8 @@ import {
   meetingsReducer,
   originHost,
   shortHash,
+  speakerName,
+  speakerTone,
   toStartInput,
   transcriptionDelayMs,
   upsertCard,
@@ -287,5 +290,35 @@ describe("level store", () => {
     stop();
     store.set("m1", "me", 0.9);
     assert.equal(calls, 1);
+  });
+});
+
+describe("who is speaking", () => {
+  const people = [{ id: 1, name: "Marina" }, { id: 7, name: null }];
+
+  it("names a person or numbers it, with a steady tone", () => {
+    assert.deepEqual([speakerName(people, 1), speakerName(people, 7), speakerName(people, 9), speakerName(people, null)], ["Marina", "Person 7", null, null]);
+    assert.deepEqual([1, 2, 5, 6].map(speakerTone), [0, 1, 4, 0]);
+  });
+
+  it("applies late, repeated and unknown labels to the meeting on screen only", () => {
+    const data = loaded({ detail: detailOf({ segments: [segmentOf({ id: 1 }), segmentOf({ id: 2, personId: 1 })] }) });
+    const event = { kind: "people" as const, meetingId: "m1", people, segments: [{ id: 1, personId: 7 }, { id: 2, personId: null }, { id: 99, personId: 1 }] };
+    const once = applyEvent(data, event);
+    assert.deepEqual(once.detail?.segments.map((segment) => segment.personId), [7, null]);
+    assert.deepEqual(applyEvent(once, event).detail, once.detail);
+    assert.deepEqual(once.detail?.people, people);
+    assert.equal(applyEvent(data, { ...event, meetingId: "other" }), data);
+    const replayed = meetingsReducer(data, { type: "detail", detail: detailOf(), replay: [{ kind: "segment", meetingId: "m1", segment: segmentOf({ id: 1 }) }, event] });
+    assert.equal(replayed.detail?.segments[0]?.personId, 7);
+  });
+
+  it("finds who asked from the line of the card", () => {
+    const asked = askedBy({
+      people,
+      segments: [segmentOf({ id: 1, personId: 7 }), segmentOf({ id: 2 })],
+      cards: [cardOf({ id: "a", segmentId: 1 }), cardOf({ id: "b", segmentId: 2 }), cardOf({ id: "c", segmentId: 9 }), cardOf({ id: "d", segmentId: null })],
+    });
+    assert.deepEqual([...asked], [["a", "Person 7"]]);
   });
 });

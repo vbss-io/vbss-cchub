@@ -1,5 +1,6 @@
 import { db } from "../db.js";
-import type { Meeting, MeetingCard, MeetingPerson, MeetingSegment, MeetingSummary } from "./types.js";
+import { openSummary } from "./names.js";
+import type { Meeting, MeetingCard, MeetingPerson, MeetingPersonLabel, MeetingSegment, MeetingSummary } from "./types.js";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS meetings_meetings (
@@ -55,6 +56,14 @@ db.exec(`
     open_questions TEXT NOT NULL,
     updated_at     INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS meetings_people (
+    meeting_id  TEXT NOT NULL,
+    id          INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    merged_into INTEGER,
+    mentions_to INTEGER,
+    PRIMARY KEY (meeting_id, id)
+  );
 `);
 
 function addColumn(table: string, column: string, type: string): void {
@@ -65,6 +74,9 @@ function addColumn(table: string, column: string, type: string): void {
 addColumn("meetings_meetings", "participants", "TEXT NOT NULL DEFAULT ''");
 addColumn("meetings_cards", "check_state", "TEXT NOT NULL DEFAULT 'none'");
 addColumn("meetings_summaries", "people", "TEXT NOT NULL DEFAULT '[]'");
+addColumn("meetings_meetings", "voices", "INTEGER NOT NULL DEFAULT 0");
+addColumn("meetings_segments", "person_id", "INTEGER");
+addColumn("meetings_segments", "person_manual", "INTEGER NOT NULL DEFAULT 0");
 
 interface MeetingRow {
   id: string;
@@ -75,6 +87,7 @@ interface MeetingRow {
   participants: string;
   listen_me: number;
   listen_others: number;
+  voices: number;
   state: Meeting["state"];
   prep: Meeting["prep"];
   warning: string | null;
@@ -92,6 +105,7 @@ interface SegmentRow {
   text: string;
   stt_ms: number;
   queue_ms: number;
+  person_id: number | null;
 }
 
 interface CardRow {
@@ -153,6 +167,7 @@ const meetingOf = (row: MeetingRow): Meeting => ({
   participants: row.participants,
   listenMe: row.listen_me === 1,
   listenOthers: row.listen_others === 1,
+  voices: row.voices === 1,
   state: row.state,
   prep: row.prep,
   warning: row.warning,
@@ -182,10 +197,10 @@ const cardOf = (row: CardRow): MeetingCard => ({
 
 export function saveMeeting(meeting: Meeting): void {
   db.prepare(
-    `INSERT INTO meetings_meetings (id, title, workspace, session_ids, focus, participants, listen_me, listen_others, state, prep, warning, error, started_at, ended_at, cost_usd)
-     VALUES (@id, @title, @workspace, @sessionIds, @focus, @participants, @listenMe, @listenOthers, @state, @prep, @warning, @error, @startedAt, @endedAt, @costUsd)
-     ON CONFLICT(id) DO UPDATE SET state = @state, prep = @prep, warning = @warning, error = @error, ended_at = @endedAt, cost_usd = @costUsd`,
-  ).run({ ...meeting, sessionIds: JSON.stringify(meeting.sessionIds), listenMe: meeting.listenMe ? 1 : 0, listenOthers: meeting.listenOthers ? 1 : 0 });
+    `INSERT INTO meetings_meetings (id, title, workspace, session_ids, focus, participants, listen_me, listen_others, voices, state, prep, warning, error, started_at, ended_at, cost_usd)
+     VALUES (@id, @title, @workspace, @sessionIds, @focus, @participants, @listenMe, @listenOthers, @voices, @state, @prep, @warning, @error, @startedAt, @endedAt, @costUsd)
+     ON CONFLICT(id) DO UPDATE SET voices = @voices, state = @state, prep = @prep, warning = @warning, error = @error, ended_at = @endedAt, cost_usd = @costUsd`,
+  ).run({ ...meeting, sessionIds: JSON.stringify(meeting.sessionIds), listenMe: meeting.listenMe ? 1 : 0, listenOthers: meeting.listenOthers ? 1 : 0, voices: meeting.voices ? 1 : 0 });
 }
 
 export function getMeeting(id: string): Meeting | null {
@@ -197,7 +212,7 @@ export function listMeetings(): Meeting[] {
   return (db.prepare(`SELECT * FROM meetings_meetings ORDER BY started_at DESC, rowid DESC`).all() as MeetingRow[]).map(meetingOf);
 }
 
-export function addSegment(meetingId: string, segment: MeetingSegment): void {
+export function addSegment(meetingId: string, segment: Omit<MeetingSegment, "personId">): void {
   db.prepare(
     `INSERT INTO meetings_segments (meeting_id, id, channel, start_ms, end_ms, text, stt_ms, queue_ms)
      VALUES (@meetingId, @id, @channel, @startMs, @endMs, @text, @sttMs, @queueMs)`,
@@ -206,7 +221,19 @@ export function addSegment(meetingId: string, segment: MeetingSegment): void {
 
 export function listSegments(meetingId: string): MeetingSegment[] {
   const rows = db.prepare(`SELECT * FROM meetings_segments WHERE meeting_id = ? ORDER BY id`).all(meetingId) as SegmentRow[];
-  return rows.map((row) => ({ id: row.id, channel: row.channel, startMs: row.start_ms, endMs: row.end_ms, text: row.text, sttMs: row.stt_ms, queueMs: row.queue_ms }));
+  return rows.map((row) => ({ id: row.id, channel: row.channel, startMs: row.start_ms, endMs: row.end_ms, text: row.text, sttMs: row.stt_ms, queueMs: row.queue_ms, personId: row.person_id }));
+}
+
+export function listPeople(meetingId: string): MeetingPersonLabel[] {
+  const rows = db
+    .prepare(
+      `SELECT p.id AS id, p.name AS name FROM meetings_people p
+       LEFT JOIN (SELECT person_id, MIN(id) AS first FROM meetings_segments WHERE meeting_id = @meetingId GROUP BY person_id) s ON s.person_id = p.id
+       WHERE p.meeting_id = @meetingId AND p.merged_into IS NULL AND (s.first IS NOT NULL OR p.name <> '')
+       ORDER BY s.first IS NULL, s.first, p.id`,
+    )
+    .all({ meetingId }) as { id: number; name: string }[];
+  return rows.map((row) => ({ id: row.id, name: row.name || null }));
 }
 
 export function saveCard(meetingId: string, card: MeetingCard): void {
@@ -246,7 +273,7 @@ export function saveSummary(meetingId: string, summary: MeetingSummary): void {
 export function getSummary(meetingId: string): MeetingSummary | null {
   const row = db.prepare(`SELECT * FROM meetings_summaries WHERE meeting_id = ?`).get(meetingId) as SummaryRow | undefined;
   if (!row) return null;
-  return {
+  const stored: MeetingSummary = {
     overview: row.overview,
     decisions: stringsOf(row.decisions),
     actions: stringsOf(row.actions),
@@ -254,12 +281,25 @@ export function getSummary(meetingId: string): MeetingSummary | null {
     people: peopleOf(row.people),
     updatedAt: row.updated_at,
   };
+  return openSummary(stored, mentionNames(meetingId));
+}
+
+function mentionNames(meetingId: string): MeetingPersonLabel[] {
+  const rows = db
+    .prepare(
+      `SELECT p.id AS id, t.id AS target, t.name AS name FROM meetings_people p
+       JOIN meetings_people t ON t.meeting_id = p.meeting_id AND t.id = COALESCE(p.mentions_to, p.id)
+       WHERE p.meeting_id = ?`,
+    )
+    .all(meetingId) as { id: number; target: number; name: string }[];
+  return rows.map((row) => ({ id: row.id, name: row.name || (row.target === row.id ? null : `Person ${row.target}`) }));
 }
 
 export const deleteMeeting = db.transaction((id: string): void => {
   db.prepare(`DELETE FROM meetings_segments WHERE meeting_id = ?`).run(id);
   db.prepare(`DELETE FROM meetings_cards WHERE meeting_id = ?`).run(id);
   db.prepare(`DELETE FROM meetings_summaries WHERE meeting_id = ?`).run(id);
+  db.prepare(`DELETE FROM meetings_people WHERE meeting_id = ?`).run(id);
   db.prepare(`DELETE FROM meetings_meetings WHERE id = ?`).run(id);
 });
 
