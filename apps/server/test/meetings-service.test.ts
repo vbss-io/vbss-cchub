@@ -540,14 +540,14 @@ describe("what gets heard", () => {
     await until(() => live().length === 1, "the card of the other speaker");
     engine.say("me", "Claudio, responde.", 500_000, 800);
     engine.say("me", "How much is the support plan?", 501_500, 800);
-    await until(() => live().length === 2 && live()[1]?.question === "Claudio, responde. How much is the support plan?", "the call card extended by its own speaker");
+    await until(() => live().length === 2 && live()[1]?.question === "How much is the support plan?", "the next question on its own card, the call served by the running one");
     engine.say("me", "Is the ANSWERSLOW migration on schedule for the whole platform team?", 600_000, 800);
     engine.say("me", "Who signs it off?", 601_500, 800);
     await until(() => live().length === 3, "a card of its own for the next sentence");
     await until(() => live().every((card) => card.status === "ready"), "all answered");
     assert.deepEqual(
       live().map((card) => card.question),
-      ["Is the ANSWERSLOW migration on schedule for the whole platform team?", "Claudio, responde. How much is the support plan?", "Who signs it off?"],
+      ["Is the ANSWERSLOW migration on schedule for the whole platform team?", "How much is the support plan?", "Who signs it off?"],
     );
     await stopMeeting(id);
   });
@@ -666,6 +666,18 @@ describe("what gets heard", () => {
     engine.say("others", "and who pays for it?", 131_500);
     await settled(id, "Which region hosts the replica and who pays for it?");
     assert.equal(detail(id).cards.filter((card) => card.origin === "live").length, 3);
+    await stopMeeting(id);
+  });
+
+  it("gives each question of a quick burst its own card and answer", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const burst = ["Who owns the ANSWERSLOW billing service?", "Where do the backups live?", "When does the certificate expire?"];
+    for (const [index, question] of burst.entries()) engine.say("others", question, 100_000 + index * 1_500, 800);
+    const live = (): MeetingCard[] => detail(id).cards.filter((card) => card.origin === "live");
+    await until(() => live().length === 3 && live().every((card) => card.status === "ready"), "three answered cards");
+    assert.deepEqual(live().map((card) => card.question).sort(), [...burst].sort());
     await stopMeeting(id);
   });
 

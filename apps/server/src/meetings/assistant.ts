@@ -41,6 +41,7 @@ const CHECK_TURNS_PER_LANE = 8;
 const CHECK_DOC_CHARS = 16_000;
 const PREP_HISTORY_CHARS = 20_000;
 const SENTENCE_END = /[.?!\u2026]["'\u201d\u2019)\]]*\s*$/;
+const QUESTION_END = /\?["')\s]*$/;
 
 const within = (path: string, folder: string): boolean => {
   const inside = relative(folder, path);
@@ -201,7 +202,7 @@ export class MeetingAssistant {
         this.quick.push({ ...item, handled: true });
         return;
       }
-      if (!called && previous.own && this.live.has(previous.cardId) && own !== "noise" && (isDirect(own) || !SENTENCE_END.test(previous.text))) extend = previous.cardId;
+      if (!called && previous.own && !QUESTION_END.test(previous.text) && this.live.has(previous.cardId) && own !== "noise" && (isDirect(own) || !SENTENCE_END.test(previous.text))) extend = previous.cardId;
     }
     if (extend !== null || (!called && near && previous.cardId === null && (previous.kind !== "noise" || namesAssistant(previous.text)))) {
       text = `${previous?.text ?? ""} ${segment.text}`;
@@ -296,8 +297,8 @@ export class MeetingAssistant {
     return null;
   }
 
-  private openCall(): string | null {
-    for (const [cardId, answer] of this.live) if (answer.topicless && answer.spoken === this.spoken) return cardId;
+  private answeringLatest(): string | null {
+    for (const [cardId, answer] of this.live) if (answer.spoken === this.spoken) return cardId;
     return null;
   }
 
@@ -310,7 +311,7 @@ export class MeetingAssistant {
       this.answer(card, borrowed, endedAt, topicless);
       return { id: card.id, own: true };
     }
-    const running = topicless ? this.openCall() : this.inFlight(question);
+    const running = topicless ? this.answeringLatest() : this.inFlight(question);
     if (running !== null) return { id: running, own: false };
     const borrowed = topicless ? null : this.board.earlier(question);
     const card = this.board.add({ origin, question, answer: "", confidence: "check", depth: "quick", status: "pending", sources: [], segmentId, latencyMs: null }, borrowed);
