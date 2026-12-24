@@ -107,22 +107,24 @@ describe("time to a card", () => {
 
     const cards = (): MeetingCard[] => events.flatMap((event) => (event.kind === "card" ? [event.card] : []));
     const spokeAt = Date.now();
-    engine.say("me", "Can we ship on Monday?");
+    engine.say("me", "Claudio, can we ship on Monday?");
     mock.timers.tick(MEETING_LIMITS.echoHoldMs - 1);
     assert.equal(cards().length, 0);
     mock.timers.tick(1);
     assert.ok(MEETING_LIMITS.echoHoldMs <= 700);
-    assert.deepEqual(cards().map((card) => [card.question, card.status]), [["Can we ship on Monday?", "pending"]]);
+    assert.deepEqual(cards().map((card) => [card.question, card.status]), [["Claudio, can we ship on Monday?", "pending"]]);
     assert.equal(Date.now() - spokeAt, MEETING_LIMITS.echoHoldMs);
-    await flush(() => answers().some((item) => item.fake.asked.some((message) => message.includes("Can we ship on Monday?"))));
+    await flush(() => answers().some((item) => item.fake.asked.some((message) => message.includes("can we ship on Monday?"))));
 
     const gate = () => lanes.filter((item) => item.kind === "gate").flatMap((item) => item.fake.asked).filter((message) => message.includes("thinking about the launch"));
     engine.say("me", "I was thinking about the launch");
     mock.timers.tick(MEETING_LIMITS.echoHoldMs);
-    mock.timers.tick(MEETING_LIMITS.meDelayMs - 1000);
+    mock.timers.tick(60_000);
     assert.equal(gate().length, 0);
-    mock.timers.tick(1000);
+    engine.say("others", "We keep thinking about the launch");
+    mock.timers.tick(MEETING_LIMITS.coalesceMs);
     await flush(() => gate().length === 1);
+    assert.match(gate()[0] ?? "", /\[me\] \(handled\) I was thinking about the launch\n\[others\] We keep thinking/);
     session.shutdown("test over");
     assert.ok(lanes.every((item) => item.fake.killed()), "every lane killed");
   });

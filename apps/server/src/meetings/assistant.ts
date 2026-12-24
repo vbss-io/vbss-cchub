@@ -10,13 +10,14 @@ import type { LaneFactory } from "./lane-config.js";
 import { scanTree, type TreeScan } from "./lane-guard.js";
 import type { LaneReply } from "./lane.js";
 import type { MeetingLimits } from "./limits.js";
-import { knownSources, parseAnswer, parseCheck, parseGate, parsePrep, pathsOnly, splitAnswer, streamedAnswer, STRUCTURED } from "./parse.js";
+import { knownSources, parseAnswer, parseCheck, parseGate, parsePrep, pathsOnly, splitAnswer, streamedAnswer, STRUCTURED, type CheckResult } from "./parse.js";
 import {
   answerContextMessage,
   answerNotesMessage,
   answerSystemPrompt,
   answerTurnMessage,
   checkMessage,
+  type Asker,
   deepAnswerMessage,
   deepSystemPrompt,
   gateMessage,
@@ -42,6 +43,7 @@ const CHECK_DOC_CHARS = 16_000;
 const PREP_HISTORY_CHARS = 20_000;
 const SENTENCE_END = /[.?!\u2026]["'\u201d\u2019)\]]*\s*$/;
 const QUESTION_END = /\?["')\s]*$/;
+const CALL_WAIT_MS = 10_000;
 
 const within = (path: string, folder: string): boolean => {
   const inside = relative(folder, path);
@@ -102,6 +104,7 @@ interface Heard {
   kind: LineKind;
   cardId: string | null;
   own: boolean;
+  engaged: boolean;
 }
 
 interface Routed {
@@ -119,6 +122,8 @@ interface LiveAnswer {
   reread: boolean;
   topicless: boolean;
   spoken: number;
+  from: Asker;
+  skippable: boolean;
 }
 
 export class MeetingAssistant {
@@ -139,6 +144,7 @@ export class MeetingAssistant {
   private glossary: string[] = [];
   private ranked: string[] = [];
   private readonly listedSources = new Set<string>();
+  private readonly asked = new Map<string, string>();
   private closed = false;
 
   constructor(
@@ -150,9 +156,8 @@ export class MeetingAssistant {
     const { limits, lanes } = deps;
     this.board = new CardBoard(meeting.id, deps.now, (card) => deps.publish({ kind: "card", meetingId: meeting.id, card }));
     this.quick = new QuickFeed({
-      open: () => lanes.quick(gateSystemPrompt({ ...this.notes(), knownQuestions: this.board.questions() }, this.nonce)),
+      open: () => lanes.quick(gateSystemPrompt({ ...this.notes(), knownQuestions: this.board.questions(), oneMicrophone: !meeting.listenOthers }, this.nonce)),
       message: (segments, handled) => gateMessage(segments, this.nonce, handled),
-      urgent: (segment) => segment.channel === "others" || !meeting.listenOthers,
       readable: (text) => /^\W*NONE\b/i.test(text) || parseGate(text) !== null,
       reply: (text, batch) => this.gated(text, batch),
       cost: deps.cost,
@@ -160,7 +165,7 @@ export class MeetingAssistant {
       limits,
     });
     this.answers = new AnswerDesk({
-      open: () => lanes.answer(answerSystemPrompt(this.nonce)),
+      open: () => lanes.answer(answerSystemPrompt(this.nonce, !meeting.listenOthers)),
       context: () => this.answerContext(),
       cost: deps.cost,
       trouble: deps.trouble,
@@ -186,17 +191,24 @@ export class MeetingAssistant {
     const { segment } = item;
     const previous = this.previous;
     const own = classifyLine(segment.text);
-    const near =
-      previous !== null &&
-      previous.channel === segment.channel &&
-      segment.startMs >= previous.startMs &&
-      segment.startMs - previous.endMs < this.deps.limits.joinGapMs &&
-      previous.text.length + segment.text.length < MAX_JOINED;
+    const same = previous !== null && previous.channel === segment.channel && segment.startMs >= previous.startMs;
+    const near = same && segment.startMs - previous.endMs < this.deps.limits.joinGapMs && previous.text.length + segment.text.length < MAX_JOINED;
     let text = segment.text;
     let ids = [segment.id];
     let extend: string | null = null;
     const called = isTopiclessCall(segment.text);
     if (own !== "noise" && !called) this.spoken += 1;
+    const mine = segment.channel === "me" && this.meeting.listenOthers;
+    const waiting = mine && same && previous.engaged && segment.startMs - previous.endMs < CALL_WAIT_MS && (previous.cardId === null || isTopiclessCall(previous.text));
+    if (mine && !namesAssistant(segment.text) && !waiting && !(near && previous.engaged && !SENTENCE_END.test(previous.text))) {
+      this.quick.push({ ...item, handled: true });
+      this.previous = { channel: segment.channel, startMs: segment.startMs, endMs: segment.endMs, text, ids, kind: own, cardId: null, own: false, engaged: false };
+      return;
+    }
+    if (waiting && own === "noise") {
+      this.quick.push({ ...item, handled: true });
+      return;
+    }
     if (near && previous.cardId !== null) {
       if (called && this.live.has(previous.cardId)) {
         this.quick.push({ ...item, handled: true });
@@ -204,20 +216,27 @@ export class MeetingAssistant {
       }
       if (!called && previous.own && !QUESTION_END.test(previous.text) && this.live.has(previous.cardId) && own !== "noise" && (isDirect(own) || !SENTENCE_END.test(previous.text))) extend = previous.cardId;
     }
-    if (extend !== null || (!called && near && previous.cardId === null && (previous.kind !== "noise" || namesAssistant(previous.text)))) {
+    const calls = namesAssistant(segment.text);
+    const completes =
+      !called &&
+      previous !== null &&
+      previous.cardId === null &&
+      ((near && (!calls || !SENTENCE_END.test(previous.text)) && (previous.kind !== "noise" || namesAssistant(previous.text)) && (!mine || previous.engaged || calls)) || (waiting && isDirect(own)));
+    if (extend !== null || completes) {
       text = `${previous?.text ?? ""} ${segment.text}`;
       ids = [...(previous?.ids ?? []), segment.id];
     }
     const kind = classifyLine(text);
     const direct = extend !== null || isDirect(kind);
-    this.quick.push({ ...item, handled: direct || kind === "noise" });
+    this.quick.push({ ...item, handled: mine || direct || kind === "noise" });
     if (direct) this.quick.markHandled(ids);
-    const routed = direct ? this.route(text, "live", segment.id, item.endedAt, extend, isTopiclessCall(text)) : null;
-    this.previous = { channel: segment.channel, startMs: segment.startMs, endMs: segment.endMs, text, ids, kind, cardId: routed?.id ?? null, own: routed?.own ?? false };
+    const named = namesAssistant(text);
+    const routed = direct ? this.route(text, "live", segment.id, item.endedAt, extend, mine || named ? "call" : "room", isTopiclessCall(text)) : null;
+    this.previous = { channel: segment.channel, startMs: segment.startMs, endMs: segment.endMs, text, ids, kind, cardId: routed?.id ?? null, own: routed?.own ?? false, engaged: named || (mine && direct) };
   }
 
   ask(question: string): MeetingCard {
-    const { id: cardId } = this.route(question, "manual", null, this.deps.now(), null, false);
+    const { id: cardId } = this.route(question, "manual", null, this.deps.now(), null, "typed", false);
     const card = this.board.get(cardId);
     if (!card) throw new MeetingError(404, "card not found");
     return borrowing(card, this.live.get(cardId)?.borrowed ?? null);
@@ -302,31 +321,37 @@ export class MeetingAssistant {
     return null;
   }
 
-  private route(question: string, origin: CardOrigin, segmentId: number | null, endedAt: number, extend: string | null, topicless: boolean): Routed {
+  private askedAs(question: string): Set<string> {
+    return new Set([...this.asked].filter(([, line]) => sameQuestion(line, question)).map(([cardId]) => cardId));
+  }
+
+  private route(question: string, origin: CardOrigin, segmentId: number | null, endedAt: number, extend: string | null, from: Asker, topicless: boolean): Routed {
     const extended = extend === null ? null : this.board.get(extend);
     if (extended) {
       const source = this.live.get(extended.id)?.borrowed ?? null;
       const borrowed = source && sameQuestion(source.question, question) ? source : null;
       const card = this.board.save({ ...extended, question, segmentId }, borrowed);
-      this.answer(card, borrowed, endedAt, topicless);
+      this.asked.set(card.id, question);
+      this.answer(card, borrowed, endedAt, from, topicless);
       return { id: card.id, own: true };
     }
     const running = topicless ? this.answeringLatest() : this.inFlight(question);
     if (running !== null) return { id: running, own: false };
-    const borrowed = topicless ? null : this.board.earlier(question);
+    const borrowed = topicless ? null : this.board.earlier(question, this.askedAs(question));
     const card = this.board.add({ origin, question, answer: "", confidence: "check", depth: "quick", status: "pending", sources: [], segmentId, latencyMs: null }, borrowed);
-    this.answer(card, borrowed, endedAt, topicless);
+    if (!topicless) this.asked.set(card.id, question);
+    this.answer(card, borrowed, endedAt, from, topicless);
     return { id: card.id, own: true };
   }
 
-  private answer(card: MeetingCard, borrowed: MeetingCard | null, endedAt: number, topicless: boolean): void {
+  private answer(card: MeetingCard, borrowed: MeetingCard | null, endedAt: number, from: Asker, topicless: boolean): void {
     const previous = this.live.get(card.id);
     if (previous) {
       this.answers.cancel(previous.key);
       if (previous.timer) clearTimeout(previous.timer);
     }
     this.sequence += 1;
-    const job: LiveAnswer = { key: `${card.id}:${this.sequence}`, question: card.question, borrowed, text: "", publishedAt: 0, timer: null, reread: false, topicless, spoken: this.spoken };
+    const job: LiveAnswer = { key: `${card.id}:${this.sequence}`, question: card.question, borrowed, text: "", publishedAt: 0, timer: null, reread: false, topicless, spoken: this.spoken, from, skippable: from === "room" && !borrowed };
     this.live.set(card.id, job);
     this.submit(card.id, job, endedAt);
   }
@@ -341,6 +366,8 @@ export class MeetingAssistant {
             earlier: job.borrowed?.answer ?? "",
             recent: this.recent(job.topicless ? CONTEXT_LINES : TURN_CONTEXT),
             covered: job.topicless ? this.board.covered(cardId).filter((question) => !isTopiclessCall(question)) : null,
+            from: job.from,
+            skippable: job.skippable,
           },
           this.nonce,
         ),
@@ -376,9 +403,15 @@ export class MeetingAssistant {
     job.timer = null;
     const card = this.board.get(cardId);
     const result = reply.ok ? splitAnswer(reply.text) : null;
+    if (card && result?.skip && job.skippable && !card.pinned) {
+      this.live.delete(cardId);
+      this.board.save({ ...card, answer: "", status: "ready", check: "none", dismissed: true });
+      return;
+    }
     const unreadable = reply.ok && (!result || result.answer === "" || STRUCTURED.test(result.answer));
     if (card && unreadable && !job.reread) {
       job.reread = true;
+      job.skippable = false;
       this.submit(cardId, job, endedAt);
       return;
     }
@@ -392,7 +425,7 @@ export class MeetingAssistant {
     const verify = result.project && !card.dismissed;
     const saved = this.board.save({
       ...card,
-      question: job.topicless && result.topic !== "" ? result.topic : card.question,
+      question: job.from !== "typed" && result.topic !== "" ? result.topic : card.question,
       answer: result.answer,
       confidence: result.confidence,
       depth: "quick",
@@ -401,11 +434,11 @@ export class MeetingAssistant {
       latencyMs: Math.max(0, this.deps.now() - endedAt),
       check: verify ? "running" : "none",
     });
-    if (verify) this.verify(saved);
+    if (verify) this.verify(saved, job.from !== "typed");
   }
 
   private fail(card: MeetingCard, kind: LaneKind, error: string | null, borrowed: MeetingCard | null = null): void {
-    if (borrowed && normalizeText(borrowed.question) === normalizeText(card.question)) this.board.save({ ...borrowing(card, borrowed), status: "ready", check: "none" }); else if (card.answer !== "" && card.status !== "failed") this.board.save({ ...card, status: "ready", check: "none" });
+    if (borrowed && [borrowed.question, this.asked.get(borrowed.id) ?? ""].some((line) => normalizeText(line) === normalizeText(card.question))) this.board.save({ ...borrowing(card, borrowed), status: "ready", check: "none" }); else if (card.answer !== "" && card.status !== "failed") this.board.save({ ...card, status: "ready", check: "none" });
     else this.board.save({ ...card, status: "failed", answer: failureMessage(kind, error), confidence: "check", check: "none" });
   }
 
@@ -416,34 +449,49 @@ export class MeetingAssistant {
     return this.sequence;
   }
 
-  private verify(card: MeetingCard, reread = false): void {
+  private verify(card: MeetingCard, first: boolean, reread = false): void {
     const version = this.claim(card.id);
+    let prepared: MeetingCard[] = [];
     this.checks.submit({
       key: `${card.id}:${version}`,
       auto: true,
+      first,
       timeoutMs: this.deps.limits.checkTimeoutMs,
       message: async (fresh) => {
         const docs = fresh ? checkDocs((await this.material).docs, card.sources) : null;
+        prepared = this.board.prepared();
         return checkMessage(
-          { question: card.question, answer: card.answer, sources: card.sources, participants: this.meeting.participants, docs, paths: docs?.paths ?? [], recent: this.recent(TURN_CONTEXT) },
+          { question: card.question, answer: card.answer, sources: card.sources, participants: this.meeting.participants, docs, paths: docs?.paths ?? [], recent: this.recent(TURN_CONTEXT), prepared },
           this.nonce,
         );
       },
       done: (reply) => {
-        if (!reread && reply.ok && !parseCheck(reply.text) && this.checking.get(card.id) === version) this.verify(card, true);
-        else this.verified(card.id, version, reply);
+        if (!reread && reply.ok && !parseCheck(reply.text) && this.checking.get(card.id) === version) this.verify(card, first, true);
+        else this.verified(card.id, version, reply, prepared);
       },
       dropped: () => this.verified(card.id, version, null),
     });
   }
 
-  private verified(cardId: string, version: number, reply: LaneReply | null): void {
+  private correct(prepared: readonly MeetingCard[], result: CheckResult): void {
+    if (result.verdict === "unsettled") return;
+    for (const correction of result.prepared) {
+      const listed = prepared[correction.number - 1];
+      const card = listed ? this.board.get(listed.id) : null;
+      if (!card || card.dismissed) continue;
+      const sources = result.sources.length > 0 ? pathsOnly(result.sources) : card.sources;
+      this.board.save({ ...card, answer: correction.answer, check: "updated", confidence: "known", depth: "deep", sources });
+    }
+  }
+
+  private verified(cardId: string, version: number, reply: LaneReply | null, prepared: readonly MeetingCard[] = []): void {
     if (this.closed || this.checking.get(cardId) !== version) return;
     this.checking.delete(cardId);
     const card = this.board.get(cardId);
     if (!card) return;
     const result = reply?.ok ? parseCheck(reply.text) : null;
     if (reply && !result) reportFailure("check", reply.ok ? UNREADABLE : reply.error);
+    if (result) this.correct(prepared, result);
     const sources = result && result.sources.length > 0 ? pathsOnly(result.sources) : card.sources;
     if (result?.verdict === "confirmed") this.board.save({ ...card, check: "confirmed", confidence: "known", depth: "deep", sources });
     else if (result?.verdict === "updated" && result.answer !== "") this.board.save({ ...card, check: "updated", answer: result.answer, confidence: "known", depth: "deep", sources });
@@ -483,9 +531,9 @@ export class MeetingAssistant {
     const open = batch.filter((item) => !item.handled);
     const trigger = open.filter((item) => item.segment.channel === "others").at(-1) ?? open.at(-1);
     if (this.closed || !question || !trigger) return;
-    const repeated = this.board.matches(question).some((card) => card.origin !== "prep" && this.deps.now() - card.createdAt < this.deps.limits.gateRepeatMs);
+    const repeated = this.board.matches(question, this.askedAs(question)).some((card) => card.origin !== "prep" && this.deps.now() - card.createdAt < this.deps.limits.gateRepeatMs);
     if (this.inFlight(question) !== null || repeated) return;
-    this.route(question, "live", trigger.segment.id, trigger.endedAt, null, false);
+    this.route(question, "live", trigger.segment.id, trigger.endedAt, null, "room", false);
   }
 
   private prepJob(reread = false): DeskJob {

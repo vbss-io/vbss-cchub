@@ -1,6 +1,5 @@
 export interface MeetingLimits {
   coalesceMs: number;
-  meDelayMs: number;
   echoHoldMs: number;
   echoSlackMs: number;
   joinGapMs: number;
@@ -27,7 +26,6 @@ export interface MeetingLimits {
 
 export const MEETING_LIMITS: MeetingLimits = {
   coalesceMs: 300,
-  meDelayMs: 4000,
   echoHoldMs: 700,
   echoSlackMs: 1000,
   joinGapMs: 1500,

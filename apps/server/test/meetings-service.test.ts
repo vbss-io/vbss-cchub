@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
@@ -541,15 +541,21 @@ describe("what gets heard", () => {
     engine.say("me", "Claudio, responde.", 500_000, 800);
     engine.say("me", "How much is the support plan?", 501_500, 800);
     await until(() => live().length === 2 && live()[1]?.question === "How much is the support plan?", "the next question on its own card, the call served by the running one");
-    engine.say("me", "Is the ANSWERSLOW migration on schedule for the whole platform team?", 600_000, 800);
-    engine.say("me", "Who signs it off?", 601_500, 800);
-    await until(() => live().length === 3, "a card of its own for the next sentence");
     await until(() => live().every((card) => card.status === "ready"), "all answered");
     assert.deepEqual(
       live().map((card) => card.question),
-      ["Is the ANSWERSLOW migration on schedule for the whole platform team?", "How much is the support plan?", "Who signs it off?"],
+      ["Is the ANSWERSLOW migration on schedule for the whole platform team?", "How much is the support plan?"],
     );
     await stopMeeting(id);
+    const room = await startMeeting({ ...startBody, listenOthers: false });
+    const roomCards = (): MeetingCard[] => detail(room).cards.filter((card) => card.origin !== "prep");
+    engineOf().say("me", "Is the ANSWERSLOW budget approved for the whole platform team this quarter?", 100_000, 800);
+    await until(() => roomCards().length === 1, "the first card");
+    engineOf().say("me", "Is the ANSWERSLOW budget approved for the whole platform team this quarter?", 200_000, 800);
+    engineOf().say("me", "Who signs it off?", 201_500, 800);
+    await until(() => roomCards().length === 2, "a card of its own for the next sentence");
+    assert.deepEqual(roomCards().map((card) => card.question), ["Is the ANSWERSLOW budget approved for the whole platform team this quarter?", "Who signs it off?"]);
+    await stopMeeting(room);
   });
 
   it("keeps one card for a call repeated while its answer is on the way", async () => {
@@ -746,20 +752,167 @@ describe("around preparation", () => {
   });
 });
 
+describe("whose questions get cards", () => {
+  const live = (id: string): MeetingCard[] => detail(id).cards.filter((card) => card.origin !== "prep" && !card.dismissed);
+  const gated = (): string[] => turns("haiku").map((record) => record.prompt ?? "").filter((prompt) => prompt.startsWith("<transcript"));
+  const about = (part: string): string[] => asks().map((record) => record.prompt ?? "").filter((prompt) => questionOf({ prompt } as ClaudeRecord).includes(part));
+
+  it("cards what the others ask and keeps the lines of the person as context unless they call", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const before = gated().length;
+    engine.say("me", "Which region does the backup use?");
+    engine.say("me", "Explain the rollout to me.");
+    engine.say("me", "O Claude gera os cards sozinho.");
+    engine.say("me", "Claudio.");
+    await pause(400);
+    assert.deepEqual(live(id), []);
+    assert.equal(gated().length, before);
+    engine.say("others", "Which queue does the billing worker read?");
+    await settled(id, "Which queue does the billing worker read?");
+    assert.match(about("billing worker")[0] ?? "", /\[me\] Which region does the backup use\?/);
+    engine.say("me", "Claudio, how much does the plan cost?");
+    await settled(id, "Claudio, how much does the plan cost?");
+    engine.say("me", "Claude?", 900_000, 800);
+    engine.say("me", "How long is the retention?", 904_000, 800);
+    await until(() => live(id).some((card) => card.question === "Claude? How long is the retention?"), "the request after the call");
+    engine.say("me", "And the logs, how long?", 960_000, 800);
+    await pause(400);
+    assert.equal(live(id).length, 3);
+    engine.say("me", "Claudio, responde.", 1_000_000, 800);
+    await until(() => live(id).length === 4, "a card for the call with no topic");
+    engine.say("me", "hmm", 1_003_000, 300);
+    engine.say("me", "Who owns the budget line?", 1_006_000, 800);
+    await until(() => live(id).some((card) => card.question === "Who owns the budget line?"), "the request that answers the call");
+    engine.say("me", "Claudio, obrigado.", 1_200_000, 800);
+    await pause(400);
+    assert.equal(live(id).length, 5);
+    assert.equal(gated().length, before);
+    await stopMeeting(id);
+  });
+
+  it("does not turn the chatter before a call into its title", async () => {
+    mount();
+    const id = await startMeeting({ ...startBody, listenOthers: false });
+    const engine = engineOf();
+    engine.say("me", "Olha a chuva que vem aí.", 100_000, 800);
+    engine.say("me", "Claudio, quanto custa o plano?", 101_500, 800);
+    await until(() => live(id).length === 1, "the card of the call");
+    assert.equal(live(id)[0]?.question, "Claudio, quanto custa o plano?");
+    engine.say("me", "Quanto custa o suporte,", 200_000, 800);
+    engine.say("me", "Claudio?", 201_500, 800);
+    await until(() => live(id).some((card) => card.question === "Quanto custa o suporte, Claudio?"), "a sentence split before the name");
+    await stopMeeting(id);
+  });
+
+  it("treats every line as the room's when only the microphone is on, and drops small talk without a check", async () => {
+    mount();
+    const id = await startMeeting({ ...startBody, listenOthers: false });
+    const engine = engineOf();
+    const before = gated().length;
+    for (const line of ["Olha a chuva lá fora.", "Esse café hoje está forte demais.", "SMALLTALK segunda é feriado, né, pô?", "Depois a gente vê isso com calma."]) engine.say("me", line);
+    await until(() => detail(id).cards.some((card) => card.dismissed), "the small talk card removed");
+    await until(() => gated().length > before, "the gate hears the room");
+    await pause(300);
+    assert.deepEqual(live(id), []);
+    const [removed] = detail(id).cards.filter((card) => card.dismissed);
+    assert.deepEqual([removed?.answer, removed?.status, removed?.check], ["", "ready", "none"]);
+    assert.ok(!turns("sonnet").some((record) => record.prompt?.startsWith("Check this") && record.prompt.includes("SMALLTALK")));
+    assert.match(about("SMALLTALK")[0] ?? "", /"skip": true/);
+    engine.say("me", "Which port does the gateway listen on?");
+    await settled(id, "Which port does the gateway listen on?");
+    assert.match(asks().find((record) => questionOf(record).includes("gateway"))?.system ?? "", /There is one microphone in the room/);
+    await stopMeeting(id);
+  });
+
+  it("asks for a sayable reply to the others and never lets a call or a typed question be skipped", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    engine.say("others", "Which plan do we pay for?");
+    await settled(id, "Which plan do we pay for?");
+    const turn = about("Which plan do we pay for?")[0] ?? "";
+    assert.match(turn, /say your first sentence aloud/);
+    assert.match(asks().at(-1)?.system ?? "", /a reply the person can say out loud as it is[\s\S]*honest holding reply[\s\S]*already answering it/);
+    engine.say("me", "Claudio, SMALLTALK STUBBORN do we have coffee?");
+    await until(() => live(id).some((card) => card.question.includes("STUBBORN") && card.status === "failed"), "the call keeps its card");
+    await call("POST", `/${id}/ask`, { question: "SMALLTALK is this thing on?" });
+    await settled(id, "SMALLTALK is this thing on?");
+    for (const prompt of [...about("STUBBORN"), ...about("is this thing on")]) assert.doesNotMatch(prompt, /"skip": true|say your first sentence aloud/);
+    assert.doesNotMatch(about("is this thing on")[0] ?? "", /Add "topic"/);
+    await stopMeeting(id);
+  });
+
+  it("titles a muddy line with the clean sentence and still knows it when it is asked again", async () => {
+    const { events } = mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const line = "er so the MUDDY thing about the billing rollout window?";
+    engine.say("others", line);
+    await until(() => live(id).some((card) => card.question === "Clean title of the window?" && card.status === "ready" && card.check !== "running"), "the clean title");
+    const first = live(id)[0];
+    await call("POST", `/${id}/ask`, { question: "MUDDY typed words stay as typed?" });
+    await settled(id, "MUDDY typed words stay as typed?");
+    engine.say("others", line);
+    await until(() => live(id).length === 3, "a new card for the repeat");
+    const again = live(id).find((card) => card.id !== first?.id && card.origin === "live");
+    const shown = events.flatMap((event) => (event.kind === "card" && event.card.id === again?.id ? [event.card] : []))[0];
+    assert.equal(shown?.answer, first?.answer);
+    await stopMeeting(id);
+  });
+
+  it("corrects a prepared card that the files of a later answer show to be outdated", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const prepared = (): MeetingCard | undefined => detail(id).cards.find((card) => card.origin === "prep");
+    assert.equal(prepared()?.answer, "Friday");
+    engine.say("others", "Is the STALEPREP UNSURE date still right?");
+    await settled(id, "Is the STALEPREP UNSURE date still right?");
+    assert.equal(prepared()?.answer, "Friday");
+    engine.say("others", "When is the STALEPREP release now?");
+    await settled(id, "When is the STALEPREP release now?");
+    assert.deepEqual([prepared()?.answer, prepared()?.check, prepared()?.sources], ["It moved to Monday.", "updated", ["docs/new.md"]]);
+    const check = turns("sonnet").find((record) => record.prompt?.startsWith("Check this"))?.prompt ?? "";
+    assert.match(check, /<prepared-[0-9a-f]+>\n1\. What is the deploy deadline\?\nFriday\n</);
+    await stopMeeting(id);
+  });
+
+  it("clears a device warning as soon as the channel is heard, also in the saved meeting", async () => {
+    mount();
+    const id = await startMeeting();
+    const engine = engineOf();
+    const shown = (): (string | null | undefined)[] => [detail(id).meeting.warning, store.getMeeting(id)?.warning];
+    const waiting = "me: still waiting for the audio device";
+    engine.emit({ type: "warning", code: "device_waiting", message: waiting });
+    engine.emit({ type: "level", channel: "me", rms: 0 });
+    engine.emit({ type: "level", channel: "others", rms: 0.4 });
+    assert.deepEqual(shown(), [waiting, waiting]);
+    engine.emit({ type: "level", channel: "me", rms: 0.02 });
+    assert.deepEqual(shown(), [null, null]);
+    engine.emit({ type: "warning", code: "device_waiting", message: "others: still waiting for the audio device" });
+    engine.say("others", "We are on the second item now.");
+    assert.deepEqual(shown(), [null, null]);
+    await stopMeeting(id);
+  });
+});
+
 describe("what the deep lane is given", () => {
   it("gives the best documents to the preparation, the answer lane and the checks", async () => {
     mkdirSync(join(folders.context, "docs"), { recursive: true });
     const doc = join(folders.context, "docs", "release-review.md");
     writeFileSync(doc, "DOC-MARKER the release review happens on Monday");
+    const marked = `${doc}\nlast changed ${statSync(doc).mtime.toISOString().slice(0, 10)}\nDOC-MARKER`;
     mount();
     const id = await startMeeting();
     const prep = turns("sonnet").filter((record) => record.prompt?.startsWith("Prepare for the meeting")).at(-1);
-    assert.ok(prep?.prompt?.includes(`${doc}\nDOC-MARKER the release review happens on Monday`), prep?.prompt);
-    await until(() => contexts().some((record) => record.prompt?.includes(`${doc}\nDOC-MARKER`)), "the documents in the answer lane");
+    assert.ok(prep?.prompt?.includes(`${marked} the release review happens on Monday`), prep?.prompt);
+    await until(() => contexts().some((record) => record.prompt?.includes(marked)), "the documents in the answer lane");
     await call("POST", `/${id}/ask`, { question: "When is the release review?" });
     const card = await settled(id, "When is the release review?");
     const check = turns("sonnet").filter((record) => record.prompt?.startsWith("Check this meeting answer")).at(-1);
-    assert.ok(check?.prompt?.includes(`${doc}\nDOC-MARKER`));
+    assert.ok(check?.prompt?.includes(marked));
     await call("POST", `/${id}/cards/${card.id}/deepen`);
     await until(() => cardFor(id, card.question)?.answer === `deep: ${card.question}`, "the deeper answer");
     assert.ok(turns("sonnet").at(-1)?.prompt?.includes(doc));

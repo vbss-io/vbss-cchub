@@ -17,6 +17,7 @@ import { MeetingError, type Meeting, type MeetingCard, type MeetingChannel, type
 const VAD_HANG_MS = 600;
 const FORCED_SPLIT_MS = 12_000;
 const RECENT_OTHERS = 20;
+const SILENCE_RMS = 0.001;
 
 export interface SessionDeps {
   now: () => number;
@@ -196,16 +197,21 @@ export class MeetingSession {
   private heardWarning(code: string, message: string): void {
     const channel = deviceChannel(code, message);
     if (code === "device_restored") {
-      const shown = channel ? this.deviceWarnings.get(channel) : undefined;
-      if (channel) this.deviceWarnings.delete(channel);
-      if (shown === undefined || this.meeting.warning !== shown) return;
-      this.meeting.warning = this.standingWarning();
-      this.persist();
+      if (channel) this.delivering(channel);
       return;
     }
     const text = engineWarning(plainDetail(code), plainDetail(message), this.meeting.listenOthers) || "the audio engine reported a problem";
     if (channel) this.deviceWarnings.set(channel, text);
     this.warn(text);
+  }
+
+  private delivering(channel: MeetingChannel): void {
+    const shown = this.deviceWarnings.get(channel);
+    if (shown === undefined) return;
+    this.deviceWarnings.delete(channel);
+    if (this.meeting.warning !== shown) return;
+    this.meeting.warning = this.standingWarning();
+    this.persist();
   }
 
   private addCost(usd: number): void {
@@ -226,9 +232,11 @@ export class MeetingSession {
         this.persist();
         return;
       case "level":
+        if (event.rms > SILENCE_RMS) this.delivering(event.channel);
         this.deps.publish({ kind: "level", meetingId: this.meeting.id, channel: event.channel, rms: event.rms });
         return;
       case "segment":
+        this.delivering(event.channel);
         this.heard(event);
         return;
       case "warning":

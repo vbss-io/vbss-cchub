@@ -3,6 +3,7 @@ import type { ClaudeLane, LaneReply } from "./lane.js";
 export interface DeskJob {
   key: string;
   auto: boolean;
+  first?: boolean;
   timeoutMs: number;
   message: (fresh: boolean) => string | Promise<string>;
   done: (reply: LaneReply) => void;
@@ -47,7 +48,8 @@ export class DeepDesk {
     const users = firstAuto < 0 ? this.queue.length : firstAuto;
     if (!job.auto) this.queue.splice(users, 0, job);
     else if (this.newestFirst) {
-      this.queue.splice(users, 0, job);
+      const behind = job.first ? firstAuto : this.queue.findIndex((item) => item.auto && !item.first);
+      this.queue.splice(behind < 0 ? this.queue.length : behind, 0, job);
       const autos = this.queue.filter((item) => item.auto);
       for (const old of autos.slice(this.autoLimit)) {
         this.queue.splice(this.queue.indexOf(old), 1);

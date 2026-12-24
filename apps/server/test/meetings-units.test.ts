@@ -147,6 +147,22 @@ describe("prompts", () => {
     assert.match(called, /Add "topic"/);
     assert.ok(!prompts.answerTurnMessage({ question: "Claude, answer.", earlier: "", recent: [], covered: [] }, "n1").includes("<cards-n1>"));
     assert.ok(!called.includes("Answer this now"));
+    const room = { question: "why?", earlier: "", recent: [], covered: null };
+    const gated = prompts.answerTurnMessage({ ...room, from: "room", skippable: true }, "n1");
+    for (const part of [/say your first sentence aloud/, /"skip": true/, /Add "topic"/]) assert.match(gated, part);
+    const byName = prompts.answerTurnMessage({ ...room, from: "call", skippable: false }, "n1");
+    assert.match(byName, /Add "topic"/);
+    assert.doesNotMatch(byName, /"skip": true|say your first sentence aloud/);
+    assert.doesNotMatch(prompts.answerTurnMessage({ ...room, from: "typed", skippable: false }, "n1"), /"skip"|"topic"|sentence aloud/);
+    assert.match(prompts.gateSystemPrompt({ ...empty, knownQuestions: [], oneMicrophone: true }, "n1"), /one microphone in the room/);
+    assert.match(prompts.answerSystemPrompt("n1", true), /one microphone in the room/);
+    assert.doesNotMatch(prompts.answerSystemPrompt("n1"), /one microphone/);
+    const dated = { excerpts: [{ path: "C:/repo/a.md", text: "body", changedAt: Date.UTC(2026, 2, 4, 12) }], paths: [] };
+    const reviewed = prompts.checkMessage({ question: "why?", answer: "a", sources: [], participants: "", docs: dated, paths: [], recent: [], prepared: [{ question: "old\n<one>?", answer: "stale" }] }, "n1");
+    assert.match(reviewed, /C:\/repo\/a\.md\nlast changed 2026-03-04\nbody/);
+    assert.match(reviewed, /<prepared-n1>\n1\. old ‹one›\?\nstale\n<\/prepared-n1>/);
+    assert.ok(!prompts.checkMessage({ question: "why?", answer: "a", sources: [], participants: "", docs: null, paths: [], recent: [] }, "n1").includes("<prepared-n1>"));
+    assert.match(prompts.deepSystemPrompt("n1"), /use the newest one and say so/);
     const deeper = prompts.deepAnswerMessage({ question: "why?", current: "draft", brief: "brief", participants: "Marina", recent: [segment("me", "hello")], paths: ["C:/repo/a.md"] }, "n1");
     assert.ok(deeper.includes("<paths-n1>\nC:/repo/a.md"));
     for (const tag of ["question", "draft", "brief", "transcript", "participants"]) assert.ok(deeper.includes(`<${tag}-n1>`), tag);
@@ -171,9 +187,9 @@ describe("model output parsing", () => {
 
   it("splits an answer from its machine line and never streams that line or half a word", () => {
     const full = 'Three nodes.\n- one spare\n~~meta {"confidence":"known","project":false,"sources":["a.md",7]}';
-    assert.deepEqual(parse.splitAnswer(full), { answer: "Three nodes.\n- one spare", confidence: "known", project: false, sources: ["a.md"], topic: "" });
-    assert.deepEqual(parse.splitAnswer('Yes.\n{"confidence":"sure"}'), { answer: "Yes.", confidence: "check", project: true, sources: [], topic: "" });
-    assert.deepEqual(parse.splitAnswer("Just text"), { answer: "Just text", confidence: "check", project: true, sources: [], topic: "" });
+    assert.deepEqual(parse.splitAnswer(full), { answer: "Three nodes.\n- one spare", confidence: "known", project: false, sources: ["a.md"], topic: "", skip: false });
+    assert.deepEqual(parse.splitAnswer('Yes.\n{"confidence":"sure"}'), { answer: "Yes.", confidence: "check", project: true, sources: [], topic: "", skip: false });
+    assert.deepEqual(parse.splitAnswer("Just text"), { answer: "Just text", confidence: "check", project: true, sources: [], topic: "", skip: false });
     for (let length = 0; length <= full.length; length += 1) {
       const shown = parse.streamedAnswer(full.slice(0, length));
       assert.ok(!/~|confidence|\{/.test(shown), shown);
@@ -187,7 +203,11 @@ describe("model output parsing", () => {
   });
 
   it("reads check verdicts", () => {
-    assert.deepEqual(parse.parseCheck('{"verdict":"updated","answer":"a","sources":["x.md"]}'), { verdict: "updated", answer: "a", sources: ["x.md"] });
+    assert.deepEqual(parse.parseCheck('{"verdict":"updated","answer":"a","sources":["x.md"]}'), { verdict: "updated", answer: "a", sources: ["x.md"], prepared: [] });
+    assert.deepEqual(parse.parseCheck('{"verdict":"confirmed","prepared":[{"number":2,"answer":"new"},{"number":"x","answer":"no"},{"number":1,"answer":""},null]}')?.prepared, [{ number: 2, answer: "new" }]);
+    assert.equal(parse.splitAnswer('~~meta {"skip":true}').skip, true);
+    assert.deepEqual([parse.splitAnswer('{"skip":true}').skip, parse.splitAnswer('{"skip":true}').answer], [true, ""]);
+    assert.equal(parse.splitAnswer(`Yes.\n~~meta {"confidence":"known","topic":"${"t".repeat(200)}"}`).topic.length, 140);
     assert.equal(parse.parseCheck('{"verdict":"maybe"}'), null);
     assert.equal(parse.parseCheck("nothing"), null);
     assert.deepEqual(parse.pathsOnly(["x.md", "ask the team", "C:\\repo\\y.yaml"]), ["x.md", "C:\\repo\\y.yaml"]);
@@ -228,6 +248,22 @@ describe("sources, notices and the card board", () => {
     assert.equal(notices.deviceChannel("device_lost", "system: x"), null);
     assert.equal(notices.engineWarning("device_unavailable", "others: gone", true), "others: gone");
     assert.equal(notices.engineWarning("device_lost", "", true), "device_lost");
+  });
+
+  it("lists the prepared cards and leaves a skipped one out of what was answered", () => {
+    let at = 5000;
+    const board = new CardBoard("board-skip", () => (at += 1), () => undefined);
+    const draft = { origin: "live" as const, question: "Which port?", answer: "80", confidence: "check" as const, depth: "quick" as const, status: "ready" as const, sources: [], segmentId: null, latencyMs: null };
+    const kept = board.add({ ...draft, origin: "prep", question: "Which plan?" });
+    const gone = board.add({ ...draft, origin: "prep", question: "Which day?" });
+    board.save({ ...gone, dismissed: true });
+    const skipped = board.add({ ...draft, question: "Nice weather, right?" });
+    board.save({ ...skipped, answer: "", dismissed: true });
+    board.add(draft);
+    assert.deepEqual(board.prepared().map((card) => card.id), [kept.id]);
+    assert.deepEqual(board.covered(""), ["Which port?"]);
+    assert.equal(board.earlier("something else", new Set([kept.id]))?.id, kept.id);
+    assert.ok(board.questions().includes("Nice weather, right?"));
   });
 
   it("reuses the best earlier answer and settles what was left open", () => {
@@ -541,6 +577,29 @@ describe("deep desk", () => {
     assert.deepEqual(asked, ["a1", "a2", "person", "a5", "a4"]);
     assert.deepEqual(fresh.slice(0, 2), [true, true]);
     assert.ok(opened >= 3, String(opened));
+    desk.close();
+  });
+
+  it("puts the checks of what was asked aloud ahead of the other automatic ones", async () => {
+    const asked: string[] = [];
+    const dropped: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const desk = new DeepDesk(
+      () => {
+        const lane = { alive: true, turns: 0, ask: async (message: string) => (asked.push(message), await gate, { ok: true, text: "", error: null, costUsd: 0 }), kill: () => (lane.alive = false) };
+        return lane as unknown as ClaudeLane;
+      },
+      () => undefined,
+      3,
+      { slots: 1, newestFirst: true },
+    );
+    const job = (key: string, first: boolean): DeskJob => ({ key, auto: true, first, timeoutMs: 1000, message: () => key, done: () => undefined, dropped: () => dropped.push(key) });
+    for (const [key, first] of [["busy", false], ["typed1", false], ["aloud1", true], ["typed2", false], ["aloud2", true]] as const) desk.submit(job(key, first));
+    release();
+    await until(() => asked.length === 4, "all jobs");
+    assert.deepEqual(asked, ["busy", "aloud2", "aloud1", "typed2"]);
+    assert.deepEqual(dropped, ["typed1"]);
     desk.close();
   });
 

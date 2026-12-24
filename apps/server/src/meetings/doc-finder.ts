@@ -50,6 +50,7 @@ export interface DocQuery {
 export interface DocExcerpt {
   path: string;
   text: string;
+  changedAt?: number;
 }
 
 export interface DocMaterial {
@@ -242,7 +243,7 @@ export async function findDocs(scan: TreeScan, query: DocQuery, hidden: (path: s
     if (left < MIN_EXCERPT) break;
     const text = excerptOf(candidate.text, terms, Math.min(left, limits.excerptChars));
     if (text === "") continue;
-    excerpts.push({ path: candidate.path, text });
+    excerpts.push({ path: candidate.path, text, changedAt: candidate.changedAt });
     left -= text.length;
   }
   const shown = new Set(excerpts.map((excerpt) => excerpt.path));

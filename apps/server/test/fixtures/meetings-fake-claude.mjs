@@ -77,9 +77,11 @@ async function answer(prompt) {
   if (question.includes("ANSWERAPITEXT")) return reply(API_TEXT);
   if (question.includes("ANSWERJSON") && (!question.includes("ONCE") || once("answer-json"))) return reply('{"answer":"raw json"}');
   if (question.includes("ANSWEREMPTY")) return reply('~~meta {"confidence":"check"}');
+  if (question.includes("SMALLTALK") && (prompt.includes('"skip": true') || question.includes("STUBBORN"))) return reply('~~meta {"skip":true}');
   const spoken = [...prompt.matchAll(/^\[(?:me|others)\] (.*)$/gm)].map((match) => match[1]).filter((line) => !/claud/i.test(line));
   const meta = JSON.stringify({
-    ...(prompt.includes('Add "topic"') ? { topic: spoken.length > 0 ? `about ${spoken.at(-1)}` : "" } : {}),
+    ...(prompt.includes("without saying what about") ? { topic: spoken.length > 0 ? `about ${spoken.at(-1)}` : "" } : {}),
+    ...(question.includes("MUDDY") && prompt.includes('Add "topic"') ? { topic: `Clean title of the ${question.split(" ").at(-1)}` } : {}),
     confidence: question.includes("UNSURE") ? "check" : "known",
     project: !question.includes("CHATTER"),
     sources: question.includes("SOURCED") ? ["docs/plan.md", "Verificar: perguntar ao time", "made/up.md"] : [],
@@ -88,7 +90,7 @@ async function answer(prompt) {
   const pieces = text.match(/.{1,6}|\n/g) ?? [];
   for (const piece of pieces) {
     emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: piece } } });
-    if (question.includes("ANSWERSLOW") || (prompt.includes('Add "topic"') && prompt.includes("SLOWCALL"))) await sleep(40);
+    if (question.includes("ANSWERSLOW") || (prompt.includes("without saying what about") && prompt.includes("SLOWCALL"))) await sleep(40);
   }
   return reply(text);
 }
@@ -98,6 +100,10 @@ async function check(prompt) {
   if (question.includes("CHECKSLOW")) await sleep(800);
   if (question.includes("CHECKFAIL")) return reply("", true);
   if (question.includes("CHECKGARBAGE") && (!question.includes("ONCE") || once("check-garbage"))) return reply("{broken");
+  if (question.includes("STALEPREP") && prompt.includes("<prepared-")) {
+    const verdict = question.includes("UNSURE") ? "unsettled" : "confirmed";
+    return reply(JSON.stringify({ verdict, answer: "", sources: ["docs/new.md"], prepared: [{ number: 1, answer: "It moved to Monday." }, { number: 7, answer: "no such card" }, { number: 1, answer: "" }] }));
+  }
   if (question.includes("UNSETTLED")) return reply(JSON.stringify({ verdict: "unsettled", answer: "", sources: [] }));
   if (question.includes("WRONG")) return reply(JSON.stringify({ verdict: "updated", answer: `corrected: ${question}`, sources: ["docs/plan.md", "o time"] }));
   return reply(JSON.stringify({ verdict: "confirmed", answer: "", sources: ["docs/plan.md"] }));

@@ -5,6 +5,7 @@ import type { CardConfidence, MeetingPerson, MeetingSummary } from "./types.js";
 const MAX_BRIEF = 6000;
 const MAX_QUESTION = 300;
 const MAX_ANSWER = 1500;
+const MAX_TITLE = 140;
 const MAX_SOURCES = 5;
 const MAX_SOURCE = 200;
 const MAX_TERMS = 60;
@@ -44,12 +45,19 @@ export interface AnswerResult {
 export interface LiveResult extends AnswerResult {
   project: boolean;
   topic: string;
+  skip: boolean;
+}
+
+export interface Correction {
+  number: number;
+  answer: string;
 }
 
 export interface CheckResult {
   verdict: "confirmed" | "updated" | "unsettled";
   answer: string;
   sources: string[];
+  prepared: Correction[];
 }
 
 export type SummaryDraft = Omit<MeetingSummary, "updatedAt">;
@@ -133,10 +141,10 @@ export function parseGate(text: string): string | null {
 }
 
 const MARKER = new RegExp(
-  String.raw`${META_MARK}[ \t]*meta(?:data)?\b|~[ \t]*meta(?=[\s~*:]*(?:\{|$))|\bmeta\s*\{\s*"(?:confidence|project|sources|topic)"`,
+  String.raw`${META_MARK}[ \t]*meta(?:data)?\b|~[ \t]*meta(?=[\s~*:]*(?:\{|$))|\bmeta\s*\{\s*"(?:confidence|project|sources|topic|skip)"`,
   "i",
 );
-const TAIL_OBJECT = /\{\s*"(?:confidence|project|sources|topic)"\s*:/g;
+const TAIL_OBJECT = /\{\s*"(?:confidence|project|sources|topic|skip)"\s*:/g;
 const OBJECT_END = /^[\s\x60~*_.)\]>-]*$/;
 const MAX_TAIL_OBJECTS = 8;
 const GLUED = /(?<=^|\s)[\\~<([*_\x60-]+$/;
@@ -156,7 +164,7 @@ function trailingMeta(text: string): number {
   for (const match of [...text.matchAll(TAIL_OBJECT)].slice(-MAX_TAIL_OBJECTS)) {
     const close = closingBrace(text, match.index);
     if (close < 0) return match.index;
-    if (OBJECT_END.test(text.slice(close + 1)) && jsonObjects(text.slice(match.index, close + 1)).some((value) => "confidence" in value)) return match.index;
+    if (OBJECT_END.test(text.slice(close + 1)) && jsonObjects(text.slice(match.index, close + 1)).some((value) => "confidence" in value || "skip" in value)) return match.index;
   }
   return -1;
 }
@@ -194,7 +202,8 @@ export function splitAnswer(text: string): LiveResult {
     confidence: value.confidence === "known" ? "known" : "check",
     project: value.project !== false,
     sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE),
-    topic: clean(value.topic, MAX_QUESTION).replace(/\s+/g, " "),
+    topic: clean(value.topic, MAX_TITLE).replace(/\s+/g, " "),
+    skip: value.skip === true,
   };
 }
 
@@ -204,11 +213,22 @@ export function streamedAnswer(partial: string): string {
   return STRUCTURED.test(shown) ? "" : shown;
 }
 
+function correctionsOf(value: unknown): Correction[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      const entry = (item && typeof item === "object" ? item : {}) as Json;
+      return { number: Number(entry.number), answer: cleanAnswer(entry.answer) };
+    })
+    .filter((entry) => Number.isInteger(entry.number) && entry.answer !== "")
+    .slice(0, MAX_PREP_CARDS);
+}
+
 export function parseCheck(text: string): CheckResult | null {
   for (const value of jsonObjects(text)) {
     const { verdict } = value;
     if (verdict !== "confirmed" && verdict !== "updated" && verdict !== "unsettled") continue;
-    return { verdict, answer: cleanAnswer(value.answer), sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE) };
+    return { verdict, answer: cleanAnswer(value.answer), sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE), prepared: correctionsOf(value.prepared) };
   }
   return null;
 }

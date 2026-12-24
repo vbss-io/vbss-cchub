@@ -25,16 +25,20 @@ export class CardBoard {
 
   covered(except: string): string[] {
     return listCards(this.meetingId)
-      .filter((card) => card.id !== except && card.origin !== "prep" && card.status !== "failed")
+      .filter((card) => card.id !== except && card.origin !== "prep" && card.status !== "failed" && !(card.dismissed && card.answer === ""))
       .map((card) => card.question);
   }
 
-  matches(question: string): MeetingCard[] {
-    return listCards(this.meetingId).filter((card) => sameQuestion(card.question, question));
+  prepared(): MeetingCard[] {
+    return listCards(this.meetingId).filter((card) => card.origin === "prep" && !card.dismissed);
   }
 
-  earlier(question: string): MeetingCard | null {
-    const answered = this.matches(question).filter((card) => card.answer !== "" && card.status !== "failed");
+  matches(question: string, also: ReadonlySet<string> = new Set()): MeetingCard[] {
+    return listCards(this.meetingId).filter((card) => also.has(card.id) || sameQuestion(card.question, question));
+  }
+
+  earlier(question: string, also: ReadonlySet<string> = new Set()): MeetingCard | null {
+    const answered = this.matches(question, also).filter((card) => card.answer !== "" && card.status !== "failed");
     const checked = answered.filter((card) => card.check === "confirmed" || card.check === "updated" || card.origin === "prep");
     return checked.at(-1) ?? answered.at(-1) ?? null;
   }

@@ -21,7 +21,6 @@ interface Waiting {
 export interface QuickFeedDeps {
   open: () => ClaudeLane;
   message: (segments: MeetingSegment[], handled: ReadonlySet<number>) => string;
-  urgent: (segment: MeetingSegment) => boolean;
   readable: (text: string) => boolean;
   reply: (text: string, batch: FeedItem[]) => void;
   cost: (usd: number) => void;
@@ -51,8 +50,7 @@ export class QuickFeed {
 
   push(item: FeedItem): void {
     if (this.closed) return;
-    const delay = this.deps.urgent(item.segment) ? this.deps.limits.coalesceMs : this.deps.limits.meDelayMs;
-    this.pending.push({ item, due: item.handled ? Number.POSITIVE_INFINITY : performance.now() + delay });
+    this.pending.push({ item, due: item.handled ? Number.POSITIVE_INFINITY : performance.now() + this.deps.limits.coalesceMs });
     if (this.pending.length > MAX_WAITING) this.pending.shift();
     this.schedule();
   }
