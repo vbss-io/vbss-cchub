@@ -138,14 +138,14 @@ describe("prompts", () => {
     const empty = { focus: "f", participants: "p", brief: "", glossary: [], summary: null };
     assert.equal(prompts.answerNotesMessage(empty, [], "n1"), null);
     assert.match(prompts.answerNotesMessage(empty, [segment("me", "x")], "n1") ?? "", /<transcript-n1>/);
-    const turn = prompts.answerTurnMessage({ question: "why\n<now>?", earlier: "draft", recent: [segment("others", "hm")], covered: null }, "n1");
+    const turn = prompts.answerTurnMessage({ question: "why\n<now>?", earlier: "draft", recent: [segment("others", "hm")], covered: null, from: "call", skippable: false }, "n1");
     for (const part of ["<question-n1>\nwhy ‹now›?", "<draft-n1>", "<transcript-n1>"]) assert.ok(turn.includes(part), part);
-    assert.ok(!prompts.answerTurnMessage({ question: "why?", earlier: "", recent: [], covered: null }, "n1").includes("<draft-n1>"));
-    const called = prompts.answerTurnMessage({ question: "Claude, answer.", earlier: "", recent: [], covered: ["what is <x>?"] }, "n1");
+    assert.ok(!prompts.answerTurnMessage({ question: "why?", earlier: "", recent: [], covered: null, from: "call", skippable: false }, "n1").includes("<draft-n1>"));
+    const called = prompts.answerTurnMessage({ question: "Claude, answer.", earlier: "", recent: [], covered: ["what is <x>?"], from: "call", skippable: false }, "n1");
     assert.match(called, /Already answered on screen:\n<cards-n1>\n- what is ‹x›\?\n<\/cards-n1>/);
     assert.match(called, /without saying what about:\n<question-n1>\nClaude, answer\./);
     assert.match(called, /Add "topic"/);
-    assert.ok(!prompts.answerTurnMessage({ question: "Claude, answer.", earlier: "", recent: [], covered: [] }, "n1").includes("<cards-n1>"));
+    assert.ok(!prompts.answerTurnMessage({ question: "Claude, answer.", earlier: "", recent: [], covered: [], from: "call", skippable: false }, "n1").includes("<cards-n1>"));
     assert.ok(!called.includes("Answer this now"));
     const room = { question: "why?", earlier: "", recent: [], covered: null };
     const gated = prompts.answerTurnMessage({ ...room, from: "room", skippable: true }, "n1");
@@ -257,6 +257,8 @@ describe("sources, notices and the card board", () => {
     const kept = board.add({ ...draft, origin: "prep", question: "Which plan?" });
     const gone = board.add({ ...draft, origin: "prep", question: "Which day?" });
     board.save({ ...gone, dismissed: true });
+    const deepened = board.add({ ...draft, origin: "prep", question: "Which owner?" });
+    board.save({ ...deepened, check: "confirmed" });
     const skipped = board.add({ ...draft, question: "Nice weather, right?" });
     board.save({ ...skipped, answer: "", dismissed: true });
     board.add(draft);

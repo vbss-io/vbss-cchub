@@ -30,7 +30,7 @@ export class CardBoard {
   }
 
   prepared(): MeetingCard[] {
-    return listCards(this.meetingId).filter((card) => card.origin === "prep" && !card.dismissed);
+    return listCards(this.meetingId).filter((card) => card.origin === "prep" && !card.dismissed && card.check === "none");
   }
 
   matches(question: string, also: ReadonlySet<string> = new Set()): MeetingCard[] {

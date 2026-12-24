@@ -780,14 +780,18 @@ describe("whose questions get cards", () => {
     engine.say("me", "And the logs, how long?", 960_000, 800);
     await pause(400);
     assert.equal(live(id).length, 3);
+    engine.say("me", "Claude?", 970_000, 800);
+    engine.say("others", "Hmm.", 971_500, 400);
+    engine.say("me", "Who signs the audit report?", 973_000, 800);
+    await until(() => live(id).some((card) => card.question === "Claude? Who signs the audit report?"), "the request after somebody interjects");
     engine.say("me", "Claudio, responde.", 1_000_000, 800);
-    await until(() => live(id).length === 4, "a card for the call with no topic");
+    await until(() => live(id).length === 5, "a card for the call with no topic");
     engine.say("me", "hmm", 1_003_000, 300);
     engine.say("me", "Who owns the budget line?", 1_006_000, 800);
     await until(() => live(id).some((card) => card.question === "Who owns the budget line?"), "the request that answers the call");
     engine.say("me", "Claudio, obrigado.", 1_200_000, 800);
     await pause(400);
-    assert.equal(live(id).length, 5);
+    assert.equal(live(id).length, 6);
     assert.equal(gated().length, before);
     await stopMeeting(id);
   });
@@ -823,6 +827,18 @@ describe("whose questions get cards", () => {
     engine.say("me", "Which port does the gateway listen on?");
     await settled(id, "Which port does the gateway listen on?");
     assert.match(asks().find((record) => questionOf(record).includes("gateway"))?.system ?? "", /There is one microphone in the room/);
+    await stopMeeting(id);
+  });
+
+  it("keeps the card when a full project answer also says skip", async () => {
+    mount();
+    const id = await startMeeting();
+    engineOf().say("others", "Which SKIPBODY port does the gateway use?");
+    const card = await settled(id, "Which SKIPBODY port does the gateway use?");
+    assert.equal(card.dismissed, false);
+    assert.match(card.answer, /8443/);
+    engineOf().say("others", "Is SKIPCHAT coffee ready?");
+    await until(() => detail(id).cards.some((item) => item.question.includes("SKIPCHAT") && item.dismissed), "the small talk card with a remark removed");
     await stopMeeting(id);
   });
 
@@ -893,6 +909,14 @@ describe("whose questions get cards", () => {
     assert.deepEqual(shown(), [null, null]);
     engine.emit({ type: "warning", code: "device_waiting", message: "others: still waiting for the audio device" });
     engine.say("others", "We are on the second item now.");
+    assert.deepEqual(shown(), [null, null]);
+    engine.emit({ type: "warning", code: "device_unavailable", message: "me: element not found" });
+    const lost = shown();
+    assert.ok(lost[0]);
+    engine.emit({ type: "level", channel: "me", rms: 0.02 });
+    engine.say("me", "The end of the sentence before the cable came out.");
+    assert.deepEqual(shown(), lost);
+    engine.emit({ type: "warning", code: "device_restored", message: "me: audio device is available again" });
     assert.deepEqual(shown(), [null, null]);
     await stopMeeting(id);
   });

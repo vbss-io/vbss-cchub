@@ -57,6 +57,7 @@ export class MeetingSession {
   private readyTimer: NodeJS.Timeout | null = null;
   private laneWarning: string | null = null;
   private readonly deviceWarnings = new Map<MeetingChannel, string>();
+  private readonly awaitedDevices = new Set<MeetingChannel>();
   private salvage: Promise<void> | null = null;
   private discarded = false;
   private stopping = false;
@@ -197,15 +198,24 @@ export class MeetingSession {
   private heardWarning(code: string, message: string): void {
     const channel = deviceChannel(code, message);
     if (code === "device_restored") {
-      if (channel) this.delivering(channel);
+      if (channel) this.restored(channel);
       return;
     }
     const text = engineWarning(plainDetail(code), plainDetail(message), this.meeting.listenOthers) || "the audio engine reported a problem";
-    if (channel) this.deviceWarnings.set(channel, text);
+    if (channel) {
+      this.deviceWarnings.set(channel, text);
+      if (code === "device_waiting") this.awaitedDevices.add(channel);
+      else this.awaitedDevices.delete(channel);
+    }
     this.warn(text);
   }
 
   private delivering(channel: MeetingChannel): void {
+    if (this.awaitedDevices.has(channel)) this.restored(channel);
+  }
+
+  private restored(channel: MeetingChannel): void {
+    this.awaitedDevices.delete(channel);
     const shown = this.deviceWarnings.get(channel);
     if (shown === undefined) return;
     this.deviceWarnings.delete(channel);

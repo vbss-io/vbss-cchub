@@ -203,7 +203,7 @@ export function splitAnswer(text: string): LiveResult {
     project: value.project !== false,
     sources: cleanList(value.sources, MAX_SOURCES, MAX_SOURCE),
     topic: clean(value.topic, MAX_TITLE).replace(/\s+/g, " "),
-    skip: value.skip === true,
+    skip: value.skip === true && (body.trim() === "" || value.project !== true),
   };
 }
 

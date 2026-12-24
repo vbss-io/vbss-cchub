@@ -77,6 +77,8 @@ async function answer(prompt) {
   if (question.includes("ANSWERAPITEXT")) return reply(API_TEXT);
   if (question.includes("ANSWERJSON") && (!question.includes("ONCE") || once("answer-json"))) return reply('{"answer":"raw json"}');
   if (question.includes("ANSWEREMPTY")) return reply('~~meta {"confidence":"check"}');
+  if (question.includes("SKIPCHAT")) return reply(`This is side talk.\n~~meta {"skip":true}`);
+  if (question.includes("SKIPBODY")) return reply(`The port is 8443.\n~~meta {"skip":true,"project":true,"confidence":"known"}`);
   if (question.includes("SMALLTALK") && (prompt.includes('"skip": true') || question.includes("STUBBORN"))) return reply('~~meta {"skip":true}');
   const spoken = [...prompt.matchAll(/^\[(?:me|others)\] (.*)$/gm)].map((match) => match[1]).filter((line) => !/claud/i.test(line));
   const meta = JSON.stringify({

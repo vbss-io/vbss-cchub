@@ -138,6 +138,7 @@ export class MeetingAssistant {
   private material: Promise<Material> = Promise.resolve({ history: [], docs: NO_DOCS });
   private scanned: { at: number; tree: Promise<TreeScan> } | null = null;
   private previous: Heard | null = null;
+  private previousMine: Heard | null = null;
   private spoken = 0;
   private sequence = 0;
   private brief = "";
@@ -189,7 +190,8 @@ export class MeetingAssistant {
   hear(item: FeedItem): void {
     if (this.closed) return;
     const { segment } = item;
-    const previous = this.previous;
+    const mine = segment.channel === "me" && this.meeting.listenOthers;
+    const previous = mine ? this.previousMine : this.previous;
     const own = classifyLine(segment.text);
     const same = previous !== null && previous.channel === segment.channel && segment.startMs >= previous.startMs;
     const near = same && segment.startMs - previous.endMs < this.deps.limits.joinGapMs && previous.text.length + segment.text.length < MAX_JOINED;
@@ -198,11 +200,10 @@ export class MeetingAssistant {
     let extend: string | null = null;
     const called = isTopiclessCall(segment.text);
     if (own !== "noise" && !called) this.spoken += 1;
-    const mine = segment.channel === "me" && this.meeting.listenOthers;
     const waiting = mine && same && previous.engaged && segment.startMs - previous.endMs < CALL_WAIT_MS && (previous.cardId === null || isTopiclessCall(previous.text));
     if (mine && !namesAssistant(segment.text) && !waiting && !(near && previous.engaged && !SENTENCE_END.test(previous.text))) {
       this.quick.push({ ...item, handled: true });
-      this.previous = { channel: segment.channel, startMs: segment.startMs, endMs: segment.endMs, text, ids, kind: own, cardId: null, own: false, engaged: false };
+      this.remember(mine, { channel: segment.channel, startMs: segment.startMs, endMs: segment.endMs, text, ids, kind: own, cardId: null, own: false, engaged: false });
       return;
     }
     if (waiting && own === "noise") {
@@ -232,7 +233,12 @@ export class MeetingAssistant {
     if (direct) this.quick.markHandled(ids);
     const named = namesAssistant(text);
     const routed = direct ? this.route(text, "live", segment.id, item.endedAt, extend, mine || named ? "call" : "room", isTopiclessCall(text)) : null;
-    this.previous = { channel: segment.channel, startMs: segment.startMs, endMs: segment.endMs, text, ids, kind, cardId: routed?.id ?? null, own: routed?.own ?? false, engaged: named || (mine && direct) };
+    this.remember(mine, { channel: segment.channel, startMs: segment.startMs, endMs: segment.endMs, text, ids, kind, cardId: routed?.id ?? null, own: routed?.own ?? false, engaged: named || (mine && direct) });
+  }
+
+  private remember(mine: boolean, line: Heard): void {
+    this.previous = line;
+    if (mine) this.previousMine = line;
   }
 
   ask(question: string): MeetingCard {
