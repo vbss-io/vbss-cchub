@@ -4,6 +4,8 @@ export type IconName =
   | "sessions"
   | "today"
   | "tasks"
+  | "operations"
+  | "meetings"
   | "flow"
   | "delegated"
   | "usage"
@@ -35,6 +37,20 @@ const SHAPES: Record<IconName, ReactNode> = {
       <rect x="3" y="4" width="5" height="16" rx="1.5" />
       <rect x="9.5" y="4" width="5" height="10" rx="1.5" />
       <rect x="16" y="4" width="5" height="13" rx="1.5" />
+    </>
+  ),
+  operations: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 7v5l3 2" />
+      <path d="M4 4l2.5 2.5M20 4l-2.5 2.5" />
+    </>
+  ),
+  meetings: (
+    <>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+      <path d="M12 17.5V21M8.5 21h7" />
     </>
   ),
   flow: (

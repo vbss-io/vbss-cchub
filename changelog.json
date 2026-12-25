@@ -1,5 +1,23 @@
 [
   {
+    "version": "2.1.0",
+    "date": "2026-12-25",
+    "highlights": [
+      "Operations: a new plugin with agents that read your sources (folders, table files or MCP servers) on a schedule, write reports and bring you decisions",
+      "Operations dashboard: pin the numbers that matter by project, with limits, goals, change watches and alerts when one is crossed",
+      "Decisions: investigate, delegate or run an approved action from any decision, follow up later and record whether it worked",
+      "Meetings: a new plugin that transcribes a meeting on your PC and shows answer cards from your workspace documents when people ask you something; the audio is never saved and the text is sent to Claude to create the cards",
+      "Meetings voices: an optional download tells the voices of a meeting apart, so you can name, merge and correct each person; nothing about a voice is stored after the meeting",
+      "Routines: wait for another routine or for a folder to exist, start with a delay after the hub opens, and write the daily note",
+      "Reports: each Operations report can be saved as a Markdown file in a folder you choose, committed and pushed to git",
+      "Setup from Claude: the cchub MCP server has a step-by-step guide and tools to build a whole operation from a conversation",
+      "Tasks: hide the folders or pages you do not want in the project filter",
+      "Today: the daily note follows the structure of the project, so a moved or renamed task moves its line, and Focus is faster",
+      "Fixes: the hub keeps the last process list when the computer is slow instead of showing an error",
+      "Security: vite, semver and parse5 updated to clear every known audit advisory, and the project now installs with pnpm 10 and stricter package checks"
+    ]
+  },
+  {
     "version": "2.0.0",
     "date": "2026-11-17",
     "highlights": [

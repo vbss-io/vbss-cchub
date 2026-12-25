@@ -208,6 +208,8 @@ describe("App content", () => {
       "Sessions",
       "Today",
       "Tasks",
+      "Operations",
+      "Meetings",
       "Flow",
       "Delegated",
       "Usage",
@@ -220,7 +222,9 @@ describe("App content", () => {
     ]);
     expect(cards.every((item) => item.querySelector(".plugin__icon svg[aria-hidden='true']") !== null)).toBe(true);
     expect(cards.every((item) => item.querySelectorAll(".plugin__points li").length >= 2)).toBe(true);
-    expect(cards.filter((item) => item.querySelector(".plugin__tag")).map((item) => item.querySelector("h3")?.textContent)).toEqual(["Sessions"]);
+    const tags = cards.flatMap((item) => Array.from(item.querySelectorAll(".plugin__tag"), (tag) => [item.querySelector("h3")?.textContent, tag.textContent]));
+    expect(tags).toEqual([["Sessions", "Always on"], ["Operations", "New"], ["Meetings", "New"]]);
+    expect(plugins.getByText("Speech becomes text on your PC and the audio is never saved")).toBeTruthy();
     expect(plugins.getByText(/Settings › Plugins, then arrange/)).toBeTruthy();
     expect(plugins.getByText("A forecast of when the current window runs out")).toBeTruthy();
   });
@@ -228,21 +232,25 @@ describe("App content", () => {
   it("alternates the tour rows and gives each screenshot its alt text", () => {
     render(<App />);
 
-    const rows = ["usage", "flow", "tasks", "timeline", "daily"].map((id) => document.getElementById(id));
+    const rows = ["operations", "meetings", "usage", "flow", "tasks", "timeline", "daily"].map((id) => document.getElementById(id));
     expect(rows.map((row) => row?.className)).toEqual([
       "tour__row",
       "tour__row tour__row--flip",
       "tour__row",
       "tour__row tour__row--flip",
       "tour__row",
+      "tour__row tour__row--flip",
+      "tour__row",
     ]);
-    const usage = rows[0] as HTMLElement;
+    expect(within(rows[0] as HTMLElement).getByRole("img").getAttribute("src")).toBe("/shot-operations.png");
+    expect(within(rows[1] as HTMLElement).getByRole("img").getAttribute("src")).toBe("/shot-meetings.png");
+    const usage = rows[2] as HTMLElement;
     expect(within(usage).getByRole("heading", { level: 3 }).textContent).toBe("Know what is left before you hit the wall.");
     expect(within(usage).getAllByRole("listitem")).toHaveLength(4);
     expect(
       within(usage).getByAltText("CCHUB usage view with Claude and Codex plan limits, a forecast of when the 5-hour window runs out and tokens per day").getAttribute("src"),
     ).toBe("/shot-usage.png");
-    expect(within(rows[4] as HTMLElement).getByRole("img").getAttribute("src")).toBe("/shot-daily.png");
+    expect(within(rows[6] as HTMLElement).getByRole("img").getAttribute("src")).toBe("/shot-daily.png");
   });
 
   it("numbers the get-started steps in order", () => {

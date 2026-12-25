@@ -31,7 +31,7 @@ const FEATURES: Feature[] = [
   },
   {
     title: "Routines and review",
-    body: "Schedule prompts for Claude or Codex and read the results in one inbox. When a run finishes, review its diff, comment on lines and send the review back to the agent.",
+    body: "Schedule prompts for Claude or Codex, make one routine wait for another, and read the results in one inbox. When a run finishes, review its diff, comment on lines and send the review back to the agent.",
   },
   {
     title: "See the limit coming",
@@ -49,6 +49,7 @@ interface Plugin {
   purpose: string;
   points: string[];
   core?: boolean;
+  isNew?: boolean;
 }
 
 const PLUGINS: Plugin[] = [
@@ -85,6 +86,30 @@ const PLUGINS: Plugin[] = [
       "Blocked, Hold and Archived with a reason, priorities and repeat rules",
       "Hand any task to an agent",
     ],
+  },
+  {
+    name: "Operations",
+    icon: "operations",
+    purpose: "Agents that read your own data on a schedule, write reports and bring you decisions.",
+    points: [
+      "Sources are a folder of files or any MCP server you connect",
+      "Pin the numbers that matter, with limits, goals and alerts",
+      "Decide with one click: investigate, delegate or run an approved action",
+      "Set it up by asking your Claude, or from the screen",
+    ],
+    isNew: true,
+  },
+  {
+    name: "Meetings",
+    icon: "meetings",
+    purpose: "Live transcript of a meeting you start, with answer cards for what people ask you.",
+    points: [
+      "Speech becomes text on your PC and the audio is never saved",
+      "Claude answers from your workspace documents, with the source",
+      "Tells the voices apart, and you name each person",
+      "Summary, decisions and actions, exported as Markdown",
+    ],
+    isNew: true,
   },
   {
     name: "Flow",
@@ -179,6 +204,34 @@ interface TourItem {
 
 const TOUR: TourItem[] = [
   {
+    id: "operations",
+    eyebrow: "Operations · New",
+    title: "Agents that watch your numbers for you.",
+    body: "Point an agent at the data you already have and give it a schedule. It reads the sources, writes a report and raises a decision when something needs you. The dashboard keeps the numbers you pinned in view.",
+    points: [
+      "Folders, table files or MCP servers as sources, with secrets kept in env files",
+      "Limits, goals and alerts on any number, per project",
+      "Decisions with options, follow-ups and a verdict on what worked",
+      "Reports written as Markdown, committed to git if you want",
+    ],
+    image: "/shot-operations.png",
+    alt: "CCHUB Operations dashboard with pinned numbers by project, a chart and the decisions waiting for you",
+  },
+  {
+    id: "meetings",
+    eyebrow: "Meetings · New",
+    title: "The answer is ready when they ask you.",
+    body: "Start a meeting in the hub and it listens to the microphone and the computer audio. When someone asks a question, a card shows a short answer from the documents of the workspace you chose.",
+    points: [
+      "Transcription runs on your PC, in 25 European languages",
+      "Audio is never saved; the text goes to Claude to create the cards",
+      "Each answer is checked against your files and shows where it came from",
+      "You start it and you stop it. Tell everyone it is being transcribed",
+    ],
+    image: "/shot-meetings.png",
+    alt: "CCHUB Meetings screen with a live transcript separated by person and answer cards with their sources",
+  },
+  {
     id: "usage",
     eyebrow: "Usage & limits",
     title: "Know what is left before you hit the wall.",
@@ -261,7 +314,7 @@ const STEPS: { title: string; body: string }[] = [
   },
   {
     title: "Pick your plugins",
-    body: "Settings › Plugins turns on Today, Tasks, Usage, Limits and the rest. Settings › Health checks the setup and fixes what is off.",
+    body: "Settings › Plugins turns on Today, Tasks, Operations, Meetings and the rest. Settings › Health checks the setup and fixes what is off.",
   },
 ];
 
@@ -312,8 +365,8 @@ export function App() {
           </h1>
           <p className="lead">
             VBSS CCHUB is a local hub for Claude Code and Codex. Every session in one place, permission
-            requests you answer without switching windows, a day planned in your own notes, and plugins
-            you turn on only when you need them.
+            requests you answer without switching windows, agents that watch your data, live answers in
+            meetings, and plugins you turn on only when you need them.
           </p>
           <div className="hero__cta">
             <a className="btn btn--lg" href={downloadUrl}>
@@ -370,6 +423,7 @@ export function App() {
                   </span>
                   <h3>{plugin.name}</h3>
                   {plugin.core && <span className="plugin__tag">Always on</span>}
+                  {plugin.isNew && <span className="plugin__tag">New</span>}
                 </div>
                 <p>{plugin.purpose}</p>
                 <ul className="plugin__points">
@@ -384,7 +438,7 @@ export function App() {
 
         <section id="tour" className="section tour">
           <h2>A closer look</h2>
-          <p className="section__sub">Real screens from v2.0, with demo data.</p>
+          <p className="section__sub">Real screens of the hub, with demo data.</p>
           {TOUR.map((item, index) => (
             <article key={item.id} id={item.id} className={`tour__row${index % 2 === 1 ? " tour__row--flip" : ""}`}>
               <div className="tour__text">
@@ -454,7 +508,7 @@ export function App() {
               CCHUB is a small open-source tool built to keep an eye on all of it. It runs entirely on
               your machine: no account, no cloud, no telemetry. It only reaches the internet for
               features you switch on, like the read-only plan-limits check with your existing Claude
-              login, or ngrok for a public share link.
+              login, the speech files Meetings downloads once, or ngrok for a public share link.
             </p>
             <a className="btn" href={GITHUB_URL} target="_blank" rel="noopener noreferrer">
               Read the code

@@ -407,6 +407,31 @@ const writeCodexSessions = () => {
   }
 };
 
+const METRIC_DAYS = 35;
+const STORES = [
+  { name: "Northwind Shop", slug: "northwind-shop", orders: 182, revenue: 9_400, signups: 64, hosting: 3.4 },
+  { name: "Harbor Books", slug: "harbor-books", orders: 74, revenue: 2_900, signups: 31, hosting: 1.8 },
+  { name: "Trail Outfitters", slug: "trail-outfitters", orders: 118, revenue: 7_100, signups: 42, hosting: 2.6 },
+];
+const metricsDir = join(dataDir, "metrics");
+
+const writeMetricFiles = () => {
+  const lines = ["metric,value,from,unit,project"];
+  for (const store of STORES) {
+    for (let offset = METRIC_DAYS; offset >= 1; offset -= 1) {
+      const trend = 1 + ((METRIC_DAYS - offset) / METRIC_DAYS) * 0.22;
+      const wave = 1 + Math.sin((offset / 7) * 2 * Math.PI) * 0.12;
+      const daily = (value) => value * trend * wave * (0.94 + random() * 0.12);
+      const at = dayOf(-offset);
+      lines.push(`orders,${Math.round(daily(store.orders))},${at},count,${store.slug}`);
+      lines.push(`revenue,${daily(store.revenue).toFixed(2)},${at},USD,${store.slug}`);
+      lines.push(`signups,${Math.round(daily(store.signups))},${at},count,${store.slug}`);
+      lines.push(`hosting_cost,${daily(store.hosting).toFixed(2)},${at},USD,${store.slug}`);
+    }
+  }
+  write(join(metricsDir, "stores.metrics.csv"), `${lines.join("\n")}\n`);
+};
+
 const prepare = () => {
   rmSync(dataDir, { recursive: true, force: true });
   mkdirSync(dataDir, { recursive: true });
@@ -416,6 +441,7 @@ const prepare = () => {
   writeClaudeUsage();
   writeClaudeLimitsCache();
   writeCodexSessions();
+  writeMetricFiles();
 };
 
 const request = async (method, path, body) => {
@@ -444,9 +470,13 @@ const waitForHub = async () => {
   throw new Error("hub did not come up on time");
 };
 
-const seedLimitSamples = () => {
+const openDatabase = () => {
   const Database = createRequire(join(repoRoot, "apps", "server", "package.json"))("better-sqlite3");
-  const db = new Database(join(dataDir, "hub.db"));
+  return new Database(join(dataDir, "hub.db"));
+};
+
+const seedLimitSamples = () => {
+  const db = openDatabase();
   try {
     const insert = db.prepare("INSERT OR IGNORE INTO hub_limit_samples (series, at, used, resets_at) VALUES (?, ?, ?, ?)");
     const series = [
@@ -466,6 +496,120 @@ const seedLimitSamples = () => {
   }
 };
 
+const DECISIONS = [
+  { store: 0, question: "Checkout errors doubled since Tuesday. Roll back the new payment form?", options: ["Roll back today", "Fix forward this week", "Keep watching"], due: 1, ago: 2 },
+  { store: 2, question: "Winter jackets run out in about 9 days. Reorder now?", options: ["Reorder 300 units", "Reorder 150 units", "Wait for next week"], due: 3, ago: 5 },
+  { store: 1, question: "The newsletter brings 4x more signups than ads. Move part of the ad budget?", options: ["Move 30%", "Test with 10%", "Keep as is"], due: 6, ago: 20 },
+];
+
+const waitForCollection = async (sourceId) => {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const render = await request("GET", `/delegation/operations/sources/${sourceId}/collections`);
+    if (JSON.stringify(render ?? "").includes('"ok"')) return;
+    await new Promise((done) => setTimeout(done, 250));
+  }
+  console.warn("[demo] the store numbers were not collected in time");
+};
+
+const seedOperations = async () => {
+  const projects = [];
+  for (const store of STORES) projects.push(await request("POST", "/delegation/operations/projects", { name: store.name }));
+  const source = await request("POST", "/delegation/operations/sources", { name: "Store numbers", kind: "path", projects: projects.map((project) => project.id), config: { kind: "path", path: metricsDir.replace(/\\/g, "/"), excludePaths: [] }, mode: "collect" });
+  await request("POST", `/delegation/operations/sources/${source.id}/test`, {});
+  await request("POST", `/delegation/operations/sources/${source.id}/collect`, {});
+  await waitForCollection(source.id);
+  for (const [index, project] of projects.entries()) {
+    const pin = (metric, label, extra = {}) => ({ sourceId: source.id, metric, dimensions: { project: STORES[index].slug }, label, ...extra });
+    await request("PUT", `/delegation/operations/projects/${project.id}`, { slug: STORES[index].slug, keyMetrics: [pin("orders", "Orders"), pin("revenue", "Revenue"), pin("signups", "Signups")] });
+  }
+  const agent = await request("POST", "/delegation/operations/agents", {
+    id: "store-analyst",
+    name: "Store analyst",
+    config: {
+      objective: "Review the numbers of the three stores and raise what needs a decision",
+      expectedOutcomes: ["one page summary"],
+      projects: projects.map((project) => project.id),
+      sources: [source.id],
+      model: null,
+      limits: { maxTurns: 20, maxDurationMin: 5, maxTokensPerRun: null, maxRunsPerDay: 2 },
+      audience: "board",
+      outputFormat: "markdown",
+      stopConditions: ["no new data"],
+      schedule: { kind: "daily", time: "08:00" },
+      instructions: "Be brief",
+    },
+  });
+  const db = openDatabase();
+  try {
+    const report = db.prepare("INSERT INTO ops_reports (id, agent_id, run_id, title, period_from, period_to, body, structured, audience, created_at, read_at) VALUES (?, ?, NULL, ?, ?, ?, ?, NULL, NULL, ?, NULL)");
+    report.run("demo-report-1", agent.id, "Weekly review of the stores", dayOf(-7), yesterday, "# Weekly review\n\nOrders grew in the three stores. Northwind Shop had more checkout errors since Tuesday.\n", now - 2 * HOUR);
+    const decision = db.prepare(
+      "INSERT INTO ops_decisions (id, report_id, agent_id, projects, question, options, actions, owner, due, status, topic, raised_count, created_at, updated_at) VALUES (?, 'demo-report-1', ?, ?, ?, ?, '[]', 'You', ?, 'open', ?, 1, ?, ?)",
+    );
+    DECISIONS.forEach((item, index) => {
+      const at = now - item.ago * HOUR;
+      decision.run(`demo-decision-${index + 1}`, agent.id, JSON.stringify([projects[item.store].id]), item.question, JSON.stringify(item.options), dayOf(item.due), `demo-topic-${index + 1}`, at, at);
+    });
+  } finally {
+    db.close();
+  }
+};
+
+const MEETING_PEOPLE = ["Olivia", "Marcus", null];
+const MEETING_LINES = [
+  [1, "Thanks for joining. Today we go over the new rate limits before the launch."],
+  [2, "The partners are asking how many requests each key can make per minute."],
+  [null, "Good point. It is 600 per key, with a short burst on top."],
+  [2, "And what does a client get back when it goes over the limit?"],
+  [null, "A 429 with a header that says when to try again."],
+  [3, "Can a partner ask for a higher limit, and how long does that take?"],
+  [1, "Let us write that down, support will get the same question."],
+  [null, "Yes, through a support ticket. I will confirm the time and share it today."],
+  [3, "Great. Are the docs going out before the launch?"],
+  [1, "The guide is in review and should be ready on Thursday."],
+];
+const MEETING_CARDS = [
+  { line: 2, question: "How many requests can each key make per minute?", answer: "600 per key, with bursts of up to 100 extra requests in 10 seconds.", confidence: "known", check: "confirmed", sources: ["docs/rate-limits.md"], pinned: true, latency: 900 },
+  { line: 4, question: "What does a client get back when it goes over the limit?", answer: "HTTP 429 with a Retry-After header in seconds. The body has the limit and the time of the next window.", confidence: "known", check: "confirmed", sources: ["docs/rate-limits.md", "src/middleware/limit.ts"], pinned: false, latency: 1_100 },
+  { line: 6, question: "Can a partner ask for a higher limit, and how long does it take?", answer: "Yes, with a support ticket. The guide says up to 2 business days; confirm it with support before you promise a date.", confidence: "check", check: "confirmed", sources: ["docs/partners.md"], pinned: false, latency: 1_000 },
+  { line: 9, question: "Are the docs going out before the launch?", answer: "The rate limit guide is in review, planned for Thursday, one day before the launch.", confidence: "known", check: "confirmed", sources: ["vault/projects/docs-site.md"], pinned: false, latency: 950 },
+];
+
+const seedMeeting = () => {
+  const db = openDatabase();
+  const id = "demo-meeting-1";
+  const startedAt = now - 26 * MINUTE;
+  try {
+    db.prepare(
+      "INSERT INTO meetings_meetings (id, title, workspace, session_ids, focus, participants, listen_me, listen_others, voices, state, prep, warning, error, started_at, ended_at, cost_usd) VALUES (?, 'Rate limits launch review', 'acme-api', '[]', 'Rate limits for partners', 'Olivia (product), Marcus (partners)', 1, 1, 1, 'done', 'ready', NULL, NULL, ?, ?, 0.21)",
+    ).run(id, startedAt, now - 2 * MINUTE);
+    const person = db.prepare("INSERT INTO meetings_people (meeting_id, id, name, merged_into, number, voice) VALUES (?, ?, ?, NULL, ?, ?)");
+    MEETING_PEOPLE.forEach((name, index) => person.run(id, index + 1, name ?? "", index + 1, index + 1));
+    const segment = db.prepare("INSERT INTO meetings_segments (meeting_id, id, channel, start_ms, end_ms, text, stt_ms, queue_ms, person_id, person_manual) VALUES (?, ?, ?, ?, ?, ?, 180, 10, ?, 0)");
+    MEETING_LINES.forEach(([who, text], index) => {
+      const at = 60_000 + index * 9_000;
+      segment.run(id, index + 1, who === null ? "me" : "others", at, at + 5_000, text, who);
+    });
+    const card = db.prepare(
+      "INSERT INTO meetings_cards (id, meeting_id, origin, question, answer, confidence, depth, status, check_state, sources, segment_id, pinned, dismissed, latency_ms, created_at, updated_at) VALUES (?, ?, 'live', ?, ?, ?, 'quick', 'ready', ?, ?, ?, ?, 0, ?, ?, ?)",
+    );
+    MEETING_CARDS.forEach((item, index) => {
+      const at = startedAt + 60_000 + item.line * 9_000;
+      card.run(`demo-card-${index + 1}`, id, item.question, item.answer, item.confidence, item.check, JSON.stringify(item.sources), item.line, item.pinned ? 1 : 0, item.latency, at, at);
+    });
+    db.prepare("INSERT INTO meetings_summaries (meeting_id, overview, decisions, actions, open_questions, updated_at, people) VALUES (?, ?, ?, ?, ?, ?, '[]')").run(
+      id,
+      "The team reviewed the rate limits for partners before the launch. The limit is 600 requests per minute for each key.",
+      JSON.stringify(["Launch with 600 requests per minute per key"]),
+      JSON.stringify(["Confirm how long a limit increase takes", "Publish the rate limit guide on Thursday"]),
+      JSON.stringify(["Who approves a higher limit?"]),
+      now - 2 * MINUTE,
+    );
+  } finally {
+    db.close();
+  }
+};
+
 const SESSIONS = [
   { id: "demo-claude-1", project: "acme-api", title: "Rate limiting middleware", model: "claude-opus-5-5", kind: "notification", message: "Claude needs your permission to use Bash", ago: 1, ctx: 182_000, tin: 2_400_000, tout: 260_000 },
   { id: "demo-claude-2", project: "billing-service", title: "Webhook retries with backoff", model: "claude-opus-5-5", kind: "user_prompt", message: "Writing the retry worker", ago: 0, ctx: 96_000, tin: 1_100_000, tout: 140_000 },
@@ -480,7 +624,7 @@ const seedHub = async () => {
     ownerName: "Demo",
     workspacesRoot: workspacesDir,
     secondBrainRoot: vaultDir,
-    features: { daily: true, trail: true, usage: true, limits: true, tasks: true, flow: true, delegated: true, workspaces: true, reports: true, share: true, widget: true },
+    features: { daily: true, trail: true, usage: true, limits: true, tasks: true, flow: true, delegated: true, workspaces: true, reports: true, share: true, widget: true, operations: true, meetings: true },
     daily: { dir: "daily", template: "_templates/daily.md" },
     tasks: { root: "projects" },
     trail: { dir: "trail" },
@@ -546,6 +690,8 @@ const seedHub = async () => {
   await request("POST", "/delegation/reports", { text: "Pagination tests added for the search endpoint; 18 new cases, all green.", kind: "progress", source: "demo" });
   await request("POST", "/delegation/reports", { text: "Docs changelog drafted for this week, waiting for review.", kind: "note", source: "demo" });
   seedLimitSamples();
+  await seedOperations();
+  seedMeeting();
   const nowSeconds = Math.round(now / 1000);
   await request("POST", "/delegation/limits/claude-source/report", {
     sessionId: "demo-claude-2",

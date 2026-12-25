@@ -233,6 +233,20 @@ Turn it on in Settings > Plugins.
 - **Everything is local**: agents run headless on this machine and only see the sources you give
   them. Details of the tools in `apps/server/DELEGATION.md`.
 
+## Meetings (opt-in)
+
+Meetings listens to a meeting you start, transcribes it on this PC and shows a card with a short
+answer when someone asks you something. Turn it on in Settings > Plugins. Windows only.
+
+- **Speech files**: the first start downloads the speech engine and models after you click; each
+  file is checked against a pinned size and SHA-256 before use. The speech model is NVIDIA Parakeet
+  TDT 0.6B v3 (CC-BY-4.0). Telling voices apart is a separate,
+  optional download.
+- **What leaves the PC**: audio never does and is never saved. The transcript, excerpts of the
+  workspace documents and the history of the sessions you pick are sent to Claude to create cards.
+- **Voices**: people appear as Person 1, 2, 3 until you name them. Nothing about a voice is stored.
+- **Consent**: tell everyone in the meeting that it is being transcribed; some places require it.
+
 ## Track many Claudes (WSL / another subscription / another machine)
 
 Each session carries a `source` (env `HUB_SOURCE`, default = hostname). When there's more than
