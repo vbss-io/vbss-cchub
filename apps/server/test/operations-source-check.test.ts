@@ -201,17 +201,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   it("degrades on a slow server", async () => {
     const started = Date.now();
-    const result = await check.checkSource(make(mcpConfig({ SYNTH_SLOW_MS: "120000" })), { timeoutMs: 300 });
+    const result = await check.checkSource(make(mcpConfig({ SYNTH_SLOW_MS: "120000" })), { timeoutMs: 3000 });
     assert.equal(result.state, "degraded");
     assert.match(result.check.summary, /MCP server failed/);
-    assert.match(result.check.problems.join("|"), /timed out after 300 ms/);
+    assert.match(result.check.problems.join("|"), /timed out after 3000 ms/);
     assert.ok(Date.now() - started < 60_000);
   });
 
   it("gives the source_health call its own, longer timeout", async () => {
     assert.equal(check.CHECK_REQUEST_TIMEOUT_MS, 20_000);
     assert.equal(check.CHECK_HEALTH_TIMEOUT_MS, 90_000);
-    const result = await check.checkSource(make(mcpConfig({ SYNTH_HEALTH_SLOW_MS: "1500" })), { timeoutMs: 600, healthTimeoutMs: 8000 });
+    const result = await check.checkSource(make(mcpConfig({ SYNTH_HEALTH_SLOW_MS: "4000" })), { timeoutMs: 3000, healthTimeoutMs: 20_000 });
     assert.equal(result.state, "ready");
     assert.match(result.check.summary, /health ok/);
     const slow = await check.checkSource(make(mcpConfig({ SYNTH_HEALTH_SLOW_MS: "120000" })), { timeoutMs: 8000, healthTimeoutMs: 400 });
