@@ -121,8 +121,9 @@ export function StartForm({ workspaces, sessions, onStarted, onRejected }: Props
       )}
       <ul className="meet__notes">
         <li className="hint">Audio stays on this PC and is never saved. The transcript, excerpts of workspace documents and the history of the sessions you pick are sent to Claude to create cards.</li>
+        <li className="hint">Tell everyone in the meeting that it is being transcribed. Some places require their consent.</li>
         <li className="hint">Use headphones to avoid echo.</li>
-        <li className="hint">Cards answer what other people ask. To ask something yourself, say Claudio or type it.</li>
+        <li className="hint">Cards answer what other people ask. To ask something yourself, say Claude or type it.</li>
       </ul>
       {action.error && (
         <p className="error" role="alert">

@@ -220,7 +220,8 @@ test("the start form requires a workspace and one audio source before calling th
   await mount();
   expect(screen.getByText("Audio stays on this PC and is never saved. The transcript, excerpts of workspace documents and the history of the sessions you pick are sent to Claude to create cards.")).toBeTruthy();
   expect(screen.getByText("Use headphones to avoid echo.")).toBeTruthy();
-  expect(screen.getByText("Cards answer what other people ask. To ask something yourself, say Claudio or type it.")).toBeTruthy();
+  expect(screen.getByText("Cards answer what other people ask. To ask something yourself, say Claude or type it.")).toBeTruthy();
+  expect(screen.getByText("Tell everyone in the meeting that it is being transcribed. Some places require their consent.")).toBeTruthy();
   await userEvent.click(screen.getByRole("switch", { name: "My microphone" }));
   await userEvent.click(screen.getByRole("switch", { name: "Computer audio" }));
   await click("Start listening");
@@ -300,7 +301,7 @@ test("a live meeting shows state, elapsed time, levels and notes, and level even
   expect(screen.getByLabelText("Elapsed time").textContent).toBe("1:05");
   expect(screen.getByText("Default microphone changed.")).toBeTruthy();
   expect(screen.getByText(/Workspace preparation failed/)).toBeTruthy();
-  expect(screen.getByText("No cards from the meeting yet. Cards answer what other people ask. To ask something yourself, say Claudio or type it.")).toBeTruthy();
+  expect(screen.getByText("No cards from the meeting yet. Cards answer what other people ask. To ask something yourself, say Claude or type it.")).toBeTruthy();
   expect(screen.getByText("Nothing transcribed yet.")).toBeTruthy();
   expect(screen.getByText("No summary yet.")).toBeTruthy();
   const before = renders.cards;

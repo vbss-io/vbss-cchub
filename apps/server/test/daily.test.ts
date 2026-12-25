@@ -71,59 +71,59 @@ tags: [diario]
 
 > **Briefing (do trail de 11→14/09):**
 >
-> **Últimos dias (o que andou):**
+> **Dias anteriores (resumo):**
 >
-> - **11/09 (Job):** Acme resource-limits em prod + rollout 100% (dev/qa/prd), OOMKill qa resolvido, 9 zumbis no \`default\` limpos (a1b2c3d), TLS DH1024 paliativo na feedback-api; Globex console 1.6.3/1.6.4 (reset-on-load + dedup), Bot reply de annotation (11/13) + batch IQ 92.6%; Platform fix de evidence (e4f5a6b7).
-> - **12–13/09 (VBSS, fim de semana):** faxina de disco (~44 GB liberados, nexus removido, \`.aws/.azure/.kube\` migrados pros workspaces), CC Hub build #75 (worktree/claim/portas/ngrok/Codex), **sideapp** entregue via foreman (server Express + web React, 317 testes verdes, mock Hooli) — falta E2E com \`.env\` real.
-> - **14/09 (manhã):** AWS Globex acessível via profile \`globex-bedrock\` (isolado no workspace).
+> - **11/09 (sexta):** Acme com o tema novo publicado + revisão completa (mobile/desktop/tablet), contraste do menu resolvido, 9 ícones antigos no \`legado\` removidos (a1b2c3d); Globex 1.6.3/1.6.4 (busca + filtros), resposta de comentário (11/13) + lote de capas 92.6%; Initech correção de rodapé (e4f5a6b7).
+> - **12–13/09 (fim de semana):** arrumação de pastas (~44 fotos separadas, álbum duplicado removido, \`.fotos/.capas/.notas\` movidos pro arquivo), jogo de cartas #75 (baralho/placar/turnos/sons/temas), **sideapp** entregue (servidor + web, 317 testes verdes, loja de exemplo) - falta teste com \`.env\` real.
+> - **14/09 (manhã):** receita de pão testada com o perfil \`forno-baixo\` (anotada no caderno).
 >
 > **Aberto que importa:**
 >
-> - Acme — **contagens do Alex (13/09):** 57 KBs veiados, 227 ECRs, Inference Profiles por IA provisionada → revisar
-> - Acme — GeoServer **prod** (config/check) + feedbacks do Sam; app-path editável prd rollout ainda não confirmado
-> - Globex — Nova: annotation da Kim + batch IQ 134 (não tocada desde 08/09)
-> - Umbrella — acesso ao **banco ERP** do cliente novo (jump RDP, credencial pendente Drew)
-> - sideapp — E2E com \`.env\` real (mock Hooli já validado)
+> - Acme - **contagens da Ana (13/09):** 57 capas antigas, 227 ícones, paletas por página repetidas → revisar
+> - Acme - GuiaVisual **oficial** (cores/fontes) + correções da Ana; menu editável ainda não confirmado
+> - Globex - Catálogo: comentário do Bruno + lote de capas 134 (não tocado desde 08/09)
+> - Umbrella - acesso à **planilha de cores** da loja nova (convite pendente com a Clara)
+> - sideapp - teste com \`.env\` real (loja de exemplo já validada)
 >
-> **Reuniões:** 09:30 Today (Alex) · 10:00 Dra. Morgan — subir assistente na Meta (Lee).
+> **Reuniões:** 09:30 Conversa diária (Ana) · 10:00 Clara - escolher a capa da revista (Bruno).
 >
-> **Teams:** Alex (ACME-PLATFORM, 13/09): "revisar 57 kb veiados na plataforma", "227 ecr", "inference profiles criados para cada ia provisionada".
+> **Mensagens:** Ana (ACME-DESIGN, 13/09): "revisar 57 capas antigas no site", "227 ícones", "paletas criadas para cada página nova".
 >
-> **Board:** 0 cards teus, nada travado. **Inbox:** 10. **Revisão:** 52 dias sem weekly-review — roda hoje?
+> **Quadro:** 0 cartões teus, nada travado. **Entrada:** 10. **Livros:** 3 para devolver à biblioteca
 
 ## Foco de hoje
 
-- [x] [[Acme]] - Config/Check GeoServer Produção + ajustes feedbacks do Sam
-  - Aguardar devolutiva se é necessário mais updates
-  - Entender o erro de rede que comprometeu a resolução de secrets pros deployments
-    - IPs internos pinados, durante uma rotação a VM do gitlab parou de resolver os ips de plataforma, sem conseguir resolver secrets e sem dar o callback de deploy concluído
-- [x] [[acme|Acme]] - Analisar contagens de recursos: 57 KBs, 227 ECRs e Inference Profiles
-  - [ ] Migração e limpeza de projetos que não utilizam IA/KB, migrando pro on-demmand e removendo AI/Vision/KB - **Continuar amanhã**
-- [x] [[acme|Acme]] - Excluir apps ACME Vendorly/PAM - Portal de Agendamentos
-- [x] [[acme|Acme]] - Call de Suporte Jordan/Taylor sobre integração de um backend em projetos com front-ends existentes
-- [x] [[acme|Acme]] - View de secrets para membros, read-only sem o valor
-- [x] [[acme|Acme]] - Descer permissão de import de grupos Entra de admin para operador
-- [x] [[acme|Acme]] - Cobrar Chris ACME usuários Robin/Casey
-  - Sinalizou que já tinah pedido, que ia ver, mas não retornou sobre o assunto
+- [x] [[Acme]] - Ajustar GuiaVisual Oficial + correções pedidas pela Ana
+  - Aguardar resposta se é preciso mais alguma cor
+  - Entender o erro de fonte que atrapalhou a leitura dos títulos nas páginas
+    - Fontes fixas no tema, durante a troca o navegador parou de carregar os arquivos de letra, sem conseguir mostrar títulos e sem avisar que a página terminou
+- [x] [[acme|Acme]] - Contar arquivos do site: 57 capas, 227 ícones e paletas por página
+  - [ ] Juntar e limpar álbuns que não usam capa/ícone, passando pro modelo simples e removendo Capa/Ícone/Paleta - **Continuar amanhã**
+- [x] [[acme|Acme]] - Excluir páginas ACME Antigas/2019 - Mural de Receitas
+- [x] [[acme|Acme]] - Conversa com Ana/Bruno sobre usar o menu novo em páginas com rodapé próprio
+- [x] [[acme|Acme]] - Lista de cores para visitantes, só leitura sem editar
+- [x] [[acme|Acme]] - Mudar permissão de trocar capas de editor para autor
+- [x] [[acme|Acme]] - Cobrar Clara fotos da Horta/Pomar
+  - Disse que já tinha separado, que ia olhar, mas não mandou as fotos ainda
 
-- [x] [[globex|Globex]] - Diagnóstico de erro Cadastro Incorporado - Pat Morgan
-  - Sem conclusões definitivas sobre o erro, a suposição é que o número do WhatsApp possa estar atrelado a um WABA de terceiros sem acesso do cliente.
-- [x] [[globex|Globex]] - Check de exports XLSX + número de usuários por assistente
-  - Report/Tokens/Assistant Tokens alinhados com valores corretos
-- [x] [[globex|Globex]] - Check de custos AWS × valor registrado no Console
-  - Valores corretos, melhorias de cache performance para AWS pra tentar minimizar os custos
-- [x] [[globex|Globex]] - Implementação de echoes do cadastro incorporado em coexistence
-  - Console/Inbox renderiza mensagens enviadas direto do app do WhatsApp com badge de app e acionando IH
+- [x] [[globex|Globex]] - Descobrir por que a Ficha do Livro some - Clara
+  - Sem certeza sobre o motivo, a suposição é que o código do livro possa estar ligado a uma prateleira antiga sem acesso do leitor.
+- [x] [[globex|Globex]] - Conferir a planilha de livros + número de leitores por prateleira
+  - Livros/Leitores/Prateleiras alinhados com valores corretos
+- [x] [[globex|Globex]] - Conferir páginas impressas × valor anotado no Caderno
+  - Valores corretos, papel mais fino na gráfica pra tentar gastar menos tinta
+- [x] [[globex|Globex]] - Mostrar os recados da portaria no mural da biblioteca
+  - Mural mostra os recados escritos direto na portaria com etiqueta de portaria e avisando a recepção
 
-- [x] [[clientes|Globex]] - Analisar/Implementar Fit Co / Rocket Gym
-  - Seguir com inicio da implementação amanhã
+- [x] [[livros|Globex]] - Escolher/Montar Estante Azul / Estante Verde
+  - Começar pela estante menor
 
-- [ ] [[initech|Initech]] - Evoluir auth da aplicação analisando Docs
+- [ ] [[initech|Initech]] - Melhorar entrada do aplicativo lendo o Manual
 
 ## Reuniões
 
-- 09:30 - Today (Alex)
-- 10:00 - Dra. Morgan — subir a assistente na Meta (Lee)
+- 09:30 - Conversa diária (Ana)
+- 10:00 - Clara - escolher a capa da revista (Bruno)
 
 ## Capturas do dia
 
@@ -303,13 +303,13 @@ describe("parseTaskLines", () => {
     const top = tasks.find((task) => task.line === 33)!;
     assert.equal(top.depth, 0);
     assert.equal(top.checked, true);
-    assert.equal(top.text, "[[Acme]] - Config/Check GeoServer Produção + ajustes feedbacks do Sam");
-    assert.equal(top.raw, "- [x] [[Acme]] - Config/Check GeoServer Produção + ajustes feedbacks do Sam");
+    assert.equal(top.text, "[[Acme]] - Ajustar GuiaVisual Oficial + correções pedidas pela Ana");
+    assert.equal(top.raw, "- [x] [[Acme]] - Ajustar GuiaVisual Oficial + correções pedidas pela Ana");
 
     const nested = tasks.find((task) => task.line === 38)!;
     assert.equal(nested.depth, 1);
     assert.equal(nested.checked, false);
-    assert.equal(nested.text, "Migração e limpeza de projetos que não utilizam IA/KB, migrando pro on-demmand e removendo AI/Vision/KB - **Continuar amanhã**");
+    assert.equal(nested.text, "Juntar e limpar álbuns que não usam capa/ícone, passando pro modelo simples e removendo Capa/Ícone/Paleta - **Continuar amanhã**");
   });
 
   it("treats tabs as 4 spaces and 2 spaces as one depth level", () => {
@@ -347,10 +347,10 @@ describe("taskBlock", () => {
     const block = daily.taskBlock(REFERENCE_DIARY, 33);
     assert.equal(
       block,
-      "- [x] [[Acme]] - Config/Check GeoServer Produção + ajustes feedbacks do Sam\n" +
-        "  - Aguardar devolutiva se é necessário mais updates\n" +
-        "  - Entender o erro de rede que comprometeu a resolução de secrets pros deployments\n" +
-        "    - IPs internos pinados, durante uma rotação a VM do gitlab parou de resolver os ips de plataforma, sem conseguir resolver secrets e sem dar o callback de deploy concluído",
+      "- [x] [[Acme]] - Ajustar GuiaVisual Oficial + correções pedidas pela Ana\n" +
+        "  - Aguardar resposta se é preciso mais alguma cor\n" +
+        "  - Entender o erro de fonte que atrapalhou a leitura dos títulos nas páginas\n" +
+        "    - Fontes fixas no tema, durante a troca o navegador parou de carregar os arquivos de letra, sem conseguir mostrar títulos e sem avisar que a página terminou",
     );
   });
 
@@ -358,14 +358,14 @@ describe("taskBlock", () => {
     const block = daily.taskBlock(REFERENCE_DIARY, 43);
     assert.equal(
       block,
-      "- [x] [[acme|Acme]] - Cobrar Chris ACME usuários Robin/Casey\n" +
-        "  - Sinalizou que já tinah pedido, que ia ver, mas não retornou sobre o assunto",
+      "- [x] [[acme|Acme]] - Cobrar Clara fotos da Horta/Pomar\n" +
+        "  - Disse que já tinha separado, que ia olhar, mas não mandou as fotos ainda",
     );
   });
 
   it("returns just the line for a task with no nested content", () => {
     const block = daily.taskBlock(REFERENCE_DIARY, 39);
-    assert.equal(block, "- [x] [[acme|Acme]] - Excluir apps ACME Vendorly/PAM - Portal de Agendamentos");
+    assert.equal(block, "- [x] [[acme|Acme]] - Excluir páginas ACME Antigas/2019 - Mural de Receitas");
   });
 });
 
@@ -442,10 +442,10 @@ describe("composeDaily", () => {
       {
         briefing: "line one\nline two",
         focus: [
-          { project: "initech", text: "Evoluir auth" },
+          { project: "initech", text: "Melhorar entrada" },
           { project: "Acme", text: "item" },
         ],
-        meetings: ["09:30 - Today (Alex)"],
+        meetings: ["09:30 - Conversa diária (Ana)"],
         sessions: [],
       },
       { date: "2026-09-15", headings: ptHeadings, wikilinks: true },
@@ -454,8 +454,8 @@ describe("composeDaily", () => {
       content,
       "---\ntype: diario\ncreated: 2026-09-15\nupdated: 2026-09-15\ntags: [diario]\n---\n\n" +
         "# 2026-09-15\n\n> **Briefing:**\n>\n> line one\n> line two\n\n" +
-        "## Foco de hoje\n\n- [ ] [[initech]] - Evoluir auth\n\n- [ ] [[Acme]] - item\n\n" +
-        "## Reuniões\n\n- 09:30 - Today (Alex)\n\n" +
+        "## Foco de hoje\n\n- [ ] [[initech]] - Melhorar entrada\n\n- [ ] [[Acme]] - item\n\n" +
+        "## Reuniões\n\n- 09:30 - Conversa diária (Ana)\n\n" +
         "## Capturas do dia\n\n-\n\n## Promovido (keeper)\n\n-\n\n## Sessões\n\n-\n",
     );
   });
@@ -476,14 +476,14 @@ describe("composeDaily", () => {
       daily.BUILT_IN_TEMPLATE,
       {
         focus: [{ project: "acme", text: "ship the daily tab" }],
-        meetings: ["09:30 Today (Alex)"],
+        meetings: ["09:30 Conversa diária (Ana)"],
         sessions: [{ sessionId: "s1", title: "task a", client: "claude-code", cwd: "/repo", status: "ended", startedAt: 0, updatedAt: 0 }],
       },
       { date: "2026-09-15", headings, wikilinks: false },
     );
     assert.match(content, /# 2026-09-15/);
     assert.match(content, /## Focus\n- \[ \] acme - ship the daily tab/);
-    assert.match(content, /## Meetings\n- 09:30 Today \(Alex\)/);
+    assert.match(content, /## Meetings\n- 09:30 Conversa diária \(Ana\)/);
     assert.match(content, /## Sessions\n- task a · claude-code/);
   });
 
@@ -540,8 +540,8 @@ describe("composeDaily", () => {
       { focus: [{ project: "acme", text: "ignored when block is set", block }], meetings: [], sessions: [] },
       { date: "2026-09-15", headings, wikilinks: false },
     );
-    assert.match(content, /## Focus\n- \[ \] \[\[Acme\]\] - Config\/Check GeoServer Produção/);
-    assert.match(content, /ips de plataforma, sem conseguir resolver secrets/);
+    assert.match(content, /## Focus\n- \[ \] \[\[Acme\]\] - Ajustar GuiaVisual Oficial/);
+    assert.match(content, /arquivos de letra, sem conseguir mostrar títulos/);
   });
 
   it("keeps [-] on the first line of a carried doing block and reopens done ones", () => {
@@ -959,7 +959,7 @@ describe("daily HTTP routes", () => {
     assert.equal(yesterday.date, "2026-09-22");
     const initech = yesterday.tasks.find((task) => task.text.includes("initech"))!;
     assert.equal(initech.checked, false);
-    const alreadyDone = yesterday.tasks.find((task) => task.text.includes("Excluir apps ACME"))!;
+    const alreadyDone = yesterday.tasks.find((task) => task.text.includes("Excluir páginas ACME"))!;
     assert.equal(alreadyDone.checked, true);
 
     const close = await http("POST", "/delegation/daily/2026-09-23/close-yesterday", {
@@ -971,9 +971,9 @@ describe("daily HTTP routes", () => {
 
     const onDisk = readFileSync(join(box.brain, "daily", "2026-09-22.md"), "utf8");
     assert.match(onDisk, /fechado: 2026-09-23/);
-    assert.match(onDisk, /- \[x\] \[\[initech\|Initech\]\] - Evoluir auth da aplicação analisando Docs/);
-    assert.match(onDisk, /- \[x\] \[\[acme\|Acme\]\] - Excluir apps ACME Vendorly\/PAM - Portal de Agendamentos/);
-    assert.match(onDisk, /- \[ \] Migração e limpeza de projetos/);
+    assert.match(onDisk, /- \[x\] \[\[initech\|Initech\]\] - Melhorar entrada do aplicativo lendo o Manual/);
+    assert.match(onDisk, /- \[x\] \[\[acme\|Acme\]\] - Excluir páginas ACME Antigas\/2019 - Mural de Receitas/);
+    assert.match(onDisk, /- \[ \] Juntar e limpar álbuns que não usam/);
 
     const restore = await http("PUT", "/delegation/settings", { daily: { closedKey: "closed" } });
     assert.equal(restore.status, 200);

@@ -26,7 +26,7 @@ export function CardsPanel({ cards, actions, fresh = NOTHING_FRESH, announcement
   const heading = useRef<HTMLHeadingElement>(null);
   const { live, prepared } = groupCards(cards, filter);
   const itemActions: CardActions | null = actions && { ...actions, onDismissed: () => heading.current?.focus() };
-  const empty = filter === "pinned" ? "No pinned cards." : actions ? "No cards from the meeting yet. Cards answer what other people ask. To ask something yourself, say Claudio or type it." : "No cards from the meeting.";
+  const empty = filter === "pinned" ? "No pinned cards." : actions ? "No cards from the meeting yet. Cards answer what other people ask. To ask something yourself, say Claude or type it." : "No cards from the meeting.";
 
   return (
     <section className="meet__section meet__cards" aria-labelledby="meet-cards-title">
