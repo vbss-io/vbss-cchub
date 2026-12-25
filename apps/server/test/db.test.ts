@@ -196,7 +196,7 @@ describe("sessions", () => {
 
 after(() => {
   db.db.close();
-  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 it("ends a session on demand with a message and never twice", () => {

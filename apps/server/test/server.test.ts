@@ -454,7 +454,7 @@ describe("hub surface", () => {
       tserver.child.kill();
       await new Promise((r) => setTimeout(r, 400));
       try {
-        rmSync(tbox.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        rmSync(tbox.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
       } catch {
         /* sqlite file can linger on Windows; temp dir is disposable */
       }

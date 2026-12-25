@@ -45,7 +45,7 @@ after(async () => {
   daily.stopDailyWatch();
   board.stopTasksBoardWatch();
   (await import("../src/db.js")).db.close();
-  for (const dir of [dataDir, ...roots]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  for (const dir of [dataDir, ...roots]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 function dayOf(at: Date): string {
@@ -242,7 +242,7 @@ describe("findings 3 and 4: a hub restart keeps the persisted baseline", () => {
 
   after(async () => {
     for (const hub of hubs) await stop(hub);
-    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   async function stop(hub: RunningServer): Promise<void> {
@@ -1215,7 +1215,7 @@ describe("fix wave 2, finding 4: the hub runs the mirror at startup", () => {
 
   after(async () => {
     for (const hub of hubs) await stop(hub);
-    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   async function boot(box: Sandbox): Promise<RunningServer> {
@@ -1350,7 +1350,7 @@ describe("fix wave 3, finding 1 over HTTP: PUT /delegation/daily in scheduled mo
 
   after(async () => {
     for (const hub of hubs) await stop(hub);
-    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   async function call(hub: RunningServer, method: string, path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
@@ -1999,7 +1999,7 @@ describe("fix wave 5 over HTTP: POST /delegation/today/:date/link-tick", () => {
         hub.child.kill();
       });
     }
-    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    for (const box of boxes) rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   async function call(hub: RunningServer, method: string, path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {

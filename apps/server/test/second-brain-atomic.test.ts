@@ -88,5 +88,5 @@ describe("atomic second brain writes", () => {
 });
 
 after(() => {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });

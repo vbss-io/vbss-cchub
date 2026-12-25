@@ -184,7 +184,7 @@ describe("dailyFile resolution", () => {
     writeFileSync(join(root, "daily", "2026-09-15.md"), "# today");
   });
 
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
   it("resolves an existing root-level diary", () => {
     assert.equal(daily.dailyFile(fixtureSettings(root), "2026-09-15"), join(root, "daily", "2026-09-15.md"));
@@ -227,7 +227,7 @@ describe("custom daily.dir (journal) resolution", () => {
     writeFileSync(join(root, "journal", "2026-09-01.md"), "# journal today");
   });
 
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
   it("reads an existing diary from inside journal/", () => {
     assert.equal(daily.dailyFile(settings, "2026-09-01"), join(root, "journal", "2026-09-01.md"));
@@ -287,7 +287,7 @@ describe("template and prompt rendering", () => {
     assert.equal(daily.findYesterday(settings, "2026-09-15"), "2026-09-01");
     assert.equal(daily.findYesterday(settings, "2026-08-31"), "2026-08-30");
     assert.equal(daily.findYesterday(settings, "2020-01-01"), null);
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 });
 
@@ -621,7 +621,7 @@ describe("hash comparison helper", () => {
 describe("read/write round-trip", () => {
   const root = mkdtempSync(join(tmpdir(), "cch-daily-rw-"));
 
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
   it("reports missing files, then writes atomically and reads back with mtime", () => {
     const settings = fixtureSettings(root);
@@ -688,7 +688,7 @@ describe("watcher", () => {
 
   after(() => {
     daily.stopDailyWatch();
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("broadcasts a disk-sourced daily event for an external write and suppresses echoes of the hub's own write", async () => {
@@ -1009,7 +1009,7 @@ describe("daily HTTP routes", () => {
 describe("atomic file writes", () => {
   const root = mkdtempSync(join(tmpdir(), "cch-atomic-"));
 
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
   const failure = (code: string): NodeJS.ErrnoException => Object.assign(new Error(code), { code });
 

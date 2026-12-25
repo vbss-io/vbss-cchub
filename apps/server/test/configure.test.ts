@@ -64,7 +64,7 @@ const read = (path: string): Settings => JSON.parse(readFileSync(path, "utf8")) 
 const ours = (entries: HookEntry[] | undefined): HookEntry[] => (entries ?? []).filter((entry) => entry.hooks.some((hook) => hook.command.includes("notify.mjs")));
 
 after(() => {
-  rmSync(home, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("hook configuration", () => {

@@ -34,7 +34,7 @@ after(async () => {
   const { db } = await import("../src/db.js");
   db.close();
   try {
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   } catch {
     void 0;
   }

@@ -138,7 +138,7 @@ before(() => {
 
 after(() => {
   stopLimitsPolling();
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 beforeEach(() => {

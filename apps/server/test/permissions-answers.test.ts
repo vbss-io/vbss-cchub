@@ -132,7 +132,7 @@ before(async () => {
 after(() => {
   for (const child of running) child.kill();
   hub.child.kill();
-  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("AskUserQuestion and ExitPlanMode through the hub", () => {

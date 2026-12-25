@@ -146,5 +146,5 @@ describe("create and update", () => {
 });
 
 after(() => {
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });

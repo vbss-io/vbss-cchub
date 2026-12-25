@@ -549,7 +549,7 @@ describe("trail routes", () => {
 describe("backups failures", () => {
   it("answers 500 when the backups folder is blocked by a file", async () => {
     const dir = join(box.dataDir, "backups");
-    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     writeFileSync(dir, "not a folder");
     const created = await http("POST", "/delegation/backups");
     assert.equal(created.status, 500);

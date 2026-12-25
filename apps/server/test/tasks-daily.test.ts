@@ -174,7 +174,7 @@ describe("daily and tasks links", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("resolves the project by the wikilink alias when the link target is not a project name", async () => {

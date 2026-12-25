@@ -219,7 +219,7 @@ describe("project hierarchy", () => {
     });
   });
 
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
   const byId = (snapshot: ReturnType<Board["readBoard"]>, id: string) => snapshot.projects.find((project) => project.id === id);
 
@@ -339,7 +339,7 @@ describe("project hierarchy", () => {
       assert.equal(byId(snapshot, "inner/child")?.workspace, "alpha");
       assert.equal(byId(snapshot, "inner/child")?.workspaceSource, "inherited");
     } finally {
-      rmSync(custom, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      rmSync(custom, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     }
   });
 
@@ -362,7 +362,7 @@ describe("project hierarchy", () => {
       assert.equal(board.tasksRoot(noBrain), null);
       assert.equal(board.readBoard(noBrain).configured, false);
     } finally {
-      rmSync(brain, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      rmSync(brain, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     }
   });
 
@@ -564,7 +564,7 @@ describe("parser edge cases", () => {
   const BOM = "\uFEFF";
   const root = mkdtempSync(join(tmpdir(), "cch-tasks-edge-"));
 
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
   const titles = (md: string): string[] => board.parseBoardTasks(md, "p", defaults()).map((task) => task.title);
 
@@ -685,7 +685,7 @@ describe("writeBoardTask", () => {
 
   before(() => writeTree(root, { "lf.md": doc("\n"), "crlf.md": doc("\r\n"), "other.md": "## Open loops\n\n- [ ] only\n" }));
 
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
   const taskAt = (projectId: string, title: string) => {
     const found = board.readBoard(settingsFor(root)).tasks.find((task) => task.projectId === projectId && task.title === title);
@@ -787,7 +787,7 @@ describe("writeBoardTask failures", () => {
       assert.equal(readFileSync(file, "utf8"), "## Open loops\n\n- [ ] stuck\n");
     } finally {
       unlock();
-      rmSync(lockedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      rmSync(lockedRoot, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     }
   });
 });
@@ -837,7 +837,7 @@ describe("watcher", () => {
 
   after(() => {
     board.stopTasksBoardWatch();
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("broadcasts a disk event for external edits (recursively) and stays quiet for the hub's own write", async () => {
@@ -929,7 +929,7 @@ describe("tasks board HTTP routes", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   const enable = async (): Promise<void> => {
@@ -1366,7 +1366,7 @@ describe("tasks board round 2 routes", () => {
     assert.equal(res.status, 200);
   };
   const reset = (dir: string, files: Record<string, string>): void => {
-    rmSync(join(vault, dir), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(join(vault, dir), { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     writeTree(join(vault, dir), files);
   };
   const read = (rel: string): string => readFileSync(join(vault, rel), "utf8");
@@ -1387,7 +1387,7 @@ describe("tasks board round 2 routes", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("validates and round-trips reasonSeparator, doneSection and doneStamp", async () => {
@@ -2347,7 +2347,7 @@ describe("tasks board round 3 priority routes", () => {
     assert.equal(res.status, 200);
   };
   const reset = (dir: string, files: Record<string, string>): void => {
-    rmSync(join(vault, dir), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(join(vault, dir), { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     writeTree(join(vault, dir), files);
   };
   const read = (rel: string): string => readFileSync(join(vault, rel), "utf8");
@@ -2381,7 +2381,7 @@ describe("tasks board round 3 priority routes", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("ships priorityTag p and priorityLevels 4 as defaults", async () => {
@@ -2812,7 +2812,7 @@ describe("round 4 verifier fixes: stamp edge cases and title-less status tasks",
 
 describe("daily matching ignores markdown emphasis and inline code", () => {
   const root = mkdtempSync(join(tmpdir(), "cch-tasks-emphasis-"));
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
   writeTree(root, {
     "initech.md": [
       "# Initech",
@@ -2872,7 +2872,7 @@ describe("daily matching ignores markdown emphasis and inline code", () => {
 
 describe("daily matching compares the written text first and ignores emphasis only as a fallback", () => {
   const root = mkdtempSync(join(tmpdir(), "cch-tasks-strict-first-"));
-  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  after(() => rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
   writeTree(root, {
     "acme.md": [
       "# Acme",

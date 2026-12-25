@@ -77,6 +77,6 @@ describe("transcript path fallback", () => {
     assert.equal(guessTranscriptPath(home, "C:\\Users\\me\\Projetos\\.workspaces\\vbss", "abc"), join(dir, "abc.jsonl"));
     assert.equal(guessTranscriptPath(home, "C:\\Users\\me\\Other", "abc"), null);
     assert.equal(guessTranscriptPath(home, null, "abc"), null);
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 });

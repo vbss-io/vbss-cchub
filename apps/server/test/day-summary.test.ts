@@ -157,7 +157,7 @@ before(async () => {
 
 after(() => {
   dbModule.db.close();
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 type WriteResult = Awaited<ReturnType<Summary["writeDaySummary"]>>;

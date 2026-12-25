@@ -44,7 +44,7 @@ after(async () => {
   daily.stopDailyWatch();
   board.stopTasksBoardWatch();
   (await import("../src/db.js")).db.close();
-  for (const dir of [dataDir, ...roots]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  for (const dir of [dataDir, ...roots]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 function dayOf(at: Date): string {

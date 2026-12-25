@@ -16,7 +16,8 @@ const sse = await import("../src/sse.js");
 const { operationsRouter } = await import("../src/operations/routes.js");
 const { db } = await import("../src/db.js");
 
-const folder = join(box.tmp, "inbox");
+let folder = "";
+let folderCount = 0;
 const broadcasts: string[] = [];
 let web: S1Listening;
 
@@ -37,7 +38,8 @@ after(async () => {
 
 beforeEach(() => {
   db.exec(`DELETE FROM ops_sources; DELETE FROM ops_settings;`);
-  rmSync(folder, { recursive: true, force: true });
+  folderCount += 1;
+  folder = join(box.tmp, `inbox-${folderCount}`);
   mkdirSync(folder, { recursive: true });
   broadcasts.length = 0;
 });

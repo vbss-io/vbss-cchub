@@ -13,7 +13,7 @@ const fakeServer = join(fixtures, "fake-codex-app-server.mjs");
 const tmp = mkdtempSync(join(tmpdir(), "cchub-codex-app-server-"));
 let logCounter = 0;
 
-after(() => rmSync(tmp, { recursive: true, force: true }));
+after(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
 function logLines(log: string): string[] {
   try {

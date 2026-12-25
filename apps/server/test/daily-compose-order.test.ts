@@ -170,7 +170,7 @@ describe("POST /delegation/daily/:date/compose with the tasks feature", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("writes [[name|Title]] for a typed project matched by name or title, in tree order, one blank line between projects", async () => {

@@ -134,7 +134,7 @@ export const voiceBodies: Record<string, Buffer> = {
 
 export function tempFolder(prefix: string): { path: string; remove: () => void } {
   const path = mkdtempSync(join(tmpdir(), prefix));
-  return { path, remove: () => rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
+  return { path, remove: () => rmSync(path, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }) };
 }
 
 export function makeWorkspace(root: string): { repo: string; context: string } {

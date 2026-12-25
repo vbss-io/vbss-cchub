@@ -17,7 +17,7 @@ const T0 = Date.parse("2026-11-15T12:00:00.000Z");
 const RESET_5H = Math.floor(Math.max(T0, Date.now()) / 1000) + 3 * 3600;
 const RESET_7D = Math.floor(Math.max(T0, Date.now()) / 1000) + 3 * 86400;
 
-after(() => rmSync(tmp, { recursive: true, force: true }));
+after(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
 const statusInput = Buffer.from(
   JSON.stringify({

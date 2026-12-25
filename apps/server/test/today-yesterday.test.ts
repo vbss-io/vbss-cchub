@@ -52,7 +52,7 @@ after(async () => {
   board.stopTasksBoardWatch();
   mock.timers.reset();
   (await import("../src/db.js")).db.close();
-  for (const dir of [dataDir, ...roots]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  for (const dir of [dataDir, ...roots]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 function write(root: string, rel: string, content: string): void {

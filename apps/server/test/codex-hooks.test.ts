@@ -44,7 +44,7 @@ const userStop: Group = { hooks: [{ type: "command", command: "say done" }] };
 const original = `{\r\n    "description": "mine",\r\n    "hooks": {\r\n        "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 ~/.codex/hooks/guard.py", "timeout": 30 } ] } ],\r\n        "Stop": [ { "hooks": [ { "type": "command", "command": "say done" } ] } ]\r\n    }\r\n}\r\n`;
 
 after(() => {
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("Codex hooks installer", () => {

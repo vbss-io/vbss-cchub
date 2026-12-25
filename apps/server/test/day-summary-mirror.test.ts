@@ -62,7 +62,7 @@ after(async () => {
   daily.stopDailyWatch();
   board.stopTasksBoardWatch();
   (await import("../src/db.js")).db.close();
-  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("day summary and the Today mirror", () => {

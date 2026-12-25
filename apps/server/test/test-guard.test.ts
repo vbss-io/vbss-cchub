@@ -9,7 +9,7 @@ import { refuseRealDataInTests } from "../src/test-guard.js";
 
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const home = mkdtempSync(join(tmpdir(), "cch-test-guard-"));
-after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }));
 
 const real = join(home, ".vbss-cchub");
 const other = join(home, "sandbox");

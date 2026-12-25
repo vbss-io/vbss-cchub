@@ -79,7 +79,7 @@ after(async () => {
   await web.close();
   if (db.open) db.close();
   rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 const paths = (result: { entries: { path: string }[] }): string[] => result.entries.map((entry) => entry.path);

@@ -43,7 +43,7 @@ beforeEach(() => {
 
 after(() => {
   snapshot.enableVaultSnapshots(null);
-  rmSync(vault, { recursive: true, force: true });
+  rmSync(vault, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 function put(rel: string, content: string): string {

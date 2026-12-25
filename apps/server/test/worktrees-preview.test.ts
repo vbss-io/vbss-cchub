@@ -124,7 +124,7 @@ describe("preview git guard: worktree operations", () => {
   });
 
   after(() => {
-    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   const isPreviewRefusal = (err: unknown): boolean =>
@@ -209,7 +209,7 @@ describe("preview mode through the routes", () => {
 
   after(() => {
     for (const child of children) child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("answers merge and discard with 403 and records nothing on the task", async () => {

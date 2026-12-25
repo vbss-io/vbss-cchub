@@ -35,7 +35,7 @@ before(async () => {
 after(async () => {
   hub.child.kill();
   await new Promise((r) => setTimeout(r, 300));
-  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("GET /delegation/plugins", () => {
@@ -85,7 +85,7 @@ describe("GET /delegation/plugins without delegation", () => {
   after(async () => {
     offHub.child.kill();
     await new Promise((r) => setTimeout(r, 300));
-    rmSync(offBox.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(offBox.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("answers 404 like every other /delegation route", async () => {

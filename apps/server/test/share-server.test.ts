@@ -463,7 +463,7 @@ after(async () => {
   killAllRunners("test over");
   await new Promise<void>((resolve) => server.close(() => resolve()));
   db.db.close();
-  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 void join;

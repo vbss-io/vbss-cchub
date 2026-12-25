@@ -8,5 +8,5 @@ process.env.HUB_DATA_DIR = dir;
 
 after(async () => {
   (await import("../../src/db.js")).db.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });

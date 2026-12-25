@@ -33,7 +33,7 @@ describe("open a board project in the editor", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("refuses while the tasks feature is off", async () => {

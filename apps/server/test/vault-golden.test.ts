@@ -158,7 +158,7 @@ function sectionFrom(content: string, heading: string): string {
 
 after(async () => {
   (await import("../src/db.js")).db.close();
-  for (const dir of [dataDir, ...sandboxes]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  for (const dir of [dataDir, ...sandboxes]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("golden vault fixture", () => {

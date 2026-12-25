@@ -88,7 +88,7 @@ before(() => {
 
 after(() => {
   try {
-    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   } catch {
     /* the temp dir is disposable */
   }
@@ -197,7 +197,7 @@ describe("worktrees", () => {
       assert.equal(existsSync(join(conflictRepo, ".git", "MERGE_HEAD")), false);
     } finally {
       try {
-        rmSync(conflictBox, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        rmSync(conflictBox, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
       } catch {
         /* disposable */
       }
@@ -235,7 +235,7 @@ describe("worktrees", () => {
       assert.equal(git(offRepo, "worktree", "list"), worktreesBefore);
     } finally {
       try {
-        rmSync(offBox, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        rmSync(offBox, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
       } catch {
         /* disposable */
       }
@@ -279,7 +279,7 @@ describe("worktrees", () => {
       assert.equal(git(cRepo, "worktree", "list"), worktreesBefore);
     } finally {
       try {
-        rmSync(cBox, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        rmSync(cBox, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
       } catch {
         /* disposable */
       }

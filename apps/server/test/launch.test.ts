@@ -148,5 +148,5 @@ describe("task port allocation", () => {
 
 after(() => {
   db.close();
-  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });

@@ -62,6 +62,7 @@ export function s1Listen(app: Express): Promise<S1Listening> {
           }),
       });
     });
+    server.keepAliveTimeout = 0;
   });
 }
 

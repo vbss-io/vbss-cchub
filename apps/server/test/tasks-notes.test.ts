@@ -57,7 +57,7 @@ const configure = async (dir: string, tasks: Record<string, unknown> = {}): Prom
 };
 
 const reset = (dir: string, files: Record<string, string>): void => {
-  rmSync(join(vault, dir), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(join(vault, dir), { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   for (const [rel, content] of Object.entries(files)) {
     const full = join(vault, dir, rel);
     mkdirSync(dirname(full), { recursive: true });
@@ -106,7 +106,7 @@ describe("tasks board notes CRUD", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("exposes noteItems with line, raw and text next to the legacy notes array", async () => {

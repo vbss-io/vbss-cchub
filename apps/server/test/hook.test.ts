@@ -54,7 +54,7 @@ before(async () => {
 
 after(() => {
   server.close();
-  rmSync(fakeHome, { recursive: true, force: true });
+  rmSync(fakeHome, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 function runHook(env: Record<string, string>, input: Record<string, unknown>): Promise<{ code: number | null; ms: number; stdout: string }> {

@@ -294,7 +294,7 @@ describe("POST /delegation/daily/:date/organize-focus", () => {
 
   after(() => {
     hub.child.kill();
-    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   });
 
   it("organizes the messy tail with the board labels and order, then reports changed:false", async () => {

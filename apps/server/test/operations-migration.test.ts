@@ -38,7 +38,7 @@ before(async () => {
 
 after(() => {
   dbHandle?.close();
-  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("opening a database that predates the operations tables", () => {

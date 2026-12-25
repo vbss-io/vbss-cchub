@@ -132,8 +132,8 @@ beforeEach(() => {
 after(async () => {
   await new Promise<void>((resolve) => fake.close(() => resolve()));
   closeDb();
-  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  rmSync(box.tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
 
 describe("mcp tools follow the hub plugins", () => {

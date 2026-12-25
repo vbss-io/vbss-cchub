@@ -85,5 +85,5 @@ after(async () => {
   process.env.PATH = originalPath;
   const { db } = await import("../src/db.js");
   db.close();
-  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 });
