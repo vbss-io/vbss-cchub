@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { config } from "./config.js";
+import { refuseRealDataInTests } from "./test-guard.js";
 import type { AgentRecord, ClaimRecord, GroupRecord, HookKind, HookPayload, SessionRecord, SessionStatus } from "./types.js";
 
+refuseRealDataInTests(config.dataDir);
 mkdirSync(dirname(config.dbPath), { recursive: true });
 
 export const db = new Database(config.dbPath);

@@ -1,3 +1,4 @@
+import "./helpers/temp-data.js";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
