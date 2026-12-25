@@ -13,8 +13,11 @@ const box = s1Sandbox("cch-ops-collect-", { HUB_DELEGATION: "1" });
 
 const SYNTH = join(fixtures, "operations", "synthetic-mcp.mjs");
 const SECRET = "collect-secret-value-7f3a9c";
-const NOW = Date.parse("2026-11-18T12:00:00Z");
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const NOW = Math.floor(Date.now() / DAY) * DAY - 7 * DAY + 12 * HOUR;
+const WINDOW_NOW = Date.parse("2026-11-18T12:00:00Z");
+const utcDay = (at: number): string => new Date(at).toISOString().slice(0, 10);
 
 const delegation = await import("../src/delegation-store.js");
 const { config } = await import("../src/config.js");
@@ -100,10 +103,10 @@ function filesUnder(dir: string): string[] {
 
 describe("collection window", () => {
   it("uses the pack timezone for today and goes back lookbackDays", () => {
-    assert.deepEqual(collector.collectionWindow(NOW, 35, "UTC"), { from: "2026-10-14", to: "2026-11-18" });
-    assert.deepEqual(collector.collectionWindow(NOW, 1, "Pacific/Kiritimati"), { from: "2026-11-18", to: "2026-11-19" });
+    assert.deepEqual(collector.collectionWindow(WINDOW_NOW, 35, "UTC"), { from: "2026-10-14", to: "2026-11-18" });
+    assert.deepEqual(collector.collectionWindow(WINDOW_NOW, 1, "Pacific/Kiritimati"), { from: "2026-11-18", to: "2026-11-19" });
     assert.deepEqual(collector.collectionWindow(Date.parse("2026-11-18T02:00:00Z"), 2, "America/Sao_Paulo"), { from: "2026-11-15", to: "2026-11-17" });
-    assert.equal(collector.localDate(NOW, "Not/AZone"), "2026-11-18");
+    assert.equal(collector.localDate(WINDOW_NOW, "Not/AZone"), "2026-11-18");
   });
 
   it("is due when never collected or when everyHours passed", () => {
@@ -125,9 +128,9 @@ describe("collector against the synthetic MCP", () => {
     assert.equal(run.changes, null);
     assert.ok(run.durationMs !== null && run.durationMs >= 0);
     const snapshot = collectStore.getSnapshot(run.snapshotId ?? "");
-    assert.equal(snapshot?.periodFrom, "2026-10-14");
-    assert.equal(snapshot?.periodTo, "2026-11-18");
-    assert.equal(snapshot?.revision, "demo-store-2026-10-14-2026-11-18");
+    assert.equal(snapshot?.periodFrom, utcDay(NOW - 35 * DAY));
+    assert.equal(snapshot?.periodTo, utcDay(NOW));
+    assert.equal(snapshot?.revision, `demo-store-${utcDay(NOW - 35 * DAY)}-${utcDay(NOW)}`);
     assert.equal(snapshot?.collectedAt, NOW);
     assert.equal(snapshot?.series[0]?.metric, "orders");
     assert.equal(snapshot?.series[0]?.points.length, 36);
