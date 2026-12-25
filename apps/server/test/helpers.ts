@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +10,7 @@ import { fakeProfileEnv } from "./helpers/fake-profile.js";
 export const here = dirname(fileURLToPath(import.meta.url));
 export const serverDir = join(here, "..");
 export const fixtures = join(here, "fixtures");
+export const TEST_AUTOSTART_KEY = `HKCU:\\Software\\vbss-cchub-test-${process.pid}-${randomUUID()}`;
 
 export interface Sandbox {
   tmp: string;
@@ -78,14 +80,18 @@ export function makeSandbox(prefix: string): Sandbox {
   };
 }
 
+const withoutHubVars = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([key]) => !key.toUpperCase().startsWith("HUB_")));
+
 export function sandboxEnv(box: Sandbox, extra: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withoutHubVars(process.env),
     HUB_HOME: box.home,
     APPDATA: join(box.home, "AppData", "Roaming"),
     CODEX_HOME: box.codexHome,
     HUB_DATA_DIR: box.dataDir,
     HUB_HOST: "127.0.0.1",
+    HUB_SHARE_PORT: "0",
+    HUB_AUTOSTART_KEY: TEST_AUTOSTART_KEY,
     HUB_CLAUDE_BIN: process.execPath,
     HUB_CLAUDE_ARGS_PREFIX: JSON.stringify([join(fixtures, "fake-claude.mjs")]),
     HUB_CODEX_BIN: process.execPath,
@@ -97,7 +103,7 @@ export function sandboxEnv(box: Sandbox, extra: Record<string, string>): NodeJS.
     HUB_SHARE_FORK_IDLE_MS: "400",
     HUB_SHARE_ENV_PASSTHROUGH: "FAKE_CLAUDE_CAPTURE,FAKE_CLAUDE_DELAY_MS,FAKE_CLAUDE_MODE,FAKE_CODEX_CAPTURE",
   };
-  for (const key of ["HUB_RESOURCE_DIR", "HUB_WORKSPACES_ROOT", "HUB_EDITOR", "HUB_TRUSTED_ORIGINS", "HUB_SECOND_BRAIN", "HUB_DELEGATION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE"]) {
+  for (const key of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE"]) {
     delete env[key];
   }
   const profile = extra.USERPROFILE ? fakeProfileEnv(extra.USERPROFILE) : null;
