@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it, mock } from "node:test";
+import { TEST_AUTOSTART_KEY } from "./helpers.js";
 import { s1Sandbox } from "./helpers/s1-env.js";
 
 const outside = join(process.env.TMP ?? process.env.TEMP ?? ".", `cch-s1-units-opener-${process.pid}`);
@@ -165,7 +166,7 @@ describe("autostart", () => {
       return { stdout: `"${exe.toUpperCase()}"\r\n` };
     }, () => "win32");
     assert.deepEqual(matching, { supported: true, enabled: true, exe, error: null });
-    assert.match(commands[0] ?? "", /Get-ItemProperty -Path 'HKCU:\\Software\\vbss-cchub-g0b-s1-missing-key' -Name 'VBSS CCHUB'/);
+    assert.ok(commands[0]?.includes(`Get-ItemProperty -Path '${TEST_AUTOSTART_KEY}' -Name 'VBSS CCHUB'`), commands[0]);
     const other = await autostartStatus(async () => ({ stdout: '"C:/other.exe"' }), () => "win32");
     assert.equal(other.enabled, false);
     const empty = await autostartStatus(async () => ({ stdout: "" }), () => "win32");

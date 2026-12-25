@@ -3,16 +3,12 @@ import { join } from "node:path";
 import type { Express } from "express";
 import { makeSandbox, sandboxEnv, type Sandbox } from "../helpers.js";
 
-export const S1_AUTOSTART_KEY = "HKCU:\\Software\\vbss-cchub-g0b-s1-missing-key";
-
 export function s1Sandbox(prefix: string, extra: Record<string, string> = {}): Sandbox {
   const box = makeSandbox(prefix);
   const env = sandboxEnv(box, {
     USERPROFILE: box.home,
     HOME: box.home,
     LOCALAPPDATA: join(box.home, "AppData", "Local"),
-    HUB_AUTOSTART_KEY: S1_AUTOSTART_KEY,
-    HUB_SHARE_PORT: "0",
     HUB_SHARE_HOST: "127.0.0.1",
     ...extra,
   });

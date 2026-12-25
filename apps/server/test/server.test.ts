@@ -178,8 +178,9 @@ describe("hub surface", () => {
     const merged = await put({ widget: { rings: { codex: true } } });
     assert.deepEqual((merged.json as { widget: unknown }).widget, { edge: "left", rings: { claude: true, codex: true }, panel: "usage", autostart: true });
 
-    await waitFor(async () => (received.includes("event: settings") ? true : null), 5000);
-    const frame = received.split("\n\n").filter((part) => part.startsWith("event: settings")).pop() ?? "";
+    const settingsFrames = (): string[] => received.split("\n\n").slice(0, -1).filter((part) => part.startsWith("event: settings"));
+    await waitFor(async () => (settingsFrames().at(-1)?.includes('"rings":{"claude":true,"codex":true}') ? true : null), 5000);
+    const frame = settingsFrames().at(-1) ?? "";
     const line = frame.split("\n").find((entry) => entry.startsWith("data: "));
     const payload = JSON.parse(line?.slice(6) ?? "null") as { widget: { rings: { claude: boolean; codex: boolean } }; usage: { days: number } };
     assert.deepEqual(payload.widget.rings, { claude: true, codex: true });
