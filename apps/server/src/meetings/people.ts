@@ -87,7 +87,7 @@ function bindVoice(meetingId: string, voice: number, personId: number): VoiceCom
   const current = voiceOf(meetingId, personId);
   if (current !== null) return [{ type: "join", from: voice, into: current }];
   db.prepare(`UPDATE meetings_people SET voice = ? WHERE meeting_id = ? AND id = ?`).run(voice, meetingId, personId);
-  return findPerson(meetingId, personId)?.name ? [{ type: "keep", voice }] : [];
+  return [{ type: "keep", voice }];
 }
 
 export const adoptVoice = db.transaction((meetingId: string, voice: number, personId: number): VoiceCommand[] => {

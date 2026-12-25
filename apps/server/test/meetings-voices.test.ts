@@ -608,6 +608,17 @@ describe("what the user tells the engine", () => {
     assert.deepEqual([persons(id), people(id).map(([, name]) => name)], [[null, 1, 2, 3, 1], ["Ana", null, null]]);
   });
 
+  it("tells the engine to hold a voice merged into a person nobody named", async () => {
+    const { id, engine, heard } = await voiced({ limits: { ...FAST, splitTimeoutMs: 80 } });
+    engine.voices([heard[0]!, 1], [heard[1]!, null], [heard[2]!, 2], [heard[3]!, 2]);
+    await somebodyElse(id, 3);
+    await until(() => persons(id)[2] !== null, "the fallback");
+    const made = persons(id)[2]!;
+    await call("POST", `/${id}/people/2/merge`, { into: made });
+    assert.equal(told(engine).at(-1), "keep 2");
+    assert.deepEqual(persons(id).slice(2), [made, made, made]);
+  });
+
   it("creates one person when the answer comes late or never, under a small number", async () => {
     const { id, engine, heard } = await voiced({ limits: { ...FAST, splitTimeoutMs: 80 } });
     engine.voices(...heard.map((segment): [number, number] => [segment, 1]));
