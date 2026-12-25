@@ -213,7 +213,7 @@ test("Somebody else asks the Hub for a new person and says that similar lines mo
   await mount();
   await press(speaker("Marina", "0:01"));
   const option = within(group("This line is from...")).getByRole("button", { name: "Somebody else" });
-  expect(document.getElementById(option.getAttribute("aria-describedby")!)?.textContent).toBe("Similar lines move too.");
+  expect(document.getElementById(option.getAttribute("aria-describedby")!)?.textContent).toBe("Similar lines follow as this person speaks more.");
   await press(option);
   expect(sent()).toEqual([{ method: "PATCH", path: "/m1/segments/1", body: { personId: "new" } }]);
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -277,7 +277,7 @@ test("in a finished meeting Somebody else changes that line only and promises no
   await press(speaker("Marina", "0:01"));
   const option = within(dialog()).getByRole("button", { name: "Somebody else" });
   expect(option.getAttribute("aria-describedby")).toBeNull();
-  expect(within(dialog()).queryByText("Similar lines move too.")).toBeNull();
+  expect(within(dialog()).queryByText("Similar lines follow as this person speaks more.")).toBeNull();
   await press(option);
   expect(sent()).toEqual([{ method: "PATCH", path: "/m1/segments/1", body: { personId: "new" } }]);
 });

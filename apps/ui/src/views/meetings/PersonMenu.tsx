@@ -128,7 +128,7 @@ export function PersonMenu({ meetingId, segmentId, personId, linePersonId, peopl
         </button>
         {learns && (
           <p id={hintId} className="hint">
-            Similar lines move too.
+            Similar lines follow as this person speaks more.
           </p>
         )}
         {linePersonId !== null && (

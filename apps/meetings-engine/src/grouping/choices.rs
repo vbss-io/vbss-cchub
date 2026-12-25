@@ -52,9 +52,21 @@ impl Tracker {
         if self.lines.iter().any(|line| line.voice == Some(voice)) {
             return;
         }
+        let gone =
+            |line: &Line| line.left == Some(voice) && !line.pinned && line.voice != Some(voice);
+        // A voice the user vouched for keeps its lines if these are all it has.
+        let stays: BTreeSet<u32> = self
+            .kept
+            .iter()
+            .copied()
+            .filter(|&kept| {
+                let mut lines = self.lines.iter().filter(|line| line.voice == Some(kept));
+                lines.clone().next().is_some() && lines.all(gone)
+            })
+            .collect();
         let mut left = BTreeSet::new();
         for line in &mut self.lines {
-            if line.left == Some(voice) && !line.pinned {
+            if gone(line) && !line.voice.is_some_and(|v| stays.contains(&v)) {
                 left.extend(line.voice);
                 line.voice = Some(voice);
                 line.left = None;
@@ -411,6 +423,17 @@ mod tests {
         tracker.finish();
         let expected: Vec<_> = (0..24).map(|i| Some(1 + (i % 2))).collect();
         assert_eq!(voices(&tracker), expected);
+    }
+
+    #[test]
+    fn bringing_a_voice_back_never_empties_one_the_user_vouched_for() {
+        let mut tracker = two();
+        keep(&mut tracker, 1);
+        tracker.issued = 3;
+        tracker.lines[0].left = Some(3);
+        tracker.lines[2].left = Some(3);
+        keep(&mut tracker, 3);
+        assert_eq!(voices(&tracker), [1, 2, 1, 2].map(Some));
     }
 
     #[test]
