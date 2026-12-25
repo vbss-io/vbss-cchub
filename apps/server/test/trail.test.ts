@@ -941,7 +941,10 @@ describe("trail HTTP routes", () => {
   it("folds hub reports into the trail file and serves it through brain/today", async () => {
     const report = await http("POST", "/delegation/reports", { text: "hello from the hub", kind: "note", source: "test" });
     assert.equal(report.status, 201);
-    const status = (await http("GET", "/delegation/trail")).json as { today: { hubLines: number; sessions: number } };
+    const status = await waitFor(async () => {
+      const current = (await http("GET", "/delegation/trail")).json as { today: { hubLines: number; sessions: number } };
+      return current.today.hubLines > 0 && !existsSync(`${trailPath()}.lock`) ? current : null;
+    }, 10000);
     assert.equal(status.today.hubLines, 1);
     const brainNow = (await http("GET", "/delegation/brain/today")).json as { sessions: string; hub: string; hubPath: string; sessionsPath: string };
     assert.equal(brainNow.sessionsPath, trailPath());
