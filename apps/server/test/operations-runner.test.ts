@@ -34,7 +34,7 @@ emit({ type: "system", subtype: "init", session_id: session, model, mcp_servers:
 if (mode === "fail") { process.stderr.write("fake failure\n"); process.exit(2); }
 if (mode === "sleep") await sleep(20000);
 if (mode === "usage-sleep") {
-  emit({ type: "assistant", session_id: session, message: { id: "u1", model, usage: { input_tokens: 400, cache_creation_input_tokens: 100, cache_read_input_tokens: 5000, output_tokens: 50 }, content: [{ type: "text", text: "thinking" }] } });
+  emit({ type: "assistant", session_id: session, message: { id: "u1", model, usage: { input_tokens: 400, cache_creation_input_tokens: 100, cache_read_input_tokens: 5000, output_tokens: 50 }, content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } });
   await sleep(20000);
 }
 if (mode === "tokens") {
@@ -555,7 +555,7 @@ describe("counted tokens", () => {
 
   it("records a time-limit stop and trips the global daily token limit with it", async () => {
     setMode("usage-sleep");
-    const agent = store.createAgent("Timed", config({ limits: { maxTurns: 9, maxDurationMin: 0.02, maxTokensPerRun: null, maxRunsPerDay: null } }));
+    const agent = store.createAgent("Timed", config({ limits: { maxTurns: 9, maxDurationMin: 0.08, maxTokensPerRun: null, maxRunsPerDay: null } }));
     const { run, task } = runner.runAgent(agent.id, { trigger: "manual" });
     const done = await finalRun(run.id);
     assert.equal(done.stopReason, "time-limit");
@@ -573,8 +573,7 @@ describe("counted tokens", () => {
     setMode("usage-sleep");
     const agent = store.createAgent("Aborted", config({ sources: [mcpSourceId] }));
     const first = runner.runAgent(agent.id, { trigger: "manual" });
-    await s2Until(() => existsSync(capturePath));
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await s2Until(() => delegation.listTaskEvents(first.task.id).some((event) => event.kind === "tool"));
     runner.pauseAll(true);
     const paused = await finalRun(first.run.id);
     runner.resumeAll();

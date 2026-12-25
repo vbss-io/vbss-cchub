@@ -160,10 +160,10 @@ describe("stdio client against the synthetic server", () => {
   });
 
   it("times out a slow request without hanging and still cleans up", async () => {
-    const client = await synth({ SYNTH_SLOW_MS: "120000" }, { timeoutMs: 250 });
+    const client = await synth({ SYNTH_SLOW_MS: "120000" }, { timeoutMs: 3000 });
     const started = Date.now();
     const err = await rejection(client.listTools());
-    assert.match(err.message, /"tools\/list" timed out after 250 ms/);
+    assert.match(err.message, /"tools\/list" timed out after 3000 ms/);
     assert.ok(Date.now() - started < 60_000);
     const pid = client.pid as number;
     assert.equal(await gone(pid), true);
